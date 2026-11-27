@@ -1,5 +1,8 @@
 import Testing
 import Foundation
+#if os(tvOS)
+import UIKit
+#endif
 @testable import Cinemax
 
 @Suite("Live playback policy")
@@ -88,4 +91,46 @@ struct LivePlaybackPolicyTests {
                 == PlayerEngineChoice.negotiationEngine(forceNative: forceNative))
         }
     }
+
+    #if os(tvOS)
+    @Test("Hidden HUD on a channel: up / down zap, left / right only reveal, select reveals the info bar")
+    func hiddenHUDArrowsZapOnLive() {
+        func intent(_ type: UIPress.PressType?, _ key: UIKeyboardHIDUsage? = nil, live: Bool) -> HiddenHUDIntent? {
+            VLCStreamPresenter.hiddenHUDIntent(pressType: type, keyCode: key, isLive: live)
+        }
+        // A channel — the remote…
+        #expect(intent(.upArrow, live: true) == .zapPrevious)
+        #expect(intent(.downArrow, live: true) == .zapNext)
+        #expect(intent(.leftArrow, live: true) == .revealOnly)
+        #expect(intent(.rightArrow, live: true) == .revealOnly)
+        #expect(intent(.select, live: true) == .revealWithChannels)
+        // …and the hardware keyboard (the simulator) say the same.
+        #expect(intent(nil, .keyboardUpArrow, live: true) == .zapPrevious)
+        #expect(intent(nil, .keyboardDownArrow, live: true) == .zapNext)
+        #expect(intent(nil, .keyboardLeftArrow, live: true) == .revealOnly)
+        #expect(intent(nil, .keyboardRightArrow, live: true) == .revealOnly)
+        #expect(intent(nil, .keyboardReturnOrEnter, live: true) == .revealWithChannels)
+        #expect(intent(nil, .keypadEnter, live: true) == .revealWithChannels)
+        // The space bar is the keyboard's play/pause key, channel or not.
+        #expect(intent(nil, .keyboardSpacebar, live: true) == .playPause)
+        // A film: unchanged.
+        #expect(intent(.select, live: false) == .playPause)
+        #expect(intent(.upArrow, live: false) == .revealOnly)
+        #expect(intent(.downArrow, live: false) == .revealOnly)
+        #expect(intent(.leftArrow, live: false) == .skipBack)
+        #expect(intent(.rightArrow, live: false) == .skipForward)
+        #expect(intent(nil, .keyboardReturnOrEnter, live: false) == .playPause)
+        #expect(intent(nil, .keyboardSpacebar, live: false) == .playPause)
+        #expect(intent(nil, .keyboardDownArrow, live: false) == .revealOnly)
+        // Still a whitelist: a press it does not know wakes nothing (Menu,
+        // Escape, the simulator's stray 2041), on a channel or not.
+        for live in [false, true] {
+            #expect(intent(.menu, live: live) == nil)
+            #expect(intent(.playPause, live: live) == nil)
+            #expect(intent(nil, .keyboardEscape, live: live) == nil)
+            #expect(intent(UIPress.PressType(rawValue: 2041), live: live) == nil)
+            #expect(intent(nil, nil, live: live) == nil)
+        }
+    }
+    #endif
 }
