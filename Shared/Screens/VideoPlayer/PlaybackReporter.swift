@@ -53,6 +53,26 @@ final class PlaybackReporter {
     /// since (a failed swap leaves the old episode playing) and it is the one
     /// that announces tier-2. Cleared per session by `reportStart`.
     private var endedPlaySessionIds: Set<String> = []
+    /// A live session's stop and the one `closeLiveStream` that releases its
+    /// stream, queued or in flight. **The reporter is the ONE owner of that
+    /// close for a reported session**: each close takes one consumer away on
+    /// the server with no guard (measured on 10.11: a close too many takes the
+    /// stream from somebody else's session), so a second stop of the SAME
+    /// session — a zap before the previous one negotiated, the closing stop
+    /// after a zap's — sends neither a second stop nor a second close and
+    /// hands back this task, so its caller waits for the first close.
+    /// Keyed on the SESSION, never on the stream id alone: the server gives
+    /// every play session of a channel the same `liveStreamId` (measured), so
+    /// a latch on the id would swallow the next session's close — a leak.
+    /// Cleared by `reportStart`.
+    private var liveRelease: (key: LiveSessionKey, task: Task<Void, Never>)?
+    private struct LiveSessionKey: Equatable {
+        let playSessionId: String?
+        let liveStreamId: String?
+    }
+    /// How long a zap waits for the previous channel's stream to be released
+    /// before negotiating the next one (`awaitLiveRelease`).
+    static let liveReleaseTimeout: TimeInterval = 3
     private var tickCounter = 0
     /// The play / pause state the server last heard (a start says playing).
     /// `onTick` reports a flip at once: Jellyfin advances a PLAYING session's
@@ -197,10 +217,14 @@ final class PlaybackReporter {
     func reportStart(startTime: Double?) {
         watchedSeconds = 0
         engagementCredited = false
+        liveRelease = nil
         guard let ctx = context() else { return }
         if let id = ctx.info.playSessionId { endedPlaySessionIds.remove(id) }
         lastReportedPaused = false
-        let positionTicks = startTime.map { Self.positionTicks(fromSeconds: $0) } ?? 0
+        let positionTicks = LivePlaybackPolicy.reportedPositionTicks(
+            isLive: ctx.info.isLive,
+            ticks: startTime.map { Self.positionTicks(fromSeconds: $0) } ?? 0
+        )
         let client = apiClient
         let itemId = ctx.itemId
         let info = ctx.info
@@ -222,10 +246,25 @@ final class PlaybackReporter {
     /// first instant at which a listener can refetch and get truth. Posting at
     /// call time instead would hand every consumer the pre-playback value — the
     /// exact bug this notification exists to fix, made intermittent by the race.
-    func reportStop(reason: PlaybackStopReason = .sessionEnded) {
-        guard let ctx = context() else { return }
+    ///
+    /// **A LIVE session** (`info.isLive`) is stopped without a position and
+    /// without its `liveStreamId`, then its stream is released by exactly ONE
+    /// `closeLiveStream`, then `stopEncoding` — measured on 10.11, a stop
+    /// carrying the id releases nothing, and each close takes one consumer
+    /// away. A second stop of the same session is silent on the network and
+    /// returns the release already queued (see `liveRelease`).
+    ///
+    /// Returns the queued work, for `awaitLiveRelease`; `nil` when nothing is
+    /// queued (no context, a non-live session already ended).
+    @discardableResult
+    func reportStop(reason: PlaybackStopReason = .sessionEnded) -> Task<Void, Never>? {
+        guard let ctx = context() else { return nil }
+        let liveKey = ctx.info.isLive
+            ? LiveSessionKey(playSessionId: ctx.info.playSessionId, liveStreamId: ctx.info.liveStreamId)
+            : nil
+        let inFlightRelease = liveKey.flatMap { key in liveRelease?.key == key ? liveRelease?.task : nil }
         if let id = ctx.info.playSessionId {
-            guard !endedPlaySessionIds.contains(id) else { return }
+            guard !endedPlaySessionIds.contains(id) else { return inFlightRelease }
             if reason == .sessionEnded { endedPlaySessionIds.insert(id) }
         }
         // Posted at call time, unlike tier-2 below: how long the user watched
@@ -241,17 +280,27 @@ final class PlaybackReporter {
         watchedSeconds = 0
         engagementCredited = false
         lastReportedPaused = nil
-        let positionTicks = Self.positionTicks(fromSeconds: currentState(ctx)?.seconds ?? 0)
+        pendingProgress.forEach { $0.cancel() }
+        pendingProgress.removeAll()
+        // This live session's stop and close are already queued: nothing more
+        // goes out — a second close would take a consumer from someone else.
+        if let inFlightRelease { return inFlightRelease }
+        let isLive = ctx.info.isLive
+        let positionTicks = LivePlaybackPolicy.reportedPositionTicks(
+            isLive: isLive, ticks: Self.positionTicks(fromSeconds: currentState(ctx)?.seconds ?? 0)
+        )
         let client = apiClient
         let itemId = ctx.itemId
         let info = ctx.info
-        pendingProgress.forEach { $0.cancel() }
-        pendingProgress.removeAll()
-        enqueue {
+        // Live: the close below carries the id, the stop must not (measured —
+        // the stop does not release, and the id is the close's to hand back).
+        let stopLiveStreamId = isLive ? nil : info.liveStreamId
+        let closeLiveStreamId = isLive ? info.liveStreamId : nil
+        let task = enqueue {
             await client.reportPlaybackStopped(
                 itemId: itemId,
                 mediaSourceId: info.mediaSourceId, playSessionId: info.playSessionId,
-                positionTicks: positionTicks, liveStreamId: info.liveStreamId
+                positionTicks: positionTicks, liveStreamId: stopLiveStreamId
             )
             // Announce now, and in its own task so a slow `stopEncoding` below
             // can't delay the UI catching up. Playback is the only producer of
@@ -262,6 +311,11 @@ final class PlaybackReporter {
                     NotificationCenter.default.post(name: .cinemaxItemUserDataChanged, object: nil)
                 }
             }
+            // After the stop (the server learns the session ended first), and
+            // before `stopEncoding`: the live stream is what feeds the job.
+            if let closeLiveStreamId {
+                await client.closeLiveStream(liveStreamId: closeLiveStreamId)
+            }
             // Sequential, not concurrent: the server has to record the resume
             // position before we tear the encoding job down. Unconditional —
             // the call is a server-side no-op when nothing was transcoding, and
@@ -270,6 +324,32 @@ final class PlaybackReporter {
                 await client.stopEncoding(playSessionId: playSessionId)
             }
         }
+        if let liveKey { liveRelease = (key: liveKey, task: task) }
+        return task
+    }
+
+    /// Waits for `task` — a live stop's release, from `reportStop` — to finish,
+    /// for at most `timeout` (`liveReleaseTimeout` in the app). A zap awaits it
+    /// before negotiating the next channel, so a tuner-limited server has the
+    /// old stream back before it is asked for a new one; a close that never
+    /// answers must not hold the zap for ever, so past the deadline this
+    /// returns and the release keeps running on its own. Awaiting the task's
+    /// `value` cannot be cancelled, hence a race rather than a task group
+    /// (whose `cancelAll` would still wait for the release).
+    func awaitLiveRelease(_ task: Task<Void, Never>?, timeout: TimeInterval = PlaybackReporter.liveReleaseTimeout) async {
+        guard let task else { return }
+        let (finished, signal) = AsyncStream<Void>.makeStream()
+        Task {
+            await task.value
+            signal.yield()
+        }
+        let deadline = Task {
+            try? await Task.sleep(for: .seconds(timeout))
+            signal.yield()
+        }
+        for await _ in finished { break }
+        signal.finish()
+        deadline.cancel()
     }
 
     /// Background entry: announces the session's `watchedSeconds` NOW when they
@@ -299,7 +379,9 @@ final class PlaybackReporter {
     func reportBackgroundProgress() {
         guard let ctx = context(), let state = currentState(ctx) else { return }
         lastReportedPaused = true
-        let positionTicks = Self.positionTicks(fromSeconds: state.seconds)
+        let positionTicks = LivePlaybackPolicy.reportedPositionTicks(
+            isLive: ctx.info.isLive, ticks: Self.positionTicks(fromSeconds: state.seconds)
+        )
         let client = apiClient
         let itemId = ctx.itemId
         let info = ctx.info
@@ -395,7 +477,9 @@ final class PlaybackReporter {
 
     private func reportPeriodicProgress() {
         guard let ctx = context(), let state = currentState(ctx) else { return }
-        let positionTicks = Self.positionTicks(fromSeconds: state.seconds)
+        let positionTicks = LivePlaybackPolicy.reportedPositionTicks(
+            isLive: ctx.info.isLive, ticks: Self.positionTicks(fromSeconds: state.seconds)
+        )
         let isPaused = state.isPaused
         lastReportedPaused = isPaused
         let client = apiClient

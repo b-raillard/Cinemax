@@ -5170,10 +5170,25 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let abandonedRetry = pendingRetryToken != nil
         pendingRetryToken = nil // a retry of the media being replaced is moot
         let gen = navGeneration
-        reporter?.reportStop(reason: .episodeSwap)
+        // Leaving a LIVE channel: its stream is released (stop, then ONE
+        // close — the reporter's) BEFORE the next one is negotiated, so a
+        // tuner-limited server has the tuner back when it is asked for the
+        // next channel. Armed synchronously, before the first await: the
+        // outgoing stream dies once closed, and `beginOpenLoading` is what
+        // makes the end gate ignore its stop (`lastPlayStart = nil`) — the
+        // error retry arms it before its await for the same reason.
+        let leavingLive = info.isLive
+        if leavingLive { beginOpenLoading() }
+        let release = reporter?.reportStop(reason: .episodeSwap)
         progressTimer?.invalidate()
         Task { [weak self] in
             guard let self else { return }
+            if leavingLive {
+                await self.reporter?.awaitLiveRelease(release)
+                // Closed meanwhile, or another zap took over: that one owns
+                // the screen (and its own release) — nothing to undo here.
+                guard !self.isTearingDown, gen == self.navGeneration else { return }
+            }
             // Navigator yields the new prev/next graph synchronously (pure index
             // lookups, no network) — this presenter owns the negotiation, with
             // the VLC device profile.
@@ -5193,7 +5208,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             }
             // Dismissed mid-nav, or a newer nav superseded this one: applying
             // would resurrect playback / interleave two episodes' state.
-            guard !self.isTearingDown, gen == self.navGeneration else { return }
+            guard !self.isTearingDown, gen == self.navGeneration else {
+                // Nobody has seen this negotiation (`info` still names the
+                // channel left): a live stream it opened would never be closed.
+                if vlcInfo.isLive { self.releaseServerSession(vlcInfo) }
+                return
+            }
             self.itemId = ref.id
             self.info = vlcInfo
             self.mediaToken += 1
@@ -5232,6 +5252,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             )
             self.usingProxy = viaProxy
             guard let media = self.makeMedia(url) else { self.handlePlaybackError(); return }
+            // Again even when leaving a live channel (armed at entry): its
+            // ticks during the release wait may have re-confirmed the OLD media.
             self.beginOpenLoading()
             // The episode we're leaving can have died during a device sleep, which
             // also deactivated the session — re-assert it before opening the next
@@ -5240,6 +5262,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // `isTearingDown` check above to here is one main-actor slice, so a
             // teardown's `deactivate()` can't be enqueued ahead of this activation.
             await PlaybackAudioSession.activate()
+            // No release here, even for a live `vlcInfo`: it is `self.info`
+            // since above, so whatever superseded this zap owns its release
+            // — a newer zap's `reportStop`, the teardown's `reportStop`, or a
+            // re-resolve's `releaseServerSession(self.info)` (or, if that
+            // re-resolve fails, the player's own later stop). A release here
+            // would be a second close of the same open.
             guard !self.isTearingDown, gen == self.navGeneration else { return }
             self.lastPlayStart = Date()
             try? self.player.play(media)
