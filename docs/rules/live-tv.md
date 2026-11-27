@@ -94,7 +94,7 @@ The channel mapping of `hiddenHUDIntent` (up / down zap and the HUD stays hidden
 - **UNVERIFIED (device only): PiP's own skip ±15** goes straight into SwiftVLC (`requiresLinearPlayback = !player.isSeekable`) and may seek a channel in the PiP window. Not guarded.
 - **UNVERIFIED (hardware): Siri Remote edge taps arrive as arrow presses** — a resting thumb could zap; a HELD up / down re-delivery is not observed either.
 - **Not run on a real device**: no real iPhone, no real Duo (its relay was down), no real Apple TV, no manual VoiceOver pass. The queued announcements and the tvOS opening-label change were not seen on screen.
-- **No real tuner**: everything was measured against the bench's channels (no channel there has a logo, so the **logo path was never seen on screen**), on 10.11; Jellyfin 12 needs a tuner + guide on `jf12-spike` and was not run.
+- **No real tuner**: everything was measured against the bench's channels (no channel there has a logo, so the **logo path was never seen on screen**), on 10.11; Jellyfin 12.0.0 was probed at the API level only (see the 12.0 block at the end) — the APP was never run against it.
 - **The proxy fallback for a channel (learn-on-failure, see the failure RULE) is implemented but NOT run on the bench**: the bench's direct path works, so `.renegotiate` of a never-opened direct open was not provoked; `CINEMAX_FORCE_PROXY=1` exercises the proxied path only, not the learning.
 - **The tvOS HUD title is 18 pt semibold for films AND channels** (programme line 20 pt) — small for a TV, pre-existing.
 - **Zap time measured on the simulators only** (iPhone 2.27 s, Apple TV 2.28 s median, see below) — no real device.
@@ -138,5 +138,13 @@ The channel mapping of `hiddenHUDIntent` (up / down zap and the HUD stays hidden
 - **A device age cap (12+) refuses a channel** with no open on the server.
 - **Apple TV zap 2.28 s / 2.28 s**, a 60 s watch with 0 late-PCR lines.
 - **The Duo plays a channel** (fully open posture); table mode on a real Duo simulator posture not run.
-- NOT RUN: Jellyfin 12 (no tuner configured on `jf12-spike`, no simulator signed in to it), a real lock / sleep, real devices, a real tuner.
+- NOT RUN: the app against Jellyfin 12 (no simulator is signed in to `jf12-spike`; API probe below), a real lock / sleep, real devices, a real tuner.
 - **Fix wave (27/11, every resume re-opens)**: pause 5 s (twice) and 15 s → one close + one open each, picture back in 2.2–2.3 s, the test-pattern clock after the resume = the clock before + the wall time (no replay, at the live edge); iPhone zap median 2.28 s (min 2.13, max 2.31), 11 opens / 11 closes, no retry; source cut → « La chaîne ne répond plus » with « Réessayer » prominent, an inbound NextTrack behind it → `notApplicable`, nothing opened; a film's 5 s pause resumes in place (0:14 → 0:19 four seconds after the resume).
+
+## Jellyfin 12.0.0 — API probe, 2026-11-27 (`jf12-spike`, same M3U tuner added that day; `curl`-level, no app)
+
+The release design was measured on 10.11; this is what 12.0.0 answers to the same requests.
+
+- **Same as 10.11**: a PlaybackInfo WITHOUT `MediaSourceId` returns an HLS `TranscodingUrl` with `IsInfiniteStream = true`, `RunTimeTicks = nil`, and it carries `SegmentLength=1` / `MinSegments=3` when the transcoding profile asks for them; WITH `MediaSourceId` = the channel's id it returns no media source (`NoCompatibleStream`); the `LiveStreamId` is identical across sessions on one channel; a Stopped report WITHOUT the stream id releases nothing; `POST /LiveStreams/Close` releases.
+- **Different**: a Stopped report that DOES carry the `LiveStreamId` **closes the stream on 12.0** (« consumer count is now 0 », « Closing LiveStream ») — on 10.11 it did not. This is why the live stop must go on being sent WITHOUT the id: with it, 12.0 would decrement once on the stop and once on the close. The static address `/Videos/{id}/stream?static=true` answers **200** on 12.0 (500 on 10.11); the app never uses it for a channel either way.
+- A close sent for a stream already closed logged nothing on 12.0 (one consumer, so not a proof for the two-viewer case): « exactly one close per open » stays the rule on both versions.
