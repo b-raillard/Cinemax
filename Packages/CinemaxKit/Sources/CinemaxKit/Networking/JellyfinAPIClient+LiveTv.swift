@@ -7,11 +7,11 @@ import JellyfinAPI
 // `APIClientProtocol.swift` — same RULE as `+SyncPlay.swift` / `+Playlists.swift`.
 
 extension JellyfinAPIClient: LiveTvAPI {
-    /// Favourites first, then by the server's sort — the ONE channel order of the app.
+    /// Favourites first (`enableFavoriteSorting`), then `SortName` as the server orders it — channel-number order on the bench, which Jellyfin does not guarantee. The ONE channel order of the app.
     ///
     /// Cached 60 s under `livetv-channels-<userId>`. The key is deliberately NOT
     /// in `userDataCachePrefixes`: every stop report sweeps that list, so each
-    /// zap would empty the cache. A favourite write invalidates it by name.
+    /// zap would empty the cache. No favourite write exists for channels yet; when one is added it must invalidate the `livetv-channels-` key itself — nothing here does.
     public func getLiveTvChannels(userId: String) async throws -> [LiveChannel] {
         guard let client = getClient() else { throw JellyfinError.notConnected }
         let cacheKey = "livetv-channels-\(userId)"
