@@ -814,13 +814,23 @@ public extension UserPreferencesAPI {
     }
 }
 
+/// Live TV channels. Conformance is declared in `JellyfinAPIClient+LiveTv.swift`.
+public protocol LiveTvAPI: Sendable {
+    /// Favourites first, then by number — the ONE channel order of the app.
+    func getLiveTvChannels(userId: String) async throws -> [LiveChannel]
+}
+
+public extension LiveTvAPI {
+    func getLiveTvChannels(userId: String) async throws -> [LiveChannel] { [] }
+}
+
 // MARK: - Aggregate
 
 /// Umbrella protocol kept as the default dependency type — view models and
 /// screens that touch multiple domains (e.g. `HomeViewModel`,
 /// `MediaDetailViewModel`) depend on this. Leaf components should prefer the
 /// narrower sub-protocol they actually need.
-public typealias APIClientProtocol = ServerAPI & AuthAPI & LibraryAPI & PlaybackAPI & AdminAPI & SyncPlayAPI & RemoteControlAPI & PlaylistAPI & UserPreferencesAPI
+public typealias APIClientProtocol = ServerAPI & AuthAPI & LibraryAPI & PlaybackAPI & AdminAPI & SyncPlayAPI & RemoteControlAPI & PlaylistAPI & UserPreferencesAPI & LiveTvAPI
 
 // MARK: - Default arguments
 
