@@ -54,6 +54,12 @@ final class NativeVideoPresenter {
     /// other device then, never before (see `VLCStreamPresenter.onPlaybackStarted`).
     /// Set before `present`; cleared when it fires.
     var onPlaybackStarted: (@MainActor () -> Void)?
+    /// The caller's « is this playback still wanted? » — checked again
+    /// when `PlayerPresentation` presents after a wait (another player's
+    /// present still pending, a transition): a superseded tvOS `play()` or a
+    /// closed iOS shell is refused there, its session released. Set before
+    /// `present`.
+    var isStillWanted: (@MainActor () -> Bool)?
 
     // Retained for the lifetime of the asset — AVAssetResourceLoader holds only a weak ref.
     private var manifestLoader = HLSManifestLoader()
@@ -93,7 +99,19 @@ final class NativeVideoPresenter {
     /// Retained delegate — AVPlayerViewControllerDelegate is used on tvOS to detect
     /// modal dismissal (Menu button). On iOS we use the PlayerHostingVC wrapper instead.
     private var dismissDelegate: TVDismissDelegate?
-    #else
+    #endif
+    /// `finishPlayback` has run: a dismissal reported by two paths (a
+    /// replacement and the delegate / host) tears down once.
+    private var didFinishPlayback = false
+    /// Keeps this presenter alive for its registered replacement teardown
+    /// until `finishPlayback` — its owner (the tvOS coordinator, the iOS
+    /// shell's state) drops it as soon as a new playback starts, BEFORE the
+    /// new `presentPlayer` sweeps it: held weakly, the old film got no stop
+    /// report, and its transcode ran on (review I-2). The registry's key is
+    /// the player controller (weak), and this is cleared at the finish, so
+    /// no cycle outlives the playback.
+    private let replacementHold = ReplacementHold()
+    #if os(iOS)
     /// Retained delegate — used on iOS for Picture-in-Picture lifecycle
     /// (modal dismiss is still detected via PlayerHostingVC).
     private var iosPlayerDelegate: IOSPlayerDelegate?
@@ -236,7 +254,18 @@ final class NativeVideoPresenter {
             // player that is its host's presenter): an alert stacked on the
             // player — the sleep timer's « Toujours là ? » — would otherwise
             // absorb the dismissal and leave the player standing.
+            #if os(tvOS)
+            // tvOS: a programmatic dismissal never reaches the delegate's
+            // `playerViewControllerDidEndDismissalTransition` (bench 27/11:
+            // no stop report, the film played on, and the next PlayNow of the
+            // same item was ignored) — the teardown runs from the completion,
+            // once (`finishPlayback`'s latch).
+            (playerVC?.presentingViewController ?? playerVC)?.dismiss(animated: true) { [weak self] in
+                self?.finishPlayback()
+            }
+            #else
             (playerVC?.presentingViewController ?? playerVC)?.dismiss(animated: true)
+            #endif
         case .nextTrack:
             guard episodeNavigator != nil, let next = nextEpisode else { return false }
             navigateToEpisode(next)
@@ -256,20 +285,39 @@ final class NativeVideoPresenter {
     }
 
     func present(info: PlaybackInfo) {
-        self.playbackInfo = info
+        // Same checks as the VLC presenter (NEW-1): no window, or a presenter
+        // off-window, refuses — the info released, since no stop report will
+        // ever close it — and a player already presented is REPLACED, never
+        // stacked on (`PlayerPresentation.presentPlayer`).
+        let onDismiss = onDismiss
+        PlayerPresentation.presentPlayer(
+            "NativeVideoPresenter", info: info, client: apiClient,
+            isWanted: isStillWanted,
+            onRefused: { onDismiss() },
+            // Strong, as the VLC presenter's: a replacement presents in a
+            // dismissal's completion.
+            build: { self.makeController(info: info) }
+        )
+    }
 
-        guard let topVC = PlayerPresentation.topMostViewController() else {
-            logger.error("NativeVideoPresenter: no root view controller")
-            return
-        }
-        // Same check as the VLC presenter (NEW-1): a presenter off-window
-        // refuses, and the player would then play headless.
-        guard PlayerPresentation.canPresent(from: topVC) else {
-            logger.error("NativeVideoPresenter: \(String(describing: type(of: topVC)), privacy: .public) is off-window — session released")
-            PlayerPresentation.releaseServerSession(info, client: apiClient)
-            onDismiss()
-            return
-        }
+    /// The dismissal's one teardown — the tvOS delegate, the iOS host's
+    /// `viewWillDisappear` and a replacement (`PlayerPresentation`) all land
+    /// here, and only the first runs it: a programmatic dismissal of the tvOS
+    /// `AVPlayerViewController` is not known to reach its delegate, so the
+    /// replacement calls it itself.
+    @discardableResult
+    private func finishPlayback() -> Bool {
+        guard !didFinishPlayback else { return false }
+        didFinishPlayback = true
+        replacementHold.presenter = nil
+        playbackReporter.reportStop()
+        cleanup()
+        onDismiss()
+        return true
+    }
+
+    private func makeController(info: PlaybackInfo) -> UIViewController {
+        self.playbackInfo = info
 
         // Store track state
         self.audioTracks = info.audioTracks
@@ -312,15 +360,15 @@ final class NativeVideoPresenter {
         // internal constraint conflicts and playback errors on tvOS.
         // Use AVPlayerViewControllerDelegate to detect dismissal (Menu button).
         let delegate = TVDismissDelegate()
-        delegate.onDismiss = { [weak self] in
-            self?.playbackReporter.reportStop()
-            self?.cleanup()
-            self?.onDismiss()
-        }
+        delegate.onDismiss = { [weak self] in self?.finishPlayback() }
         self.dismissDelegate = delegate
         vc.delegate = delegate
         vc.modalPresentationStyle = .fullScreen
-        topVC.present(vc, animated: true)
+        replacementHold.presenter = self
+        PlayerPresentation.registerPlayer(vc) { [replacementHold] in
+            replacementHold.presenter?.finishPlayback() ?? false
+        }
+        let presented: UIViewController = vc
         #else
         // iOS: wrap in PlayerHostingVC for dismiss detection via viewWillDisappear.
         // The same wrapper is also reused by `restoreFromPiP` when the user taps
@@ -330,7 +378,7 @@ final class NativeVideoPresenter {
         self.iosPlayerDelegate = pipDelegate
         vc.delegate = pipDelegate
 
-        topVC.present(makeIOSHostingVC(for: vc), animated: true)
+        let presented: UIViewController = makeIOSHostingVC(for: vc)
         #endif
 
         // Create the player item and hand it to the player.
@@ -401,6 +449,9 @@ final class NativeVideoPresenter {
             self.sleepTimer.startIfNeeded()
             showSkipToEndButtonIfDebugEnabled()
         }
+        // Presented by `PlayerPresentation` as soon as this returns, in the
+        // same main-actor turn — before the Task above runs.
+        return presented
     }
 
     /// The first item is ready: playback is really happening HERE. One-shot —
@@ -1171,14 +1222,18 @@ final class NativeVideoPresenter {
     private func makeIOSHostingVC(for vc: AVPlayerViewController) -> PlayerHostingVC {
         let hostingVC = PlayerHostingVC(playerVC: vc)
         hostingVC.modalPresentationStyle = .fullScreen
-        hostingVC.onDismissed = { [weak self] in
-            self?.playbackReporter.reportStop()
-            self?.cleanup()
-            self?.onDismiss()
-        }
+        hostingVC.onDismissed = { [weak self] in self?.finishPlayback() }
         // PiP auto-dismisses the modal; suppress the cleanup path while it does.
         hostingVC.shouldFireOnDismiss = { [weak self] in
             !(self?.isInPictureInPicture ?? false)
+        }
+        // In Picture in Picture the host has left the chain on purpose: a
+        // new playback does not end the PiP window (its own exit stays the
+        // way), as before.
+        replacementHold.presenter = self
+        PlayerPresentation.registerPlayer(hostingVC) { [replacementHold] in
+            guard let presenter = replacementHold.presenter, !presenter.isInPictureInPicture else { return false }
+            return presenter.finishPlayback()
         }
         return hostingVC
     }
@@ -1239,9 +1294,9 @@ final class NativeVideoPresenter {
                 guard let presenter else { return }
                 presenter.isInPictureInPicture = false
                 if !presenter.didRestoreFromPiP {
-                    presenter.playbackReporter.reportStop()
-                    presenter.cleanup()
-                    presenter.onDismiss()
+                    // The same sequence, through its latch (and releasing
+                    // the replacement hold).
+                    presenter.finishPlayback()
                 }
             }
         }
@@ -1289,4 +1344,11 @@ final class NativeVideoPresenter {
         }
     }
     #endif
+}
+
+/// The strong reference a native presenter lends its replacement teardown
+/// (`NativeVideoPresenter.replacementHold`).
+@MainActor
+private final class ReplacementHold {
+    var presenter: NativeVideoPresenter?
 }

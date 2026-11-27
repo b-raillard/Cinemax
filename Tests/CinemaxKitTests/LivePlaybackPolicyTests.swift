@@ -1,8 +1,6 @@
 import Testing
 import Foundation
-#if os(tvOS)
 import UIKit
-#endif
 @testable import Cinemax
 
 @Suite("Live playback policy")
@@ -142,4 +140,63 @@ struct LivePlaybackPolicyTests {
         }
     }
     #endif
+}
+
+/// R1 (2026-11-27): a new playback REPLACES a presented player instead of
+/// stacking on it. The UIKit dismissal / present is wiring (bench); what is
+/// pure is where in the presentation chain the replaced player sits.
+@Suite("Player replacement")
+@MainActor
+struct PlayerReplacementTests {
+
+    @Test("No player in the chain: present from the top, as before")
+    func noPlayerPresentsFromTheTop() {
+        #expect(PlayerPresentation.replacedPlayerIndex(chainIsPlayer: []) == nil)
+        #expect(PlayerPresentation.replacedPlayerIndex(chainIsPlayer: [false]) == nil)
+        #expect(PlayerPresentation.replacedPlayerIndex(chainIsPlayer: [false, false, false]) == nil)
+    }
+
+    @Test("A presented player is replaced from its presenter; the root never is")
+    func presentedPlayerIsReplaced() {
+        // root → player (the 0.05 s inbound pair).
+        #expect(PlayerPresentation.replacedPlayerIndex(chainIsPlayer: [false, true]) == 1)
+        // root → fiche cover → player.
+        #expect(PlayerPresentation.replacedPlayerIndex(chainIsPlayer: [false, false, true]) == 2)
+        // The root itself is not presented: nothing to dismiss it from.
+        #expect(PlayerPresentation.replacedPlayerIndex(chainIsPlayer: [true]) == nil)
+        #expect(PlayerPresentation.replacedPlayerIndex(chainIsPlayer: [true, false]) == nil)
+    }
+
+    @Test("A player under its own alert is found, and the LOWEST of two stacked players")
+    func lowestPlayerUnderItsAlert() {
+        // root → player → « La chaîne ne répond plus »: dismissing from the
+        // root takes both down, never a new player over the alert.
+        #expect(PlayerPresentation.replacedPlayerIndex(chainIsPlayer: [false, true, false]) == 1)
+        // Two players already stacked (an older build's leftover): the lower
+        // one goes, and the one above it with it.
+        #expect(PlayerPresentation.replacedPlayerIndex(chainIsPlayer: [false, true, true]) == 1)
+    }
+
+    @Test("A replaced player owes exactly one close: its stop if reported, a release if it never loaded, nothing twice")
+    func replacedPlayerOwesOneClose() {
+        // Reported (its view loaded, the reporter started the session): the
+        // stop report is the one close, then the teardown.
+        #expect(PlayerReplacementTeardown.action(isTearingDown: false, hasReporter: true) == .stopReported)
+        // Never loaded (its deferred present was dropped with the cover): no
+        // reporter ever saw the info, so it is released — review I-1, where
+        // it was closed ZERO times.
+        #expect(PlayerReplacementTeardown.action(isTearingDown: false, hasReporter: false) == .releaseUnreported)
+        // Already torn down by its own dismissal path: never a second close.
+        #expect(PlayerReplacementTeardown.action(isTearingDown: true, hasReporter: true) == .none)
+        #expect(PlayerReplacementTeardown.action(isTearingDown: true, hasReporter: false) == .none)
+    }
+
+    @Test("Only a registered controller counts as a player")
+    func registry() {
+        let player = UIViewController()
+        let other = UIViewController()
+        PlayerPresentation.registerPlayer(player) { false }
+        #expect(PlayerPresentation.isPlayer(player))
+        #expect(!PlayerPresentation.isPlayer(other))
+    }
 }

@@ -1,5 +1,8 @@
 import UIKit
+import OSLog
 import CinemaxKit
+
+private let logger = Logger(subsystem: "com.cinemax", category: "Playback")
 
 /// What both players (and the tvOS coordinator, and `VideoPlayerView`) did in
 /// their own copies (audit 2026-09-22, Q4): find the view controller to
@@ -35,12 +38,274 @@ enum PlayerPresentation {
     /// account switcher open, the fiche's sheet was refused, the player too,
     /// and nothing appeared (recette 2026-10-27, NEW-1). Runs `then` at once
     /// when nothing is presented.
+    ///
+    /// A player closed this way is torn down through its registered teardown
+    /// (once-latched), not only by UIKit's appearance callbacks: a player
+    /// dismissed with the cover that presented it saw no `viewWillDisappear`
+    /// with `isBeingDismissed`, and played on headless under a `/Stop` that
+    /// could not reach it (bench 27/11, a film then a channel 0.05 s apart).
+    /// So is a player whose presentation, deferred behind that cover's
+    /// transition, has not happened yet: UIKit drops it with the cover.
     static func dismissPresentations(then: @escaping @MainActor () -> Void) {
         guard let root = mainRootViewController(), root.presentedViewController != nil else {
             then()
             return
         }
-        root.dismiss(animated: false) { then() }
+        var chain: [UIViewController] = []
+        var top = root
+        while let presented = top.presentedViewController { chain.append(presented); top = presented }
+        let closing = closedWithPresentations(chain: chain, root: root)
+        root.dismiss(animated: false) {
+            if !closing.isEmpty {
+                logger.notice("dismissPresentations: tearing down \(closing.count, privacy: .public) player(s) closed with them")
+            }
+            withExtendedLifetime(closing) { closing.forEach { $0.teardown.close() } }
+            then()
+        }
+    }
+
+    /// The registered players a root dismissal closes: those in the chain,
+    /// and those whose presentation is still pending from a controller of
+    /// that chain (never from the root, which stays — its pending present
+    /// will land).
+    private static func closedWithPresentations(
+        chain: [UIViewController], root: UIViewController
+    ) -> [(player: UIViewController, teardown: ReplacedTeardown)] {
+        let registered = (players.keyEnumerator().allObjects as? [UIViewController]) ?? []
+        return registered.compactMap { player in
+            guard let entry = players.object(forKey: player) else { return nil }
+            let inChain = chain.contains { $0 === player }
+            let pendingInChain = !entry.presented && entry.presenter.map { presenter in
+                presenter !== root && chain.contains { $0 === presenter }
+            } == true
+            return inChain || pendingInChain ? (player, entry) : nil
+        }
+    }
+
+    // MARK: - A new playback replaces a presented player, never stacks on it
+
+    /// The players on screen, each with the teardown a REPLACEMENT runs once
+    /// the dismissal has completed — weak keys: a player gone is gone from
+    /// here too. Registered by both presenters (`VLCStreamViewController`, the
+    /// native presenter's iOS host and its bare tvOS `AVPlayerViewController`,
+    /// which no protocol can mark).
+    private static let players = NSMapTable<UIViewController, ReplacedTeardown>.weakToStrongObjects()
+
+    private final class ReplacedTeardown {
+        let run: @MainActor () -> Bool
+        /// Its presentation completed.
+        var presented = false
+        /// Where it was presented from (`dismissPresentations`).
+        weak var presenter: UIViewController?
+        /// When `present` was asked of UIKit — a present not completed by
+        /// `presentationDeadline` is dropped, not pending.
+        var presentRequestedAt: Date?
+        /// Its teardown has been run from here.
+        private(set) var closed = false
+        init(_ run: @escaping @MainActor () -> Bool) { self.run = run }
+
+        /// Its presentation was asked and may still land: neither completed,
+        /// nor closed, nor past the deadline.
+        var isPending: Bool {
+            guard !presented, !closed, let presentRequestedAt else { return false }
+            return Date().timeIntervalSince(presentRequestedAt) < presentationDeadline
+        }
+
+        /// Runs its teardown; whether it tore anything down (false when
+        /// the player's own dismissal path had already run, or declined).
+        @MainActor @discardableResult func close() -> Bool {
+            closed = true
+            return run()
+        }
+    }
+
+    /// Marks `controller` as a player a new playback replaces. `onReplaced`
+    /// tears it down — its own dismissal path (stop report, teardown,
+    /// `onDismiss`), ONCE: it returns false when that path already ran. It
+    /// runs when a new playback replaces it, whether UIKit still has it in
+    /// the presentation chain or not, and when `dismissPresentations` closes
+    /// it — the appearance callbacks alone missed players that left the
+    /// chain with the cover that presented them.
+    static func registerPlayer(_ controller: UIViewController, onReplaced: @escaping @MainActor () -> Bool) {
+        players.setObject(ReplacedTeardown(onReplaced), forKey: controller)
+    }
+
+    /// True while a player is being torn down because a NEW playback
+    /// replaces it (the sweep, an in-chain replace): its `onDismiss` then
+    /// runs after the new shell has opened, and must not count as « a
+    /// player was closed » (the iOS rating request, review M-2).
+    private(set) static var isReplacingPlayer = false
+
+    static func isPlayer(_ controller: UIViewController) -> Bool {
+        players.object(forKey: controller) != nil
+    }
+
+    /// The presentation chain's position of the player a new one replaces —
+    /// the LOWEST player above the root (index 0 is the root, never
+    /// presented, so never replaced) — or `nil`: present from the top, as
+    /// before. Lowest, so a player showing its own alert or picker is found
+    /// under it (dismissing from its presenter takes both down).
+    nonisolated static func replacedPlayerIndex(chainIsPlayer: [Bool]) -> Int? {
+        chainIsPlayer.indices.first { $0 > 0 && chainIsPlayer[$0] }
+    }
+
+    /// Presents a newly negotiated player (`build` makes and registers its
+    /// controller, at the moment it is presented). Three paths:
+    /// - no window to present in: the info is released (it was never
+    ///   reported) and `onRefused` runs;
+    /// - no player on screen: from the top, after the off-window check —
+    ///   synchronous, exactly as before;
+    /// - a player already presented (two inbound « Lire sur… » close
+    ///   together, a double select): it is DISMISSED first, not animated —
+    ///   its own teardown sends its stop report, i.e. a channel's one close —
+    ///   and the new one is presented from the controller that presented it,
+    ///   in the dismissal's completion. Stacked, the first kept playing under
+    ///   the second, an inbound `/Stop` reached only the top one, and a
+    ///   channel's stream stayed open for good.
+    ///
+    /// A replacement is a SYSTEM close: no « Quitter la séance ? » (it does
+    /// not go through `closePlayer`), and the replaced player's teardown
+    /// leaves a Watch Together group as any dismissal does.
+    static func presentPlayer(
+        _ label: String,
+        info: PlaybackInfo,
+        client: any PlaybackAPI,
+        isWanted: (@MainActor () -> Bool)? = nil,
+        onRefused: @escaping @MainActor () -> Void,
+        build: @escaping @MainActor () -> UIViewController
+    ) {
+        presentPlayer(PlayerRequest(
+            label: label, info: info, client: client, isWanted: isWanted, onRefused: onRefused, build: build
+        ))
+    }
+
+    /// One negotiated player waiting to be presented.
+    private struct PlayerRequest {
+        let label: String
+        let info: PlaybackInfo
+        let client: any PlaybackAPI
+        /// The caller's own « still wanted? » (the tvOS coordinator's
+        /// generation, the iOS shell still on screen): its guards ran before
+        /// the call, and a wait here can outlast them.
+        let isWanted: (@MainActor () -> Bool)?
+        let onRefused: @MainActor () -> Void
+        /// Builds (and registers, `registerPlayer`) the controller to present.
+        let build: @MainActor () -> UIViewController
+
+        /// Nothing will present it, so no stop report will ever close it.
+        @MainActor func refuse(_ why: String) {
+            logger.error("\(label, privacy: .public): \(why, privacy: .public) — session released")
+            releaseServerSession(info, client: client)
+            onRefused()
+        }
+    }
+
+    private static func presentPlayer(_ request: PlayerRequest, waits: Int = 0, pendingWaits: Int = 0) {
+        guard let root = mainRootViewController() else {
+            request.refuse("no top view controller")
+            return
+        }
+        // Another player's present is still DEFERRED by UIKit (behind an
+        // inbound fiche's cover): it is in no chain yet, so this one would
+        // be presented beside it and the two STACK once both land — the
+        // first playing on underneath (bench 27/11, two inbound requests
+        // 0.05 s apart). Wait until it has landed (then it is replaced) or
+        // been dropped — bounded by the deadline that judges it dropped.
+        if pendingWaits < pendingWaitLimit, hasPendingPlayer() {
+            if pendingWaits == 0 {
+                logger.notice("\(request.label, privacy: .public): another player's presentation is pending — waiting for it")
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(100))
+                presentPlayer(request, waits: waits, pendingWaits: pendingWaits + 1)
+            }
+            return
+        }
+        var chain = [root]
+        while let presented = chain[chain.count - 1].presentedViewController { chain.append(presented) }
+        let describe = { chain.map { String(describing: type(of: $0)) }.joined(separator: " → ") }
+        guard let index = replacedPlayerIndex(chainIsPlayer: chain.map(isPlayer)) else {
+            let top = chain[chain.count - 1]
+            logger.info("\(request.label, privacy: .public): presenting over \(describe(), privacy: .public)")
+            presentChecked(request, from: top)
+            return
+        }
+        let replaced = chain[index]
+        let presenter = chain[index - 1]
+        // Still sliding in (or out): UIKit ignores a dismissal requested
+        // during a transition. Wait for it, then decide again — bounded, a
+        // transition that never ends must not hold the new player for ever.
+        if waits < 3, let coordinator = chain[chain.count - 1].transitionCoordinator ?? replaced.transitionCoordinator {
+            let accepted = coordinator.animate(alongsideTransition: nil) { _ in
+                MainActor.assumeIsolated { presentPlayer(request, waits: waits + 1, pendingWaits: pendingWaits) }
+            }
+            if accepted {
+                logger.notice("\(request.label, privacy: .public): a player is presented, waiting for the transition in flight (\(describe(), privacy: .public))")
+                return
+            }
+        }
+        logger.notice("\(request.label, privacy: .public): replacing the player already presented (\(describe(), privacy: .public))")
+        let teardown = players.object(forKey: replaced)
+        isReplacingPlayer = true
+        presenter.dismiss(animated: false) {
+            // Held until here: the registered teardown captures its player
+            // weakly (the registry's key is weak), and UIKit may already have
+            // let go of it.
+            withExtendedLifetime(replaced) { teardown?.close() }
+            isReplacingPlayer = false
+            presentChecked(request, from: presenter)
+        }
+    }
+
+    /// The off-window check (NEW-1, see the VLC presenter) and the present.
+    /// After a replacement it also refuses a presenter that presented
+    /// something else meanwhile: a third request landing in the gap.
+    private static func presentChecked(_ request: PlayerRequest, from presenter: UIViewController) {
+        // Superseded or closed during a pending / transition wait (or a
+        // replacement's dismissal): nothing is presented, the negotiated
+        // info is released — once, it was never reported.
+        if let isWanted = request.isWanted, !isWanted() {
+            request.refuse("no longer wanted (superseded or closed while waiting)")
+            return
+        }
+        guard canPresent(from: presenter), presenter.presentedViewController == nil else {
+            request.refuse("\(String(describing: type(of: presenter))) cannot present")
+            return
+        }
+        // ONE live player: every other one is torn down before this one is
+        // built — the one just dismissed above (its teardown already ran,
+        // so this is a no-op) and, above all, one UIKit no longer has in any
+        // chain. A player presented from an inbound fiche's cover that went
+        // away with it saw no dismissal and played on headless — sound
+        // included —, its progress reports naming it « playing », under a
+        // `/Stop` that could not reach it (bench 27/11, a film then a channel
+        // 0.05 s apart, about one pair in ten). The pending wait above
+        // guarantees none of them can still land afterwards.
+        let others = (players.keyEnumerator().allObjects as? [UIViewController]) ?? []
+        isReplacingPlayer = true
+        let closed = others.filter { players.object(forKey: $0)?.close() == true }
+        isReplacingPlayer = false
+        if !closed.isEmpty {
+            logger.notice("\(request.label, privacy: .public): closed \(closed.count, privacy: .public) other player(s) still live (\(closed.map { String(describing: type(of: $0)) }.joined(separator: ", "), privacy: .public))")
+        }
+        let player = request.build()
+        players.object(forKey: player)?.presenter = presenter
+        players.object(forKey: player)?.presentRequestedAt = Date()
+        presenter.present(player, animated: true) { [weak player] in
+            if let player { players.object(forKey: player)?.presented = true }
+        }
+    }
+
+    /// How long a player's presentation may stay pending (deferred by UIKit
+    /// behind another transition) before a new one stops waiting for it.
+    nonisolated static let presentationDeadline: TimeInterval = 4
+
+    /// 100 ms steps of the wait behind a pending presentation: the deadline.
+    private static let pendingWaitLimit = Int(presentationDeadline * 10)
+
+    private static func hasPendingPlayer() -> Bool {
+        let registered = (players.keyEnumerator().allObjects as? [UIViewController]) ?? []
+        return registered.contains { players.object(forKey: $0)?.isPending == true }
     }
 
     private static func mainRootViewController() -> UIViewController? {
@@ -68,5 +333,23 @@ enum PlayerPresentation {
                 await client.stopEncoding(playSessionId: playSessionId)
             }
         }
+    }
+}
+
+/// What a player closed by a replacement (`PlayerPresentation`'s sweep, an
+/// in-chain replace, `dismissPresentations`) owes the server — pure, so the
+/// one-close rule is testable without presenting anything.
+enum PlayerReplacementTeardown: Equatable, Sendable {
+    /// Already torn down by its own dismissal path: nothing, ever again.
+    case none
+    /// Never loaded, so never reported: release the negotiated info (its
+    /// one close) and skip the teardown — nothing was started.
+    case releaseUnreported
+    /// Reported: its stop report is the one close, then the teardown.
+    case stopReported
+
+    static func action(isTearingDown: Bool, hasReporter: Bool) -> Self {
+        if isTearingDown { return .none }
+        return hasReporter ? .stopReported : .releaseUnreported
     }
 }

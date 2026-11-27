@@ -40,6 +40,10 @@ struct VideoPlayerView: View {
     /// SwiftUI cancels when the cover closes — an unstructured `Task` would
     /// outlive the ✕ and present a player over whatever is on screen by then.
     @State private var attempt = 0
+    /// Whether this shell is still on screen — a present that waits behind
+    /// another player's (`PlayerPresentation`) re-asks it, so a shell closed
+    /// with ✕ meanwhile gets no player (review M-1).
+    @State private var presence = ShellPresence()
     /// Optional on purpose: a presentation that re-injects its environment by
     /// hand and forgets this one must cost a rating request, never a crash.
     @Environment(ReviewPromptTracker.self) private var reviewPrompt: ReviewPromptTracker?
@@ -111,7 +115,11 @@ struct VideoPlayerView: View {
         .toolbar(.hidden, for: .tabBar)
         // A player opening cancels a rating request still waiting out its
         // 1 s delay — see `ReviewPromptTracker.playerDidOpen`.
-        .onAppear { reviewPrompt?.playerDidOpen() }
+        .onAppear {
+            presence.isOnScreen = true
+            reviewPrompt?.playerDidOpen()
+        }
+        .onDisappear { presence.isOnScreen = false }
         .task(id: attempt) { await startIOSPlayback() }
         #endif
     }
@@ -170,9 +178,10 @@ struct VideoPlayerView: View {
                     imageBuilder: appState.imageBuilder, loc: loc,
                     accountPreferences: UserPlaybackPreferences(configuration: appState.currentUser?.configuration),
                     liveChannels: liveChannels,
-                    onDismiss: { reviewPrompt?.playerDidClose(); dismiss() }
+                    onDismiss: { closeShell() }
                 )
                 v.onPlaybackStarted = onPlaybackStarted
+                v.isStillWanted = { [presence] in presence.isOnScreen }
                 vlcStreamPresenter = v
                 didPresent = true
                 v.present(info: info)
@@ -187,9 +196,10 @@ struct VideoPlayerView: View {
                 maxBitrate: bitrate, loc: loc,
                 autoPlayNextEpisode: autoPlayNextEpisode,
                 imageBuilder: appState.imageBuilder,
-                onDismiss: { reviewPrompt?.playerDidClose(); dismiss() }
+                onDismiss: { closeShell() }
             )
             p.onPlaybackStarted = onPlaybackStarted
+            p.isStillWanted = { [presence] in presence.isOnScreen }
             presenter = p
             didPresent = true
             p.present(info: info)
@@ -199,6 +209,16 @@ struct VideoPlayerView: View {
             logger.error("iOS playback error: \(error.localizedDescription)")
             errorMessage = loc.userFacingMessage(for: error)
         }
+    }
+
+    /// The player went away: close this shell. A player closed because a NEW
+    /// playback replaced it (`PlayerPresentation.isReplacingPlayer`) does not
+    /// count as « a player was closed » for the rating request — that runs
+    /// after the new shell's `playerDidOpen`, and would raise the request
+    /// over the new player (review M-2).
+    private func closeShell() {
+        if !PlayerPresentation.isReplacingPlayer { reviewPrompt?.playerDidClose() }
+        dismiss()
     }
 
     /// `getPlaybackInfo`, run to completion even when this shell's `.task` is
@@ -298,3 +318,12 @@ struct VideoPlayerView: View {
     }
     #endif
 }
+
+#if os(iOS)
+/// `VideoPlayerView.presence`: a reference, so the presenter's
+/// `isStillWanted` reads the shell's CURRENT state, not a copy.
+@MainActor
+private final class ShellPresence {
+    var isOnScreen = true
+}
+#endif

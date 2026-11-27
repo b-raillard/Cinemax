@@ -147,6 +147,9 @@ final class VideoPlayerCoordinator {
                         return
                     }
                     v.onPlaybackStarted = onPlaybackStarted
+                    // Re-asked if the present has to wait behind another
+                    // player's: a newer `play()` wins (review M-1).
+                    v.isStillWanted = { [weak self] in self?.currentGeneration == generation }
                     self.vlcPresenter = v
                     v.present(info: info)
                     return
@@ -170,6 +173,7 @@ final class VideoPlayerCoordinator {
                     return
                 }
                 p.onPlaybackStarted = onPlaybackStarted
+                p.isStillWanted = { [weak self] in self?.currentGeneration == generation }
                 self.presenter = p
                 p.present(info: info)
             } catch {

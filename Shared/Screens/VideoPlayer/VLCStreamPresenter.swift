@@ -60,6 +60,12 @@ final class VLCStreamPresenter: NSObject {
     /// never before: a failed negotiation, a refused open or a close during the
     /// spinner must leave the other device playing. Set before `present`.
     var onPlaybackStarted: (@MainActor () -> Void)?
+    /// The caller's « is this playback still wanted? » — checked again
+    /// when `PlayerPresentation` presents after a wait (another player's
+    /// present still pending, a transition): a superseded tvOS `play()` or a
+    /// closed iOS shell is refused there, its session released. Set before
+    /// `present`.
+    var isStillWanted: (@MainActor () -> Bool)?
 
     /// Stream init — online playback negotiated through Jellyfin's PlaybackInfo
     /// flow with VLC's broad DirectPlay profile.
@@ -99,26 +105,31 @@ final class VLCStreamPresenter: NSObject {
 
     /// Presents modally on top of the active scene and starts streaming.
     func present(info: PlaybackInfo) {
-        guard let topVC = PlayerPresentation.topMostViewController() else {
-            logger.error("VLC stream present: no top view controller")
-            onDismiss?()
-            return
-        }
         // UIKit refuses to present from a controller whose view has left the
         // window (a popover on its way out) — but only AFTER loading the
         // player's view, i.e. after `startPlayback` told the server
         // « playing », with nothing left to ever stop it: the other device
         // kept offering « Reprendre ici » towards a player nobody saw
         // (recette 2026-10-27, NEW-1). Checked BEFORE presenting, so nothing
-        // starts. Never judged after `present`: during another transition
-        // UIKit DEFERS the presentation, and an after-check read that as a
-        // refusal and killed every normal « Lire sur… » (measured).
-        guard PlayerPresentation.canPresent(from: topVC) else {
-            logger.error("VLC stream present: \(String(describing: type(of: topVC)), privacy: .public) is off-window — session released")
-            PlayerPresentation.releaseServerSession(info, client: apiClient)
-            onDismiss?()
-            return
-        }
+        // starts (`PlayerPresentation.presentPlayer`, which also releases the
+        // info when there is no window at all, and REPLACES a player already
+        // presented instead of stacking on it). Never judged after `present`:
+        // during another transition UIKit DEFERS the presentation, and an
+        // after-check read that as a refusal and killed every normal « Lire
+        // sur… » (measured).
+        let onDismiss = onDismiss
+        PlayerPresentation.presentPlayer(
+            "VLC stream present", info: info, client: apiClient,
+            isWanted: isStillWanted,
+            onRefused: { onDismiss?() },
+            // Strong: a replacement builds in a dismissal's completion, and
+            // its negotiated info must reach a player (or the refusal's
+            // release) even if the owner dropped this presenter meanwhile.
+            build: { self.makeController(info: info) }
+        )
+    }
+
+    private func makeController(info: PlaybackInfo) -> UIViewController {
         let vc = VLCStreamViewController(
             itemId: _initialItemId, info: info, title: title, startTime: startTime,
             previousEpisode: previousEpisode, nextEpisode: nextEpisode,
@@ -130,7 +141,8 @@ final class VLCStreamPresenter: NSObject {
         vc.onPlaybackStarted = onPlaybackStarted
         vc.modalPresentationStyle = .overFullScreen
         vc.modalTransitionStyle = .crossDissolve
-        topVC.present(vc, animated: true)
+        PlayerPresentation.registerPlayer(vc) { [weak vc] in vc?.finishReplacement() ?? false }
+        return vc
     }
 
     // MARK: - Helpers
@@ -1082,10 +1094,47 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        if isBeingDismissed {
+        guard isBeingDismissed else {
+            // Not a dismissal of THIS controller (its host went away under
+            // it?): nothing is torn down here — say so, an orphan starts here.
+            logger.info("VLC player view disappearing without its own dismissal")
+            return
+        }
+        if !isTearingDown {
             reporter?.reportStop()
             teardown()
             onDismiss?()
+        }
+    }
+
+    /// A new playback REPLACED this player, or `dismissPresentations`
+    /// closed it (`PlayerPresentation`): the dismissal's own path, when UIKit
+    /// did not run it — a player that left the presentation chain with the
+    /// cover that presented it sees no `viewWillDisappear` with
+    /// `isBeingDismissed`, and played on headless. Once: false when
+    /// `viewWillDisappear` already ran it (`isTearingDown`).
+    ///
+    /// A player whose view never loaded (its present deferred, then dropped
+    /// with the cover it was asked from) has no reporter: its negotiated
+    /// info was never reported, so it is RELEASED here — its one close — and
+    /// nothing else ran to be torn down (no engine, no SyncPlay binding: a
+    /// group it never joined is not left).
+    func finishReplacement() -> Bool {
+        switch PlayerReplacementTeardown.action(isTearingDown: isTearingDown, hasReporter: reporter != nil) {
+        case .none:
+            return false
+        case .releaseUnreported:
+            isTearingDown = true
+            logger.notice("VLC player closed before its view loaded — session released")
+            PlayerPresentation.releaseServerSession(info, client: apiClient)
+            onDismiss?()
+            return true
+        case .stopReported:
+            logger.notice("VLC player closed without its own dismissal path — tearing down")
+            reporter?.reportStop()
+            teardown()
+            onDismiss?()
+            return true
         }
     }
 
@@ -1204,6 +1253,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func enginePlay() {
+        // Behind « La chaîne ne répond plus » a play press (lock screen,
+        // Control Center, a remote Unpause) must not re-open the channel and
+        // take the alert down: « Réessayer » is the way back.
+        if isLive, errorAlert != nil { return }
+        // A play press during a re-open cancels a pause asked meanwhile
+        // (`reopenLive` opens paused on `pauseOnOpen`).
+        if isLive { pauseOnOpen = false }
         // A paused live channel resumes on what is on air, through a fresh
         // stream (`LivePlaybackPolicy.resumeAction` — every pause, since
         // libVLC's own resume of a live HLS stream replays seconds already
@@ -5684,7 +5740,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // outgoing stream dies once closed, and `beginOpenLoading` is what
         // makes the end gate ignore its stop (`lastPlayStart = nil`) — the
         // error retry arms it before its await for the same reason.
-        let leavingLive = info.isLive
+        // The SWAP MECHANICS (engine stopped, open loading armed, the release
+        // awaited before negotiating, swaps chained) key on the stream being
+        // a channel's too: a channel whose source forgot `isInfiniteStream`
+        // has its stream closed by that same stop (the reporter's release is
+        // `isLive || isChannel`), and on the film branch the old engine ran
+        // on a closed stream and nothing was awaited. The HUD's MODE stays
+        // `isLive`'s (`applyLiveMode`).
+        let leavingLive = info.isLive || info.isChannel
         let release: Task<Void, Never>?
         // The swap this zap overtakes, if any: its negotiation may still be
         // open on the server (see `liveSwapTask`).
@@ -6816,6 +6879,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         navGeneration += 1
         pendingRetryToken = nil
         let gen = navGeneration
+        // The re-open plays — unless a pause is pressed while it is in flight:
+        // cleared HERE, at the entry, so such a pause survives to the open
+        // (`pauseOnOpen` below), where it used to be reset after the
+        // negotiation and lost.
+        pauseIntended = false
         // A zap it overtakes (its failure re-opens through here): the HUD
         // goes back to the channel that re-opens.
         returnLiveHeadingToScreen()
@@ -6870,7 +6938,6 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.mediaToken += 1
             self.startTime = nil
             self.didSeekToStart = true
-            self.pauseIntended = false
             self.hasValidTime = false
             self.lastKnownPositionMs = 0
             self.seeks.cancelPending()
@@ -6898,6 +6965,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             guard !self.isTearingDown, gen == self.navGeneration else { return }
             self.endLiveSwap(gen)
             self.livePausedAt = nil
+            // Paused while it was in flight: the stream opens, then pauses on
+            // its first time tick (stamped, so the next play re-opens at the
+            // live edge). Nothing extra is released.
+            self.pauseOnOpen = self.pauseIntended
             self.lastPlayStart = Date()
             try? self.player.play(media)
             self.scheduleOpenWatchdog()
@@ -6962,8 +7033,38 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // « Réessayer » is the way forward: the prominent button, not a
         // second grey one beside « Fermer ».
         alert.preferredAction = retryAction
-        present(alert, animated: true)
-        errorAlert = alert
+        presentLiveAlert(alert)
+    }
+
+    /// Shows the give-up alert even when the player is already presenting
+    /// something — the iOS track picker, the sleep prompt, « Quitter la
+    /// séance ? »: UIKit refused the alert then, while `errorAlert` was set
+    /// anyway, and every zap was refused behind an alert nobody could see.
+    /// That controller is dismissed first (not animated; its actions do not
+    /// run — a picker is ended by hand); `errorAlert` is set only once the
+    /// alert is really presented, synchronously when UIKit accepts it at once
+    /// (no hole in the zap / play guards), else in its completion.
+    private func presentLiveAlert(_ alert: UIAlertController) {
+        let gen = navGeneration
+        let show = { [weak self] in
+            // Closed, or a zap took over meanwhile (it re-opens a channel):
+            // nothing left to say.
+            guard let self, !self.isTearingDown, gen == self.navGeneration else { return }
+            self.present(alert, animated: true) { [weak self] in
+                if let self, self.presentedViewController === alert { self.errorAlert = alert }
+            }
+            if self.presentedViewController === alert { self.errorAlert = alert }
+        }
+        guard let presented = presentedViewController, !presented.isBeingDismissed else {
+            show()
+            return
+        }
+        logger.notice("live alert: dismissing \(String(describing: type(of: presented)), privacy: .public) first")
+        let endsPicker = pickerPresented
+        dismiss(animated: false) { [weak self] in
+            if endsPicker { self?.endPicker() }
+            show()
+        }
     }
 
     /// `handlePlaybackError` for a live channel: one fresh negotiation, then
@@ -7842,7 +7943,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // A channel that reached here (its source forgot `isInfiniteStream`):
         // the reporter owns its ONE close, latched, so « Fermer »'s own stop
         // stays silent. A close here plus that stop would be two.
-        if info.isChannel { reporter?.reportStop() } else { releaseServerSessionAfterFailure() }
+        // Its heartbeat stops beside it, as `giveUpOnLiveChannel`'s does: a
+        // tick after the stop would report on the session just closed.
+        if info.isChannel {
+            reporter?.reportStop()
+            progressTimer?.invalidate()
+        } else {
+            releaseServerSessionAfterFailure()
+        }
         // The user is about to see « Lecture impossible » on a device whose log
         // nobody can reach: the diagnostics EXPORT is iOS-only, so on an Apple
         // TV this fault is otherwise unreportable — precisely the gap the upload
