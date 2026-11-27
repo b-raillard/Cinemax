@@ -33,6 +33,15 @@ enum LiveChannelNavigation {
         return LiveChannelNavigationResult(previous: around?.0, next: around?.1, navigator: neighbours)
     }
 
+    /// Where a press on previous / next goes: the neighbour of the channel the
+    /// player is HEADING to — the target of the zap still in flight, else the
+    /// one on screen. Counting from the channel on screen instead sent five
+    /// quick « next » to the same neighbour. `nil` when there is none.
+    static func zapTarget(from headingId: String, forward: Bool, navigator: EpisodeNavigator) -> EpisodeRef? {
+        guard let around = navigator(headingId) else { return nil }
+        return forward ? around.1 : around.0
+    }
+
     /// "12 · Banc Direct", or the name alone.
     static func title(for channel: LiveChannel) -> String {
         guard let number = channel.number, !number.isEmpty else { return channel.name }

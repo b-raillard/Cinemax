@@ -30,6 +30,8 @@ final class NowPlayingInfoController {
     private var generation: Int = 0
     private var enrichTask: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
+    /// The attached media is a live channel (`attach(isLive:)`).
+    private var isLive = false
 
     init(apiClient: any LibraryAPI, userId: String, imageBuilder: ImageURLBuilder, authToken: String?) {
         self.apiClient = apiClient
@@ -47,23 +49,48 @@ final class NowPlayingInfoController {
     /// Publish the placeholder metadata (title + duration if known + elapsed=0 +
     /// rate=1.0) so the widget gets something to display within ~1 s, then kick
     /// off the item-detail fetch (series name + S×E×) and the artwork fetch.
-    func attach(itemId: String, title: String, durationSeconds: Double?) {
+    ///
+    /// `isLive` (a TV channel): a live stream — `MPNowPlayingInfoPropertyIsLiveStream`,
+    /// no elapsed time and no duration ever (here or in `update`), `title` the
+    /// channel and `subtitle` (the artist line) the programme on air. The
+    /// enrichment then only fetches the channel's logo: the item's own name
+    /// would drop the channel number, and it has no series nor S×E×.
+    func attach(itemId: String, title: String, subtitle: String? = nil, durationSeconds: Double?, isLive: Bool = false) {
         detach()
         generation += 1
         let gen = generation
+        self.isLive = isLive
 
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: 0.0,
             MPNowPlayingInfoPropertyPlaybackRate: 1.0
         ]
-        if let durationSeconds, durationSeconds.isFinite, durationSeconds > 0 {
-            info[MPMediaItemPropertyPlaybackDuration] = durationSeconds
+        if isLive {
+            info[MPNowPlayingInfoPropertyIsLiveStream] = true
+        } else {
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = 0.0
+            if let durationSeconds, durationSeconds.isFinite, durationSeconds > 0 {
+                info[MPMediaItemPropertyPlaybackDuration] = durationSeconds
+            }
+        }
+        if let subtitle, !subtitle.isEmpty {
+            info[MPMediaItemPropertyArtist] = subtitle
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
 
         startEnrichment(itemId: itemId, fallbackTitle: title, generation: gen)
+    }
+
+    /// The artist line of a live channel: the programme on air changes
+    /// without a new `attach` (which would drop and re-fetch the artwork).
+    /// `nil` removes it. No-op when nothing is attached or nothing changed.
+    func updateSubtitle(_ subtitle: String?) {
+        guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
+        let value = subtitle.flatMap { $0.isEmpty ? nil : $0 }
+        guard info[MPMediaItemPropertyArtist] as? String != value else { return }
+        info[MPMediaItemPropertyArtist] = value
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
     /// Cheap per-tick update: mutates elapsed, duration (if it has just become
@@ -74,8 +101,14 @@ final class NowPlayingInfoController {
     /// title / artwork.
     func update(elapsed: Double, duration: Double?, rate: Double) {
         guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = max(0, elapsed)
         info[MPNowPlayingInfoPropertyPlaybackRate] = rate
+        // A live stream has no timeline: a growing clock or a « duration »
+        // (the open buffer) would draw a scrubber the channel cannot honour.
+        guard !isLive else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            return
+        }
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = max(0, elapsed)
         if let duration, duration.isFinite, duration > 0,
            info[MPMediaItemPropertyPlaybackDuration] as? Double != duration {
             info[MPMediaItemPropertyPlaybackDuration] = duration
@@ -112,6 +145,12 @@ final class NowPlayingInfoController {
                 // Enrichment failed — still fetch artwork (untagged, matching
                 // the prior behavior) rather than dropping it entirely.
                 self.startArtworkFetch(itemId: itemId, tag: nil, generation: gen)
+                return
+            }
+            // A channel: the title / artist lines are the presenter's (channel
+            // number · name, programme); only its logo is taken from the item.
+            guard !self.isLive else {
+                self.startArtworkFetch(itemId: itemId, tag: fullItem.primaryImageTagValue, generation: gen)
                 return
             }
             var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]

@@ -147,6 +147,10 @@
 "player.live.badge" = "LIVE";
 "player.live.opening" = "Opening %@…";
 "player.live.zapFailed" = "Couldn't open %@";
+"player.live.badge.a11y" = "Live";
+"player.live.previousChannel" = "Previous channel";
+"player.live.nextChannel" = "Next channel";
+"player.live.programme.a11y" = "Programme, from %1$@ to %2$@";
 
 // MARK: - End of Series
 

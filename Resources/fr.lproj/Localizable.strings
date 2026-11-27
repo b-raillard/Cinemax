@@ -147,6 +147,10 @@
 "player.live.badge" = "EN DIRECT";
 "player.live.opening" = "Ouverture de %@…";
 "player.live.zapFailed" = "Impossible d'ouvrir %@";
+"player.live.badge.a11y" = "En direct";
+"player.live.previousChannel" = "Chaîne précédente";
+"player.live.nextChannel" = "Chaîne suivante";
+"player.live.programme.a11y" = "Programme, de %1$@ à %2$@";
 
 // MARK: - End of Series
 

@@ -51,7 +51,19 @@ struct PlayerAccessibilityTests {
             #expect(hud.play != hud.pause)
             #expect(hud.skipBack != hud.skipForward)
             #expect(hud.previousEpisode != hud.nextEpisode)
+            #expect(hud.previousChannel != hud.nextChannel)
+            #expect(hud.previousChannel != hud.previousEpisode)
         }
+    }
+
+    @Test("a live channel's controls read as channels and the badge in words")
+    func liveLabels() {
+        let fr = Self.hud("fr")
+        #expect(fr.previousChannel == "Chaîne précédente")
+        #expect(fr.nextChannel == "Chaîne suivante")
+        #expect(fr.liveBadge == "En direct")
+        #expect(fr.programme(start: "20:30", end: "22:05") == "Programme, de 20:30 à 22:05")
+        #expect(Self.hud("en").programme(start: "8:30 PM", end: "10:05 PM") == "Programme, from 8:30 PM to 10:05 PM")
     }
 
     @Test("French and English really differ")

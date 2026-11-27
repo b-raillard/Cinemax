@@ -73,6 +73,34 @@ struct LiveChannelTests {
         #expect(built.navigator == nil)
     }
 
+    /// Where n quick presses land: each one starts from the channel the
+    /// player is HEADING to (the previous press's target), not from the one
+    /// still on screen — `zapTarget` folded over the presses.
+    private func landing(after presses: [Bool], from start: String, in channels: [LiveChannel]) throws -> String {
+        let navigator = try #require(LiveChannelNavigation.build(for: start, in: channels).navigator)
+        return presses.reduce(start) { heading, forward in
+            LiveChannelNavigation.zapTarget(from: heading, forward: forward, navigator: navigator)?.id ?? heading
+        }
+    }
+
+    @Test func rapidPressesAdvanceFromTheHeadingChannel() throws {
+        let five = ["a", "b", "c", "d", "e"].map { channel($0) }
+        // Five « next » in a row end on the fifth channel after « a », wrapping.
+        #expect(try landing(after: Array(repeating: true, count: 5), from: "a", in: five) == "a")
+        #expect(try landing(after: Array(repeating: true, count: 4), from: "a", in: five) == "e")
+        #expect(try landing(after: Array(repeating: true, count: 7), from: "c", in: five) == "e")
+        #expect(try landing(after: [false, false], from: "a", in: five) == "d")
+        #expect(try landing(after: [true, true, false], from: "a", in: five) == "b")
+        // The bench: two channels, three quick « next » end on the other one.
+        let two = [channel("1"), channel("2")]
+        #expect(try landing(after: [true, true, true], from: "1", in: two) == "2")
+        #expect(try landing(after: [true, true], from: "1", in: two) == "1")
+        // A lone channel has nowhere to go.
+        let one = try #require(LiveChannelNavigation.build(for: "a", in: [channel("a")]).navigator)
+        #expect(LiveChannelNavigation.zapTarget(from: "a", forward: true, navigator: one) == nil)
+        #expect(LiveChannelNavigation.zapTarget(from: "a", forward: false, navigator: one) == nil)
+    }
+
     @Test func titleWithAndWithoutNumber() {
         #expect(LiveChannelNavigation.title(for: channel("c1", "Banc Direct", number: "12")) == "12 · Banc Direct")
         #expect(LiveChannelNavigation.title(for: channel("c1", "Banc Direct")) == "Banc Direct")

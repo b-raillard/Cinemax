@@ -43,6 +43,38 @@ struct LivePlaybackPolicyTests {
         #expect(LivePlaybackPolicy.reportedPositionTicks(isLive: false, ticks: 5) == 5)
     }
 
+    @Test("A channel hides every seek control, a film none")
+    func liveHidesTheSeekControls() {
+        let live = LivePlaybackPolicy.hiddenControls(isLive: true)
+        #expect(live == [.scrub, .time, .skipBack, .skipForward, .speed, .chapters, .skipSegment, .nextUp])
+        #expect(live.count == 8)
+        #expect(LivePlaybackPolicy.hiddenControls(isLive: false).isEmpty)
+    }
+
+    @Test("The programme is re-read at its end, shortly while the cache may serve an ended one, every minute without a guide")
+    func programmeRefreshDelay() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        #expect(LivePlaybackPolicy.programmeRefreshDelay(programEnd: nil, now: now) == 60)
+        #expect(LivePlaybackPolicy.programmeRefreshDelay(programEnd: now.addingTimeInterval(600), now: now) == 601)
+        #expect(LivePlaybackPolicy.programmeRefreshDelay(programEnd: now, now: now) == 15)
+        #expect(LivePlaybackPolicy.programmeRefreshDelay(programEnd: now.addingTimeInterval(-30), now: now) == 15)
+        #expect(LivePlaybackPolicy.programmeRefreshDelay(programEnd: now.addingTimeInterval(-75), now: now) == 15)
+        // Ended longer ago than the cache can explain (an offline read keeps
+        // the last list): back to the minute cadence, not a 15 s poll for ever.
+        #expect(LivePlaybackPolicy.programmeRefreshDelay(programEnd: now.addingTimeInterval(-76), now: now) == 60)
+    }
+
+    @Test("A programme title is never shown past its end")
+    func programmeTitleWindow() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        #expect(LivePlaybackPolicy.programmeTitle("Sintel", end: now.addingTimeInterval(1), now: now) == "Sintel")
+        #expect(LivePlaybackPolicy.programmeTitle("Sintel", end: nil, now: now) == "Sintel")
+        #expect(LivePlaybackPolicy.programmeTitle("Sintel", end: now, now: now) == nil)
+        #expect(LivePlaybackPolicy.programmeTitle("Sintel", end: now.addingTimeInterval(-1), now: now) == nil)
+        #expect(LivePlaybackPolicy.programmeTitle(nil, end: now.addingTimeInterval(60), now: now) == nil)
+        #expect(LivePlaybackPolicy.programmeTitle("  ", end: nil, now: now) == nil)
+    }
+
     @Test("A channel always opens in VLC, whatever the engine setting")
     func aChannelOpensInVLC() {
         #expect(PlayerEngineChoice.presenterEngine(forceNative: true, isLive: true, openedAsChannel: false) == .vlc)

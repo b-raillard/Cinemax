@@ -26,7 +26,13 @@ struct PlayerHUDAccessibility {
     let pictureInPicture: String
     let stats: String
     let close: String
+    /// Previous / next on a live channel: they zap, they do not change episode.
+    let previousChannel: String
+    let nextChannel: String
+    /// The « EN DIRECT » badge, read in words rather than spelled out.
+    let liveBadge: String
     private let positionFormat: String
+    private let programmeFormat: String
 
     init(localize: (String) -> String) {
         skipBack = String(format: localize("player.a11y.skipBack"), PlayerSkipConfig.intervalSeconds)
@@ -44,12 +50,22 @@ struct PlayerHUDAccessibility {
         stats = localize("player.stats")
         close = localize("action.done")
         positionFormat = localize("player.a11y.position")
+        previousChannel = localize("player.live.previousChannel")
+        nextChannel = localize("player.live.nextChannel")
+        liveBadge = localize("player.live.badge.a11y")
+        programmeFormat = localize("player.live.programme.a11y")
     }
 
     /// Every control label — what `PlayerAccessibilityTests` walks.
     var controlLabels: [String] {
         [skipBack, skipForward, play, pause, loading, scrubBar, previousEpisode,
-         nextEpisode, audio, subtitles, speed, pictureInPicture, stats, close]
+         nextEpisode, audio, subtitles, speed, pictureInPicture, stats, close,
+         previousChannel, nextChannel, liveBadge]
+    }
+
+    /// The live programme bar — « Programme, de 20:30 à 22:05 ».
+    func programme(start: String, end: String) -> String {
+        String(format: programmeFormat, start, end)
     }
 
     /// The scrub control's VoiceOver value — « 12 minutes et 4 secondes sur

@@ -326,6 +326,29 @@ struct SideColumnReach: Equatable {
     }
 }
 
+/// The live player's « EN DIRECT » badge: a capsule label with padding of
+/// its own (a bare `UILabel` draws its text edge to edge). Not hit-testable,
+/// as every `UILabel`: a tap on it falls through to the video like one on
+/// the HUD's empty area.
+final class LiveBadgeLabel: UILabel {
+    private let insets = UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9)
+
+    override var intrinsicContentSize: CGSize {
+        let size = super.intrinsicContentSize
+        return CGSize(width: size.width + insets.left + insets.right,
+                      height: size.height + insets.top + insets.bottom)
+    }
+
+    override func drawText(in rect: CGRect) {
+        super.drawText(in: rect.inset(by: insets))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.height / 2
+    }
+}
+
 /// HUD container that lets taps on its own (scrim/empty) area fall through to
 /// the video view beneath — which hosts the tap recognizer. Taps that land on
 /// an actual control (button / slider / chapter strip) are returned normally,
