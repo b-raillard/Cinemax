@@ -26,6 +26,10 @@ struct VideoPlayerView: View {
     /// Handed to the presenter: runs once, when playback has really started
     /// here (`PlayLink.onStart`, « Reprendre ici »).
     var onPlaybackStarted: (@MainActor () -> Void)?
+    /// A live TV channel's list, re-fetched on demand — `nil` for anything
+    /// else. Its presence alone sends the playback to the VLC presenter
+    /// (`PlayerEngineChoice.presenterEngine(… openedAsChannel:)`).
+    var liveChannels: LiveChannelProvider?
 
     #if os(iOS)
     @State private var presenter: NativeVideoPresenter?
@@ -124,8 +128,9 @@ struct VideoPlayerView: View {
 
         do {
             let bitrate = render4K ? 120_000_000 : 20_000_000
+            let engine = PlayerEngineChoice.negotiationEngine(forceNative: forceNativeAVPlayer)
             let info: PlaybackInfo
-            if !forceNativeAVPlayer {
+            if engine == .vlc {
                 // Default online path: VLC DirectPlays the raw file (no server
                 // transcode → no freeze, 4K/HEVC/Dolby Vision preserved).
                 // The account's track choices (VLC only — the native engine
@@ -137,15 +142,25 @@ struct VideoPlayerView: View {
                 async let tracksSynced: Void = TrackPreferenceSync.pull(
                     api: api, userId: userId, store: TrackPreferenceStore(defaults: .standard)
                 )
-                let vlcInfo = try await negotiate(userId: userId, bitrate: bitrate, engine: .vlc)
+                info = try await negotiate(userId: userId, bitrate: bitrate, engine: .vlc)
                 await tracksSynced
-                guard !Task.isCancelled else {
-                    abandonNegotiation(vlcInfo)
-                    return
-                }
-                #if DEBUG
-                logger.info("iOS play: engine=vlc, method=\(vlcInfo.playMethod.rawValue), url=\(redactedURL(vlcInfo.url))")
-                #endif
+            } else {
+                info = try await negotiate(userId: userId, bitrate: bitrate, engine: .native)
+            }
+            guard !Task.isCancelled else {
+                abandonNegotiation(info)
+                return
+            }
+            // The presenter is chosen once the server has answered: a live TV
+            // channel always opens in VLC, whatever engine negotiated it — the
+            // native presenter knows no live stream (`PlayerEngineChoice`).
+            let presenterEngine = PlayerEngineChoice.presenterEngine(
+                forceNative: forceNativeAVPlayer, isLive: info.isLive, openedAsChannel: liveChannels != nil || info.isChannel
+            )
+            #if DEBUG
+            logger.info("iOS play: engine=\(engine.rawValue), presenter=\(presenterEngine.rawValue), method=\(info.playMethod.rawValue), url=\(redactedURL(info.url))")
+            #endif
+            if presenterEngine == .vlc {
                 let v = VLCStreamPresenter(
                     itemId: itemId, title: title, startTime: startTime,
                     previousEpisode: previousEpisode, nextEpisode: nextEpisode,
@@ -154,22 +169,14 @@ struct VideoPlayerView: View {
                     autoPlayNext: autoPlayNextEpisode, maxBitrate: bitrate,
                     imageBuilder: appState.imageBuilder, loc: loc,
                     accountPreferences: UserPlaybackPreferences(configuration: appState.currentUser?.configuration),
+                    liveChannels: liveChannels,
                     onDismiss: { reviewPrompt?.playerDidClose(); dismiss() }
                 )
                 v.onPlaybackStarted = onPlaybackStarted
                 vlcStreamPresenter = v
                 didPresent = true
-                v.present(info: vlcInfo)
+                v.present(info: info)
                 return
-            } else {
-                info = try await negotiate(userId: userId, bitrate: bitrate, engine: .native)
-                guard !Task.isCancelled else {
-                    abandonNegotiation(info)
-                    return
-                }
-                #if DEBUG
-                logger.info("iOS play: engine=native, method=\(info.playMethod.rawValue), url=\(redactedURL(info.url))")
-                #endif
             }
 
             let p = NativeVideoPresenter(

@@ -724,6 +724,9 @@
 "settings.debug.fastSleepTimer" = "Fast sleep timer (15 s)";
 "settings.debug.skipToEnd" = "Skip-to-end button";
 "settings.debug.simulateTabletop" = "Simulate table mode (iPhone Duo)";
+"settings.debug.liveChannels" = "Channels (trial)";
+"settings.debug.liveChannels.empty.title" = "No channels";
+"settings.debug.liveChannels.empty.subtitle" = "The server offers no live TV channels to this account.";
 "settings.debug.exportDiagnostics" = "Export diagnostics";
 "settings.debug.exportDiagnostics.subtitle" = "Last 30 minutes of this session's log, tokens removed";
 "settings.debug.exportDiagnostics.preparing" = "Preparing the report…";

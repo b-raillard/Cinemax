@@ -46,6 +46,9 @@ final class VLCStreamPresenter: NSObject {
     private let imageBuilder: ImageURLBuilder
     private let onDismiss: (() -> Void)?
     private let accountPreferences: UserPlaybackPreferences?
+    /// The channel list a live player zaps through, re-fetched on demand —
+    /// `nil` for anything that is not a channel. Handed to the view controller.
+    private let liveChannels: LiveChannelProvider?
     private let _initialItemId: String
     /// The `render4K`-derived ceiling the INITIAL play negotiated with. Carried
     /// so the wake re-resolve re-uses the SAME ceiling — otherwise it falls back
@@ -74,10 +77,12 @@ final class VLCStreamPresenter: NSObject {
         imageBuilder: ImageURLBuilder,
         loc: LocalizationManager,
         accountPreferences: UserPlaybackPreferences?,
+        liveChannels: LiveChannelProvider? = nil,
         onDismiss: (() -> Void)?
     ) {
         self.title = title
         self.accountPreferences = accountPreferences
+        self.liveChannels = liveChannels
         self.startTime = startTime
         self.previousEpisode = previousEpisode
         self.nextEpisode = nextEpisode
@@ -119,7 +124,8 @@ final class VLCStreamPresenter: NSObject {
             previousEpisode: previousEpisode, nextEpisode: nextEpisode,
             episodeNavigator: episodeNavigator, apiClient: apiClient, userId: userId,
             autoPlayNext: autoPlayNext, maxBitrate: maxBitrate,
-            imageBuilder: imageBuilder, loc: loc, accountPreferences: accountPreferences, onDismiss: onDismiss
+            imageBuilder: imageBuilder, loc: loc, accountPreferences: accountPreferences,
+            liveChannels: liveChannels, onDismiss: onDismiss
         )
         vc.onPlaybackStarted = onPlaybackStarted
         vc.modalPresentationStyle = .overFullScreen
@@ -282,6 +288,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// The account's audio / subtitle languages and subtitle mode (Profile),
     /// step 2 of the cascade; nil = not known yet, the server then decides.
     private let accountPreferences: UserPlaybackPreferences?
+    /// The channel list a live player zaps through, re-fetched on demand
+    /// (`LiveChannelProvider`); `nil` for anything that is not a channel.
+    /// Stored for the live HUD and the « Chaînes » panel — zapping itself runs
+    /// on `episodeNavigator`, built from the list the caller already had.
+    private let liveChannels: LiveChannelProvider?
     /// A remembered subtitle whose track libVLC had not listed yet on the
     /// `.tracksChanged` that applied the defaults; selected as soon as it is.
     private var pendingRememberedSubtitleOrdinal: Int?
@@ -797,11 +808,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         previousEpisode: EpisodeRef?, nextEpisode: EpisodeRef?,
         episodeNavigator: EpisodeNavigator?, apiClient: any PlaybackAPI & LibraryAPI & ServerAPI & UserPreferencesAPI,
         userId: String, autoPlayNext: Bool, maxBitrate: Int, imageBuilder: ImageURLBuilder,
-        loc: LocalizationManager, accountPreferences: UserPlaybackPreferences?, onDismiss: (() -> Void)?
+        loc: LocalizationManager, accountPreferences: UserPlaybackPreferences?,
+        liveChannels: LiveChannelProvider? = nil, onDismiss: (() -> Void)?
     ) {
         self.itemId = itemId
         self.info = info
         self.accountPreferences = accountPreferences
+        self.liveChannels = liveChannels
         self.titleText = title
         self.startTime = startTime
         self.previousEpisode = previousEpisode

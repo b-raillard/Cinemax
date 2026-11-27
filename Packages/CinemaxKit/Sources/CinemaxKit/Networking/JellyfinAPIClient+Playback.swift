@@ -239,7 +239,8 @@ extension JellyfinAPIClient {
                     authToken: nil, // token already embedded in Jellyfin's HLS URL
                     liveStreamId: mediaSource.liveStreamID,
                     seriesId: item.seriesID,
-                    isLive: mediaSource.isInfiniteStream == true
+                    isLive: mediaSource.isInfiniteStream == true,
+                    isChannel: item.type == .tvChannel
                 )
             }
         }
@@ -295,7 +296,8 @@ extension JellyfinAPIClient {
             liveStreamId: mediaSource.liveStreamID,
             sourceSizeBytes: mediaSource.size.map(Int64.init),
             seriesId: item.seriesID,
-            isLive: mediaSource.isInfiniteStream == true
+            isLive: mediaSource.isInfiniteStream == true,
+            isChannel: item.type == .tvChannel
         )
     }
 

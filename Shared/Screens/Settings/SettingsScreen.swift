@@ -318,6 +318,8 @@ struct SettingsScreen: View {
     /// left to see, and stamps nothing — somebody asking for it has not just
     /// updated, they are looking something up.
     @State var showWhatsNew = false
+    /// Debug → « Chaînes (essai) » (tvOS: a full-screen cover; iOS pushes it).
+    @State var showLiveChannelsTrial = false
     /// « Noter JellyGlass », on the landing of both platforms — what
     /// `AppUpdateChecker.rateAppURL` resolved when the landing appeared; `nil`
     /// hides the row.
@@ -624,8 +626,23 @@ struct SettingsScreen: View {
         .fullScreenCover(isPresented: $showOnboarding) { onboardingSheet }
         .whatsNewPresentation(isPresented: $showWhatsNew) { whatsNewSheet }
         .fullScreenCover(isPresented: $showProfile) { profileSheet }
+        .fullScreenCover(isPresented: $showLiveChannelsTrial) { liveChannelsTrialSheet }
         #endif
     }
+
+    #if os(tvOS)
+    /// A modal does not inherit the root's environment here — the same
+    /// re-injection as `watchedHistorySheet`, the coordinator included: its
+    /// rows are `PlayLink`s.
+    private var liveChannelsTrialSheet: some View {
+        LiveChannelsTrialScreen()
+            .environment(appState)
+            .environment(themeManager)
+            .environment(loc)
+            .environment(toasts)
+            .environment(playerCoordinator)
+    }
+    #endif
 
     private var licensesSheet: some View {
         LicensesView()

@@ -42,6 +42,12 @@ final class VideoPlayerCoordinator {
     /// the playback ends, so should it.
     private(set) var playerDismissals: Int = 0
 
+    /// Bumped when a `play()` ends WITHOUT a player — the negotiation threw and
+    /// the error alert went up instead. Same contract as `playerDismissals`: a
+    /// host-presentation signal, never a refresh hook. Its one reader is the
+    /// fiche that held a spinner for an inbound channel playback.
+    private(set) var playbackFailures: Int = 0
+
     var maxBitrate: Int { render4K ? 120_000_000 : 20_000_000 }
 
     func play(
@@ -54,6 +60,10 @@ final class VideoPlayerCoordinator {
         /// Runs once, when playback has really started (the presenter's first
         /// confirmed open) — « Reprendre ici » stops the other device then.
         onPlaybackStarted: (@MainActor () -> Void)? = nil,
+        /// A live TV channel's list, re-fetched on demand — `nil` for anything
+        /// else. Its presence alone sends the playback to the VLC presenter
+        /// (`PlayerEngineChoice.presenterEngine(… openedAsChannel:)`).
+        liveChannels: LiveChannelProvider? = nil,
         using appState: AppState
     ) {
         guard let loc = localizationManager else {
@@ -68,8 +78,9 @@ final class VideoPlayerCoordinator {
         // doesn't linger on the coordinator indefinitely.
         presenter = nil
         vlcPresenter = nil
-        let useVLC = !forceNativeAVPlayer
-        let engine: VideoPlaybackEngine = useVLC ? .vlc : .native
+        let forceNative = forceNativeAVPlayer
+        let engine = PlayerEngineChoice.negotiationEngine(forceNative: forceNative)
+        let useVLC = engine == .vlc
         currentGeneration &+= 1
         let generation = currentGeneration
         playTask = Task { [self] in
@@ -94,10 +105,16 @@ final class VideoPlayerCoordinator {
                     )
                 )
                 await tracksSynced
+                // The presenter is chosen once the server has answered: a live
+                // TV channel always opens in VLC, whatever engine negotiated
+                // it — the native presenter knows no live stream.
+                let presenterEngine = PlayerEngineChoice.presenterEngine(
+                    forceNative: forceNative, isLive: info.isLive, openedAsChannel: liveChannels != nil || info.isChannel
+                )
                 #if DEBUG
-                logger.info("tvOS play: engine=\(engine.rawValue), method=\(info.playMethod.rawValue), url=\(redactedURL(info.url))")
+                logger.info("tvOS play: engine=\(engine.rawValue), presenter=\(presenterEngine.rawValue), method=\(info.playMethod.rawValue), url=\(redactedURL(info.url))")
                 #endif
-                if useVLC {
+                if presenterEngine == .vlc {
                     let v = VLCStreamPresenter(
                         itemId: itemId, title: title, startTime: startTime,
                         previousEpisode: previousEpisode, nextEpisode: nextEpisode,
@@ -106,6 +123,7 @@ final class VideoPlayerCoordinator {
                         autoPlayNext: autoPlayNextEpisode, maxBitrate: bitrate,
                         imageBuilder: appState.imageBuilder, loc: loc,
                         accountPreferences: UserPlaybackPreferences(configuration: appState.currentUser?.configuration),
+                        liveChannels: liveChannels,
                         onDismiss: { [weak self] in
                             guard let self, self.currentGeneration == generation else { return }
                             self.vlcPresenter = nil
@@ -145,6 +163,7 @@ final class VideoPlayerCoordinator {
                 // there's no SwiftUI error surface here; present a native alert.
                 logger.error("tvOS playback error: \(error.localizedDescription)")
                 guard self.currentGeneration == generation else { return }
+                self.playbackFailures &+= 1
                 self.presentPlaybackError(loc.userFacingMessage(for: error))
             }
         }

@@ -654,6 +654,8 @@ extension SettingsScreen {
                     EntitlementDebugRows()
                     iOSSettingsDivider
                     DiagnosticsExportRows()
+                    iOSSettingsDivider
+                    iOSLiveChannelsTrialRow
                 }
                 .glassPanel(cornerRadius: CinemaRadius.extraLarge)
 
@@ -663,6 +665,29 @@ extension SettingsScreen {
                     .padding(.horizontal, CinemaSpacing.spacing2)
             }
         }
+    }
+
+    /// « Chaînes (essai) »: pushes the live TV channel list — the same
+    /// `NavigationLink` row as Interface → Accueil's « Choisir les genres »
+    /// (`iOSHomePageSection`), the Debug page's only row that pushes a screen.
+    var iOSLiveChannelsTrialRow: some View {
+        NavigationLink {
+            LiveChannelsTrialScreen()
+        } label: {
+            iOSSettingsRow {
+                HStack {
+                    iOSRowIcon(systemName: "tv", color: .orange)
+                    Text(loc.localized("settings.debug.liveChannels"))
+                        .font(CinemaFont.dynamicLabel(.large))
+                        .foregroundStyle(CinemaColor.onSurface)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: CinemaScale.pt(13), weight: .semibold))
+                        .foregroundStyle(CinemaColor.onSurfaceVariant)
+                }
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - iOS Reusable Components

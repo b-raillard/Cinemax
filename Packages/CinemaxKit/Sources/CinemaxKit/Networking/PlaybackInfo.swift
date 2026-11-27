@@ -53,6 +53,11 @@ public struct PlaybackInfo: Sendable {
     /// True for an endless stream (a Live TV channel): no duration, no seeking
     /// to an end. From `MediaSourceInfo.isInfiniteStream`.
     public let isLive: Bool
+    /// True when the negotiated item IS a Live TV channel (its kind, as the
+    /// negotiation plan read it) — whatever its source says about
+    /// `isInfiniteStream`. Picks the presenter only (a channel always opens in
+    /// VLC, `PlayerEngineChoice`); the player's live MODE stays `isLive`.
+    public let isChannel: Bool
 
     public init(
         url: URL,
@@ -68,7 +73,8 @@ public struct PlaybackInfo: Sendable {
         liveStreamId: String? = nil,
         sourceSizeBytes: Int64? = nil,
         seriesId: String? = nil,
-        isLive: Bool = false
+        isLive: Bool = false,
+        isChannel: Bool = false
     ) {
         self.url = url
         self.playSessionId = playSessionId
@@ -84,5 +90,6 @@ public struct PlaybackInfo: Sendable {
         self.sourceSizeBytes = sourceSizeBytes
         self.seriesId = seriesId
         self.isLive = isLive
+        self.isChannel = isChannel
     }
 }

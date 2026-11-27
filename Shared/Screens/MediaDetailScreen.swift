@@ -30,6 +30,18 @@ struct SiriPlaybackRoute: Identifiable, Hashable {
     let startTime: Double?
 }
 
+/// What an inbound playback of a live TV CHANNEL needs on top of its route:
+/// the zapping neighbours and the list provider, fetched before the player
+/// opens (both entry points take them up front). Kept apart from
+/// `SiriPlaybackRoute`, which must stay `Hashable` for `navigationDestination`.
+private struct ChannelIntentPlayback {
+    let channelId: String
+    let navigation: LiveChannelNavigationResult
+    /// `nil` when the channel list could not be fetched: the channel plays,
+    /// without zapping.
+    let provider: LiveChannelProvider?
+}
+
 struct MediaDetailScreen: View {
     @Environment(AppState.self) private var appState
     @Environment(ThemeManager.self) private var themeManager
@@ -181,6 +193,16 @@ struct MediaDetailScreen: View {
     /// away — so an ordinary Play press, which shares the same players, never
     /// fires the callback above.
     @State private var intentPlaybackInFlight = false
+    /// Set by an inbound playback of a channel, read by the player entry point
+    /// it starts — see `startChannelIntentPlayback`.
+    @State private var channelPlayback: ChannelIntentPlayback?
+    /// True from the moment an inbound « Lire sur… » of a CHANNEL is taken
+    /// until its player has come and gone (or never came): the fiche shows its
+    /// loading state meanwhile rather than a work-shaped fiche. Cleared on
+    /// every exit — no user, the fiche closed during the list fetch, the player
+    /// closing, a failed negotiation. A channel fiche opened WITHOUT such a
+    /// request (Home « En direct ») never sets it and renders as it always did.
+    @State private var channelPlaybackPending = false
     /// Card → fiche zoom (iOS) for the carousels below, one surface per
     /// section since a title can sit in two of them — see `CardZoom`.
     @Namespace private var zoomNamespace
@@ -210,20 +232,18 @@ struct MediaDetailScreen: View {
             SeasonalBackdrop().ignoresSafeArea()
 
             if viewModel.isLoading {
-                LoadingStateView()
-                    #if os(tvOS)
-                    // Something must hold focus while the fiche loads: pushed
-                    // inside a cover whose root owns Menu (Réglages → Compte →
-                    // Favoris), a fiche with nothing focusable left focus on
-                    // the covered root, and Menu closed the whole cover instead
-                    // of popping (the cover RULE: ≥ 1 focusable in EVERY state).
-                    .focusable()
-                    .focusEffectDisabled()
-                    #endif
+                loadingView
             } else if let error = viewModel.errorMessage {
                 errorView(error)
             } else if viewModel.isAgeRestricted {
                 ageRestrictedView
+            } else if channelPlaybackPending {
+                // An inbound « Lire sur… » of a channel is on its way to the
+                // player: the fiche only carries it (and dismisses itself when
+                // that player closes), so it stays on its loading state while
+                // the channel list is fetched and the stream negotiated —
+                // never a hero, actions and rows built for a work.
+                loadingView
             } else if let item = viewModel.item {
                 detailContent(item)
             }
@@ -251,7 +271,7 @@ struct MediaDetailScreen: View {
             // platforms: App Intents are iOS-only, but an inbound remote-control
             // `Play` raises the same request, and the Apple TV is that feature's
             // primary target.
-            consumeIntentPlaybackRequest()
+            await consumeIntentPlaybackRequest()
         }
         // One signal, both platforms. Playback announces its own userData change
         // (`PlaybackReporter.reportStop`), so this screen no longer needs a
@@ -361,9 +381,58 @@ struct MediaDetailScreen: View {
             VideoPlayerView(itemId: intent.itemId, title: intent.title, startTime: intent.startTime)
         }
         .navigationDestination(item: $siriPlayback) { route in
-            // Episode navigation is resolved here rather than being carried in
-            // the route: `EpisodeNavigator` isn't `Hashable`, and by this point
-            // the view model holds the maps anyway.
+            siriPlaybackDestination(route)
+        }
+        #endif
+        // The player raised on someone else's behalf has gone away — tell the
+        // host that only existed to carry it. Two platforms, two signals for
+        // the same fact: iOS pops a `navigationDestination` (the binding goes
+        // back to nil), tvOS dismisses a UIKit modal the coordinator owns.
+        #if os(tvOS)
+        .onChange(of: coordinator.playerDismissals) { _, _ in
+            channelPlaybackPending = false
+            guard intentPlaybackInFlight else { return }
+            intentPlaybackInFlight = false
+            onIntentPlaybackFinished?()
+        }
+        // A channel's negotiation failed: the coordinator raised its alert and
+        // no player will ever close — the fiche stops spinning and shows what
+        // it shows for that item.
+        .onChange(of: coordinator.playbackFailures) { _, _ in
+            channelPlaybackPending = false
+        }
+        #else
+        .onChange(of: siriPlayback) { _, new in
+            if new == nil { channelPlaybackPending = false }
+            guard new == nil, intentPlaybackInFlight else { return }
+            intentPlaybackInFlight = false
+            onIntentPlaybackFinished?()
+        }
+        #endif
+        // tvOS: this screen is only ever pushed, so the Menu button must pop
+        // it — including when focus has escaped up into the tab bar, where the
+        // system default is to quit the app.
+        .tvPushedScreen()
+    }
+
+    #if os(iOS)
+    /// The player an inbound request pushes. Episode navigation is resolved
+    /// here rather than being carried in the route: `EpisodeNavigator` isn't
+    /// `Hashable`, and by this point the view model holds the maps anyway. A
+    /// channel takes the zapping fetched for it instead, and no version.
+    @ViewBuilder
+    private func siriPlaybackDestination(_ route: SiriPlaybackRoute) -> some View {
+        if let live = channelPlayback, live.channelId == route.itemId {
+            VideoPlayerView(
+                itemId: route.itemId,
+                title: route.title,
+                startTime: route.startTime,
+                previousEpisode: live.navigation.previous,
+                nextEpisode: live.navigation.next,
+                episodeNavigator: live.navigation.navigator,
+                liveChannels: live.provider
+            )
+        } else {
             let nav = episodeNavigation(for: route.itemId)
             VideoPlayerView(
                 itemId: route.itemId,
@@ -375,28 +444,21 @@ struct MediaDetailScreen: View {
                 mediaSourceId: viewModel.item.flatMap { selectedSourceId(forPlaying: route.itemId, in: $0) }
             )
         }
-        #endif
-        // The player raised on someone else's behalf has gone away — tell the
-        // host that only existed to carry it. Two platforms, two signals for
-        // the same fact: iOS pops a `navigationDestination` (the binding goes
-        // back to nil), tvOS dismisses a UIKit modal the coordinator owns.
-        #if os(tvOS)
-        .onChange(of: coordinator.playerDismissals) { _, _ in
-            guard intentPlaybackInFlight else { return }
-            intentPlaybackInFlight = false
-            onIntentPlaybackFinished?()
-        }
-        #else
-        .onChange(of: siriPlayback) { _, new in
-            guard new == nil, intentPlaybackInFlight else { return }
-            intentPlaybackInFlight = false
-            onIntentPlaybackFinished?()
-        }
-        #endif
-        // tvOS: this screen is only ever pushed, so the Menu button must pop
-        // it — including when focus has escaped up into the tab bar, where the
-        // system default is to quit the app.
-        .tvPushedScreen()
+    }
+    #endif
+
+    /// The fiche's loading state.
+    private var loadingView: some View {
+        LoadingStateView()
+            #if os(tvOS)
+            // Something must hold focus while the fiche loads: pushed
+            // inside a cover whose root owns Menu (Réglages → Compte →
+            // Favoris), a fiche with nothing focusable left focus on
+            // the covered root, and Menu closed the whole cover instead
+            // of popping (the cover RULE: ≥ 1 focusable in EVERY state).
+            .focusable()
+            .focusEffectDisabled()
+            #endif
     }
 
     /// Kicks off playback once a Watch Together group is created/joined. tvOS
@@ -1295,7 +1357,7 @@ struct MediaDetailScreen: View {
     /// visible to every detail screen still on the stack; only the one the
     /// intent actually named may act on it. Cleared before any early return, so
     /// a request that can't be honoured here doesn't fire on a later screen.
-    private func consumeIntentPlaybackRequest() {
+    private func consumeIntentPlaybackRequest() async {
         guard appState.pendingIntentPlaybackItemId == viewModel.itemId else { return }
         appState.pendingIntentPlaybackItemId = nil
         // Taken with the item id and cleared on EVERY path below, including the
@@ -1326,6 +1388,15 @@ struct MediaDetailScreen: View {
             } else {
                 toast.info(loc.localized("detail.restricted.title"))
             }
+            return
+        }
+
+        // A live TV channel: straight to the player, with its zapping. Awaited
+        // inside the screen's `.task`, so closing the fiche during the fetch
+        // cancels it before anything is presented.
+        if viewModel.resolvedType == .tvChannel {
+            channelPlaybackPending = true
+            await startChannelIntentPlayback(item)
             return
         }
 
@@ -1366,6 +1437,18 @@ struct MediaDetailScreen: View {
     private func startIntentPlayback(_ route: SiriPlaybackRoute) {
         intentPlaybackInFlight = true
         #if os(tvOS)
+        if let live = channelPlayback, live.channelId == route.itemId {
+            coordinator.play(
+                itemId: route.itemId,
+                title: route.title,
+                previousEpisode: live.navigation.previous,
+                nextEpisode: live.navigation.next,
+                episodeNavigator: live.navigation.navigator,
+                liveChannels: live.provider,
+                using: appState
+            )
+            return
+        }
         let nav = episodeNavigation(for: route.itemId)
         coordinator.play(
             itemId: route.itemId,
@@ -1380,6 +1463,38 @@ struct MediaDetailScreen: View {
         #else
         siriPlayback = route
         #endif
+    }
+
+    /// An inbound « Lire sur… » naming a live TV channel. The navigator is
+    /// synchronous and both player entry points take previous / next up front,
+    /// so the channel list is fetched FIRST; if that fetch fails the channel
+    /// still plays, without zapping (no neighbours, no provider). A channel
+    /// opens at the live edge (`startTime` nil) on its own source (no version).
+    private func startChannelIntentPlayback(_ item: BaseItemDto) async {
+        guard let userId = appState.currentUserId else {
+            channelPlaybackPending = false
+            return
+        }
+        let channelId = viewModel.itemId
+        let api = appState.apiClient
+        let channels = try? await api.getLiveTvChannels(userId: userId)
+        // The fiche was closed while the list was fetched: present nothing.
+        guard !Task.isCancelled else {
+            channelPlaybackPending = false
+            return
+        }
+        var provider: LiveChannelProvider?
+        if channels != nil {
+            provider = { (try? await api.getLiveTvChannels(userId: userId)) ?? [] }
+        }
+        channelPlayback = ChannelIntentPlayback(
+            channelId: channelId,
+            navigation: channels.map { LiveChannelNavigation.build(for: channelId, in: $0) } ?? .empty,
+            provider: provider
+        )
+        let title = channels?.first(where: { $0.id == channelId }).map(LiveChannelNavigation.title(for:))
+            ?? item.name ?? ""
+        startIntentPlayback(SiriPlaybackRoute(itemId: channelId, title: title, startTime: nil))
     }
 
     /// Resolves the data `PlayActionButtonsSection` needs. Kept out of the

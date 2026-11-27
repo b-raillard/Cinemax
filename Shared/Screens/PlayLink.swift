@@ -205,6 +205,10 @@ struct PlayLink<Label: View>: View {
     /// carries a playing source's position forward to that moment. A value
     /// computed when the card was drawn could be ~50 s old.
     var startTimeAtOpen: (@MainActor () -> Double?)?
+    /// A live TV channel's list, re-fetched on demand — passed through to the
+    /// player, where it sends the playback to the VLC presenter whatever the
+    /// engine setting. `nil` for anything that is not a channel.
+    var liveChannels: LiveChannelProvider?
     @ViewBuilder let label: () -> Label
 
     #if os(tvOS)
@@ -220,6 +224,7 @@ struct PlayLink<Label: View>: View {
                 previousEpisode: previousEpisode, nextEpisode: nextEpisode,
                 episodeNavigator: episodeNavigator, mediaSourceId: mediaSourceId,
                 onPlaybackStarted: onStart,
+                liveChannels: liveChannels,
                 using: appState
             )
         } label: {
@@ -234,7 +239,7 @@ struct PlayLink<Label: View>: View {
                     itemId: itemId, title: title, startTime: start,
                     previousEpisode: previousEpisode, nextEpisode: nextEpisode,
                     episodeNavigator: episodeNavigator, mediaSourceId: mediaSourceId,
-                    onPlaybackStarted: onStart
+                    onPlaybackStarted: onStart, liveChannels: liveChannels
                 )
             }
         } label: {

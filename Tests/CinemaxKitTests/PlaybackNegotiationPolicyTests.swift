@@ -40,4 +40,18 @@ struct PlaybackNegotiationPolicyTests {
         )
         #expect(info.isLive == false)
     }
+
+    /// The kind → flag wiring itself (`item.type == .tvChannel` at the two
+    /// `PlaybackInfo(…)` returns of `_getPlaybackInfo`) needs a live server and
+    /// is not unit-testable here; this locks the default every other builder
+    /// (the direct-stream fallback, the test stubs) relies on.
+    @Test("PlaybackInfo is not a channel unless told so")
+    func channelFlagDefaultsOff() {
+        let info = PlaybackInfo(
+            url: URL(string: "https://h/x")!, playSessionId: nil, mediaSourceId: nil,
+            playMethod: .transcode, audioTracks: [], subtitleTracks: [],
+            selectedAudioIndex: nil, selectedSubtitleIndex: nil, authToken: nil
+        )
+        #expect(info.isChannel == false)
+    }
 }

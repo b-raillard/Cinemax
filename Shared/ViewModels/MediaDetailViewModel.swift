@@ -594,7 +594,14 @@ final class MediaDetailViewModel {
         guard loadGeneration == generation else { return }
         isFavorite = item?.userData?.isFavorite ?? false
         isPlayed = item?.userData?.isPlayed ?? false
+        // A channel carries no rating, so the classifier lets it through: under
+        // an active cap it is refused outright, as `getPlaybackInfo` refuses it
+        // — here, before an inbound « Lire sur… » fetches anything.
         isAgeRestricted = !Self.passesAgeCap(item?.officialRating)
+            || PlaybackNegotiationPolicy.channelRefusedByAgeCap(
+                itemKind: item?.type,
+                hasAgeCap: UserDefaults.standard.integer(forKey: SettingsKey.privacyMaxContentAge) > 0
+            )
         // « Titres similaires » is a side task too. It used to sit on the
         // critical path: `/Similar` is one of the costliest queries a Jellyfin
         // server answers, its row lives below the fold, and the fiche waited
