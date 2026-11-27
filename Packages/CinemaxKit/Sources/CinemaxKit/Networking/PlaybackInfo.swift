@@ -50,6 +50,9 @@ public struct PlaybackInfo: Sendable {
     /// the fallback that never negotiates). Keys the per-series audio /
     /// subtitle choice the player remembers (`SeriesTrackPreference`).
     public let seriesId: String?
+    /// True for an endless stream (a Live TV channel): no duration, no seeking
+    /// to an end. From `MediaSourceInfo.isInfiniteStream`.
+    public let isLive: Bool
 
     public init(
         url: URL,
@@ -64,7 +67,8 @@ public struct PlaybackInfo: Sendable {
         sourceContainer: String? = nil,
         liveStreamId: String? = nil,
         sourceSizeBytes: Int64? = nil,
-        seriesId: String? = nil
+        seriesId: String? = nil,
+        isLive: Bool = false
     ) {
         self.url = url
         self.playSessionId = playSessionId
@@ -79,5 +83,6 @@ public struct PlaybackInfo: Sendable {
         self.liveStreamId = liveStreamId
         self.sourceSizeBytes = sourceSizeBytes
         self.seriesId = seriesId
+        self.isLive = isLive
     }
 }

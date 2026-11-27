@@ -82,15 +82,20 @@ extension JellyfinAPIClient {
         // round-trips: negotiate, discover the container, re-negotiate with the
         // transcode profile. The post-response check stays as the fallback for
         // items whose `getItem` carried no source or no container.
-        let forcedTranscode = forceTranscode
-            || (engine == .vlc && Self.isSeekHeavyContainer(initialMediaSource?.container))
+        let plan = PlaybackNegotiationPolicy.plan(
+            itemKind: item.type,
+            engine: engine,
+            seekHeavyContainer: Self.isSeekHeavyContainer(initialMediaSource?.container),
+            forceTranscode: forceTranscode
+        )
+        let forcedTranscode = plan.forcesTranscode
         #if DEBUG
         if forcedTranscode, !forceTranscode {
             debugLog("  seek-heavy container '\(initialMediaSource?.container ?? "?")' → forcing HLS transcode up front")
         }
         #endif
 
-        let deviceProfile: DeviceProfile = (engine == .vlc)
+        let deviceProfile: DeviceProfile = plan.usesVLCProfile
             ? (forcedTranscode ? Self.buildVLCTranscodeProfile(maxBitrate: maxBitrate)
                                : Self.buildVLCDeviceProfile(maxBitrate: maxBitrate))
             : Self.buildAppleDeviceProfile(maxBitrate: maxBitrate)
@@ -100,7 +105,7 @@ extension JellyfinAPIClient {
         body.userID = userId
         body.audioStreamIndex = audioStreamIndex
         body.subtitleStreamIndex = subtitleStreamIndex
-        if let initialMediaSourceId {
+        if plan.sendsMediaSourceId, let initialMediaSourceId {
             body.mediaSourceID = initialMediaSourceId
         }
 
@@ -126,6 +131,9 @@ extension JellyfinAPIClient {
             // error. Rethrow so the outer `getPlaybackInfo` wrapper runs
             // `notifyIfUnauthorized` and the session-expiry flow fires.
             if Self.isUnauthorized(error) { throw error }
+            if !plan.allowsStaticFallback {
+                throw JellyfinError.playbackFailed("No playable live stream")
+            }
             return buildDirectStreamURL(
                 itemId: effectiveItemId, serverURL: serverURL, token: token, etag: item.etag
             )
@@ -153,6 +161,9 @@ extension JellyfinAPIClient {
             // mismatch is benign and the direct-stream fallback can still work.
             guard initialMediaSource != nil else {
                 throw JellyfinError.playbackFailed("No playable media source")
+            }
+            if !plan.allowsStaticFallback {
+                throw JellyfinError.playbackFailed("No playable live stream")
             }
             #if DEBUG
             debugLog("No media source in PlaybackInfo response — using direct stream fallback")
@@ -227,12 +238,18 @@ extension JellyfinAPIClient {
                     selectedSubtitleIndex: subtitleStreamIndex ?? mediaSource.defaultSubtitleStreamIndex,
                     authToken: nil, // token already embedded in Jellyfin's HLS URL
                     liveStreamId: mediaSource.liveStreamID,
-                    seriesId: item.seriesID
+                    seriesId: item.seriesID,
+                    isLive: mediaSource.isInfiniteStream == true
                 )
             }
         }
 
         // Option B: Direct stream (Swiftfin uses Paths.getVideoStream with isStatic=true)
+        // A channel has no file: the static address below is a 500, so the
+        // transcode answer above is its only way to play.
+        guard plan.allowsStaticFallback else {
+            throw JellyfinError.playbackFailed("No playable live stream")
+        }
         guard let playSessionId else {
             return buildDirectStreamURL(
                 itemId: effectiveItemId, serverURL: serverURL, token: token, etag: item.etag
@@ -277,7 +294,8 @@ extension JellyfinAPIClient {
             sourceContainer: mediaSource.container,
             liveStreamId: mediaSource.liveStreamID,
             sourceSizeBytes: mediaSource.size.map(Int64.init),
-            seriesId: item.seriesID
+            seriesId: item.seriesID,
+            isLive: mediaSource.isInfiniteStream == true
         )
     }
 
@@ -288,6 +306,11 @@ extension JellyfinAPIClient {
     func enforceContentAgeCap(on item: BaseItemDto, userId: String) async throws {
         let maxAge = getMaxContentAge()
         guard maxAge > 0 else { return }
+        // An unrated item passes the classifier, and a channel is always
+        // unrated: with a cap active it is refused outright.
+        if PlaybackNegotiationPolicy.channelRefusedByAgeCap(itemKind: item.type, hasAgeCap: true) {
+            throw JellyfinError.contentRestricted
+        }
         var seriesRating: String?
         if item.type == .episode || item.type == .season, let seriesId = item.seriesID {
             seriesRating = try await getItem(userId: userId, itemId: seriesId).officialRating
