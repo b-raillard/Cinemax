@@ -151,6 +151,14 @@
 "player.live.previousChannel" = "Vorheriger Sender";
 "player.live.nextChannel" = "Nächster Sender";
 "player.live.programme.a11y" = "Sendung, von %1$@ bis %2$@";
+"player.live.channels" = "Sender";
+"player.live.channels.a11y" = "Senderliste";
+"player.live.channels.close" = "Senderliste schließen";
+"player.live.channels.loading" = "Sender werden geladen …";
+"player.live.channels.empty" = "Keine Sender";
+"player.live.channels.empty.detail" = "Der Server bietet derzeit keine Sender an.";
+"player.live.channels.onAir" = "Läuft";
+"player.live.channels.row.a11y" = "Sender %1$@, %2$@";
 
 // MARK: - End of Series
 
@@ -928,6 +936,7 @@
 "player.autoSkipped.credits" = "Abspann übersprungen";
 "player.speed" = "Geschwindigkeit";
 "player.tabletop.speed" = "Tempo";
+"player.tabletop.pip" = "PiP";
 "player.audioDelay" = "Audioverzögerung";
 "player.audio.silentSuffix" = "(auf Apple-Geräten stumm)";
 "player.audio.silent.title" = "Auf Apple-Geräten stumm";

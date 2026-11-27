@@ -31,6 +31,8 @@ struct PlayerHUDAccessibility {
     let nextChannel: String
     /// The « EN DIRECT » badge, read in words rather than spelled out.
     let liveBadge: String
+    /// The « Chaînes » button of a channel's HUD (it opens the channel list).
+    let channels: String
     private let positionFormat: String
     private let programmeFormat: String
 
@@ -53,6 +55,7 @@ struct PlayerHUDAccessibility {
         previousChannel = localize("player.live.previousChannel")
         nextChannel = localize("player.live.nextChannel")
         liveBadge = localize("player.live.badge.a11y")
+        channels = localize("player.live.channels.a11y")
         programmeFormat = localize("player.live.programme.a11y")
     }
 
@@ -60,7 +63,7 @@ struct PlayerHUDAccessibility {
     var controlLabels: [String] {
         [skipBack, skipForward, play, pause, loading, scrubBar, previousEpisode,
          nextEpisode, audio, subtitles, speed, pictureInPicture, stats, close,
-         previousChannel, nextChannel, liveBadge]
+         previousChannel, nextChannel, liveBadge, channels]
     }
 
     /// The live programme bar — « Programme, de 20:30 à 22:05 ».

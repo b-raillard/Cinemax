@@ -602,6 +602,19 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private var isHoldBoosting = false
     private let speedButton = UIButton(type: .system)
     private let statsButton = UIButton(type: .system)
+    /// « Chaînes » — a channel with a channel list only (`showsChannelsButton`);
+    /// in both constraint sets (the speed slot in the regular cluster, a block
+    /// of the deck's settings row in table mode).
+    private let channelsButton = UIButton(type: .system)
+    /// The « Chaînes » panel while it is open (`openChannelsPanel`), hosted
+    /// over the picture in the rect `placeChannelsPanel` gives it.
+    private var channelsPanelHost: UIHostingController<LiveChannelPanel>?
+    private var channelsPanelConstraints: [NSLayoutConstraint] = []
+    /// Whether the active regular set put a channel's title under the cluster.
+    private var regularTitleStacked: Bool?
+    /// The title's own top (safe area + `titleTop`): off only while a
+    /// channel's title is stacked under the cluster.
+    private var titleTopConstraint: NSLayoutConstraint?
     #else
     // tvOS custom transport: a focusable scrub bar + a focusable control row.
     // No on-screen Play/Pause button — the Siri Remote has a physical one;
@@ -640,6 +653,17 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private let infoPanel = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
     private let infoPanelStack = UIStackView()
     private var infoPanelVisible = false
+    /// The « Chaînes » strip of a channel's HUD, above the control bar —
+    /// hidden (out of the focus map) for anything else and until a hidden-HUD
+    /// select asks for it (`showLiveChannels`).
+    private let channelStrip = TVLiveChannelStrip()
+    private var channelStripVisible = false
+    /// One-shot: the strip has just been asked for, focus goes to the CURRENT
+    /// channel (cleared once a card holds focus, or the strip closes).
+    private var channelStripWantsFocus = false
+    /// Between the strip and the control bar, full width: Down from any card
+    /// reaches the centred bar, Up from the bar reaches the strip.
+    private let channelStripGuide = UIFocusGuide()
     #endif
 
     /// Series name resolved by `fetchChapters`' `getItem` at playback start.
@@ -847,6 +871,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private var onScreenTitle: String
     /// The last channel list read from `liveChannels` (programme, logo).
     private var liveChannelList: [LiveChannel] = []
+    /// A read of `liveChannels` has landed, even an empty one: what tells the
+    /// « Chaînes » panel « loading » from « no channel » (`liveChannelList`
+    /// never stores an empty answer).
+    private var liveChannelListLoaded = false
     /// The programme read in flight, then its sleep until the next read.
     private var liveProgrammeTask: Task<Void, Never>?
     /// The channel an open of which `openingLabel` announces (nil: none).
@@ -1024,6 +1052,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// The two-finger Z: close the player, exactly as the ✕ does (so a
     /// Watch Together session still asks before leaving the group).
     override func accessibilityPerformEscape() -> Bool {
+        // The « Chaînes » panel peels first, like Menu on tvOS.
+        if channelsSurfaceOpen {
+            closeChannelsSurface()
+            return true
+        }
         closePlayer(.user)
         return true
     }
@@ -2318,7 +2351,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         contextLabelGap = contextGap
         NSLayoutConstraint.activate([contextGap, titleLead2])
         #else
-        titleLabel.topAnchor.constraint(equalTo: safe.topAnchor, constant: titleTop).isActive = true
+        // Required, as always. Stored: a channel's title in a narrow window
+        // goes UNDER the cluster instead, and only then is this deactivated
+        // (`makeRegularHUDConstraints`, `LiveTitlePlacement`).
+        let topConstraint = titleLabel.topAnchor.constraint(equalTo: safe.topAnchor, constant: titleTop)
+        topConstraint.isActive = true
+        titleTopConstraint = topConstraint
         // A channel's logo before the title (zero wide until one lands, so
         // anything else keeps its title exactly where it always was) and its
         // programme beneath.
@@ -2566,6 +2604,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         configureIOS(statsButton, "chart.xyaxis.line", pt: 17, loc.localized("player.stats"), compact: true)
         statsButton.addTarget(self, action: #selector(toggleStats), for: .touchUpInside)
         controlsContainer.addSubview(statsButton)
+        // « Chaînes »: shown on a channel with a channel list only
+        // (`applyLiveVisibility`), in the speed slot a channel leaves empty.
+        configureIOS(channelsButton, "list.bullet", pt: 17, hudA11y.channels, compact: true)
+        channelsButton.addTarget(self, action: #selector(channelsTapped), for: .touchUpInside)
+        channelsButton.isHidden = true
+        controlsContainer.addSubview(channelsButton)
 
         transportRow.translatesAutoresizingMaskIntoConstraints = false
         transportRow.axis = .horizontal
@@ -2655,7 +2699,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Above the scrub block, which hosts it in table mode.
         setupLiveRow()
 
-        regularHUDConstraints = makeRegularHUDConstraints()
+        regularHUDConstraints = makeRegularHUDConstraints(size: view.bounds.size)
         NSLayoutConstraint.activate(regularHUDConstraints)
 
         // Trickplay preview floats above the slider, tracking the thumb.
@@ -2672,7 +2716,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// The HUD as it always was. Rebuilt on every switch back to regular: the
     /// table mode moves the very same views. Re-creates the five edges
     /// `applySideColumnReach()` adjusts, so it never mutates dead constraints.
-    private func makeRegularHUDConstraints() -> [NSLayoutConstraint] {
+    private func makeRegularHUDConstraints(size: CGSize) -> [NSLayoutConstraint] {
         let safe = view.safeAreaLayoutGuide
         // Anchor the top-right cluster to the container's OWN safe area (it's
         // pinned to the screen edges, so this equals the screen safe area) —
@@ -2690,17 +2734,32 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // A channel has no speed button: the stats button closes the gap.
         let hidden = LivePlaybackPolicy.hiddenControls(isLive: isLive)
         liveLayoutBuiltFor = isLive
-        let statsNeighbour: UIButton = hidden.contains(.speed) ? pipButton : speedButton
+        let speedSlot: UIButton = hidden.contains(.speed) ? pipButton : speedButton
+        // « Chaînes » takes that gap back on a channel with a list, so the
+        // cluster keeps a film's count in portrait.
+        let statsNeighbour: UIButton = offersChannelList ? channelsButton : speedSlot
         // The live row takes the (hidden) slider's place — and so its side
         // reach on the iPhone Duo closed (`applySideColumnReach`).
         let liveRow = liveRowConstraints(leading: slider.leadingAnchor, trailing: slider.trailingAnchor,
                                          centerY: slider.centerYAnchor, inset: 0)
-        return liveRow + [
-            programmeLabel.trailingAnchor.constraint(lessThanOrEqualTo: statsButton.leadingAnchor, constant: -12),
+        // A channel in a narrow window: the title block goes under the
+        // cluster, at full width — beside six icons it was cut to « Ba… »
+        // (owner: a short label, never a truncation). Anything else keeps the
+        // title beside the cluster, which it must never run under.
+        let stacked = LiveTitlePlacement.stacksBelowCluster(isLive: isLive, viewWidth: size.width)
+        regularTitleStacked = stacked
+        // Films and episodes keep exactly their own top; only a stacked
+        // channel title hangs from the cluster instead.
+        titleTopConstraint?.isActive = !stacked
+        let titleRow: [NSLayoutConstraint] = stacked
+            ? [titleLabel.topAnchor.constraint(equalTo: closeButton.bottomAnchor, constant: 4)]
+            : [programmeLabel.trailingAnchor.constraint(lessThanOrEqualTo: statsButton.leadingAnchor, constant: -12),
+               titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: statsButton.leadingAnchor, constant: -12)]
+        return liveRow + titleRow + [
+            channelsButton.trailingAnchor.constraint(equalTo: speedSlot.leadingAnchor, constant: -4),
+            channelsButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             closeTrailing,
             closeButton.topAnchor.constraint(equalTo: cSafe.topAnchor, constant: 8),
-            // Title can never run under the top-right cluster.
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: statsButton.leadingAnchor, constant: -12),
             subtitleButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -4),
             subtitleButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             audioButton.trailingAnchor.constraint(equalTo: subtitleButton.leadingAnchor, constant: -4),
@@ -2850,17 +2909,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             guard presentedViewController == nil else { break }
             if zapLive(forward: intent == .zapNext) { return }
         case .revealWithChannels:
-            revealControls()
+            // The strip first: the reveal's focus pass then lands on the
+            // current channel (`channelStripWantsFocus`).
             showLiveChannels()
+            revealControls()
             return
         }
         revealControls()
     }
-
-    /// The channel strip's entry point: `.revealWithChannels` (select on a
-    /// channel, HUD hidden) reveals the info bar, then calls this. There is
-    /// no strip yet, so it shows nothing more.
-    private func showLiveChannels() {}
 
     /// The remote's click, or Enter on a hardware keyboard (the simulator).
     private static func isSelectPress(_ press: UIPress) -> Bool {
@@ -2949,6 +3005,20 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             performHiddenHUDIntent(intent)
             return
         }
+        // A channel's HUD with the strip closed (after a pick, a Down, Menu):
+        // Up from the control bar brings the strip back, on the current
+        // channel. Nothing is focusable above the bar on a channel, so the
+        // focus engine would do nothing. A film never comes here (its scrub
+        // bar is above the bar).
+        if isLive, offersChannelList, !channelStripVisible,
+           controlBar.arrangedSubviews.contains(where: { $0.isFocused && !$0.isHidden }),
+           presses.contains(where: { $0.type == .upArrow || $0.key?.keyCode == .keyboardUpArrow }) {
+            showLiveChannels()
+            setNeedsFocusUpdate()
+            updateFocusIfNeeded()
+            scheduleHideControls()
+            return
+        }
         scheduleHideControls() // visible: any press keeps it alive
         super.pressesBegan(presses, with: event)
     }
@@ -2959,6 +3029,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
         super.didUpdateFocus(in: context, with: coordinator)
         if controlsContainer.alpha > 0 { scheduleHideControls() }
+        updateChannelStripGuide(nextFocused: context.nextFocusedView)
         guard !chapterScroll.isHidden else { return }
         let inChapters = (context.nextFocusedItem as? UIView).map { v -> Bool in
             var cur: UIView? = v
@@ -2969,6 +3040,24 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         if chapterHeightConstraint?.constant != target {
             chapterHeightConstraint?.constant = target
             coordinator.addCoordinatedAnimations({ self.view.layoutIfNeeded() })
+        }
+    }
+
+    /// The guide between the strip and the control bar points at the OTHER
+    /// side of wherever focus now is: from a card, Down reaches the centred
+    /// bar whatever the card's column; from the bar, Up comes back to the card
+    /// last stood on (else the current channel).
+    private func updateChannelStripGuide(nextFocused: UIView?) {
+        guard channelStripVisible else { return }
+        if let card = nextFocused as? TVLiveChannelCard {
+            channelStripWantsFocus = false
+            channelStrip.lastFocusedCard = card
+            // Logos follow focus: the cards near it fetch, the far ones cancel.
+            channelStrip.loadLogos(around: card)
+            channelStripGuide.preferredFocusEnvironments = [tvAudioButton.isHidden ? controlBar : tvAudioButton]
+        } else {
+            channelStripGuide.preferredFocusEnvironments = [channelStrip.lastFocusedCard ?? channelStrip.currentCard]
+                .compactMap { $0 }
         }
     }
 
@@ -3130,6 +3219,29 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         ch.isActive = true
         chapterHeightConstraint = ch
 
+        // « Chaînes » (a channel only, `showLiveChannels`): the first row above
+        // the control bar, over the programme row (`tvScrub`'s, unfocusable on
+        // a channel). Hidden, it is out of the focus map and moves nothing.
+        channelStrip.isHidden = true
+        channelStrip.onPick = { [weak self] id in
+            guard let self, let channel = self.liveChannel(id) else { return }
+            self.pickChannel(channel)
+        }
+        controlsContainer.addSubview(channelStrip)
+        controlsContainer.addLayoutGuide(channelStripGuide)
+        channelStripGuide.isEnabled = false
+        NSLayoutConstraint.activate([
+            // Cards start at the page margin (64): 16 + the strip's 48 inset.
+            channelStrip.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+            channelStrip.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            channelStrip.heightAnchor.constraint(equalToConstant: TVLiveChannelStrip.height),
+            channelStrip.bottomAnchor.constraint(equalTo: tvScrub.topAnchor, constant: -36),
+            channelStripGuide.leadingAnchor.constraint(equalTo: channelStrip.leadingAnchor),
+            channelStripGuide.trailingAnchor.constraint(equalTo: channelStrip.trailingAnchor),
+            channelStripGuide.topAnchor.constraint(equalTo: channelStrip.bottomAnchor),
+            channelStripGuide.bottomAnchor.constraint(equalTo: controlBar.topAnchor)
+        ])
+
         // Trickplay preview floats above the scrub bar, tracking the position.
         let previewCenterX = scrubPreview.centerXAnchor.constraint(equalTo: tvScrub.leadingAnchor)
         scrubPreviewCenterX = previewCenterX
@@ -3224,6 +3336,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #endif
         if infoPanelVisible {
             setInfoPanelVisible(false)
+        } else if channelsSurfaceOpen {
+            // The « Chaînes » strip peels before the HUD it sits in.
+            closeChannelsSurface()
         } else if controlsContainer.alpha > 0 {
             hideControlsWorkItem?.cancel()
             hideControlsImmediately()
@@ -3758,7 +3873,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             simulateTabletop: UIDevice.current.userInterfaceIdiom == .phone
                 && UserDefaults.standard.bool(forKey: SettingsKey.debugSimulateTabletop))
         let mode = PlayerPostureLayout.mode(hinge: hinge, viewSize: size ?? view.bounds.size)
-        guard force || mode != layoutMode else { return }
+        // A channel's title moves under the cluster in a narrow window: a
+        // rotation inside the regular mode rebuilds the set when that flips.
+        let titleFlips = mode == .regular && regularTitleStacked != LiveTitlePlacement.stacksBelowCluster(
+            isLive: isLive, viewWidth: (size ?? view.bounds.size).width)
+        guard force || mode != layoutMode || titleFlips else { return }
         // Never under a finger on the slider: the swap moves and resizes it,
         // and re-arming the auto-hide would fade the HUD mid-drag.
         // `scrubberDone` applies it.
@@ -3775,10 +3894,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         areaBottom.isActive = true
         videoAreaBottom = areaBottom
         if tabletop {
+            // The hidden title keeps its usual place in table mode.
+            titleTopConstraint?.isActive = true
             tabletopHUDConstraints = makeTabletopHUDConstraints()
             NSLayoutConstraint.activate(tabletopHUDConstraints)
         } else {
-            regularHUDConstraints = makeRegularHUDConstraints()
+            regularHUDConstraints = makeRegularHUDConstraints(size: size ?? view.bounds.size)
             NSLayoutConstraint.activate(regularHUDConstraints)
         }
         tabletopBackdrop.isHidden = !tabletop
@@ -3792,6 +3913,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         NSLayoutConstraint.deactivate(tabletop ? statsOneColumn : statsTwoColumns)
         NSLayoutConstraint.activate(tabletop ? statsTwoColumns : statsOneColumn)
         if statsVisible { refreshStats() }
+        // An open « Chaînes » panel follows: the deck in table mode, the side
+        // or the lower part otherwise.
+        placeChannelsPanel(size: size)
         if size == nil { UIView.animate(withDuration: 0.3) { self.view.layoutIfNeeded() } }
         updateMirror()
         if tabletop {
@@ -3922,7 +4046,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Settings: equal-width blocks; Chapters only when there are chapters;
         // neither Speed nor Chapters on a channel (a hidden block would still
         // hold its slot).
+        // « Chaînes » only on a channel with a list: it opens the panel over
+        // the deck (`LiveChannelPanelPlacement.lowerHalf`) — a permanent list
+        // has no room beside the film bar, transport, programme and settings.
         let settings: [UIButton] = [subtitleButton, audioButton]
+            + (offersChannelList ? [channelsButton] : [])
             + (hidden.contains(.speed) ? [] : [speedButton])
             + (!hidden.contains(.chapters) && chapterStartTicks.count > 1 ? [chaptersButton] : [])
             + [pipButton]
@@ -3964,7 +4092,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         programmeLabel.accessibilityElementsHidden = tabletop
         transportRow.alignment = tabletop ? .fill : .center
         transportRow.spacing = tabletop ? 10 : 24
-        let resizable: [UIButton] = [subtitleButton, audioButton, speedButton, chaptersButton, pipButton,
+        let resizable: [UIButton] = [subtitleButton, audioButton, speedButton, chaptersButton, channelsButton, pipButton,
                                      prevButton, skipBackButton, playPauseButton, skipFwdButton, nextButton,
                                      closeButton]
         if tabletop {
@@ -3979,8 +4107,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             nextButton.configuration = TabletopHUDStyle.block(symbol: "forward.end.fill", pointSize: 26)
             skipBackButton.configuration = TabletopHUDStyle.block(symbol: PlayerSkipConfig.backwardSymbol, pointSize: 38)
             skipFwdButton.configuration = TabletopHUDStyle.block(symbol: PlayerSkipConfig.forwardSymbol, pointSize: 38)
+            // A short title of its own: « Image dans l'image » was cut to
+            // « Image dan… » in a four-block row. VoiceOver keeps the long one.
             pipButton.configuration = TabletopHUDStyle.block(symbol: "pip.enter", pointSize: 22,
-                                                             title: loc.localized("player.pip"))
+                                                             title: loc.localized("player.tabletop.pip"))
+            pipButton.accessibilityLabel = loc.localized("player.pip")
         } else {
             var closeConfig = UIButton.Configuration.plain()
             closeConfig.image = UIImage(systemName: "xmark",
@@ -4000,6 +4131,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             configureIOS(audioButton, "waveform", pt: 17, loc.localized("player.audio"), compact: true)
             configureIOS(subtitleButton, "captions.bubble", pt: 17, loc.localized("player.subtitles"), compact: true)
             configureIOS(speedButton, "gauge.with.needle", pt: 17, loc.localized("player.speed"), compact: true)
+            configureIOS(channelsButton, "list.bullet", pt: 17, hudA11y.channels, compact: true)
             playPauseButton.configuration = {
                 var cfg = UIButton.Configuration.plain()
                 cfg.baseForegroundColor = .white
@@ -4047,6 +4179,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         speedButton.accessibilityValue = speedValue
         chaptersButton.configuration = TabletopHUDStyle.block(symbol: "list.bullet", pointSize: 22,
                                                               title: loc.localized("player.chapters"))
+        // Never beside the chapters block: a channel has none.
+        channelsButton.configuration = TabletopHUDStyle.block(symbol: "list.bullet", pointSize: 22,
+                                                              title: loc.localized("player.live.channels"))
         lockButton.configuration = TabletopHUDStyle.lock(locked: hudLocked, accent: Self.accentColor())
         lockButton.accessibilityLabel = loc.localized(hudLocked ? "player.tabletop.lock.locked"
                                                                 : "player.tabletop.lock.unlocked")
@@ -4055,13 +4190,21 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             .joined(separator: " · ")
         // `titleLabel` follows episode navigation; `titleText` is the opening title.
         let currentTitle = titleLabel.text ?? titleText
-        // A channel: its programme beneath (none without a guide), its logo
-        // as the thumbnail when it has one.
-        let subtitle = isLive ? programmeLabel.text : (detail.isEmpty ? nil : detail)
-        let thumbnail = isLive ? (channelLogoView.image.map(Self.deckLogo) ?? tabletopThumbnail) : tabletopThumbnail
-        titleBlockButton.accessibilityLabel = [currentTitle, isLive ? subtitle : nil].compactMap { $0 }
+        // A channel: its NAME as the title, « number · programme » beneath
+        // (`LiveDeckTitle`) — the « 2 · Ban… » title was cut; its logo as the
+        // thumbnail when it has one, else NONE: a frame of the picture (shown
+        // just above anyway) took 82 pt from the name and cut it again
+        // (« Banc Ci… », simulator 2026-11-27).
+        let deck = isLive
+            ? LiveDeckTitle.compose(channel: liveChannel(liveHeadingId), programme: liveShownProgramme,
+                                    fallbackTitle: currentTitle)
+            : nil
+        let title = deck?.title ?? currentTitle
+        let subtitle = deck.map(\.subtitle) ?? (detail.isEmpty ? nil : detail)
+        let thumbnail = isLive ? channelLogoView.image.map(Self.deckLogo) : tabletopThumbnail
+        titleBlockButton.accessibilityLabel = [title, isLive ? subtitle : nil].compactMap { $0 }
             .joined(separator: ", ")
-        titleBlockButton.configuration = TabletopHUDStyle.titleBlock(title: currentTitle,
+        titleBlockButton.configuration = TabletopHUDStyle.titleBlock(title: title,
                                                                      subtitle: subtitle,
                                                                      thumbnail: thumbnail)
         titleBlockButton.menu = UIMenu(children: [
@@ -4093,6 +4236,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     @objc private func handleDeckTap() {
+        if channelsSurfaceOpen {
+            closeChannelsSurface()
+            return
+        }
         if controlsVisible {
             if PlayerPostureLayout.tapHides(mode: layoutMode, locked: hudLocked) { hideControlsImmediately() }
         } else {
@@ -4103,7 +4250,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
-        coordinator.animate(alongsideTransition: { _ in self.applyLayoutMode(size: size) })
+        coordinator.animate(alongsideTransition: { _ in
+            self.applyLayoutMode(size: size)
+            // A rotation inside one mode moves the panel too (side ⇄ bottom).
+            self.placeChannelsPanel(size: size)
+        })
     }
     #endif
 
@@ -4155,8 +4306,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // control-bar button the viewer stands on (after « Chaîne suivante »,
         // the swap's end must not move them onto « précédente »); else the
         // audio button — never hidden, and a second click there zaps nothing;
-        // else the bar.
-        if let focused = controlBar.arrangedSubviews.first(where: { $0.isFocused }) { return [focused] }
+        // else the bar. The « Chaînes » strip, just asked for, takes the first
+        // focus on the CURRENT channel; once there, a card held keeps it.
+        if channelStripVisible, channelStripWantsFocus, let card = channelStrip.currentCard { return [card] }
+        // `!isHidden`: a button hidden under focus (a neighbour gone after a
+        // zap) still reports `isFocused` until the engine moves on.
+        if let focused = controlBar.arrangedSubviews.first(where: { $0.isFocused && !$0.isHidden }) { return [focused] }
+        if channelStripVisible, let card = channelStrip.focusedCard { return [card] }
         if !tvAudioButton.isHidden { return [tvAudioButton] }
         return [controlBar]
     }
@@ -5116,6 +5272,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             showSkipHUD(liveOpeningTitle(opening), duration: 2.5)
         }
         #endif
+        // The channel reached, for VoiceOver (« Ouverture de … » was said at the start).
+        if isLive, let opening = liveOpening {
+            announceLive(liveOpeningTitle(opening))
+        }
         endLiveOpening()
         cancelOpenWatchdog()
         // Only an OPEN takes a stale alert down (a stalled handshake that
@@ -5721,10 +5881,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // assigning them); previous / next and the title, moved to the target
         // at the press (`headLiveZap`), come back to it in `reopenLive`.
         if isLive {
-            showSkipHUD(
-                restricted ? loc.localized("detail.restricted.title") : loc.localized("player.live.zapFailed", targetTitle),
-                duration: 2.5
-            )
+            let failure = restricted ? loc.localized("detail.restricted.title") : loc.localized("player.live.zapFailed", targetTitle)
+            showSkipHUD(failure, duration: 2.5)
+            announceLive(failure)
             reopenLive(reason: restricted ? "zap refused by the age cap" : "zap failed")
             return
         }
@@ -5776,6 +5935,15 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         return true
     }
 
+    /// A channel picked in the « Chaînes » panel / strip: the SAME entry as
+    /// previous / next (`navigateToEpisode` → the chained live swap, one close
+    /// per open), so quick picks behave like quick presses. Picking the
+    /// channel already headed to does nothing.
+    private func zapLive(to channel: LiveChannel) {
+        guard isLive, case .zap(let ref) = LiveChannelPick.decide(channel, headingId: liveHeadingId) else { return }
+        navigateToEpisode(ref)
+    }
+
     /// A zap starts (`navigateToEpisode`, leaving a channel): previous / next,
     /// the title, the lock-screen buttons and the programme describe the
     /// target from the press on. `returnLiveHeadingToScreen` undoes it.
@@ -5808,6 +5976,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         nextEpisode = next
         refreshEpisodeButtons()
         titleLabel.text = title
+        liveNavigationTitle = title
         // The lock-screen buttons capture their destination: re-armed, or
         // they keep aiming at the neighbour of the channel left.
         remoteCommands.attach(previous: previous, next: next, hasNavigator: true)
@@ -5820,6 +5989,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private func showLiveOpening(of channelId: String, fallbackName: String) {
         liveOpening = (channelId, fallbackName)
         renderOpeningLabel()
+        // The label is not an element anyone swipes to: say it.
+        announceLive(loc.localized("player.live.opening", liveOpeningTitle((channelId, fallbackName))))
     }
 
     /// The channel an open announces, « number · name » as everywhere else
@@ -5828,6 +5999,15 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private func liveOpeningTitle(_ opening: (id: String, fallbackName: String)) -> String {
         guard let channel = liveChannel(opening.id), !channel.name.isEmpty else { return opening.fallbackName }
         return LiveChannelNavigation.title(for: channel)
+    }
+
+    /// A live announcement for VoiceOver, QUEUED behind the one being
+    /// spoken: « Impossible d'ouvrir … » is followed in the same run-loop turn
+    /// by the re-open's « Ouverture de … », and a fast open by the channel's
+    /// name — a plain announcement cut the previous one off at once.
+    private func announceLive(_ text: String) {
+        UIAccessibility.post(notification: .announcement, argument: NSAttributedString(
+            string: text, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
     }
 
     /// An open has shown its media: nothing left to announce.
@@ -5841,8 +6021,237 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         liveChannelList.first { $0.id == id }
     }
 
+    // MARK: - Live TV: the « Chaînes » panel (iOS) and strip (tvOS)
+
+    private lazy var channelsPanelStrings = LiveChannelPanelStrings { [self] key in loc.localized(key) }
+
+    /// A channel the player can list AND zap from: the « Chaînes » button
+    /// (iOS) and the strip (tvOS) exist for it only. The navigator too — a
+    /// pick goes through `navigateToEpisode`, which does nothing without one
+    /// (a channel missing from the list its caller built the navigation on).
+    private var offersChannelList: Bool { isLive && liveChannels != nil && episodeNavigator != nil }
+
+    #if os(iOS)
+    private var channelsSurfaceOpen: Bool { channelsPanelHost != nil }
+    #else
+    private var channelsSurfaceOpen: Bool { channelStripVisible }
+    #endif
+
+    private var channelsPanelPhase: LiveChannelPanelPhase {
+        .phase(channelCount: liveChannelList.count, hasLoaded: liveChannelListLoaded)
+    }
+
+    /// The logo the HUD itself shows (same width, same tag: one cache entry).
+    private func channelLogoURL(_ channel: LiveChannel) -> URL? {
+        channel.logoTag.map { imageBuilder.imageURL(itemId: channel.id, imageType: .primary, maxWidth: 120, tag: $0) }
+    }
+
+    /// Re-renders an open panel / strip from the list and the heading — called
+    /// by `renderLiveProgramme`, i.e. on every read that lands and every zap.
+    private func refreshChannelsPanel() {
+        guard channelsSurfaceOpen else { return }
+        #if os(iOS)
+        channelsPanelHost?.rootView = makeChannelsPanel()
+        #else
+        renderChannelStrip()
+        #endif
+    }
+
+    /// A row picked: the panel closes, the channel opens (`LiveChannelPick`).
+    /// VoiceOver is not moved back to the button: the opening is announced.
+    private func pickChannel(_ channel: LiveChannel) {
+        closeChannelsSurface(returnFocus: false)
+        zapLive(to: channel)
+    }
+
+    /// Closes the panel / strip and hands the HUD back to its timer.
+    private func closeChannelsSurface(returnFocus: Bool = true) {
+        guard channelsSurfaceOpen else { return }
+        #if os(iOS)
+        dismissChannelsPanel(returnFocus: returnFocus)
+        #else
+        hideChannelStrip()
+        #endif
+        if controlsVisible { scheduleHideControls() }
+    }
+
+    #if os(iOS)
+    private func makeChannelsPanel() -> LiveChannelPanel {
+        LiveChannelPanel(
+            channels: liveChannelList,
+            currentId: liveHeadingId,
+            onPick: { [weak self] channel in self?.pickChannel(channel) },
+            hasLoaded: liveChannelListLoaded,
+            accent: Color(uiColor: Self.accentColor()),
+            strings: channelsPanelStrings,
+            logoURL: { [weak self] channel in self?.channelLogoURL(channel) },
+            onClose: { [weak self] in self?.closeChannelsSurface() }
+        )
+    }
+
+    @objc private func channelsTapped() {
+        if channelsSurfaceOpen { closeChannelsSurface() } else { openChannelsPanel() }
+    }
+
+    /// Hosts the panel over the picture. The HUD stays up behind it and does
+    /// not auto-hide while it is open (`scheduleHideControls`); a pick, its ✕,
+    /// the button again or a tap on the picture closes it.
+    private func openChannelsPanel() {
+        guard offersChannelList, !channelsSurfaceOpen, !isTearingDown else { return }
+        hideControlsWorkItem?.cancel()
+        let host = UIHostingController(rootView: makeChannelsPanel())
+        host.view.backgroundColor = .clear
+        host.overrideUserInterfaceStyle = .dark
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(host)
+        view.addSubview(host.view)
+        host.didMove(toParent: self)
+        channelsPanelHost = host
+        // Modal for VoiceOver: the HUD behind it is out of reach while it is up.
+        host.view.accessibilityViewIsModal = true
+        placeChannelsPanel()
+        view.layoutIfNeeded()
+        host.view.alpha = 0
+        if MotionEffects.isEnabledNow { host.view.transform = channelsPanelOffstage() }
+        UIView.animate(withDuration: CinemaMotion.overlaySlide, delay: 0, options: [.curveEaseOut]) {
+            host.view.alpha = 1
+            host.view.transform = .identity
+        }
+        // A fresh read at each opening — the client's 60 s cache makes it
+        // cheap — while the list already held shows at once.
+        refreshLiveProgramme()
+        UIAccessibility.post(notification: .screenChanged, argument: host.view)
+    }
+
+    private func dismissChannelsPanel(returnFocus: Bool = true) {
+        guard let host = channelsPanelHost else { return }
+        let offstage = MotionEffects.isEnabledNow ? channelsPanelOffstage() : .identity
+        channelsPanelHost = nil
+        // The constraints leave with the view, after the fade.
+        channelsPanelConstraints = []
+        host.willMove(toParent: nil)
+        UIView.animate(withDuration: CinemaMotion.overlaySlideOut, delay: 0, options: [.curveEaseIn]) {
+            host.view.alpha = 0
+            host.view.transform = offstage
+        } completion: { _ in
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+        }
+        if returnFocus, !channelsButton.isHidden, controlsVisible {
+            UIAccessibility.post(notification: .screenChanged, argument: channelsButton)
+        }
+    }
+
+    private func channelsPanelPlacement(size: CGSize) -> LiveChannelPanelPlacement {
+        .placement(tabletop: layoutMode == .tabletop,
+                   regularWidth: traitCollection.horizontalSizeClass == .regular,
+                   viewSize: size)
+    }
+
+    /// Where the panel slides in from: its own side.
+    private func channelsPanelOffstage() -> CGAffineTransform {
+        let distance = CinemaMotion.overlaySlideDistance
+        switch channelsPanelPlacement(size: view.bounds.size) {
+        case .trailing: return CGAffineTransform(translationX: distance, y: 0)
+        case .bottomSheet, .lowerHalf: return CGAffineTransform(translationX: 0, y: distance)
+        }
+    }
+
+    /// The panel's rect for the current layout: the right side (landscape,
+    /// iPad), the lower part (iPhone portrait), the deck (table mode).
+    /// Re-run on every layout switch and size transition while it is open.
+    private func placeChannelsPanel(size: CGSize? = nil) {
+        guard let panel = channelsPanelHost?.view else { return }
+        NSLayoutConstraint.deactivate(channelsPanelConstraints)
+        let size = size ?? view.bounds.size
+        let safe = view.safeAreaLayoutGuide
+        switch channelsPanelPlacement(size: size) {
+        case .trailing:
+            // 40 %, 360 at most — and never past the centre + 48 pt, so
+            // play / pause (centred) stays clear of it: on a landscape iPhone
+            // 350 pt still covered half of its glyph (simulator, 2026-11-27);
+            // the bound gives ≈ 320 pt there, 360 on an iPad.
+            let width = panel.widthAnchor.constraint(equalToConstant: min(360, size.width * 0.40))
+            width.priority = .defaultHigh
+            channelsPanelConstraints = [
+                panel.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
+                panel.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -8),
+                panel.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -8),
+                width,
+                panel.leadingAnchor.constraint(greaterThanOrEqualTo: view.centerXAnchor, constant: 48)
+            ]
+        case .bottomSheet:
+            channelsPanelConstraints = [
+                panel.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 8),
+                panel.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -8),
+                panel.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -8),
+                panel.heightAnchor.constraint(equalToConstant: size.height * 0.55)
+            ]
+        case .lowerHalf:
+            // The deck's own margins (`makeTabletopHUDConstraints`).
+            channelsPanelConstraints = [
+                panel.topAnchor.constraint(equalTo: view.centerYAnchor, constant: 18),
+                panel.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 18),
+                panel.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -18),
+                panel.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -6)
+            ]
+        }
+        NSLayoutConstraint.activate(channelsPanelConstraints)
+    }
+    #else
+    private func renderChannelStrip() {
+        let now = Date()
+        let current = liveHeadingId
+        let rows = liveChannelList.map { LiveChannelRow(channel: $0, currentId: current, now: now) }
+        let token = info.authToken
+        let logos = Dictionary(liveChannelList.compactMap { channel in
+            channelLogoURL(channel).map { (channel.id, (url: $0, token: token)) }
+        }, uniquingKeysWith: { first, _ in first })
+        channelStrip.render(rows: rows, phase: channelsPanelPhase, strings: channelsPanelStrings,
+                            accent: Self.accentColor(), logos: logos)
+        // The cards may have just landed (the list was loading): focus goes
+        // to the current channel, once.
+        if channelStripWantsFocus, controlsContainer.alpha > 0 {
+            controlsContainer.layoutIfNeeded()
+            setNeedsFocusUpdate()
+            updateFocusIfNeeded()
+        }
+    }
+
+    /// The strip's entry point: `.revealWithChannels` (select on a channel,
+    /// HUD hidden) calls this BEFORE revealing the HUD, so the reveal's focus
+    /// pass lands on the current channel rather than on the control bar.
+    private func showLiveChannels() {
+        guard offersChannelList else { return }
+        channelStripVisible = true
+        channelStripWantsFocus = true
+        channelStrip.isHidden = false
+        channelStripGuide.isEnabled = true
+        renderChannelStrip()
+        renderOpeningLabel()
+        controlsContainer.layoutIfNeeded()
+        // A fresh read at each opening (60 s client cache), the list held
+        // meanwhile on screen.
+        refreshLiveProgramme()
+    }
+
+    private func hideChannelStrip() {
+        guard channelStripVisible else { return }
+        channelStripVisible = false
+        channelStripWantsFocus = false
+        channelStrip.isHidden = true
+        channelStripGuide.isEnabled = false
+        renderOpeningLabel()
+        setNeedsFocusUpdate()
+        updateFocusIfNeeded()
+    }
+    #endif
+
     /// The programme title last rendered (nil: none shown).
     private var liveShownProgramme: String?
+    /// The title the zap (or the open) gave the channel headed to — « 2 · Banc
+    /// Ciné » — while the list does not know it (`LiveDeckTitle`'s fallback).
+    private var liveNavigationTitle: String?
 
     /// The ONE place `LivePlaybackPolicy.hiddenControls` reaches the views.
     /// Called at open and after every swap (zap or re-open), and — for the
@@ -5887,6 +6296,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private func applyLiveChannelList(_ channels: [LiveChannel], readFor channelId: String) -> TimeInterval? {
         guard !isTearingDown, isLive else { return nil }
         if !channels.isEmpty { liveChannelList = channels }
+        liveChannelListLoaded = true
         renderLiveProgramme()
         guard liveHeadingId == channelId else { return nil }
         return LivePlaybackPolicy.programmeRefreshDelay(programEnd: liveChannel(channelId)?.programEnd, now: Date())
@@ -5902,6 +6312,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Now Playing names the channel on screen, not one still opening.
         if liveZapTarget == nil { nowPlaying.updateSubtitle(programme) }
         renderLiveProgrammeViews(channel: channel, programme: programme, now: now)
+        // The panel / strip follow the same reads and the same heading.
+        refreshChannelsPanel()
     }
 
     /// The 1 s heartbeat: the bar moves on, and a programme whose end has
@@ -5927,8 +6339,19 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     #endif
 
     private func renderLiveProgrammeViews(channel: LiveChannel?, programme: String?, now: Date) {
+        #if os(iOS)
+        // The short form on iOS, as the film bar (`LiveDeckTitle`): the
+        // channel's NAME as the title, « number · programme » beneath — the
+        // cluster left « 1 · Ba… / Mire e… » in portrait.
+        let lines = LiveDeckTitle.compose(channel: channel, programme: programme,
+                                          fallbackTitle: liveNavigationTitle ?? titleText)
+        titleLabel.text = lines.title
+        programmeLabel.text = lines.subtitle
+        setProgrammeLineVisible(lines.subtitle != nil)
+        #else
         programmeLabel.text = programme
         setProgrammeLineVisible(programme != nil)
+        #endif
         let progress = programme == nil ? nil
             : LivePlaybackPolicy.programProgress(start: channel?.programStart, end: channel?.programEnd, now: now)
         if let progress, let start = channel?.programStart, let end = channel?.programEnd {
@@ -6019,7 +6442,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// takes the spinner down — the give-up, the paused release, the
     /// teardown — can leave the announcement behind.
     private func updateOpeningLabelVisibility(loading: Bool) {
-        openingLabel.isHidden = !(loading && isLive && !mediaConfirmedOpen && liveOpening != nil)
+        var visible = loading && isLive && !mediaConfirmedOpen && liveOpening != nil
+        #if os(tvOS)
+        // Not over the « Chaînes » strip: it comes back when the strip goes.
+        visible = visible && !channelStripVisible
+        #endif
+        openingLabel.isHidden = !visible
     }
 
     /// The view half of `applyLiveMode`. Chapters, « Passer » and the next-up
@@ -6034,6 +6462,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         skipFwdButton.isHidden = hidden.contains(.skipForward)
         speedButton.isHidden = hidden.contains(.speed)
         if hidden.contains(.chapters) { chaptersButton.isHidden = true }
+        channelsButton.isHidden = !offersChannelList
         #else
         // The bar gives way to the programme bar on its row; hidden, it also
         // leaves the focus chain (`preferredFocusEnvironments` then names the
@@ -6058,6 +6487,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let live = isLive
         liveBadge.isHidden = !live
         if !live {
+            // A film never keeps the « Chaînes » panel / strip.
+            closeChannelsSurface()
             liveOpening = nil
             openingLabel.isHidden = true
             for view in [liveProgress, liveStartLabel, liveEndLabel] as [UIView] { view.isHidden = true }
@@ -6573,6 +7004,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             guard let self else { return }
             self.lastTapTime = 0
             self.pendingTapWork = nil
+            // A tap on the picture beside the « Chaînes » panel closes it,
+            // and only it: the HUD stays, back on its timer.
+            if self.channelsSurfaceOpen {
+                self.closeChannelsSurface()
+                return
+            }
             if self.controlsVisible {
                 // Table mode, deck locked: a tap never hides it (only the lock decides).
                 if PlayerPostureLayout.tapHides(mode: self.layoutMode, locked: self.hudLocked) {
@@ -6651,7 +7088,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === dismissPan,
               let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
-        guard !isScrubbing else { return false }
+        // Under the « Chaînes » panel a swipe on the picture is not a close.
+        guard !isScrubbing, !channelsSurfaceOpen else { return false }
         let v = pan.velocity(in: view)
         return v.y > 0 && abs(v.y) > abs(v.x)
     }
@@ -6850,11 +7288,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Never auto-hide while a track/chapter picker is up — the controls must
         // stay put behind it so focus returns somewhere sensible.
         if pickerPresented { return }
+        // Nor under the « Chaînes » panel / strip: it closes on a pick, its ✕,
+        // a tap on the picture or Menu — never on a timer.
+        if channelsSurfaceOpen { return }
         // Nor under VoiceOver: a HUD that fades every 4 s takes the element the
         // user is swiping to away from under them (audit 2026-09-22, U6).
         if UIAccessibility.isVoiceOverRunning { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.pickerPresented else { return }
+            guard let self, !self.pickerPresented, !self.channelsSurfaceOpen else { return }
             self.hideControlsImmediately()
         }
         hideControlsWorkItem = work
@@ -6870,8 +7311,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         UIView.animate(withDuration: 0.25) { self.controlsContainer.alpha = 0 }
         controlsContainer.isUserInteractionEnabled = false
         #if os(tvOS)
+        // The strip lives in the HUD: it goes with it.
+        hideChannelStrip()
         setNeedsFocusUpdate()
         updateFocusIfNeeded()
+        #else
+        dismissChannelsPanel()
         #endif
     }
 

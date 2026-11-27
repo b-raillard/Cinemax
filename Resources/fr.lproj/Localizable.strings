@@ -151,6 +151,14 @@
 "player.live.previousChannel" = "Chaîne précédente";
 "player.live.nextChannel" = "Chaîne suivante";
 "player.live.programme.a11y" = "Programme, de %1$@ à %2$@";
+"player.live.channels" = "Chaînes";
+"player.live.channels.a11y" = "Liste des chaînes";
+"player.live.channels.close" = "Fermer la liste des chaînes";
+"player.live.channels.loading" = "Chargement des chaînes…";
+"player.live.channels.empty" = "Aucune chaîne";
+"player.live.channels.empty.detail" = "Le serveur ne propose aucune chaîne pour le moment.";
+"player.live.channels.onAir" = "À l'écran";
+"player.live.channels.row.a11y" = "Chaîne %1$@, %2$@";
 
 // MARK: - End of Series
 
@@ -508,6 +516,7 @@
 "player.autoSkipped.credits" = "Générique passé";
 "player.speed" = "Vitesse";
 "player.tabletop.speed" = "Vitesse";
+"player.tabletop.pip" = "PiP";
 "player.audioDelay" = "Délai audio";
 "player.audio.silentSuffix" = "(muet sur Apple)";
 "player.audio.silent.title" = "Piste muette sur Apple";
