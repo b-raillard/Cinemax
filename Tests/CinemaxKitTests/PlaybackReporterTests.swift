@@ -385,6 +385,25 @@ struct PlaybackReporterTests {
         #expect(mock.lastStopTicks == 420_000_000)
     }
 
+    @Test("A channel whose source forgot isInfiniteStream is closed exactly once — the stop carries no id, keeps its position")
+    func channelNotFlaggedLiveIsClosedOnce() async {
+        let mock = CountingPlaybackAPI()
+        let reporter = PlaybackReporter(
+            apiClient: mock,
+            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: false, isChannel: true), player: nil) },
+            timeSource: { (seconds: 42, isPaused: false) }
+        )
+        // A swap's stop, then the teardown's: one close between them.
+        reporter.reportStop(reason: .episodeSwap)
+        reporter.reportStop()
+        await reporter.drain()
+        #expect(mock.stopCount == 1)
+        #expect(mock.closeCount == 1)
+        #expect(mock.lastStopLiveStreamId == nil, "the close carries the id, the stop must not")
+        // The mode is `isLive`: not live, so the position is still reported.
+        #expect(mock.lastStopTicks == 420_000_000)
+    }
+
     @Test("Live: a second stop of the same session sends nothing, and hands back the release in flight")
     func aSecondStopForTheSameSessionIsSilent() async {
         // Counts.
@@ -1181,7 +1200,8 @@ private extension PlaybackInfo {
         playMethod: CinemaxKit.PlayMethod = .directStream,
         playSessionId: String? = "session1",
         liveStreamId: String? = nil,
-        isLive: Bool = false
+        isLive: Bool = false,
+        isChannel: Bool = false
     ) -> PlaybackInfo {
         PlaybackInfo(
             url: URL(string: "http://localhost/stream")!,
@@ -1194,7 +1214,8 @@ private extension PlaybackInfo {
             selectedSubtitleIndex: nil,
             authToken: nil,
             liveStreamId: liveStreamId,
-            isLive: isLive
+            isLive: isLive,
+            isChannel: isChannel
         )
     }
 }

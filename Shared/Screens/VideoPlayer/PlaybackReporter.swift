@@ -250,8 +250,10 @@ final class PlaybackReporter {
     /// call time instead would hand every consumer the pre-playback value — the
     /// exact bug this notification exists to fix, made intermittent by the race.
     ///
-    /// **A LIVE session** (`info.isLive`) is stopped without a position and
-    /// without its `liveStreamId`, and its stream is released by exactly ONE
+    /// **A LIVE session** (`info.isLive`, or a channel — `info.isChannel` —
+    /// whose source forgot `isInfiniteStream`; that one still reports its
+    /// position, the mode being `isLive`) is stopped without its
+    /// `liveStreamId` (a live one without a position either), and its stream is released by exactly ONE
     /// `closeLiveStream` — measured on 10.11, a stop carrying the id releases
     /// nothing, and each close takes one consumer away. **The close goes out
     /// AT ONCE, beside the stop report, OFF the chain**: Jellyfin answers a
@@ -270,7 +272,12 @@ final class PlaybackReporter {
     @discardableResult
     func reportStop(reason: PlaybackStopReason = .sessionEnded) -> Task<Void, Never>? {
         guard let ctx = context() else { return nil }
-        let liveKey = ctx.info.isLive
+        // The RELEASE follows « holds a live stream »: a live source, or a
+        // channel whose source forgot `isInfiniteStream` (`isChannel`, still a
+        // live stream on the server). The reported POSITION stays on `isLive`
+        // (the mode) — `reportedPositionTicks` below.
+        let releasesLive = ctx.info.isLive || ctx.info.isChannel
+        let liveKey = releasesLive
             ? LiveSessionKey(playSessionId: ctx.info.playSessionId, liveStreamId: ctx.info.liveStreamId)
             : nil
         let inFlightRelease = liveKey.flatMap { key in liveRelease?.key == key ? liveRelease?.task : nil }
@@ -305,9 +312,9 @@ final class PlaybackReporter {
         let info = ctx.info
         // Live: the close carries the id, the stop must not (measured — the
         // stop does not release, and the id is the close's to hand back).
-        let stopLiveStreamId = isLive ? nil : info.liveStreamId
+        let stopLiveStreamId = releasesLive ? nil : info.liveStreamId
         // Sent NOW, not behind the stop report: the zap waits on this alone.
-        let closeTask: Task<Void, Never>? = (isLive ? info.liveStreamId : nil).map { liveStreamId in
+        let closeTask: Task<Void, Never>? = (releasesLive ? info.liveStreamId : nil).map { liveStreamId in
             Task.detached { await client.closeLiveStream(liveStreamId: liveStreamId) }
         }
         let task = enqueue {

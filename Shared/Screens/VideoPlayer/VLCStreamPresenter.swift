@@ -1204,9 +1204,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func enginePlay() {
-        // A live channel paused past the server's live buffer resumes on what
-        // is on air, through a fresh stream, rather than on a position the
-        // buffer no longer holds.
+        // A paused live channel resumes on what is on air, through a fresh
+        // stream (`LivePlaybackPolicy.resumeAction` — every pause, since
+        // libVLC's own resume of a live HLS stream replays seconds already
+        // seen). Its stream stayed open during the pause; the re-open's swap
+        // closes it, ONCE (or, released meanwhile, its latched stop is silent).
         if isLive, livePausedAt != nil || liveReleasedWhilePaused {
             let pausedFor = livePausedAt.map { Date().timeIntervalSince($0) }
             let released = liveReleasedWhilePaused
@@ -1216,7 +1218,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             if !liveSwapInFlight,
                released || LivePlaybackPolicy.resumeAction(pausedFor: pausedFor) == .reopenAtLiveEdge {
                 pauseIntended = false
-                reopenLive(reason: "resume after a long pause")
+                reopenLive(reason: released ? "resume after a release during the pause" : "resume after a pause")
                 return
             }
         }
@@ -5257,6 +5259,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// `.playing` proves nothing (see `onEngineStateChanged`), and renewing on
     /// it turned "retry once" into an unbounded watchdog loop.
     private func noteMediaOpened() {
+        // « La chaîne ne répond plus » is up over a STOPPED engine: a tick or
+        // a length still queued from the stream given up on proves nothing,
+        // and confirming it would take the alert down over a black screen.
+        guard !(isLive && errorAlert != nil) else { return }
         // A live swap stopped the outgoing engine, but `stop()` is
         // asynchronous: a tick or a length already queued is that closed
         // stream's, and confirming it would take the spinner down for the
@@ -5657,6 +5663,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private func navigateToEpisode(_ ref: EpisodeRef, isAutoplay: Bool = false) {
         // Only navigable when the episode-nav graph is present.
         guard let navigator = episodeNavigator else { return }
+        // No zap behind « La chaîne ne répond plus » (an inbound next /
+        // previous, the lock screen): its open would take the alert down and
+        // play behind it. « Réessayer » or « Fermer » first.
+        if info.isLive, errorAlert != nil { return }
         #if os(tvOS)
         // The panel's rows address the outgoing episode's tracks.
         closeOptionPanelForMediaChange()
@@ -5667,8 +5677,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let abandonedRetry = pendingRetryToken != nil
         pendingRetryToken = nil // a retry of the media being replaced is moot
         let gen = navGeneration
-        // Leaving a LIVE channel: its stream is released (stop, then ONE
-        // close — the reporter's) BEFORE the next one is negotiated, so a
+        // Leaving a LIVE channel: its stream is released (ONE close at once,
+        // beside the stop report — the reporter's) BEFORE the next one is negotiated, so a
         // tuner-limited server has the tuner back when it is asked for the
         // next channel. Armed synchronously, before the first await: the
         // outgoing stream dies once closed, and `beginOpenLoading` is what
@@ -5738,7 +5748,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 // channel left): a live stream it opened would never be closed.
                 // Awaited, inside this Task: the swap chained behind this one
                 // negotiates only once it is closed.
-                if vlcInfo.isLive { await self.releaseUnseenSession(vlcInfo) }
+                // A channel whose source forgot `isInfiniteStream` holds a
+                // live stream too (`isChannel`).
+                if vlcInfo.isLive || vlcInfo.isChannel { await self.releaseUnseenSession(vlcInfo) }
                 return
             }
             self.itemId = ref.id
@@ -5816,7 +5828,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.reporter?.reportStart(startTime: nil)
             self.startProgressTimer()
             self.fetchSegments()
-            self.startSleepTimerIfNeeded()
+            // A zap is not a new viewing session: the sleep timer armed at
+            // the first open keeps counting (30 min still fires 30 min after
+            // it was armed). An episode change restarts it, as before.
+            if !leavingLive { self.startSleepTimerIfNeeded() }
             self.fetchChapters()
             self.applyLiveMode()
             self.refreshLiveProgramme()
@@ -5880,7 +5895,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // `info` / `itemId` still name the channel left (the zap failed before
         // assigning them); previous / next and the title, moved to the target
         // at the press (`headLiveZap`), come back to it in `reopenLive`.
-        if isLive {
+        // A channel whose source forgot `isInfiniteStream` (`isChannel`,
+        // regular HUD) too: its swap stop closed its stream (the reporter's
+        // release), so re-arming it here would close it a second time.
+        if isLive || info.isChannel {
             let failure = restricted ? loc.localized("detail.restricted.title") : loc.localized("player.live.zapFailed", targetTitle)
             showSkipHUD(failure, duration: 2.5)
             announceLive(failure)
@@ -5928,7 +5946,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// still on screen.
     @discardableResult
     private func zapLive(forward: Bool) -> Bool {
-        guard let navigator = episodeNavigator,
+        // Refused behind the give-up alert (`navigateToEpisode`): an inbound
+        // command reports that nothing happened.
+        guard errorAlert == nil, let navigator = episodeNavigator,
               let target = LiveChannelNavigation.zapTarget(from: liveHeadingId, forward: forward, navigator: navigator)
         else { return false }
         navigateToEpisode(target)
@@ -6778,7 +6798,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// `navigateToEpisode` (stop, ONE close, await the release, negotiate,
     /// open), keeping previous / next as they are. Every « re-open » of a
     /// channel lands here: a failure's one re-negotiation, « Réessayer », a
-    /// long pause, a failed zap, the wake and the stall nets (through
+    /// resume after a pause, a failed zap, the wake and the stall nets (through
     /// `reResolveAndResume`).
     ///
     /// Supersedable like a zap: it bumps `navGeneration`, so a newer zap or
@@ -6815,6 +6835,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             guard !self.isTearingDown, gen == self.navGeneration else { return }
             await ServerRouteController.shared.awaitPendingProbe()
             guard !self.isTearingDown, gen == self.navGeneration else { return }
+            // Going through the proxy: make sure its listener still takes a
+            // connection — one that died unseen refused every open (the
+            // dead-listener RULE), as the film retry does. Before the
+            // negotiation, so no negotiated stream is held across this wait.
+            if self.usingProxy || self.shouldRouteThroughProxy {
+                await StreamTransportPolicy.shared.prepareProxyForRetry()
+                guard !self.isTearingDown, gen == self.navGeneration else { return }
+            }
             let fresh: PlaybackInfo
             do {
                 fresh = try await self.apiClient.getPlaybackInfo(
@@ -6913,21 +6941,27 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             message: restricted ? loc.localized("detail.restricted.subtitle") : nil,
             preferredStyle: .alert
         )
+        var retryAction: UIAlertAction?
         if !restricted {
-            alert.addAction(UIAlertAction(title: loc.localized("player.live.retry"), style: .default) { [weak self] _ in
+            let retry = UIAlertAction(title: loc.localized("player.live.retry"), style: .default) { [weak self] _ in
                 guard let self else { return }
                 self.errorAlert = nil
                 self.liveDidRenegotiate = false
                 // No close first: the stream is closed already, and the
                 // reporter's latch makes the re-open's own stop silent.
                 self.reopenLive(reason: "« Réessayer »")
-            })
+            }
+            alert.addAction(retry)
+            retryAction = retry
         }
         alert.addAction(UIAlertAction(title: loc.localized("player.live.close"), style: .cancel) { [weak self] _ in
             guard let self else { return }
             self.errorAlert = nil
             self.closePlayer(.system)
         })
+        // « Réessayer » is the way forward: the prominent button, not a
+        // second grey one beside « Fermer ».
+        alert.preferredAction = retryAction
         present(alert, animated: true)
         errorAlert = alert
     }
@@ -6956,8 +6990,17 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             logger.notice("live failure of \(self.itemId, privacy: .public) ignored — a swap or the alert owns it")
         case .renegotiate:
             liveDidRenegotiate = true
+            // A DIRECT open that never showed a picture may be the route (a
+            // black-holed IPv6, a resolver libVLC cannot use), as for a film:
+            // pin the proxy, so the re-open goes through it. Never for a
+            // stream that had opened — a mid-stream stop is the source dying.
+            // Read before `reopenLive`, whose swap clears `mediaConfirmedOpen`.
+            if !usingProxy, !mediaConfirmedOpen { StreamTransportPolicy.shared.noteDirectPlaybackFailed() }
             reopenLive(reason: "stream failure")
         case .giveUp:
+            // The last attempt failed THROUGH the proxy: release the sticky
+            // pin, as the film give-up does (`noteProxiedPlaybackFailed`).
+            if usingProxy { StreamTransportPolicy.shared.noteProxiedPlaybackFailed() }
             giveUpOnLiveChannel(recoveryExhausted ? "recovery budget spent" : "failed again after its re-negotiation")
         }
     }
@@ -7796,7 +7839,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // The last attempt failed THROUGH the proxy: don't leave every future
         // playback pinned to it (see `noteProxiedPlaybackFailed`).
         if releaseStickyProxy { StreamTransportPolicy.shared.noteProxiedPlaybackFailed() }
-        releaseServerSessionAfterFailure()
+        // A channel that reached here (its source forgot `isInfiniteStream`):
+        // the reporter owns its ONE close, latched, so « Fermer »'s own stop
+        // stays silent. A close here plus that stop would be two.
+        if info.isChannel { reporter?.reportStop() } else { releaseServerSessionAfterFailure() }
         // The user is about to see « Lecture impossible » on a device whose log
         // nobody can reach: the diagnostics EXPORT is iOS-only, so on an Apple
         // TV this fault is otherwise unreportable — precisely the gap the upload

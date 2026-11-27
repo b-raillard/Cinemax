@@ -91,7 +91,11 @@ extension JellyfinAPIClient {
         let forcedTranscode = plan.forcesTranscode
         #if DEBUG
         if forcedTranscode, !forceTranscode {
-            debugLog("  seek-heavy container '\(initialMediaSource?.container ?? "?")' → forcing HLS transcode up front")
+            if item.type == .tvChannel {
+                debugLog("  live TV channel → forcing HLS transcode (live segments, no static fallback)")
+            } else {
+                debugLog("  seek-heavy container '\(initialMediaSource?.container ?? "?")' → forcing HLS transcode up front")
+            }
         }
         #endif
 

@@ -9,19 +9,26 @@ enum PlayerControl: CaseIterable, Sendable {
 /// effects (the re-open, the alert); this is what it asks. Locked by
 /// `LivePlaybackPolicyTests`.
 enum LivePlaybackPolicy {
-    /// How long a live stream may stay paused before resuming means « go to
-    /// the live edge » rather than « continue ». The server's live buffer is
-    /// short: past this, the paused position has aged out of it, and resuming
-    /// there would stall or jump unpredictably.
-    static let pauseHoldLimit: TimeInterval = 10
+    /// How long a live stream may stay paused and still resume IN PLACE.
+    /// **0: every resume of a channel re-opens at the live edge** (bench
+    /// 2026-11-27, 2 runs of 2): libVLC does not resume a live HLS stream in
+    /// place — at the unpause it rebuilds its demux and decoders and restarts
+    /// earlier in the playlist, so a 5 s pause brought back a picture ~4–8.5 s
+    /// OLDER than the paused frame (the viewer re-watched what he had seen,
+    /// and ended further behind live than the pause itself). A ~2.3 s re-open
+    /// at the live edge is better than replaying 8 s. Raise it here, and only
+    /// here, once an in-place resume is measured to hold its position.
+    static let pauseHoldLimit: TimeInterval = 0
 
     enum ResumeAction: Equatable { case resume, reopenAtLiveEdge }
 
-    /// A pause within the limit (or of unknown length) resumes in place; a
-    /// longer one re-opens the channel so the viewer lands on what is on air.
+    /// A pause shorter than `pauseHoldLimit` resumes in place; any other —
+    /// with the limit at 0, every pause — re-opens the channel so the viewer
+    /// lands on what is on air. `nil` (no timed pause: nothing was paused
+    /// through `enginePause`) resumes, which is what the engine would do.
     static func resumeAction(pausedFor seconds: TimeInterval?) -> ResumeAction {
-        guard let seconds, seconds > pauseHoldLimit else { return .resume }
-        return .reopenAtLiveEdge
+        guard let seconds else { return .resume }
+        return seconds < pauseHoldLimit ? .resume : .reopenAtLiveEdge
     }
 
     enum FailureAction: Equatable { case ignore, renegotiate, giveUp }

@@ -262,6 +262,18 @@ struct PlaybackEndDecisionTests {
             currentMs: 0, lengthMs: 0, mediaConfirmedOpen: false,
             isAdaptiveStream: true, isLive: true
         ) == .failedOpen)
+        // A stop within the swap window is the outgoing media's, live or not.
+        #expect(PlaybackEndPolicy.decide(
+            isTearingDown: false, secondsSincePlayStart: PlaybackEndPolicy.minPlayDuration / 2,
+            currentMs: 0, lengthMs: 0, mediaConfirmedOpen: true,
+            isAdaptiveStream: true, isLive: true
+        ) == .ignore)
+        // The engine is opening or playing again: it has not stopped.
+        #expect(PlaybackEndPolicy.decide(
+            isTearingDown: false, secondsSincePlayStart: 30,
+            currentMs: 0, lengthMs: 0, mediaConfirmedOpen: true,
+            isAdaptiveStream: true, engineStopped: false, isLive: true
+        ) == .ignore)
     }
 }
 

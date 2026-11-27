@@ -55,8 +55,10 @@ public struct PlaybackInfo: Sendable {
     public let isLive: Bool
     /// True when the negotiated item IS a Live TV channel (its kind, as the
     /// negotiation plan read it) — whatever its source says about
-    /// `isInfiniteStream`. Picks the presenter only (a channel always opens in
-    /// VLC, `PlayerEngineChoice`); the player's live MODE stays `isLive`.
+    /// `isInfiniteStream`. Picks the presenter (a channel always opens in VLC,
+    /// `PlayerEngineChoice`) and, with `isLive`, decides the RELEASE (a
+    /// channel's stream is a live stream on the server: one close, by the
+    /// reporter); the player's live MODE stays `isLive`.
     public let isChannel: Bool
 
     public init(

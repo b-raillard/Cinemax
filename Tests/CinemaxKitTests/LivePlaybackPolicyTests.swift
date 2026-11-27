@@ -8,10 +8,16 @@ import UIKit
 @Suite("Live playback policy")
 struct LivePlaybackPolicyTests {
 
-    @Test("Resume in place within the pause limit, re-open at the live edge past it")
+    @Test("Every resume of a paused channel re-opens at the live edge; no timed pause resumes")
     func resumeAction() {
-        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 10) == .resume)
-        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 10.1) == .reopenAtLiveEdge)
+        // libVLC's in-place resume of a live HLS stream replays seconds
+        // already seen (bench 2026-11-27): no pause is short enough to keep.
+        #expect(LivePlaybackPolicy.pauseHoldLimit == 0)
+        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 0) == .reopenAtLiveEdge)
+        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 0.2) == .reopenAtLiveEdge)
+        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 5) == .reopenAtLiveEdge)
+        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 10) == .reopenAtLiveEdge)
+        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 600) == .reopenAtLiveEdge)
         #expect(LivePlaybackPolicy.resumeAction(pausedFor: nil) == .resume)
     }
 
@@ -38,6 +44,9 @@ struct LivePlaybackPolicyTests {
         #expect(LivePlaybackPolicy.programProgress(start: start, end: end, now: end.addingTimeInterval(1)) == nil)
         #expect(LivePlaybackPolicy.programProgress(start: end, end: start, now: mid) == nil)
         #expect(LivePlaybackPolicy.programProgress(start: start, end: start, now: start) == nil)
+        // Both bounds are inclusive: 0 at the start, 1 at the end.
+        #expect(LivePlaybackPolicy.programProgress(start: start, end: end, now: start) == 0)
+        #expect(LivePlaybackPolicy.programProgress(start: start, end: end, now: end) == 1)
     }
 
     @Test("A live stream reports no position")

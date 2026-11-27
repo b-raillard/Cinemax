@@ -92,18 +92,30 @@ final class VideoPlayerCoordinator {
                 // Never negotiate on a route about to be abandoned: a LAN probe
                 // in flight (bounded by its own timeout) decides the base.
                 await ServerRouteController.shared.awaitPendingProbe()
+                // Superseded while waiting for the probe: negotiate nothing —
+                // a stale negotiation would hold a channel's stream open while
+                // the newer one asks for it (a one-stream tuner refuses).
+                guard self.currentGeneration == generation else { return }
                 // The account's track choices, merged in while the stream
                 // negotiates (bounded) — the player reads the device's copy.
                 // VLC only: the native engine keeps the server's picks.
                 async let tracksSynced: Void = useVLC
                     ? TrackPreferenceSync.pull(api: apiClient, userId: userId, store: TrackPreferenceStore(defaults: .standard))
                     : ()
-                let info = try await apiClient.getPlaybackInfo(
-                    itemId: itemId, userId: userId, maxBitrate: bitrate, engine: engine,
-                    mediaSourceId: CardPlayTargetResolver.sourceToOpen(
-                        itemId: itemId, explicitSourceId: mediaSourceId, startTime: startTime
-                    )
+                // In an unstructured task whose value is awaited, as iOS's
+                // `VideoPlayerView.negotiate` does: a second `play()` cancels
+                // this one, and a cancelled POST threw after the server had
+                // opened the session (a channel's live stream: +1 consumer for
+                // good). Let it land; the stale guards below release it.
+                let sourceToOpen = CardPlayTargetResolver.sourceToOpen(
+                    itemId: itemId, explicitSourceId: mediaSourceId, startTime: startTime
                 )
+                let info = try await Task {
+                    try await apiClient.getPlaybackInfo(
+                        itemId: itemId, userId: userId, maxBitrate: bitrate, engine: engine,
+                        mediaSourceId: sourceToOpen
+                    )
+                }.value
                 await tracksSynced
                 // The presenter is chosen once the server has answered: a live
                 // TV channel always opens in VLC, whatever engine negotiated
@@ -130,7 +142,10 @@ final class VideoPlayerCoordinator {
                             self.playerDismissals &+= 1
                         }
                     )
-                    guard self.currentGeneration == generation else { return }
+                    guard self.currentGeneration == generation else {
+                        self.releaseSupersededNegotiation(info, apiClient: apiClient)
+                        return
+                    }
                     v.onPlaybackStarted = onPlaybackStarted
                     self.vlcPresenter = v
                     v.present(info: info)
@@ -150,7 +165,10 @@ final class VideoPlayerCoordinator {
                         self.playerDismissals &+= 1
                     }
                 )
-                guard self.currentGeneration == generation else { return }
+                guard self.currentGeneration == generation else {
+                    self.releaseSupersededNegotiation(info, apiClient: apiClient)
+                    return
+                }
                 p.onPlaybackStarted = onPlaybackStarted
                 self.presenter = p
                 p.present(info: info)
@@ -167,6 +185,16 @@ final class VideoPlayerCoordinator {
                 self.presentPlaybackError(loc.userFacingMessage(for: error))
             }
         }
+    }
+
+    /// A newer `play()` superseded this one after its negotiation landed: the
+    /// info was never handed to a presenter (so no reporter will ever stop
+    /// it), and this is its only release — iOS's `abandonNegotiation`. A
+    /// channel's live stream is closed (a one-stream tuner would refuse the
+    /// next channel otherwise); a film's encoding nobody watches is stopped.
+    private func releaseSupersededNegotiation(_ info: PlaybackInfo, apiClient: any PlaybackAPI) {
+        logger.notice("tvOS play: superseded during negotiation — session released")
+        PlayerPresentation.releaseServerSession(info, client: apiClient)
     }
 
     /// Presents a native error alert from the top-most view controller. Used by
