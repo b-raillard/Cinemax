@@ -10,7 +10,28 @@ struct PlaybackNegotiationPolicyTests {
     @Test("a channel always transcodes, never pins a source nor falls back to static")
     func channelPlan() {
         let plan = PlaybackNegotiationPolicy.plan(itemKind: .tvChannel, engine: .native, seekHeavyContainer: false, forceTranscode: false)
-        #expect(plan == .init(forcesTranscode: true, sendsMediaSourceId: false, allowsStaticFallback: false, usesVLCProfile: true))
+        #expect(plan == .init(
+            forcesTranscode: true, sendsMediaSourceId: false, allowsStaticFallback: false, usesVLCProfile: true,
+            usesLiveSegments: true
+        ))
+    }
+
+    /// Measured on the bench (10.11, ten inbound zaps): with the default 4 s
+    /// segments libVLC waited ~4 s for the playlist's next reload; 1 s
+    /// segments alone rebuffered every minute; 1 s + a 3-segment start played
+    /// clean. The values are the policy's, so the profile and the doc agree.
+    @Test("a channel asks for 1 s HLS segments and a 3-segment start; nothing else does")
+    func channelAsksForLiveSegments() {
+        #expect(PlaybackNegotiationPolicy.liveSegmentLengthSeconds == 1)
+        #expect(PlaybackNegotiationPolicy.liveMinSegments == 3)
+        for engine in [VideoPlaybackEngine.vlc, .native] {
+            #expect(PlaybackNegotiationPolicy.plan(itemKind: .tvChannel, engine: engine, seekHeavyContainer: false, forceTranscode: false).usesLiveSegments)
+        }
+        for kind: BaseItemKind? in [.movie, .episode, nil] {
+            for (seekHeavy, force) in [(false, false), (true, false), (false, true)] {
+                #expect(!PlaybackNegotiationPolicy.plan(itemKind: kind, engine: .vlc, seekHeavyContainer: seekHeavy, forceTranscode: force).usesLiveSegments)
+            }
+        }
     }
 
     @Test("every other item keeps the existing rules")

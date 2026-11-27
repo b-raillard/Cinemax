@@ -53,14 +53,15 @@ final class PlaybackReporter {
     /// since (a failed swap leaves the old episode playing) and it is the one
     /// that announces tier-2. Cleared per session by `reportStart`.
     private var endedPlaySessionIds: Set<String> = []
-    /// A live session's stop and the one `closeLiveStream` that releases its
-    /// stream, queued or in flight. **The reporter is the ONE owner of that
-    /// close for a reported session**: each close takes one consumer away on
-    /// the server with no guard (measured on 10.11: a close too many takes the
-    /// stream from somebody else's session), so a second stop of the SAME
-    /// session — a zap before the previous one negotiated, the closing stop
-    /// after a zap's — sends neither a second stop nor a second close and
-    /// hands back this task, so its caller waits for the first close.
+    /// A live session's release — the one `closeLiveStream` that releases its
+    /// stream, in flight (the stop chain when the session has no stream id).
+    /// **The reporter is the ONE owner of that close for a reported session**:
+    /// each close takes one consumer away on the server with no guard
+    /// (measured on 10.11: a close too many takes the stream from somebody
+    /// else's session), so a second stop of the SAME session — a zap before
+    /// the previous one negotiated, the closing stop after a zap's — sends
+    /// neither a second stop nor a second close and hands back this task, so
+    /// its caller waits for the first close.
     /// Keyed on the SESSION, never on the stream id alone: the server gives
     /// every play session of a channel the same `liveStreamId` (measured), so
     /// a latch on the id would swallow the next session's close — a leak.
@@ -71,7 +72,9 @@ final class PlaybackReporter {
         let liveStreamId: String?
     }
     /// How long a zap waits for the previous channel's stream to be released
-    /// before negotiating the next one (`awaitLiveRelease`).
+    /// before negotiating the next one (`awaitLiveRelease`). Since the close
+    /// no longer waits behind the stop report (a 5 ms request on the bench),
+    /// this bound is for a server that does not answer at all.
     static let liveReleaseTimeout: TimeInterval = 3
     private var tickCounter = 0
     /// The play / pause state the server last heard (a start says playing).
@@ -248,14 +251,22 @@ final class PlaybackReporter {
     /// exact bug this notification exists to fix, made intermittent by the race.
     ///
     /// **A LIVE session** (`info.isLive`) is stopped without a position and
-    /// without its `liveStreamId`, then its stream is released by exactly ONE
-    /// `closeLiveStream`, then `stopEncoding` — measured on 10.11, a stop
-    /// carrying the id releases nothing, and each close takes one consumer
-    /// away. A second stop of the same session is silent on the network and
-    /// returns the release already queued (see `liveRelease`).
+    /// without its `liveStreamId`, and its stream is released by exactly ONE
+    /// `closeLiveStream` — measured on 10.11, a stop carrying the id releases
+    /// nothing, and each close takes one consumer away. **The close goes out
+    /// AT ONCE, beside the stop report, OFF the chain**: Jellyfin answers a
+    /// live stop only once it has killed the session's ffmpeg (~2 s on the
+    /// bench, sometimes past the 3 s `liveReleaseTimeout`), while the close
+    /// itself answers in milliseconds. The stop report, then `stopEncoding`
+    /// (after the close too — the live stream feeds the job), stay on the
+    /// chain, so the next session's start still cannot overtake this stop. A
+    /// second stop of the same session is silent on the network and returns
+    /// the release already in flight (see `liveRelease`).
     ///
-    /// Returns the queued work, for `awaitLiveRelease`; `nil` when nothing is
-    /// queued (no context, a non-live session already ended).
+    /// Returns what a zap awaits (`awaitLiveRelease`): for a live session the
+    /// CLOSE (the stop chain when there is no stream id to close), otherwise
+    /// the queued stop; `nil` when nothing is queued (no context, a non-live
+    /// session already ended).
     @discardableResult
     func reportStop(reason: PlaybackStopReason = .sessionEnded) -> Task<Void, Never>? {
         guard let ctx = context() else { return nil }
@@ -282,8 +293,8 @@ final class PlaybackReporter {
         lastReportedPaused = nil
         pendingProgress.forEach { $0.cancel() }
         pendingProgress.removeAll()
-        // This live session's stop and close are already queued: nothing more
-        // goes out — a second close would take a consumer from someone else.
+        // This live session's stop and close are already in flight: nothing
+        // more goes out — a second close would take a consumer from someone else.
         if let inFlightRelease { return inFlightRelease }
         let isLive = ctx.info.isLive
         let positionTicks = LivePlaybackPolicy.reportedPositionTicks(
@@ -292,10 +303,13 @@ final class PlaybackReporter {
         let client = apiClient
         let itemId = ctx.itemId
         let info = ctx.info
-        // Live: the close below carries the id, the stop must not (measured —
-        // the stop does not release, and the id is the close's to hand back).
+        // Live: the close carries the id, the stop must not (measured — the
+        // stop does not release, and the id is the close's to hand back).
         let stopLiveStreamId = isLive ? nil : info.liveStreamId
-        let closeLiveStreamId = isLive ? info.liveStreamId : nil
+        // Sent NOW, not behind the stop report: the zap waits on this alone.
+        let closeTask: Task<Void, Never>? = (isLive ? info.liveStreamId : nil).map { liveStreamId in
+            Task.detached { await client.closeLiveStream(liveStreamId: liveStreamId) }
+        }
         let task = enqueue {
             await client.reportPlaybackStopped(
                 itemId: itemId,
@@ -311,11 +325,9 @@ final class PlaybackReporter {
                     NotificationCenter.default.post(name: .cinemaxItemUserDataChanged, object: nil)
                 }
             }
-            // After the stop (the server learns the session ended first), and
-            // before `stopEncoding`: the live stream is what feeds the job.
-            if let closeLiveStreamId {
-                await client.closeLiveStream(liveStreamId: closeLiveStreamId)
-            }
+            // The close is already on its way; `stopEncoding` waits for it as
+            // it always did — the live stream is what feeds the job.
+            await closeTask?.value
             // Sequential, not concurrent: the server has to record the resume
             // position before we tear the encoding job down. Unconditional —
             // the call is a server-side no-op when nothing was transcoding, and
@@ -324,16 +336,18 @@ final class PlaybackReporter {
                 await client.stopEncoding(playSessionId: playSessionId)
             }
         }
-        if let liveKey { liveRelease = (key: liveKey, task: task) }
-        return task
+        let release = closeTask ?? task
+        if let liveKey { liveRelease = (key: liveKey, task: release) }
+        return release
     }
 
-    /// Waits for `task` — a live stop's release, from `reportStop` — to finish,
-    /// for at most `timeout` (`liveReleaseTimeout` in the app). A zap awaits it
-    /// before negotiating the next channel, so a tuner-limited server has the
-    /// old stream back before it is asked for a new one; a close that never
-    /// answers must not hold the zap for ever, so past the deadline this
-    /// returns and the release keeps running on its own. Awaiting the task's
+    /// Waits for `task` — a live stop's release (its close), from
+    /// `reportStop` — to finish, for at most `timeout` (`liveReleaseTimeout`
+    /// in the app). A zap awaits it before negotiating the next channel, so a
+    /// tuner-limited server has the old stream back before it is asked for a
+    /// new one; a close that never answers must not hold the zap for ever, so
+    /// past the deadline this returns and the close keeps running on its own
+    /// (the zap then negotiates without it). Awaiting the task's
     /// `value` cannot be cancelled, hence a race rather than a task group
     /// (whose `cancelAll` would still wait for the release).
     func awaitLiveRelease(_ task: Task<Void, Never>?, timeout: TimeInterval = PlaybackReporter.liveReleaseTimeout) async {

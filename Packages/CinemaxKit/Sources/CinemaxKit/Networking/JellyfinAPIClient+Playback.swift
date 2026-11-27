@@ -96,7 +96,7 @@ extension JellyfinAPIClient {
         #endif
 
         let deviceProfile: DeviceProfile = plan.usesVLCProfile
-            ? (forcedTranscode ? Self.buildVLCTranscodeProfile(maxBitrate: maxBitrate)
+            ? (forcedTranscode ? Self.buildVLCTranscodeProfile(maxBitrate: maxBitrate, liveSegments: plan.usesLiveSegments)
                                : Self.buildVLCDeviceProfile(maxBitrate: maxBitrate))
             : Self.buildAppleDeviceProfile(maxBitrate: maxBitrate)
         var body = PlaybackInfoDto(deviceProfile: deviceProfile)
@@ -850,6 +850,7 @@ extension JellyfinAPIClient {
             // so each one is real ffmpeg time added before the first frame can
             // play — the dominant cost of starting a forced-transcode AVI. One
             // segment is enough to start; `:network-caching` covers the rest.
+            // A CHANNEL asks for 3 (and 1 s segments): `_vlcLiveTranscodingProfiles`.
             minSegments: 1,
             type: .video,
             videoCodec: "hevc,h264"
@@ -926,15 +927,28 @@ extension JellyfinAPIClient {
 
     /// Transcode-forcing VLC profile: empty `directPlayProfiles` means nothing
     /// matches for DirectPlay/DirectStream, so the server hands back a linear HLS
-    /// transcode. Used only for seek-heavy containers (`isSeekHeavyContainer`)
-    /// that can't be streamed raw over HTTP from a reverse-proxied origin.
-    static func buildVLCTranscodeProfile(maxBitrate: Int = 40_000_000) -> DeviceProfile {
+    /// transcode. Used for seek-heavy containers (`isSeekHeavyContainer`)
+    /// that can't be streamed raw over HTTP from a reverse-proxied origin, and
+    /// for every channel — which then passes `liveSegments` (see
+    /// `PlaybackNegotiationPolicy.liveSegmentLengthSeconds` / `liveMinSegments`).
+    static func buildVLCTranscodeProfile(maxBitrate: Int = 40_000_000, liveSegments: Bool = false) -> DeviceProfile {
         DeviceProfile(
             directPlayProfiles: [],
             maxStreamingBitrate: maxBitrate,
             subtitleProfiles: _vlcSubtitleProfiles,
-            transcodingProfiles: _vlcTranscodingProfiles
+            transcodingProfiles: liveSegments ? _vlcLiveTranscodingProfiles : _vlcTranscodingProfiles
         )
+    }
+
+    /// The channel's transcode: `_vlcTranscodingProfiles` with short segments
+    /// and a 3-segment start. Jellyfin 10.11 carries both into the
+    /// `TranscodingUrl` (`SegmentLength=1`, `MinSegments=3` — checked on the
+    /// bench), so nothing edits the URL afterwards.
+    fileprivate static let _vlcLiveTranscodingProfiles: [TranscodingProfile] = _vlcTranscodingProfiles.map { profile in
+        var live = profile
+        live.segmentLength = PlaybackNegotiationPolicy.liveSegmentLengthSeconds
+        live.minSegments = PlaybackNegotiationPolicy.liveMinSegments
+        return live
     }
 
     /// Containers whose index lives at EOF, so libVLC seeks constantly over HTTP

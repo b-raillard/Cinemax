@@ -289,6 +289,25 @@ struct DeviceProfileTests {
         }
     }
 
+    @Test("a channel's transcode profile asks for 1 s segments and a 3-segment start, the rest unchanged")
+    func vlcLiveTranscodeSegments() throws {
+        let live = try #require(JellyfinAPIClient.buildVLCTranscodeProfile(liveSegments: true).transcodingProfiles?.first)
+        #expect(live.segmentLength == PlaybackNegotiationPolicy.liveSegmentLengthSeconds)
+        #expect(live.minSegments == PlaybackNegotiationPolicy.liveMinSegments)
+        #expect(live.segmentLength == 1)
+        #expect(live.minSegments == 3)
+        // Same codecs, container and protocol as the regular transcode.
+        let regular = try #require(JellyfinAPIClient.buildVLCTranscodeProfile().transcodingProfiles?.first)
+        #expect(regular.segmentLength == nil)
+        #expect(regular.minSegments == 1)
+        var normalised = live
+        normalised.segmentLength = nil
+        normalised.minSegments = regular.minSegments
+        #expect(normalised == regular)
+        #expect(JellyfinAPIClient.buildVLCTranscodeProfile(liveSegments: true).directPlayProfiles?.isEmpty == true)
+        #expect(JellyfinAPIClient.buildVLCTranscodeProfile(maxBitrate: 9, liveSegments: true).maxStreamingBitrate == 9)
+    }
+
     @Test("the forced-transcode profile offers no DirectPlay at all")
     func vlcTranscodeForcesTranscode() {
         #expect(JellyfinAPIClient.buildVLCTranscodeProfile().directPlayProfiles?.isEmpty == true)
