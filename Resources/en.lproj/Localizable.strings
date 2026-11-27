@@ -141,6 +141,12 @@
 "playback.error.close" = "Close";
 "player.episodeNav.failed" = "Episode unavailable";
 "player.episodeNav.failed.message" = "Couldn't load this episode. Check your connection and try again.";
+"player.live.unresponsive.title" = "The channel isn't responding";
+"player.live.retry" = "Try Again";
+"player.live.close" = "Close";
+"player.live.badge" = "LIVE";
+"player.live.opening" = "Opening %@…";
+"player.live.zapFailed" = "Couldn't open %@";
 
 // MARK: - End of Series
 

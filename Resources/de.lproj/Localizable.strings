@@ -141,6 +141,12 @@
 "playback.error.close" = "Schließen";
 "player.episodeNav.failed" = "Folge nicht verfügbar";
 "player.episodeNav.failed.message" = "Diese Folge konnte nicht geladen werden. Prüfe deine Verbindung und versuche es erneut.";
+"player.live.unresponsive.title" = "Der Sender antwortet nicht mehr";
+"player.live.retry" = "Erneut versuchen";
+"player.live.close" = "Schließen";
+"player.live.badge" = "LIVE";
+"player.live.opening" = "%@ wird geöffnet …";
+"player.live.zapFailed" = "%@ konnte nicht geöffnet werden";
 
 // MARK: - End of Series
 

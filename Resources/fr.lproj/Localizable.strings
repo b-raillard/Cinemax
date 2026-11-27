@@ -141,6 +141,12 @@
 "playback.error.close" = "Fermer";
 "player.episodeNav.failed" = "Épisode indisponible";
 "player.episodeNav.failed.message" = "Impossible de charger cet épisode. Vérifiez votre connexion et réessayez.";
+"player.live.unresponsive.title" = "La chaîne ne répond plus";
+"player.live.retry" = "Réessayer";
+"player.live.close" = "Fermer";
+"player.live.badge" = "EN DIRECT";
+"player.live.opening" = "Ouverture de %@…";
+"player.live.zapFailed" = "Impossible d'ouvrir %@";
 
 // MARK: - End of Series
 
