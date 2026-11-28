@@ -3001,9 +3001,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             showSkipGlyph(forward: true)
         case .revealOnly: break
         case .zapPrevious, .zapNext:
-            // Not behind an alert (« La chaîne ne répond plus », …): its
-            // unconsumed presses bubble here, and a zap's open would take
-            // the alert down. There the press only reveals, as it always did.
+            // Never behind an alert (« La chaîne ne répond plus », …): a zap's
+            // open would take it down. `pressesBegan` already stands down
+            // while one is presented; this keeps the zap out regardless.
             guard presentedViewController == nil else { break }
             if zapLive(forward: intent == .zapNext) { return }
         case .revealWithChannels:
@@ -3024,12 +3024,18 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        // « Quitter la séance ? » is up. A presented controller's next responder
-        // is the controller that presented it, so a press the alert does not
-        // consume can still bubble here — where Menu would run the peel's
-        // bare-video branch (a second question) and play/pause would wake a
-        // HUD behind the alert. Stand down entirely until it is answered.
-        if leaveConfirmationAlert != nil {
+        // An alert is up over the player (« Quitter la séance ? », « La chaîne
+        // ne répond plus », « Lecture impossible »…). A presented controller's
+        // next responder is the controller that presented it, so a press the
+        // alert does not consume still bubbles here — the remote's arrows and
+        // Menu, a keyboard's Return. Stand down entirely, and pass it on:
+        // passed on, Menu reaches the alert's cancel action and a keyboard
+        // Return its focused button (both measured). Swallowed here, Return
+        // revealed the HUD behind « La chaîne ne répond plus » instead of
+        // pressing « Réessayer », and Menu ran the peel's bare-video branch,
+        // whose `dismiss` took the alert away without its action and left a
+        // black player (Apple TV simulator, 2026-11-28).
+        if leaveConfirmationAlert != nil || presentedViewController != nil {
             super.pressesBegan(presses, with: event)
             return
         }
