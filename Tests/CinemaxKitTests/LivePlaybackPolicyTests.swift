@@ -191,6 +191,26 @@ struct PlayerReplacementTests {
         #expect(PlayerReplacementTeardown.action(isTearingDown: true, hasReporter: false) == .none)
     }
 
+    @Test("The replacement flag is set only inside its scope, and cleared on every exit")
+    func replacementFlagIsScoped() {
+        #expect(!PlayerPresentation.isReplacingPlayer)
+        let inside = PlayerPresentation.replacing { PlayerPresentation.isReplacingPlayer }
+        #expect(inside)
+        #expect(!PlayerPresentation.isReplacingPlayer)
+        // A nested scope (a dismissal whose completion UIKit ran
+        // synchronously) leaves it cleared too, never stuck.
+        PlayerPresentation.replacing { PlayerPresentation.replacing { () } }
+        #expect(!PlayerPresentation.isReplacingPlayer)
+    }
+
+    @Test("A channel whose source forgot isInfiniteStream still leaves through the live swap")
+    func channelWithoutInfiniteStreamSwapsAsLive() {
+        #expect(LivePlaybackPolicy.leavesThroughLiveSwap(isLive: true, isChannel: true))
+        #expect(LivePlaybackPolicy.leavesThroughLiveSwap(isLive: false, isChannel: true))
+        #expect(LivePlaybackPolicy.leavesThroughLiveSwap(isLive: true, isChannel: false))
+        #expect(!LivePlaybackPolicy.leavesThroughLiveSwap(isLive: false, isChannel: false))
+    }
+
     @Test("Only a registered controller counts as a player")
     func registry() {
         let player = UIViewController()

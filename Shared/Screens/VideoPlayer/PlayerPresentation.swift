@@ -46,7 +46,16 @@ enum PlayerPresentation {
     /// could not reach it (bench 27/11, a film then a channel 0.05 s apart).
     /// So is a player whose presentation, deferred behind that cover's
     /// transition, has not happened yet: UIKit drops it with the cover.
-    static func dismissPresentations(then: @escaping @MainActor () -> Void) {
+    ///
+    /// **It never dismisses in the middle of a transition** (bounded wait,
+    /// then decides again): `root.dismiss` while a player's presentation was
+    /// still sliding in left that transition's context in UIKit's keyboard
+    /// animation-style stack (`UIKeyboardSceneDelegate._animationStyleStack`
+    /// → `_UIViewControllerKeyboardAnimationStyle._context` →
+    /// `_toViewController`), retaining the player for the rest of the
+    /// process — every first player of a pair of inbound requests, never
+    /// released (`leaks -traceTree`, Apple TV simulator, 28/11).
+    static func dismissPresentations(waits: Int = 0, then: @escaping @MainActor () -> Void) {
         guard let root = mainRootViewController(), root.presentedViewController != nil else {
             then()
             return
@@ -54,6 +63,20 @@ enum PlayerPresentation {
         var chain: [UIViewController] = []
         var top = root
         while let presented = top.presentedViewController { chain.append(presented); top = presented }
+        // Never for a FULL-screen player sliding in (the native
+        // `AVPlayerViewController`): letting it finish first removes the
+        // inbound fiche's cover from the window under SwiftUI, which then
+        // crashed re-reading that fiche (« No Observable object of type
+        // AppState », Apple TV simulator, native film + film pairs, 28/11).
+        let fullScreenPlayer = isPlayer(top) && top.modalPresentationStyle == .fullScreen
+        if waits < 3, !fullScreenPlayer,
+           let coordinator = top.transitionCoordinator,
+           coordinator.animate(alongsideTransition: nil, completion: { _ in
+               MainActor.assumeIsolated { dismissPresentations(waits: waits + 1, then: then) }
+           }) {
+            logger.notice("dismissPresentations: waiting for the transition in flight")
+            return
+        }
         let closing = closedWithPresentations(chain: chain, root: root)
         root.dismiss(animated: false) {
             if !closing.isEmpty {
@@ -135,6 +158,15 @@ enum PlayerPresentation {
     /// runs after the new shell has opened, and must not count as « a
     /// player was closed » (the iOS rating request, review M-2).
     private(set) static var isReplacingPlayer = false
+
+    /// Runs `body` with `isReplacingPlayer` set, and clears it on every exit
+    /// — never left set for the session by a dismissal that does not
+    /// complete (re-review Minor B). Internal for `PlayerReplacementTests`.
+    static func replacing<T>(_ body: () -> T) -> T {
+        isReplacingPlayer = true
+        defer { isReplacingPlayer = false }
+        return body()
+    }
 
     static func isPlayer(_ controller: UIViewController) -> Bool {
         players.object(forKey: controller) != nil
@@ -246,15 +278,16 @@ enum PlayerPresentation {
         }
         logger.notice("\(request.label, privacy: .public): replacing the player already presented (\(describe(), privacy: .public))")
         let teardown = players.object(forKey: replaced)
-        isReplacingPlayer = true
-        presenter.dismiss(animated: false) {
+        // The flag covers the synchronous part of the dismissal (the old
+        // player's `viewWillDisappear`) and the completion's close — scoped,
+        // so a dismissal that never completes cannot leave it set.
+        replacing { presenter.dismiss(animated: false) {
             // Held until here: the registered teardown captures its player
             // weakly (the registry's key is weak), and UIKit may already have
             // let go of it.
-            withExtendedLifetime(replaced) { teardown?.close() }
-            isReplacingPlayer = false
+            replacing { withExtendedLifetime(replaced) { teardown?.close() } }
             presentChecked(request, from: presenter)
-        }
+        } }
     }
 
     /// The off-window check (NEW-1, see the VLC presenter) and the present.
@@ -282,9 +315,7 @@ enum PlayerPresentation {
         // 0.05 s apart, about one pair in ten). The pending wait above
         // guarantees none of them can still land afterwards.
         let others = (players.keyEnumerator().allObjects as? [UIViewController]) ?? []
-        isReplacingPlayer = true
-        let closed = others.filter { players.object(forKey: $0)?.close() == true }
-        isReplacingPlayer = false
+        let closed = replacing { others.filter { players.object(forKey: $0)?.close() == true } }
         if !closed.isEmpty {
             logger.notice("\(request.label, privacy: .public): closed \(closed.count, privacy: .public) other player(s) still live (\(closed.map { String(describing: type(of: $0)) }.joined(separator: ", "), privacy: .public))")
         }

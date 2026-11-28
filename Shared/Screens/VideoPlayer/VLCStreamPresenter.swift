@@ -820,6 +820,20 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     // also what keeps a failed attempt's trailing `.stopped` from being handled
     // a second time once its retry is under way.
     private var isTearingDown = false
+    #if os(tvOS)
+    /// The tvOS HUD title (a film, an episode).
+    static let tvTitleFontSize: CGFloat = 18
+    /// A CHANNEL's title on tvOS (« 2 · Banc Ciné »), read from the sofa —
+    /// the badge and the programme line beneath scale with it from their
+    /// film sizes, so the block stays balanced (`applyLiveVisibility`, the
+    /// one applier). Owner's pick among 28 / 32 / 38 (captures 28/11).
+    static let tvLiveTitleFontSize: CGFloat = 32
+    /// « EN DIRECT » and the programme line at the film title's size.
+    static let tvLiveBadgeBaseFontSize: CGFloat = 18
+    static let tvProgrammeBaseFontSize: CGFloat = 20
+    #endif
+    /// Released by `finishReplacement` before its view loaded (no reporter).
+    private var releasedBeforeLoad = false
     private var lastPlayStart: Date?
 
     // Episode-nav race guard (same pattern as NowPlayingInfoController):
@@ -997,6 +1011,15 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // Released before its view loaded (`finishReplacement`), then
+        // presented late anyway by UIKit: it must start nothing — no start
+        // report for a session already released, no engine — and goes away
+        // as soon as it has appeared (`dismissIfReleasedBeforeLoad`).
+        guard !isTearingDown else {
+            view.backgroundColor = .black
+            logger.notice("VLC player loaded after being released — starting nothing")
+            return
+        }
         // Redirect libVLC's stderr firehose into OSLog. Done here rather than at
         // launch so `libvlc_new` (plugin scan) still happens on first playback.
         VLCEngineLog.installOnce()
@@ -1125,6 +1148,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             return false
         case .releaseUnreported:
             isTearingDown = true
+            releasedBeforeLoad = true
             logger.notice("VLC player closed before its view loaded — session released")
             PlayerPresentation.releaseServerSession(info, client: apiClient)
             onDismiss?()
@@ -1137,6 +1161,22 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             return true
         }
     }
+
+    /// A player released before its view loaded that UIKit presented anyway:
+    /// nothing runs in it, so it leaves at once.
+    @discardableResult
+    private func dismissIfReleasedBeforeLoad() -> Bool {
+        guard releasedBeforeLoad else { return false }
+        dismiss(animated: false)
+        return true
+    }
+
+    #if os(tvOS)
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        dismissIfReleasedBeforeLoad()
+    }
+    #endif
 
     private func teardown() {
         isTearingDown = true
@@ -2210,7 +2250,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         #else
-        titleLabel.font = .systemFont(ofSize: 18, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: Self.tvTitleFontSize, weight: .semibold)
         #endif
         titleLabel.textColor = .white
         titleLabel.lineBreakMode = .byTruncatingTail
@@ -5747,7 +5787,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // `isLive || isChannel`), and on the film branch the old engine ran
         // on a closed stream and nothing was awaited. The HUD's MODE stays
         // `isLive`'s (`applyLiveMode`).
-        let leavingLive = info.isLive || info.isChannel
+        let leavingLive = LivePlaybackPolicy.leavesThroughLiveSwap(isLive: info.isLive, isChannel: info.isChannel)
         let release: Task<Void, Never>?
         // The swap this zap overtakes, if any: its negotiation may still be
         // open on the server (see `liveSwapTask`).
@@ -6569,6 +6609,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         if hidden.contains(.nextUp), nextUpCard != nil { tearDownNextUpCard() }
         let live = isLive
         liveBadge.isHidden = !live
+        #if os(tvOS)
+        // A channel's name is read from the sofa: the title block grows on a
+        // channel only, and a film opened after one gets its 18 pt back.
+        titleLabel.font = .systemFont(ofSize: live ? Self.tvLiveTitleFontSize : Self.tvTitleFontSize, weight: .semibold)
+        let scale = live ? Self.tvLiveTitleFontSize / Self.tvTitleFontSize : 1
+        liveBadge.font = .systemFont(ofSize: (Self.tvLiveBadgeBaseFontSize * scale).rounded(), weight: .bold)
+        programmeLabel.font = .systemFont(ofSize: (Self.tvProgrammeBaseFontSize * scale).rounded(), weight: .medium)
+        #endif
         if !live {
             // A film never keeps the « Chaînes » panel / strip.
             closeChannelsSurface()
@@ -6603,7 +6651,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         programmeLabel.translatesAutoresizingMaskIntoConstraints = false
         // The HUD's raw sizes (see `titleLabel`), truncated, never clipped.
         #if os(tvOS)
-        programmeLabel.font = .systemFont(ofSize: 20, weight: .medium) // `contextLabel`'s
+        programmeLabel.font = .systemFont(ofSize: Self.tvProgrammeBaseFontSize, weight: .medium) // `contextLabel`'s
         #else
         programmeLabel.font = .systemFont(ofSize: 13, weight: .medium)
         #endif
@@ -6711,7 +6759,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// row; tvOS: the badge after the title, the rest on `tvScrub`'s row).
     private func setupLiveRow() {
         #if os(tvOS)
-        let badgeFont: CGFloat = 18
+        let badgeFont: CGFloat = Self.tvLiveBadgeBaseFontSize
         let timeFont: CGFloat = 26 // `timeLabel`'s
         #else
         let badgeFont: CGFloat = 12
@@ -7044,26 +7092,46 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// run — a picker is ended by hand); `errorAlert` is set only once the
     /// alert is really presented, synchronously when UIKit accepts it at once
     /// (no hole in the zap / play guards), else in its completion.
+    ///
+    /// A controller already being dismissed is waited for (its transition's
+    /// completion), never presented over mid-flight (review M-3); a zap that
+    /// lands before the alert is on screen wins, and an alert that landed
+    /// behind one is taken back down. Only the player's OWN presentations
+    /// are dismissed (the picker, « Quitter la séance ? »): anything else —
+    /// the tvOS coordinator's « Lecture impossible » for a newer request — is
+    /// kept, and the alert goes over it (review M-4).
     private func presentLiveAlert(_ alert: UIAlertController) {
         let gen = navGeneration
-        let show = { [weak self] in
+        let show = { [weak self] (host: UIViewController) in
             // Closed, or a zap took over meanwhile (it re-opens a channel):
             // nothing left to say.
             guard let self, !self.isTearingDown, gen == self.navGeneration else { return }
-            self.present(alert, animated: true) { [weak self] in
-                if let self, self.presentedViewController === alert { self.errorAlert = alert }
+            host.present(alert, animated: true) { [weak self] in
+                guard let self, alert.presentingViewController != nil else { return }
+                guard gen == self.navGeneration else { alert.dismiss(animated: false); return }
+                self.errorAlert = alert
             }
-            if self.presentedViewController === alert { self.errorAlert = alert }
+            if alert.presentingViewController != nil { self.errorAlert = alert }
         }
-        guard let presented = presentedViewController, !presented.isBeingDismissed else {
-            show()
+        guard let presented = presentedViewController else { show(self); return }
+        if presented.isBeingDismissed {
+            if let coordinator = presented.transitionCoordinator,
+               coordinator.animate(alongsideTransition: nil, completion: { [weak self] _ in
+                   MainActor.assumeIsolated { if let self { show(self) } }
+               }) { return }
+            show(self)
+            return
+        }
+        guard pickerPresented || presented === leaveConfirmationAlert else {
+            show(presented)
             return
         }
         logger.notice("live alert: dismissing \(String(describing: type(of: presented)), privacy: .public) first")
         let endsPicker = pickerPresented
         dismiss(animated: false) { [weak self] in
-            if endsPicker { self?.endPicker() }
-            show()
+            guard let self else { return }
+            if endsPicker { self.endPicker() }
+            show(self)
         }
     }
 
@@ -7300,6 +7368,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if dismissIfReleasedBeforeLoad() { return }
         becomeFirstResponder()
         // The hinge's first reading can land before the view has its size.
         applyLayoutMode()

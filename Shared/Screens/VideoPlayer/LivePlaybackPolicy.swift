@@ -92,4 +92,14 @@ enum LivePlaybackPolicy {
     static func reportedPositionTicks(isLive: Bool, ticks: Int?) -> Int? {
         isLive ? nil : ticks
     }
+
+    /// Whether leaving the current media takes the LIVE swap mechanics
+    /// (engine stopped, open loading armed, the release awaited before the
+    /// next negotiation, swaps chained): a channel whose source forgot
+    /// `isInfiniteStream` too — its stop closes its stream all the same (the
+    /// reporter's release keys on `isLive || isChannel`). The HUD's mode
+    /// stays `isLive`'s.
+    static func leavesThroughLiveSwap(isLive: Bool, isChannel: Bool) -> Bool {
+        isLive || isChannel
+    }
 }

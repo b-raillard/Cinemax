@@ -28,7 +28,15 @@ struct MainTabView: View {
     @State private var deepLinkFallback: DeepLinkFallback?
 
     private struct DeepLinkFallback: Identifiable, Hashable {
-        let id: String
+        let itemId: String
+        /// A fresh identity PER REQUEST, never the item id: a second request
+        /// for the SAME item (two « Lire sur… » close together) arrives after
+        /// `dismissPresentations` has dismissed the cover through UIKit, which
+        /// SwiftUI never hears of. Re-assigning an equal value changed
+        /// nothing, SwiftUI still believed the cover up, and every later
+        /// request for that item presented nothing (bench 27/11, tvOS native
+        /// film + film). A new identity makes SwiftUI replace the cover.
+        let id = UUID()
     }
 
     #if os(tvOS)
@@ -178,8 +186,21 @@ struct MainTabView: View {
             // the player it raises) cannot be presented over another
             // presentation — the account switcher left open made a « Lire
             // sur… » do nothing here (recette 2026-10-27, NEW-1).
+            // The playback this request asked for, held until ITS fiche
+            // exists: the slot is one value, and two « Lire sur… » of the SAME
+            // item close together set it twice — the first request's fiche,
+            // still loading, consumed it, and the second request's fiche found
+            // it empty and played nothing (bench 28/11, tvOS native film +
+            // film). Re-armed for the fiche about to be created.
+            let intent = appState.pendingIntentPlaybackItemId == newValue
+                ? (ticks: appState.pendingIntentPlaybackStartTicks, wanted: true)
+                : (ticks: nil, wanted: false)
             PlayerPresentation.dismissPresentations {
-                deepLinkFallback = DeepLinkFallback(id: newValue)
+                if intent.wanted {
+                    appState.pendingIntentPlaybackItemId = newValue
+                    appState.pendingIntentPlaybackStartTicks = intent.ticks
+                }
+                deepLinkFallback = DeepLinkFallback(itemId: newValue)
             }
         }
         // "See all" widget tile → just land on the tab, no push.
@@ -195,11 +216,15 @@ struct MainTabView: View {
         // tvOS: a full-screen cover dismissed with the Menu button.
         #if os(tvOS)
         .fullScreenCover(item: $deepLinkFallback) { target in
-            deepLinkDetail(target)
+            // One fiche PER REQUEST (`.id`): reused across two requests of
+            // the same item, the fiche kept its state — its playback « in
+            // flight » — and the old player's dismissal closed the NEW
+            // request's modal from it (bench 28/11).
+            deepLinkDetail(target).id(target.id)
         }
         #else
         .sheet(item: $deepLinkFallback) { target in
-            deepLinkDetail(target)
+            deepLinkDetail(target).id(target.id)
         }
         #endif
         // The root-hosted flows stand down while the modal is up, told by
@@ -276,8 +301,15 @@ struct MainTabView: View {
             // has no reason left to stand: it went on covering the app, tab bar
             // included, until « Terminé » was pressed.
             MediaDetailScreen(
-                itemId: target.id,
-                onIntentPlaybackFinished: { deepLinkFallback = nil }
+                itemId: target.itemId,
+                // Only ITS OWN modal: a fiche whose playback a newer request
+                // replaced hears that player's dismissal AFTER the newer
+                // request's modal went up, and closing « the » modal then
+                // took the newer one down — its playback never started
+                // (bench 28/11, a film then a channel 0.05 s apart).
+                onIntentPlaybackFinished: {
+                    if deepLinkFallback?.id == target.id { deepLinkFallback = nil }
+                }
             )
             #if os(iOS)
                 .toolbar {
