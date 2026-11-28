@@ -26,6 +26,11 @@ struct MainTabView: View {
     /// custom menu has no Home tab to route through (see the deep-link
     /// `onChange` below). A token so it threads through `*Cover(item:)`.
     @State private var deepLinkFallback: DeepLinkFallback?
+    /// Bumped by every deep link: only the LATEST request acts once
+    /// `dismissPresentations` hands over — two requests waiting on the same
+    /// transition get their completions in an order UIKit does not promise,
+    /// and the older one could win (review round 2, R2-m1).
+    @State private var deepLinkRequest = 0
 
     private struct DeepLinkFallback: Identifiable, Hashable {
         let itemId: String
@@ -195,7 +200,10 @@ struct MainTabView: View {
             let intent = appState.pendingIntentPlaybackItemId == newValue
                 ? (ticks: appState.pendingIntentPlaybackStartTicks, wanted: true)
                 : (ticks: nil, wanted: false)
+            deepLinkRequest &+= 1
+            let request = deepLinkRequest
             PlayerPresentation.dismissPresentations {
+                guard request == deepLinkRequest else { return }
                 if intent.wanted {
                     appState.pendingIntentPlaybackItemId = newValue
                     appState.pendingIntentPlaybackStartTicks = intent.ticks

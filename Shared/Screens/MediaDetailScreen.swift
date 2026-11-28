@@ -1358,6 +1358,11 @@ struct MediaDetailScreen: View {
     /// intent actually named may act on it. Cleared before any early return, so
     /// a request that can't be honoured here doesn't fire on a later screen.
     private func consumeIntentPlaybackRequest() async {
+        // A fiche on its way out (its `.task` cancelled — re-run when a
+        // full-screen player left it, then removed for a newer request of the
+        // same item) must not take the request re-armed for the NEW fiche
+        // (review round 2, R2-m2).
+        guard !Task.isCancelled else { return }
         guard appState.pendingIntentPlaybackItemId == viewModel.itemId else { return }
         appState.pendingIntentPlaybackItemId = nil
         // Taken with the item id and cleared on EVERY path below, including the
