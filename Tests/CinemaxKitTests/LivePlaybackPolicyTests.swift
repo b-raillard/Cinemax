@@ -177,6 +177,21 @@ struct PlayerReplacementTests {
         #expect(PlayerPresentation.replacedPlayerIndex(chainIsPlayer: [false, true, true]) == 1)
     }
 
+    @Test("A dismissal waits for an overlay player still landing, bounded by the presentation deadline")
+    func dismissalWaitsForALandingPlayer() {
+        // A player's present is in flight: dismissing the chain under it
+        // orphaned its container in the window (the dead screen, 28/11).
+        #expect(PlayerPresentation.waitsForLandingPlayer(pendingWaits: 0, overlayPlayerPending: true))
+        #expect(PlayerPresentation.waitsForLandingPlayer(
+            pendingWaits: PlayerPresentation.pendingWaitLimit - 1, overlayPlayerPending: true))
+        // Bounded: past the deadline the present counts as dropped.
+        #expect(!PlayerPresentation.waitsForLandingPlayer(
+            pendingWaits: PlayerPresentation.pendingWaitLimit, overlayPlayerPending: true))
+        // Nothing landing: dismiss at once, as before.
+        #expect(!PlayerPresentation.waitsForLandingPlayer(pendingWaits: 0, overlayPlayerPending: false))
+        #expect(PlayerPresentation.pendingWaitLimit == Int(PlayerPresentation.presentationDeadline * 10))
+    }
+
     @Test("A replaced player owes exactly one close: its stop if reported, a release if it never loaded, nothing twice")
     func replacedPlayerOwesOneClose() {
         // Reported (its view loaded, the reporter started the session): the

@@ -55,8 +55,40 @@ enum PlayerPresentation {
     /// `_toViewController`), retaining the player for the rest of the
     /// process — every first player of a pair of inbound requests, never
     /// released (`leaks -traceTree`, Apple TV simulator, 28/11).
-    static func dismissPresentations(waits: Int = 0, then: @escaping @MainActor () -> Void) {
-        guard let root = mainRootViewController(), root.presentedViewController != nil else {
+    ///
+    /// **Nor while a player's OWN presentation is on its way** (asked of UIKit,
+    /// not completed): dismissing the chain under it left that presentation's
+    /// container (`UITransitionView`) in the window, holding the player — in
+    /// no chain, so nothing could take it off. Its teardown stopped it, its
+    /// dead screen stayed under the next player and came back at the final
+    /// `/Stop`; ✕ and swipe, which dismiss, did nothing (UNI-01/02/03/06,
+    /// 28/11, seen in the window with lldb). A full-screen (native) player is
+    /// not waited for, as above.
+    static func dismissPresentations(waits: Int = 0, pendingWaits: Int = 0, then: @escaping @MainActor () -> Void) {
+        guard let root = mainRootViewController() else {
+            then()
+            return
+        }
+        // Asked BEFORE « nothing presented »: a player's present from the
+        // root itself, still deferred, leaves the root presenting nothing —
+        // and `then` would present over the same presenter it is about to use.
+        let landing = hasPendingPlayer(overlayOnly: true)
+        if waitsForLandingPlayer(pendingWaits: pendingWaits, overlayPlayerPending: landing) {
+            if pendingWaits == 0 {
+                logger.notice("dismissPresentations: a player's presentation is in flight — waiting for it to land")
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(100))
+                dismissPresentations(waits: waits, pendingWaits: pendingWaits + 1, then: then)
+            }
+            return
+        }
+        if pendingWaits > 0, landing || hasUnlandedPlayer() {
+            // The deadline gave up: a player that lands later may be the
+            // dead screen this wait exists to prevent — leave a trace.
+            logger.notice("dismissPresentations: a player's presentation still not landed after \(presentationDeadline, privacy: .public) s — dismissing anyway")
+        }
+        guard root.presentedViewController != nil else {
             then()
             return
         }
@@ -72,7 +104,7 @@ enum PlayerPresentation {
         if waits < 3, !fullScreenPlayer,
            let coordinator = top.transitionCoordinator,
            coordinator.animate(alongsideTransition: nil, completion: { _ in
-               MainActor.assumeIsolated { dismissPresentations(waits: waits + 1, then: then) }
+               MainActor.assumeIsolated { dismissPresentations(waits: waits + 1, pendingWaits: pendingWaits, then: then) }
            }) {
             logger.notice("dismissPresentations: waiting for the transition in flight")
             return
@@ -80,7 +112,8 @@ enum PlayerPresentation {
         let closing = closedWithPresentations(chain: chain, root: root)
         root.dismiss(animated: false) {
             if !closing.isEmpty {
-                logger.notice("dismissPresentations: tearing down \(closing.count, privacy: .public) player(s) closed with them")
+                let landed = closing.map { $0.teardown.presented ? "landed" : "not landed" }.joined(separator: ", ")
+                logger.notice("dismissPresentations: tearing down \(closing.count, privacy: .public) player(s) closed with them (\(landed, privacy: .public))")
             }
             withExtendedLifetime(closing) { closing.forEach { $0.teardown.close() } }
             then()
@@ -133,6 +166,10 @@ enum PlayerPresentation {
             guard !presented, !closed, let presentRequestedAt else { return false }
             return Date().timeIntervalSince(presentRequestedAt) < presentationDeadline
         }
+
+        /// Its present was asked and has neither completed nor been closed,
+        /// whatever the deadline says (the wait's give-up trace).
+        var isUnlanded: Bool { !presented && !closed && presentRequestedAt != nil }
 
         /// Runs its teardown; whether it tore anything down (false when
         /// the player's own dismissal path had already run, or declined).
@@ -332,11 +369,30 @@ enum PlayerPresentation {
     nonisolated static let presentationDeadline: TimeInterval = 4
 
     /// 100 ms steps of the wait behind a pending presentation: the deadline.
-    private static let pendingWaitLimit = Int(presentationDeadline * 10)
+    nonisolated static let pendingWaitLimit = Int(presentationDeadline * 10)
 
-    private static func hasPendingPlayer() -> Bool {
+    /// `overlayOnly`: an `.overFullScreen` player (VLC), never the full-screen
+    /// native one — see `dismissPresentations`.
+    private static func hasPendingPlayer(overlayOnly: Bool = false) -> Bool {
         let registered = (players.keyEnumerator().allObjects as? [UIViewController]) ?? []
-        return registered.contains { players.object(forKey: $0)?.isPending == true }
+        return registered.contains {
+            players.object(forKey: $0)?.isPending == true
+                && (!overlayOnly || $0.modalPresentationStyle != .fullScreen)
+        }
+    }
+
+    private static func hasUnlandedPlayer() -> Bool {
+        let registered = (players.keyEnumerator().allObjects as? [UIViewController]) ?? []
+        return registered.contains {
+            players.object(forKey: $0)?.isUnlanded == true && $0.modalPresentationStyle != .fullScreen
+        }
+    }
+
+    /// Whether `dismissPresentations` waits (one 100 ms step) for a player
+    /// whose presentation is in flight — bounded by the same deadline that
+    /// judges a present dropped.
+    nonisolated static func waitsForLandingPlayer(pendingWaits: Int, overlayPlayerPending: Bool) -> Bool {
+        overlayPlayerPending && pendingWaits < pendingWaitLimit
     }
 
     private static func mainRootViewController() -> UIViewController? {

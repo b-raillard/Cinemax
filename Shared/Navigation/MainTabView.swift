@@ -196,10 +196,17 @@ struct MainTabView: View {
             // item close together set it twice — the first request's fiche,
             // still loading, consumed it, and the second request's fiche found
             // it empty and played nothing (bench 28/11, tvOS native film +
-            // film). Re-armed for the fiche about to be created.
+            // film). TAKEN here (cleared) and re-armed only by the request
+            // that wins: left armed, a superseded request's slot was read by
+            // a later plain link of the same item as its own, or played a
+            // fiche of that item opened by tap afterwards (review of 110c2ffb).
             let intent = appState.pendingIntentPlaybackItemId == newValue
                 ? (ticks: appState.pendingIntentPlaybackStartTicks, wanted: true)
                 : (ticks: nil, wanted: false)
+            if intent.wanted {
+                appState.pendingIntentPlaybackItemId = nil
+                appState.pendingIntentPlaybackStartTicks = nil
+            }
             deepLinkRequest &+= 1
             let request = deepLinkRequest
             PlayerPresentation.dismissPresentations {
