@@ -1,4 +1,5 @@
 import Foundation
+import Get
 import JellyfinAPI
 
 extension JellyfinAPIClient {
@@ -206,6 +207,40 @@ extension JellyfinAPIClient {
         _ = try await client.send(Paths.revokeKey(key: key))
     }
 
+    // MARK: - Live TV sources
+    //
+    // Uncached: the list changes at admin speed and is read right after a
+    // change. Every change drops the `livetv-channels-` cache, whose 60 s
+    // would otherwise hide the server's new channel list.
+
+    public func getLiveTvSources() async throws -> [LiveTvSource] {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        let response = try await client.send(Paths.getNamedConfiguration(key: "livetv"))
+        // Only `TunerHosts` is decoded: a quirk anywhere else in the blob (a
+        // listing provider's fields) must not blank the sources list.
+        let options = try JSONDecoder().decode(LiveTvTunerHostsOnly.self, from: response.value)
+        return (options.tunerHosts ?? []).compactMap(LiveTvSource.init(host:))
+    }
+
+    public func addLiveTvM3USource(url: String, name: String?, tunerCount: Int) async throws {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        let body = LiveTvSourceRequest.m3u(url: url, name: name, tunerCount: tunerCount)
+        do {
+            _ = try await client.send(Paths.addTunerHost(body))
+        } catch let Get.APIError.unacceptableStatusCode(code) where code == 400 || code == 404 || code == 500 {
+            // The server reads the list during the POST: a missing file
+            // answers 404, an unreachable address 500 (10.11, measured).
+            throw JellyfinError.liveTvSourceUnreadable
+        }
+        cache.invalidate(prefix: "livetv-channels-")
+    }
+
+    public func removeLiveTvSource(id: String) async throws {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        _ = try await client.send(Paths.deleteTunerHost(id: id))
+        cache.invalidate(prefix: "livetv-channels-")
+    }
+
     // MARK: - Metadata editor
 
     public func updateItem(id: String, item: BaseItemDto) async throws {
@@ -312,5 +347,14 @@ extension JellyfinAPIClient {
         guard let client = getClient() else { throw JellyfinError.notConnected }
         _ = try await client.send(Paths.applySearchCriteria(itemID: itemId, isReplaceAllImages: replaceAllImages, result))
         cache.clear()
+    }
+}
+
+/// `TunerHosts` alone out of the server's `livetv` configuration.
+private struct LiveTvTunerHostsOnly: Decodable {
+    let tunerHosts: [TunerHostInfo]?
+
+    enum CodingKeys: String, CodingKey {
+        case tunerHosts = "TunerHosts"
     }
 }

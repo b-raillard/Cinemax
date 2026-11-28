@@ -423,6 +423,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
     func startTask(id: String) async throws {
         if shouldThrow { throw stubbedError }
+        recordLock.withLock { startedTaskIds.append(id) }
     }
     func stopTask(id: String) async throws {
         if shouldThrow { throw stubbedError }
@@ -471,6 +472,37 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
     func revokeApiKey(key: String) async throws {
         if shouldThrow { throw stubbedError }
+    }
+
+    // MARK: - Admin Live TV sources
+
+    var stubbedLiveTvSources: [LiveTvSource] = []
+    /// Thrown by `addLiveTvM3USource` only (the list itself still loads).
+    var addLiveTvSourceError: Error?
+    private(set) var addedLiveTvSources: [(url: String, name: String?, tunerCount: Int)] = []
+    private(set) var removedLiveTvSourceIds: [String] = []
+    private(set) var startedTaskIds: [String] = []
+
+    func getLiveTvSources() async throws -> [LiveTvSource] {
+        if shouldThrow { throw stubbedError }
+        return recordLock.withLock { stubbedLiveTvSources }
+    }
+    func addLiveTvM3USource(url: String, name: String?, tunerCount: Int) async throws {
+        if shouldThrow { throw stubbedError }
+        if let addLiveTvSourceError { throw addLiveTvSourceError }
+        recordLock.withLock {
+            addedLiveTvSources.append((url, name, tunerCount))
+            stubbedLiveTvSources.append(LiveTvSource(
+                id: UUID().uuidString, kind: .m3u, url: url, friendlyName: name, tunerCount: tunerCount
+            ))
+        }
+    }
+    func removeLiveTvSource(id: String) async throws {
+        if shouldThrow { throw stubbedError }
+        recordLock.withLock {
+            removedLiveTvSourceIds.append(id)
+            stubbedLiveTvSources.removeAll { $0.id == id }
+        }
     }
 
     // MARK: - Admin P3b (Metadata)

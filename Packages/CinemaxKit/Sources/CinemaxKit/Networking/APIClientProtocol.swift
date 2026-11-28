@@ -526,6 +526,23 @@ public protocol AdminAPI: Sendable {
     /// — clients using the revoked key start getting 401s immediately.
     func revokeApiKey(key: String) async throws
 
+    // MARK: Live TV sources
+    //
+    // The server has no list endpoint for its sources: they are read from the
+    // `livetv` named configuration (`TunerHosts`). Gated on the policy's
+    // `EnableLiveTvManagement` as well as `IsAdministrator`.
+
+    /// The channel sources (`TunerHosts`) of the server's `livetv` configuration.
+    func getLiveTvSources() async throws -> [LiveTvSource]
+    /// Adds an M3U list (`POST /LiveTv/TunerHosts`). The server reads the list
+    /// before saving it and queues its own guide refresh; a list it cannot read
+    /// throws `JellyfinError.liveTvSourceUnreadable` and nothing is saved.
+    func addLiveTvM3USource(url: String, name: String?, tunerCount: Int) async throws
+    /// Removes a source (`DELETE /LiveTv/TunerHosts?id=`). The server does NOT
+    /// refresh the guide on a removal: its channels stay listed until the next
+    /// `RefreshGuide` run — the caller starts one.
+    func removeLiveTvSource(id: String) async throws
+
     // MARK: Metadata editor (P3b)
 
     /// Persists edits to a `BaseItemDto` — name, overview, cast, provider

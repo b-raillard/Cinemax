@@ -344,6 +344,41 @@
 "admin.catalog.title" = "Plugin-Katalog";
 "admin.tasks.title" = "Geplante Aufgaben";
 "admin.network.title" = "Netzwerk";
+
+// MARK: - Admin → Live-TV (Quellen)
+
+"admin.liveTv.title" = "Live-TV";
+"admin.liveTv.subtitle" = "Senderquellen: M3U-Listen, HDHomeRun.";
+"admin.liveTv.sources" = "Quellen";
+"admin.liveTv.empty.title" = "Keine Quelle";
+"admin.liveTv.empty.subtitle" = "Eine M3U-Senderliste genügt, um Live-TV anzubieten.";
+"admin.liveTv.add" = "Quelle hinzufügen";
+"admin.liveTv.add.address" = "Adresse der Liste";
+"admin.liveTv.add.addressPlaceholder" = "http://… oder /pfad/liste.m3u";
+"admin.liveTv.add.addressHint" = "Eine http(s)://-Adresse oder der Pfad der Datei auf dem Server.";
+"admin.liveTv.add.addressEmpty" = "Die Adresse der Liste ist erforderlich.";
+"admin.liveTv.add.addressInvalid" = "Adresse nicht erkannt: eine http(s)://-Adresse oder ein Pfad auf dem Server, der mit / beginnt (oder C:\\ unter Windows).";
+"admin.liveTv.add.name" = "Name (optional)";
+"admin.liveTv.add.namePlaceholder" = "Meine Liste";
+"admin.liveTv.add.streams" = "Gleichzeitige Streams";
+"admin.liveTv.add.streamsUnlimited" = "Unbegrenzt";
+"admin.liveTv.add.streamsHint" = "Wie viele Sender der Server gleichzeitig öffnen darf. „Unbegrenzt“, wenn die Liste keine Grenze setzt.";
+"admin.liveTv.add.submit" = "Hinzufügen";
+"admin.liveTv.add.unreadable" = "Der Server konnte diese Liste nicht lesen: Die Adresse ist vielleicht falsch oder vom Server aus nicht erreichbar.";
+"admin.liveTv.add.success" = "Quelle hinzugefügt";
+"admin.liveTv.add.note" = "Die Sender erscheinen, sobald der Server die Liste gelesen hat (das kann einen Moment dauern), vorerst unter %1$@ → %2$@ → „%3$@“.";
+"admin.liveTv.type.m3u" = "M3U-Liste";
+"admin.liveTv.type.unknown" = "Andere";
+"admin.liveTv.streams" = "%d gleichzeitige Streams";
+"admin.liveTv.streams.one" = "%d gleichzeitiger Stream";
+"admin.liveTv.streams.unlimited" = "Unbegrenzte Streams";
+"admin.liveTv.actions" = "Aktionen für %@";
+"admin.liveTv.remove" = "Entfernen";
+"admin.liveTv.remove.title" = "Diese Quelle entfernen?";
+"admin.liveTv.remove.message" = "„%@“ und ihre Sender werden vom Server entfernt.";
+"admin.liveTv.remove.notReAddable" = "In der App lassen sich nur M3U-Listen hinzufügen: Diese Quelle kann nur über die Weboberfläche von Jellyfin wieder hinzugefügt werden.";
+"admin.liveTv.remove.confirm" = "Quelle entfernen";
+"admin.liveTv.remove.success" = "Quelle entfernt";
 "admin.logs.title" = "Protokolle";
 "admin.apiKeys.title" = "API-Schlüssel";
 

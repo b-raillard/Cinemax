@@ -7,6 +7,7 @@
 - **CinemaxKit**: `Models/LiveChannel.swift` (id, name, number, logo tag, favourite, current programme), `Networking/JellyfinAPIClient+LiveTv.swift` (`LiveTvAPI`, `getLiveTvChannels`), `Networking/PlaybackNegotiationPolicy.swift` (pure: how a negotiation is shaped), `PlaybackInfo.isLive` / `isChannel`.
 - **Player** (`Shared/Screens/VideoPlayer/`): `LivePlaybackPolicy` (pure decisions), `LiveChannelNavigation` (zapping as an `EpisodeNavigator`), `LiveChannelPanel` (row models + iOS SwiftUI panel + tvOS UIKit strip), `PlayerEngineChoice` (which presenter), and the live parts of `VLCStreamPresenter` (`applyLiveMode`, `beginLiveSwap`, `reopenLive`, `zapLive`, `giveUpOnLiveChannel`, `releasePausedLiveChannel`, `showLiveChannels`), `PlaybackReporter` (`liveRelease`, `awaitLiveRelease`), `PlaybackEndPolicy` (`isLive`).
 - **Entry points**: `Shared/Screens/Settings/LiveChannelsTrialScreen.swift` (Réglages → Debug → « Chaînes (essai) », TEMPORARY until the TV tab of PR 2), the channel branch of `MediaDetailScreen` (inbound « Lire sur… »), `VideoPlayerCoordinator.play` / `VideoPlayerView.startIOSPlayback` (the `liveChannels` provider).
+- **Administration (the server's sources, iOS)**: `Shared/Screens/Admin/LiveTv/` + `Models/LiveTvSource.swift` + the source calls of `JellyfinAPIClient+Admin.swift` — rules and the server facts behind them in `Shared/Screens/Admin/CLAUDE.md` (« TV en direct » RULE).
 
 ## Server facts (measured on the bench, Jellyfin 10.11 `jf-bench`, 27/11/2026)
 

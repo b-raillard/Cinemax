@@ -27,6 +27,11 @@ public enum JellyfinError: LocalizedError, Sendable {
     /// negotiated, so every playback path — a Home rail card, a context menu,
     /// the next episode, a retry — is refused the same way the fiche refuses.
     case contentRestricted
+    /// The server could not read the channel list it was asked to add (a
+    /// missing file answers 404, an unreachable address 500 — measured on
+    /// 10.11): it reads the list DURING `POST /LiveTv/TunerHosts` and saves
+    /// nothing when that fails.
+    case liveTvSourceUnreadable
 
     public var errorDescription: String? {
         switch self {
@@ -37,6 +42,7 @@ public enum JellyfinError: LocalizedError, Sendable {
         case .invalidCredentials:      "The current password is incorrect"
         case .malformedRecord:         "This entry is missing the identifier the server needs"
         case .contentRestricted:       "This title is above the age limit set on this device"
+        case .liveTvSourceUnreadable:  "The server could not read this channel list"
         }
     }
 }
