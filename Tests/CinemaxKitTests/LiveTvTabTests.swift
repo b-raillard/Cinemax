@@ -526,3 +526,215 @@ struct LiveTvPageChannelsTests {
         #expect(LiveTvPageHold.keeping(held, in: after, previous: before, channels: channels).favourites.isEmpty)
     }
 }
+
+// MARK: - « Toutes les chaînes » (Task 6)
+
+private func liveChannel(_ id: String, favourite: Bool) -> LiveChannel {
+    var dto = BaseItemDto()
+    dto.id = id
+    dto.name = id
+    var data = UserItemDataDto(key: id)
+    data.isFavorite = favourite
+    dto.userData = data
+    return LiveChannel(dto: dto)
+}
+
+@Suite("Live TV channel list")
+struct LiveChannelListTests {
+    @Test func filterFavourites() {
+        let list = [liveChannel("a", favourite: false), liveChannel("b", favourite: true),
+                    liveChannel("c", favourite: false), liveChannel("d", favourite: true)]
+        #expect(LiveChannelListFilter.favourites.apply(list).map(\.id) == ["b", "d"])   // list order kept
+        #expect(LiveChannelListFilter.favourites.apply([liveChannel("a", favourite: false)]).isEmpty)
+    }
+
+    @Test func filterAll() {
+        let list = [liveChannel("b", favourite: true), liveChannel("a", favourite: false)]
+        #expect(LiveChannelListFilter.all.apply(list) == list)
+        #expect(LiveChannelListFilter.all.apply([]).isEmpty)
+    }
+
+    /// A store that has read `channels` once (the list call counted once).
+    @MainActor
+    private func loadedStore(_ channels: [LiveChannel]) async -> (AppState, MockAPIClient, LiveTvStore) {
+        let (app, api) = signedInApp()
+        api.stubbedLiveChannels = channels
+        let store = LiveTvStore()
+        await store.refresh(using: app)
+        return (app, api, store)
+    }
+
+    @MainActor @Test func aFailedWriteFlipsAtOnceThenComesBack() async {
+        let (app, api, store) = await loadedStore([liveChannel("c1", favourite: false)])
+        let latch = TestLatch()
+        api.setFavoriteError = MockError.genericFailure
+        api.onSetFavorite = { await latch.wait() }
+        let toggle = store.favourites
+        let toasts = ToastCenter()
+        let loc = LocalizationManager()
+        let channel = store.channels[0]
+
+        let task = Task { await toggle.toggle(channel, using: app, toasts: toasts, loc: loc) }
+        #expect(await eventually { api.setFavoriteCalls.count == 1 })
+        #expect(toggle.isFavorite(channel))                     // flipped before the server answered
+        #expect(toasts.current == nil)
+
+        // A second tap while the write is out is queued behind it: the flag
+        // follows the tap at once, no second write goes out yet.
+        await toggle.toggle(channel, using: app, toasts: toasts, loc: loc)
+        #expect(!toggle.isFavorite(channel))
+        #expect(api.setFavoriteCalls.count == 1)
+
+        latch.open()
+        await task.value
+        #expect(!toggle.isFavorite(channel))                    // rolled back
+        #expect(toasts.current?.level == .error)
+        #expect(toasts.current?.title == loc.localized("liveTv.favourite.failed"))
+        #expect(api.setFavoriteCalls.first?.itemId == "c1")
+        #expect(api.setFavoriteCalls.first?.favorite == true)
+        #expect(api.liveChannelsCallCount == 1)                 // no re-read after a failure
+    }
+
+    @MainActor @Test func aSucceededWriteKeepsTheFlagAndRereadsOnce() async {
+        let (app, api, store) = await loadedStore([liveChannel("c1", favourite: false)])
+        api.stubbedLiveChannels = [liveChannel("c1", favourite: true)]   // what the server will answer
+        let toggle = store.favourites
+        let toasts = ToastCenter()
+        let channel = store.channels[0]
+
+        await toggle.toggle(channel, using: app, toasts: toasts, loc: LocalizationManager())
+        #expect(toggle.isFavorite(store.channels[0]))           // the star stays set
+        #expect(api.liveChannelsCallCount == 2)                 // store.refresh, once
+        #expect(api.setFavoriteCalls.count == 1)
+        #expect(toasts.current == nil)
+    }
+
+    @MainActor @Test func aRereadThatAgreesDropsTheOverride() async {
+        let (app, api, store) = await loadedStore([liveChannel("c1", favourite: false)])
+        api.stubbedLiveChannels = [liveChannel("c1", favourite: true)]   // what the server will answer
+        let toggle = store.favourites
+        let stale = store.channels[0]
+
+        await toggle.toggle(stale, using: app, toasts: ToastCenter(), loc: LocalizationManager())
+        #expect(store.channels.first?.isFavorite == true)
+        #expect(toggle.isFavorite(store.channels[0]))
+        #expect(!toggle.isFavorite(stale))                      // no override left: the list speaks
+    }
+
+    @MainActor @Test func noUserNoWrite() async {
+        let (app, api, store) = await loadedStore([liveChannel("c1", favourite: false)])
+        app.currentUserId = nil
+        let toggle = store.favourites
+        let channel = store.channels[0]
+        await toggle.toggle(channel, using: app, toasts: ToastCenter(), loc: LocalizationManager())
+        #expect(api.setFavoriteCalls.isEmpty)
+        #expect(!toggle.isFavorite(channel))
+    }
+}
+
+// MARK: - Fix round 1: one owner for pending favourite state
+
+/// Hands each successive call its own latch, in call order (call 1 → the
+/// first latch…); calls past the list run through.
+private final class CallGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var latches: [TestLatch]
+    init(_ latches: [TestLatch]) { self.latches = latches }
+    func pass() async {
+        let latch: TestLatch? = lock.withLock { latches.isEmpty ? nil : latches.removeFirst() }
+        await latch?.wait()
+    }
+}
+
+@Suite("Live TV favourite state")
+struct LiveFavouriteStateTests {
+    /// The toggle's own re-read is superseded by a later one: the override
+    /// must still give way to the list, so a change made elsewhere afterwards
+    /// shows (before the fix the star kept the written value for good).
+    @MainActor @Test func aSupersededRereadStillHandsTheStarBackToTheList() async {
+        let (app, api) = signedInApp()
+        api.stubbedLiveChannels = [liveChannel("c1", favourite: false)]
+        let store = LiveTvStore()
+        await store.refresh(using: app)
+        let toggle = store.favourites
+        let channel = store.channels[0]
+
+        api.stubbedLiveChannels = [liveChannel("c1", favourite: true)]   // the server after the write
+        let first = TestLatch(), second = TestLatch()
+        let gate = CallGate([first, second])
+        api.onGetLiveTvChannels = { await gate.pass() }
+
+        let write = Task { await toggle.toggle(channel, using: app, toasts: ToastCenter(), loc: LocalizationManager()) }
+        #expect(await eventually { api.liveChannelsCallCount == 2 })    // the toggle's re-read, held
+        let other = Task { await store.refresh(using: app) }            // a later pass (keepFresh, pull-to-refresh)
+        #expect(await eventually { api.liveChannelsCallCount == 3 })
+        first.open()
+        await write.value                                               // its pass was superseded
+        second.open()
+        await other.value
+        api.onGetLiveTvChannels = nil
+
+        api.stubbedLiveChannels = [liveChannel("c1", favourite: false)] // un-starred on another device
+        await store.refresh(using: app)
+        #expect(store.channels.first?.isFavorite == false)
+        #expect(!toggle.isFavorite(store.channels[0]))
+    }
+
+    /// Two quick taps on one row end on the state of the LAST tap, written
+    /// to the server in order.
+    @MainActor @Test func twoQuickTapsEndOnTheLastOne() async {
+        let (app, api) = signedInApp()
+        api.stubbedLiveChannels = [liveChannel("c1", favourite: false)]
+        let store = LiveTvStore()
+        await store.refresh(using: app)
+        let toggle = store.favourites
+        let channel = store.channels[0]
+        let latch = TestLatch()
+        let gate = CallGate([latch])
+        api.onSetFavorite = { await gate.pass() }
+
+        let firstTap = Task { await toggle.toggle(channel, using: app, toasts: ToastCenter(), loc: LocalizationManager()) }
+        #expect(await eventually { api.setFavoriteCalls.count == 1 })
+        #expect(toggle.isFavorite(channel))
+        await toggle.toggle(channel, using: app, toasts: ToastCenter(), loc: LocalizationManager())
+        #expect(!toggle.isFavorite(channel))                            // the second tap shows at once
+        latch.open()
+        await firstTap.value
+
+        #expect(api.setFavoriteCalls.map(\.favorite) == [true, false])
+        #expect(!toggle.isFavorite(store.channels[0]))
+    }
+}
+
+@Suite("Live TV channel list refresh")
+struct LiveChannelListRefreshTests {
+    private func channel(_ id: String, end: Date?) -> LiveChannel {
+        var dto = BaseItemDto()
+        dto.id = id
+        dto.name = id
+        if let end {
+            var programme = BaseItemDto()
+            programme.name = "p"
+            programme.startDate = end.addingTimeInterval(-600)
+            programme.endDate = end
+            dto.currentProgram = programme
+        }
+        return LiveChannel(dto: dto)
+    }
+
+    /// The soonest re-read any channel asks for, through the player's own
+    /// policy (an ended programme is retried shortly), the no-guide delay
+    /// otherwise.
+    @Test func nextDelayIsTheSoonestChannelDelay() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let list = [channel("a", end: now.addingTimeInterval(300)),
+                    channel("b", end: now.addingTimeInterval(40)),
+                    channel("c", end: nil)]
+        #expect(LiveTvRefresh.nextDelay(channels: list, now: now) == 41)
+        let ended = [channel("a", end: now.addingTimeInterval(-10)), channel("b", end: now.addingTimeInterval(300))]
+        #expect(LiveTvRefresh.nextDelay(channels: ended, now: now) == LivePlaybackPolicy.endedProgrammeRetryDelay)
+        #expect(LiveTvRefresh.nextDelay(channels: [], now: now) == LivePlaybackPolicy.noGuideRefreshDelay)
+        #expect(LiveTvRefresh.nextDelay(channels: [channel("c", end: nil)], now: now)
+                == LivePlaybackPolicy.noGuideRefreshDelay)
+    }
+}
