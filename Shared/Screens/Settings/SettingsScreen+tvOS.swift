@@ -817,16 +817,6 @@ extension SettingsScreen {
                     )
                 }
             )
-            // The live TV channel list, as a full-screen cover — the same row
-            // + cover pair as Compte → « Historique » (`showWatchedHistory`):
-            // nothing on the Debug page pushed a screen before.
-            tvActionRow(
-                id: "liveChannelsTrial",
-                icon: "tv",
-                label: loc.localized("settings.debug.liveChannels"),
-                showsChevron: true,
-                action: { showLiveChannelsTrial = true }
-            )
         }
     }
 

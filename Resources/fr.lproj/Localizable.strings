@@ -351,9 +351,6 @@
 "settings.debug.fastSleepTimer" = "Veille rapide (15 s)";
 "settings.debug.skipToEnd" = "Bouton aller à la fin";
 "settings.debug.simulateTabletop" = "Simuler le mode table (iPhone Duo)";
-"settings.debug.liveChannels" = "Chaînes (essai)";
-"settings.debug.liveChannels.empty.title" = "Aucune chaîne";
-"settings.debug.liveChannels.empty.subtitle" = "Le serveur ne propose aucune chaîne de TV en direct à ce compte.";
 "settings.debug.exportDiagnostics" = "Exporter les diagnostics";
 "settings.debug.exportDiagnostics.subtitle" = "Journal des 30 dernières minutes de la session, sans jeton";
 "settings.debug.exportDiagnostics.preparing" = "Préparation du rapport…";

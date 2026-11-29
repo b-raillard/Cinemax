@@ -348,8 +348,6 @@ struct SettingsScreen: View {
     /// left to see, and stamps nothing — somebody asking for it has not just
     /// updated, they are looking something up.
     @State var showWhatsNew = false
-    /// Debug → « Chaînes (essai) » (tvOS: a full-screen cover; iOS pushes it).
-    @State var showLiveChannelsTrial = false
     /// TV en direct → « Chaînes favorites » (tvOS: a full-screen cover; iOS
     /// pushes it from `LiveTvSettingsScreen`).
     @State var showLiveTvFavourites = false
@@ -659,25 +657,14 @@ struct SettingsScreen: View {
         .fullScreenCover(isPresented: $showOnboarding) { onboardingSheet }
         .whatsNewPresentation(isPresented: $showWhatsNew) { whatsNewSheet }
         .fullScreenCover(isPresented: $showProfile) { profileSheet }
-        .fullScreenCover(isPresented: $showLiveChannelsTrial) { liveChannelsTrialSheet }
         .fullScreenCover(isPresented: $showLiveTvFavourites) { liveTvFavouritesSheet }
         #endif
     }
 
     #if os(tvOS)
-    /// A modal does not inherit the root's environment here — the same
-    /// re-injection as `watchedHistorySheet`, the coordinator included: its
-    /// rows are `PlayLink`s.
-    private var liveChannelsTrialSheet: some View {
-        LiveChannelsTrialScreen()
-            .environment(appState)
-            .environment(themeManager)
-            .environment(loc)
-            .environment(toasts)
-            .environment(playerCoordinator)
-    }
-
-    /// TV en direct → « Chaînes favorites »: the same re-injection, plus the
+    /// TV en direct → « Chaînes favorites »: a modal does not inherit the
+    /// root's environment here — the same re-injection as
+    /// `watchedHistorySheet`, the coordinator included, plus the
     /// store the list reads and the presenter its rows' menus read.
     private var liveTvFavouritesSheet: some View {
         LiveTvFavouritesCover()

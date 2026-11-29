@@ -808,9 +808,6 @@
 "settings.debug.fastSleepTimer" = "Schneller Schlaftimer (15 s)";
 "settings.debug.skipToEnd" = "Taste „Zum Ende springen“";
 "settings.debug.simulateTabletop" = "Tischmodus simulieren (iPhone Duo)";
-"settings.debug.liveChannels" = "Sender (Test)";
-"settings.debug.liveChannels.empty.title" = "Keine Sender";
-"settings.debug.liveChannels.empty.subtitle" = "Der Server bietet diesem Konto keine Live-TV-Sender an.";
 "settings.debug.exportDiagnostics" = "Diagnose exportieren";
 "settings.debug.exportDiagnostics.subtitle" = "Protokoll der letzten 30 Minuten dieser Sitzung, ohne Tokens";
 "settings.debug.exportDiagnostics.preparing" = "Bericht wird vorbereitet …";
