@@ -1360,7 +1360,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                     reopenLive(reason: "resume after a pause the session may not have kept")
                     return
                 case .resumeInPlace:
-                    if !restartLive(atMs: livePositionMs, reason: "resume in place") {
+                    if !restartLive(atMs: livePositionMs, reason: "resume in place", exact: true) {
                         reopenLive(reason: "resume: no timeline to resume in")
                     }
                     return
@@ -1394,6 +1394,22 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         livePauseLastBeat = now
         livePauseSilence = 0
         liveTimeline?.notePause()
+    }
+
+    /// The channel is paused for real: stamped through `enginePause` AND the
+    /// engine paused (a PiP-window play leaves the stamp on a playing engine).
+    private var livePausedForReal: Bool {
+        livePausedAt != nil && pauseIntended && player.state == .paused
+    }
+
+    /// `LivePlaybackPolicy.pauseHoldLimit`; a DEBUG build reads a shorter one
+    /// from the `-debug.livePauseHoldSeconds` launch argument (bench only).
+    private var livePauseHoldLimit: TimeInterval {
+        #if DEBUG
+        let seconds = UserDefaults.standard.double(forKey: "debug.livePauseHoldSeconds")
+        if seconds > 0 { return seconds }
+        #endif
+        return LivePlaybackPolicy.pauseHoldLimit
     }
 
     /// The longest stretch without a heartbeat since the pause (an app
@@ -1435,7 +1451,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// (`liveRestartTimeout`). Returns false when there is nothing to restart
     /// (no timeline yet, a swap or the alert owns the screen).
     @discardableResult
-    private func restartLive(atMs requested: Int32, reason: String) -> Bool {
+    private func restartLive(atMs requested: Int32, reason: String, exact: Bool = false) -> Bool {
         // Never on a stream the app has closed (released during a pause,
         // given up on): its URL would start an orphan transcode nobody stops
         // (bench 29/11, review C1 — the kill timer reaped it 64 s later).
@@ -1445,14 +1461,16 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // or the app silent): restarting it started a NEW 6 s transcode under
         // the old session (bench 29/11). Release it and keep the pause — the
         // next play re-opens at the live edge.
-        if let pausedAt = livePausedAt,
+        if livePausedForReal, let pausedAt = livePausedAt,
            LivePlaybackPolicy.resumeAction(pausedFor: Date().timeIntervalSince(pausedAt),
                                            longestSilence: livePauseLongestSilence(now: Date())) == .reopenAtLiveEdge {
             releasePausedLiveChannel("\(reason) after a pause the session may not have kept")
             return false
         }
         let now = Date()
-        let target = timeline.reposition(to: requested, at: now)
+        // A resume restarts exactly where the picture paused — never snapped
+        // ahead to the edge, never into the old-session re-open below.
+        let target = exact ? timeline.resume(at: requested, at: now) : timeline.reposition(to: requested, at: now)
         liveTimeline = timeline
         // Back to the edge of an OLD session: a re-open is faster and truer
         // (`LiveTimeline.edgeRestartAgeLimit`); the window restarts with it.
@@ -1865,14 +1883,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             livePauseLastBeat = now
             // Past the hold limit the session is released, which frees the
             // tuner the pause held — the next play re-opens at the live edge.
-            // NOT on the first tick after a silence: libVLC's paused engine
-            // re-requests the playlist the moment the app wakes, the server
-            // restarts the killed job for it, and a stop landing in that same
-            // second sent Jellyfin's « q » to an ffmpeg not yet started — it
-            // lived on, unknown to the server, for 34 min (bench, 29/11).
-            // After a silence the play press (or a seek) decides, seconds later.
-            if !liveReleasedWhilePaused, !liveSwapInFlight, errorAlert == nil,
-               now.timeIntervalSince(pausedAt) >= LivePlaybackPolicy.pauseHoldLimit {
+            // The release itself waits for the engine to settle before the
+            // server hears of it (`releasePausedLiveChannel`), the wake tick
+            // included. Only while the engine IS paused: a play from the PiP
+            // window bypasses `enginePlay` and leaves the stamp behind.
+            if !liveReleasedWhilePaused, !liveSwapInFlight, errorAlert == nil, livePausedForReal,
+               now.timeIntervalSince(pausedAt) >= livePauseHoldLimit {
                 releasePausedLiveChannel("paused past the hold limit")
             }
         }
@@ -7336,10 +7352,29 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         progressTimer?.invalidate()
         // Its stop is not a failure.
         lastPlayStart = nil
+        // The engine first, the server's stop and close only once it has
+        // SETTLED (`liveReleaseSettleDelay`): a paused libVLC re-requests the
+        // playlist on its own at a wake, the server restarts the session's
+        // job for it, and a stop landing in that second sent Jellyfin's « q »
+        // to an ffmpeg not yet running — it lived on, unknown to the server,
+        // for 34 min (bench, 29/11). Every release goes through here: the
+        // hold limit, a seek in an untrusted pause, the tvOS wake rebuild, a
+        // failure during the pause, a failed restart. A re-open or a close
+        // meanwhile stops this session itself (the reporter's latch keeps it
+        // to one close); the delayed stop then names a session that is no
+        // longer `info`'s and is skipped.
         player.stop()
-        reporter?.reportStop(reason: .episodeSwap)
         setLoading(false)
+        let session = info.playSessionId
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.liveReleaseSettleDelay) { [weak self] in
+            guard let self, !self.isTearingDown, self.info.playSessionId == session else { return }
+            self.reporter?.reportStop(reason: .episodeSwap)
+        }
     }
+
+    /// How long a released stream waits, engine stopped, before its stop and
+    /// close go out — long past any playlist request the engine had in flight.
+    private static let liveReleaseSettleDelay: TimeInterval = 5
 
     /// Re-opens the CURRENT channel at the live edge: a fresh negotiation,
     /// hence a new play session and a new live stream. The ordered zap of
@@ -9013,7 +9048,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let offset: Int32
         let progress: Float
         if let timeline = liveTimeline {
-            atEdge = preview ? ms >= timeline.maxTargetMs(at: now) : timeline.isAtLiveEdge(position: ms, at: now)
+            // The preview says where the release lands: within the snap, the edge.
+            atEdge = preview ? ms >= timeline.maxTargetMs(at: now) - LiveTimeline.edgeSnapSlackMs
+                : timeline.isAtLiveEdge(position: ms, at: now)
             offset = atEdge ? 0 : timeline.offsetMs(position: ms, at: now)
             progress = timeline.progress(position: ms, at: now)
         } else {
@@ -9023,9 +9060,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             progress = 1
         }
         let text = atEdge ? loc.localized("player.live.badge") : LivePlaybackPolicy.offsetText(offset)
+        // Released during a pause: nothing is live on screen, the next play
+        // re-opens — the badge reads « EN DIRECT » without the accent.
+        let badgeColor: UIColor = atEdge && !liveReleasedWhilePaused ? Self.accentColor() : .white
+        if liveBadge.textColor != badgeColor { liveBadge.textColor = badgeColor }
         if liveBadge.text != text {
             liveBadge.text = text
-            liveBadge.textColor = atEdge ? Self.accentColor() : .white
             let spoken = atEdge ? hudA11y.liveBadge
                 : hudA11y.behindLive(PlayerTimeFormat.spoken(offset, using: spokenTime))
             liveBadge.accessibilityLabel = spoken

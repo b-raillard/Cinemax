@@ -202,12 +202,15 @@ struct LiveTimeline: Equatable, Sendable {
     /// re-based while the viewer follows the edge (`followPlayhead`).
     private(set) var anchorPositionMs: Int32
     private(set) var anchorDate: Date
+    /// The session's first tick, never re-based: its AGE (`edgeReopens`).
+    let sessionStartDate: Date
     /// The viewer follows the live edge (see the type's note).
     private(set) var followsEdge = true
 
     init(anchorPositionMs: Int32, at anchorDate: Date) {
         self.anchorPositionMs = anchorPositionMs
         self.anchorDate = anchorDate
+        self.sessionStartDate = anchorDate
     }
 
     /// The live edge in session time.
@@ -255,7 +258,14 @@ struct LiveTimeline: Equatable, Sendable {
     /// The session is old enough that going back to the edge re-opens it
     /// (`edgeRestartAgeLimit`).
     func edgeReopens(at now: Date) -> Bool {
-        now.timeIntervalSince(anchorDate) >= Self.edgeRestartAgeLimit
+        now.timeIntervalSince(sessionStartDate) >= Self.edgeRestartAgeLimit
+    }
+
+    /// A resume in place: exactly `target` (clamped to the window, never
+    /// snapped to the edge), and the viewer stays behind it.
+    mutating func resume(at target: Int32, at now: Date) -> Int32 {
+        followsEdge = false
+        return clamp(target, at: now)
     }
 
     /// The live edge's restart target (« Direct »).
@@ -273,6 +283,11 @@ struct LiveTimeline: Equatable, Sendable {
     /// (`rebasedOffsetMs` ahead of it, the fresh-open offset). A stalled
     /// playhead is never re-based: the drift guard still sees it.
     static let rebaseThresholdMs: Int32 = 3000
+    /// The re-base absorbs slow drift only. Untouched, the offset grew ~5 s
+    /// in an hour with peaks ~2.4 s above its trend (bench); re-based at 3 s
+    /// it never legitimately passes ~5.5 s. Past this it is a real lag (a
+    /// stall that recovered late) and the badge must show it.
+    static let rebaseMaxOffsetMs: Int32 = 6000
     static let rebasedOffsetMs: Int32 = 1000
     static let steadyAdvanceRatio = 0.8
 
@@ -281,7 +296,8 @@ struct LiveTimeline: Equatable, Sendable {
     mutating func followPlayhead(position: Int32, advancedMs: Int32, over elapsed: TimeInterval, at now: Date) -> Bool {
         guard followsEdge, elapsed > 0,
               Double(advancedMs) >= Self.steadyAdvanceRatio * elapsed * 1000,
-              offsetMs(position: position, at: now) > Self.rebaseThresholdMs else { return false }
+              offsetMs(position: position, at: now) > Self.rebaseThresholdMs,
+              offsetMs(position: position, at: now) <= Self.rebaseMaxOffsetMs else { return false }
         anchorPositionMs = position + Self.rebasedOffsetMs
         anchorDate = now
         return true

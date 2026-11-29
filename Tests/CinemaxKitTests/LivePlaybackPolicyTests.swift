@@ -147,6 +147,60 @@ struct LivePlaybackPolicyTests {
         #expect(behind.offsetMs(position: 1_700_000, at: now) == 100_000)
     }
 
+    @Test("A re-base never resets the session's age: the old-session edge re-open still fires")
+    func rebaseKeepsTheSessionAge() {
+        // Review 29/11, N3.
+        let tuneIn = Date(timeIntervalSince1970: 1_000_000)
+        var timeline = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        let later = tuneIn.addingTimeInterval(1_790)
+        let rebased = timeline.followPlayhead(position: 1_786_000, advancedMs: 10_000, over: 10, at: later)
+        #expect(rebased)
+        #expect(timeline.sessionStartDate == tuneIn)
+        #expect(timeline.edgeReopens(at: tuneIn.addingTimeInterval(1_800)))
+    }
+
+    @Test("A stall that recovered far behind is never re-based: the badge shows the lag")
+    func recoveredStallIsNotRebased() {
+        // Review 29/11, N4: a 20–30 s stall, then steady playback again.
+        let tuneIn = Date(timeIntervalSince1970: 1_000_000)
+        var timeline = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        let now = tuneIn.addingTimeInterval(600)
+        let rebased = timeline.followPlayhead(position: 575_000, advancedMs: 10_000, over: 10, at: now)
+        #expect(!rebased)
+        #expect(!timeline.isAtLiveEdge(position: 575_000, at: now))
+        // At the cap it still absorbs; one millisecond past, it does not.
+        var atCap = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        let capped = atCap.followPlayhead(position: 600_000 - LiveTimeline.rebaseMaxOffsetMs,
+                                          advancedMs: 10_000, over: 10, at: now)
+        #expect(capped)
+        var pastCap = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        let past = pastCap.followPlayhead(position: 600_000 - LiveTimeline.rebaseMaxOffsetMs - 1,
+                                          advancedMs: 10_000, over: 10, at: now)
+        #expect(!past)
+    }
+
+    @Test("A resume restarts exactly at the paused picture, never snapped ahead to the edge")
+    func resumeIsExact() {
+        // Review 29/11, N5: a 2 s pause at the edge resumed up to 4 s ahead,
+        // and in a session over 30 min re-opened (the window lost).
+        let tuneIn = Date(timeIntervalSince1970: 1_000_000)
+        var timeline = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        let pausedAt = tuneIn.addingTimeInterval(2_400)          // 40 min in
+        let paused: Int32 = 2_398_500                             // at the edge
+        timeline.notePause()
+        let resumedAt = pausedAt.addingTimeInterval(2)
+        let target = timeline.resume(at: paused, at: resumedAt)
+        #expect(target == paused)                                 // not ahead
+        #expect(!timeline.followsEdge)                            // no old-session re-open
+        #expect(timeline.edgeReopens(at: resumedAt))              // (old enough, yet no re-open)
+        // A move the viewer makes to the same place does snap.
+        var moved = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        #expect(moved.reposition(to: paused, at: resumedAt) == moved.maxTargetMs(at: resumedAt))
+        // A resume never lands past the window either.
+        var late = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        #expect(late.resume(at: 9_999_999, at: resumedAt) == late.maxTargetMs(at: resumedAt))
+    }
+
     @Test("Back to the edge of a session older than half an hour re-opens instead of restarting")
     func edgeOfAnOldSessionReopens() {
         let tuneIn = Date(timeIntervalSince1970: 1_000_000)
