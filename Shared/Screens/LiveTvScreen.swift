@@ -108,6 +108,8 @@ enum LiveTvPageHold {
 #if os(tvOS)
 /// Where a tvOS focus update went: inside a presented controller (the
 /// player, an alert, a cover) or on the page / tab bar underneath.
+/// `@MainActor`: it reads UIKit focus state (as `TVTopBarFocus` does).
+@MainActor
 enum LiveTvFocusDestination {
     /// true when the next focused item lives in a presented controller — the
     /// one case the TV tab's hold survives, focus coming back to the card

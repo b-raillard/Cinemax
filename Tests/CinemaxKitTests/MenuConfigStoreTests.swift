@@ -997,6 +997,121 @@ extension MenuConfigStoreTests {
             #expect(store.toggle(MenuEntry.liveTvID) == .enabled)
             #expect(store.resolvedTabs.first { $0.id == "livetv" }?.destination == .liveTv)
         }
+
+        // MARK: The 6th slot is « TV »'s alone (review I1, owner's ruling 29/11)
+
+        private static func view(_ id: String) -> BaseItemDto {
+            var dto = BaseItemDto()
+            dto.id = id
+            dto.name = id
+            return dto
+        }
+
+        private static func lib(_ id: String) -> String { MenuEntry.libraryID(viewId: id) }
+
+        @Test("enableLimit: « TV » may take the whole bar, any other entry keeps 5 plus a shown « TV »'s slot")
+        func enableLimitPolicy() {
+            #expect(MenuTabPolicy.otherEntriesCap(capacity: 6) == 5)
+            #expect(MenuTabPolicy.otherEntriesCap(capacity: 5) == 5)
+            let tvOff = MenuConfigStore.defaultContentTypeEntries
+                + [MenuEntry(id: MenuEntry.liveTvID, enabled: false)]
+            let tvOn = MenuConfigStore.defaultContentTypeEntries
+                + [MenuEntry(id: MenuEntry.liveTvID, enabled: true)]
+            let other = Self.lib("x")
+            #expect(MenuTabPolicy.enableLimit(for: MenuEntry.liveTvID, in: tvOff, liveTvAvailable: true, capacity: 6) == 6)
+            #expect(MenuTabPolicy.enableLimit(for: MenuEntry.liveTvID, in: tvOff, liveTvAvailable: true, capacity: 5) == 5)
+            #expect(MenuTabPolicy.enableLimit(for: other, in: tvOff, liveTvAvailable: true, capacity: 6) == 5)
+            #expect(MenuTabPolicy.enableLimit(for: other, in: tvOn, liveTvAvailable: true, capacity: 6) == 6)
+            // An enabled « TV » that is hidden holds no slot.
+            #expect(MenuTabPolicy.enableLimit(for: other, in: tvOn, liveTvAvailable: false, capacity: 6) == 5)
+            // An iPhone never goes past its five.
+            #expect(MenuTabPolicy.enableLimit(for: other, in: tvOn, liveTvAvailable: true, capacity: 5) == 5)
+        }
+
+        private struct NoLiveTvOutcome: Equatable {
+            var libraryDefaults: [MenuEntry]
+            var sixthToggle: MenuConfigStore.ToggleResult
+            var toastLimit: Int
+            var afterNewLibrary: [MenuEntry]
+            var tabs: [String]
+        }
+
+        /// Library defaults, a manual 6th toggle, then a library added on the
+        /// server — on a server WITHOUT Live TV.
+        private func noLiveTvOutcome(capacity: Int) async -> NoLiveTvOutcome {
+            clearMenuDefaults()
+            defer { clearMenuDefaults() }
+            let api = MockAPIClient()
+            api.stubbedUserViews = ["v1", "v2", "v3"].map(Self.view)
+            let store = makeStore(capacity: capacity)
+            store.attach(apiClient: api, userId: "user-tv")
+            await store.refreshAvailableViews()
+            store.reset()   // library defaults built from the three views
+            let defaults = store.libraryEntries
+            store.setMode(.custom)
+            store.setCustomKind(.library)
+            let sixth = store.toggle(Self.lib("v3"))
+            let limit = store.enableLimit(for: Self.lib("v3"))
+            api.stubbedUserViews = ["v1", "v2", "v3", "v4"].map(Self.view)
+            await store.refreshAvailableViews()
+            return NoLiveTvOutcome(libraryDefaults: defaults, sixthToggle: sixth, toastLimit: limit,
+                                   afterNewLibrary: store.libraryEntries,
+                                   tabs: store.resolvedTabs.map(\.id))
+        }
+
+        @Test("without Live TV, a 6-slot bar behaves exactly as a 5-slot one: defaults, a new library, a 6th toggle")
+        func noLiveTvSixSlotsMatchFive() async {
+            let five = await noLiveTvOutcome(capacity: 5)
+            let six = await noLiveTvOutcome(capacity: 6)
+            #expect(six == five)
+            // …and that is the pre-Live-TV menu: two libraries on, the rest off.
+            #expect(six.libraryDefaults.filter(\.enabled).map(\.id) == [
+                MenuEntry.homeID, Self.lib("v1"), Self.lib("v2"), MenuEntry.searchID, MenuEntry.settingsID
+            ])
+            #expect(six.sixthToggle == .refusedCapReached)
+            #expect(six.toastLimit == 5)
+            #expect(six.afterNewLibrary.first { $0.id == Self.lib("v4") }?.enabled == false)
+            #expect(six.tabs.count == 5)
+        }
+
+        @Test("with Live TV on a 6-slot bar, « TV » may be the 6th and nothing else")
+        func onlyTvTakesTheSixthSlot() async {
+            clearMenuDefaults()
+            defer { clearMenuDefaults() }
+            let api = MockAPIClient()
+            api.stubbedUserViews = ["v1", "v2", "v3"].map(Self.view)
+            let store = makeStore(capacity: 6)
+            store.attach(apiClient: api, userId: "user-tv")
+            store.setLiveTvAvailable(true)
+            await store.refreshAvailableViews()
+            store.reset()
+            store.setMode(.custom)
+            store.setCustomKind(.library)
+            #expect(store.libraryEntries.filter(\.enabled).count == 5, "library defaults keep 5 with Live TV too")
+
+            // Five on: a library is refused, « TV » joins as the 6th.
+            #expect(store.toggle(Self.lib("v3")) == .refusedCapReached)
+            #expect(store.enableLimit(for: Self.lib("v3")) == 5)
+            #expect(store.toggle(MenuEntry.liveTvID) == .enabled)
+            #expect(store.resolvedTabs.count == 6)
+            #expect(store.toggle(Self.lib("v3")) == .refusedCapReached)
+            #expect(store.enableLimit(for: Self.lib("v3")) == 6)
+
+            // A library added on the server with the bar full joins disabled.
+            api.stubbedUserViews = ["v1", "v2", "v3", "v4"].map(Self.view)
+            await store.refreshAvailableViews()
+            #expect(store.libraryEntries.first { $0.id == Self.lib("v4") }?.enabled == false)
+
+            // « TV » on and four others: the 5th other fits (5 others + « TV »).
+            #expect(store.toggle(Self.lib("v2")) == .disabled)
+            #expect(store.toggle(Self.lib("v3")) == .enabled)
+            #expect(store.resolvedTabs.count == 6)
+
+            // « TV » off: back to five, the 6th slot is not anyone else's.
+            #expect(store.toggle(MenuEntry.liveTvID) == .disabled)
+            #expect(store.toggle(Self.lib("v4")) == .refusedCapReached)
+            #expect(store.resolvedTabs.count == 5)
+        }
     }
 }
 

@@ -154,6 +154,28 @@ enum MenuTabPolicy {
         isPadOrTV ? 6 : 5
     }
 
+    /// The cap every entry OTHER than « TV » keeps on every device: 5, as
+    /// before Live TV (owner's ruling on review I1, 29/11). The 6th slot of an
+    /// iPad / Apple TV bar exists for « TV » alone — automatic library fills,
+    /// a newly added library and a manual toggle stay within five.
+    nonisolated static func otherEntriesCap(capacity: Int) -> Int {
+        min(capacity, 5)
+    }
+
+    /// How many entries may be enabled once `id` is switched on — enabling it
+    /// fits while `enabledCount + 1 <= enableLimit`. « TV » may take the bar's
+    /// whole `capacity`; any other entry `otherEntriesCap`, plus the slot of a
+    /// SHOWN « TV » (enabled and available), never past `capacity`. Without
+    /// Live TV this is exactly the pre-Live-TV cap of 5. Also the number the
+    /// « Maximum %d » toast prints.
+    nonisolated static func enableLimit(
+        for id: String, in entries: [MenuEntry], liveTvAvailable: Bool, capacity: Int
+    ) -> Int {
+        guard id != MenuEntry.liveTvID else { return capacity }
+        let tvShown = liveTvAvailable && entries.contains { $0.id == MenuEntry.liveTvID && $0.enabled }
+        return min(capacity, otherEntriesCap(capacity: capacity) + (tvShown ? 1 : 0))
+    }
+
     /// The idiom of the device the app runs on.
     @MainActor static var isPadOrTV: Bool {
         #if os(tvOS)
@@ -231,8 +253,17 @@ final class MenuConfigStore {
     /// user back to the first tab (an UIKit lifecycle quirk we can't
     /// override from SwiftUI). Refusing the toggle past it keeps `TabView`
     /// inside its happy-path and avoids that whole class of bug. A hidden
-    /// « TV » entry counts for nothing (`MenuTabPolicy.enabledCount`).
+    /// « TV » entry counts for nothing (`MenuTabPolicy.enabledCount`). Every
+    /// entry other than « TV » keeps the cap of 5 (`MenuTabPolicy
+    /// .otherEntriesCap` / `.enableLimit`): the 6th slot is « TV »'s alone.
     let capacity: Int
+
+    /// The limit a refused toggle of `id` hit — the number the « Maximum %d »
+    /// toast prints (`MenuTabPolicy.enableLimit`).
+    func enableLimit(for id: String) -> Int {
+        let entries = customKind == .contentType ? contentTypeEntries : libraryEntries
+        return MenuTabPolicy.enableLimit(for: id, in: entries, liveTvAvailable: liveTvAvailable, capacity: capacity)
+    }
 
     /// Whether the active account has Live TV (`LiveTvStore.isAvailable`,
     /// mirrored by the root through `setLiveTvAvailable`). Not persisted and
@@ -324,9 +355,11 @@ final class MenuConfigStore {
     /// load must never switch off an entry the user had on to make room for
     /// « TV » — and launch timing decides whether availability is known yet.
     /// The bar still never exceeds `capacity` through « TV » (`shownEntries`).
+    /// The budget is `MenuTabPolicy.otherEntriesCap` (5): « TV » is the only
+    /// entry that may be the 6th.
     private func applyCap(to entries: [MenuEntry]) -> [MenuEntry] {
         let mandatoryEnabled = entries.filter { $0.isMandatory && $0.enabled }.count
-        let nonMandatoryBudget = max(0, capacity - mandatoryEnabled)
+        let nonMandatoryBudget = max(0, MenuTabPolicy.otherEntriesCap(capacity: capacity) - mandatoryEnabled)
         var nonMandatoryUsed = 0
         return entries.map { entry in
             if !entry.enabled || entry.isMandatory { return entry }
@@ -546,8 +579,11 @@ final class MenuConfigStore {
         if wantsEnable {
             let currentEnabled = MenuTabPolicy.enabledCount(copy, liveTvAvailable: liveTvAvailable)
             // `currentEnabled` doesn't include the flip-target yet (still
-            // disabled in `copy`); enabling pushes the count to + 1.
-            if currentEnabled + 1 > capacity {
+            // disabled in `copy`); enabling pushes the count to + 1. Only
+            // « TV » may be the 6th (`MenuTabPolicy.enableLimit`).
+            if currentEnabled + 1 > MenuTabPolicy.enableLimit(
+                for: id, in: copy, liveTvAvailable: liveTvAvailable, capacity: capacity
+            ) {
                 return .refusedCapReached
             }
         }
@@ -744,8 +780,9 @@ final class MenuConfigStore {
     }
 
     /// Default library-mode layout. Home + Search + Settings are enabled by
-    /// default (3 of the `capacity`), and the first libraries are enabled to
-    /// fill the remaining slots (2 on iPhone, 3 on iPad / Apple TV). Extra
+    /// default (3 of the 5 `MenuTabPolicy.otherEntriesCap`), and the first
+    /// libraries are enabled to fill the remaining 2 — on every device: the
+    /// 6th slot of an iPad / Apple TV is « TV »'s alone. Extra
     /// libraries land in the list **but disabled**, leaving the user to pick
     /// which ones to surface. « TV » is ensured, disabled, before Search.
     ///
@@ -756,7 +793,7 @@ final class MenuConfigStore {
         // Reserve 3 slots for the built-in entries we enable by default
         // (home, search, settings). Whatever's left = libraries enabled.
         let reservedSlots = 3
-        let librarySlots = max(0, capacity - reservedSlots)
+        let librarySlots = max(0, MenuTabPolicy.otherEntriesCap(capacity: capacity) - reservedSlots)
         var base: [MenuEntry] = [
             .init(id: MenuEntry.homeID, enabled: true)
         ]
@@ -802,7 +839,12 @@ final class MenuConfigStore {
             // Default new libraries to disabled if enabling them would push
             // past the cap — gives the user a chance to pick instead of
             // silently truncating what already worked.
-            var availableSlots = capacity - MenuTabPolicy.enabledCount(result, liveTvAvailable: liveTvAvailable)
+            // A library is never the 6th (`MenuTabPolicy.enableLimit`).
+            let limit = MenuTabPolicy.enableLimit(
+                for: MenuEntry.libraryID(viewId: newViews[0].id), in: result,
+                liveTvAvailable: liveTvAvailable, capacity: capacity
+            )
+            var availableSlots = limit - MenuTabPolicy.enabledCount(result, liveTvAvailable: liveTvAvailable)
             for view in newViews.reversed() {
                 let enable = availableSlots > 0
                 if enable { availableSlots -= 1 }

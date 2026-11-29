@@ -146,7 +146,7 @@ struct MainTabView: View {
             #else
             // iOS / iPadOS render the live resolved list directly — no
             // snapshot, no freeze. The bar's capacity (`MenuConfigStore
-            // .capacity`: 5 on iPhone, 6 on iPad — by idiom, never size
+            // .capacity`: 5 on iPhone, 6 on iPad, the 6th for « TV » alone — by idiom, never size
             // class, so a Split View resize never adds or drops a tab) keeps
             // every live mutation inside `TabView`'s happy path, so a
             // toggle / reorder updates the bar the instant it happens. A
