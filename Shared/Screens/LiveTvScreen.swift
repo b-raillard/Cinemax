@@ -33,6 +33,62 @@ enum LiveTvChannels {
     }
 }
 
+/// A card of the TV tab: its row and its channel — what tvOS focus sits on.
+struct LiveTvCardFocus: Hashable, Sendable {
+    enum Row: Hashable, Sendable {
+        case favourites, onNow
+        case category(LiveProgramme.Category)
+    }
+
+    let row: Row
+    let channelId: String
+}
+
+/// Keeps the card tvOS focus sits on (or last sat on, a player having taken
+/// the focus away) where it was, when a rebuild of the page would drop it:
+/// a category row lists the channels whose CURRENT programme carries that
+/// category, so the film's end removes its card — or the whole row — under
+/// the focus, and focus has nothing to come back to. The held card keeps its
+/// previous tile at its previous place (clamped); a row that vanished keeps
+/// that one card, at its category's place. Everything else is the new page.
+/// `LiveTvPage.build`'s rules are untouched. Pure.
+enum LiveTvPageHold {
+    static func keeping(_ card: LiveTvCardFocus?, in page: LiveTvPage, previous: LiveTvPage?) -> LiveTvPage {
+        guard let card, let previous else { return page }
+        var favourites = page.favourites
+        var onNow = page.onNow
+        var categories = page.categories
+        switch card.row {
+        case .favourites:
+            favourites = spliced(page.favourites, previous: previous.favourites, id: card.channelId)
+        case .onNow:
+            onNow = spliced(page.onNow, previous: previous.onNow, id: card.channelId)
+        case .category(let category):
+            guard let old = previous.categories.first(where: { $0.0 == category }) else { return page }
+            if let index = categories.firstIndex(where: { $0.0 == category }) {
+                categories[index].1 = spliced(categories[index].1, previous: old.1, id: card.channelId)
+            } else if let tile = old.1.first(where: { $0.id == card.channelId }) {
+                let order = LiveProgramme.Category.allCases
+                let rank = order.firstIndex(of: category) ?? order.count
+                let at = categories.firstIndex { (order.firstIndex(of: $0.0) ?? order.count) > rank } ?? categories.count
+                categories.insert((category, [tile]), at: at)
+            }
+        }
+        return LiveTvPage(hero: page.hero, favourites: favourites, onNow: onNow,
+                          categories: categories, hasGuide: page.hasGuide)
+    }
+
+    private static func spliced<Element: Identifiable>(
+        _ items: [Element], previous: [Element], id: String
+    ) -> [Element] where Element.ID == String {
+        guard !items.contains(where: { $0.id == id }),
+              let index = previous.firstIndex(where: { $0.id == id }) else { return items }
+        var items = items
+        items.insert(previous[index], at: min(index, items.count))
+        return items
+    }
+}
+
 /// The « TV » tab: a hero on the first channel of the one order (R5), then
 /// « Vos chaînes » (favourites, logo tiles), « En ce moment » and the
 /// category rows (« Films en ce moment »…), each card playing its channel
@@ -48,7 +104,11 @@ enum LiveTvChannels {
 /// Data: `LiveTvStore` (the channel list is the store's, refreshed by the
 /// root; the guide is re-asked here). Each time the tab shows, the airing
 /// programmes are re-read, then again just after the first of them ends
-/// (`LiveTvRefresh.nextDelay`), for as long as the tab stays on screen.
+/// (`LiveTvRefresh.nextDelay`), for as long as the tab stays on screen; in
+/// between, the clock moves every `clockTick` without a request, so the
+/// progress bars advance. The page shown is `shownPage`, rebuilt on every
+/// change and passed through `LiveTvPageHold`, so on tvOS a rebuild never
+/// drops the card under the focus (nor the one a player took it from).
 struct LiveTvScreen: View {
     @Environment(AppState.self) private var appState
     @Environment(LocalizationManager.self) private var loc
@@ -67,6 +127,18 @@ struct LiveTvScreen: View {
     /// The first read of this appearance has answered (success or not):
     /// until then the page waits, rather than flashing its no-guide variant.
     @State private var firstReadDone = false
+    /// The page on screen — the last `rebuild()`.
+    @State private var shownPage: LiveTvPage?
+    /// tvOS: the card focus is on, or last was on (a player presented over
+    /// the tab takes the focus without any `onDisappear`). Released when the
+    /// tab hides. Always nil on iOS.
+    @State private var heldCard: LiveTvCardFocus?
+    #if os(tvOS)
+    @FocusState private var focusedCard: LiveTvCardFocus?
+    #endif
+
+    /// How often the page's clock moves between two guide reads.
+    private static let clockTick: TimeInterval = 30
 
     var body: some View {
         ZStack {
@@ -94,9 +166,33 @@ struct LiveTvScreen: View {
         .navigationDestination(item: $destination) { destination in
             LiveTvDestinationView(destination: destination)
         }
-        .onAppear { isVisible = true }
-        .onDisappear { isVisible = false }
+        .onAppear {
+            isVisible = true
+            rebuild()
+        }
+        .onDisappear {
+            isVisible = false
+            heldCard = nil
+        }
         .task(id: isVisible) { await keepFresh() }
+        .onChange(of: now) { rebuild() }
+        .onChange(of: store.channels) { rebuild() }
+        .onChange(of: store.airing) { rebuild() }
+        .onChange(of: heldCard) { rebuild() }
+        #if os(tvOS)
+        .onChange(of: focusedCard) { _, card in
+            // Only a NEW card moves the hold: nil is also what a player
+            // presented over the tab leaves behind.
+            if let card { heldCard = card }
+        }
+        #endif
+    }
+
+    /// Builds the page against `now` and keeps the held card in it.
+    private func rebuild() {
+        let built = LiveTvPage.build(channels: LiveTvChannels.unique(store.channels),
+                                     airing: store.airing, now: now)
+        shownPage = LiveTvPageHold.keeping(heldCard, in: built, previous: shownPage)
     }
 
     // MARK: - States
@@ -119,7 +215,8 @@ struct LiveTvScreen: View {
         } else if !store.airingLoaded && !firstReadDone {
             LoadingStateView()
         } else {
-            page(LiveTvPage.build(channels: channels, airing: store.airing, now: now), channels: channels)
+            page(shownPage ?? LiveTvPage.build(channels: channels, airing: store.airing, now: now),
+                 channels: channels)
         }
     }
 
@@ -147,20 +244,27 @@ struct LiveTvScreen: View {
                         Color.clear.frame(height: 0).id(scrollTopID)
                     }
 
+                    // Each row is its own focus section (tvOS): rows are short
+                    // here, and Down from a card past the end of the next row
+                    // found nothing in its beam.
                     if !page.favourites.isEmpty {
                         favouritesRow(page.favourites, navigation: navigation, provider: provider)
+                            .rowFocusSection()
                             .padding(.bottom, CinemaSpacing.spacing6)
                     }
 
                     if !page.onNow.isEmpty {
-                        programmeRow(title: loc.localized("liveTv.onNow"), tiles: page.onNow,
+                        programmeRow(title: loc.localized("liveTv.onNow"), row: .onNow, tiles: page.onNow,
                                      navigation: navigation, provider: provider)
+                            .rowFocusSection()
                             .padding(.bottom, CinemaSpacing.spacing6)
                     }
 
                     ForEach(categoryRows(page)) { row in
                         programmeRow(title: loc.localized("liveTv.category.\(row.category.rawValue)"),
-                                     tiles: row.tiles, navigation: navigation, provider: provider)
+                                     row: .category(row.category), tiles: row.tiles,
+                                     navigation: navigation, provider: provider)
+                            .rowFocusSection()
                             .padding(.bottom, CinemaSpacing.spacing6)
                     }
 
@@ -208,7 +312,8 @@ struct LiveTvScreen: View {
         provider: @escaping LiveChannelProvider
     ) -> some View {
         ContentRow(title: loc.localized("liveTv.yourChannels"), data: channels, id: \.id) { channel in
-            playLink(channel, navigation: navigation, provider: provider) {
+            playLink(channel, focus: LiveTvCardFocus(row: .favourites, channelId: channel.id),
+                     navigation: navigation, provider: provider) {
                 VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
                     LiveChannelLogoTile(name: channel.name, logoURL: logoURL(channel, maxWidth: 360))
                         .cinemaFocus()
@@ -219,17 +324,18 @@ struct LiveTvScreen: View {
                 }
                 .frame(width: logoTileWidth)
             }
-            .accessibilityLabel("\(channel.name), \(loc.localized("player.live.badge.a11y"))")
+            .accessibilityLabel(String(format: loc.localized("liveTv.card.channelOnly.a11y"), channel.name))
         }
     }
 
     private func programmeRow(
-        title: String, tiles: [LiveTvTile], navigation: [String: LiveChannelNavigationResult],
-        provider: @escaping LiveChannelProvider
+        title: String, row: LiveTvCardFocus.Row, tiles: [LiveTvTile],
+        navigation: [String: LiveChannelNavigationResult], provider: @escaping LiveChannelProvider
     ) -> some View {
         ContentRow(title: title, data: tiles, id: \.id) { tile in
             let programmeTitle = Self.programmeTitle(tile)
-            playLink(tile.channel, navigation: navigation, provider: provider) {
+            playLink(tile.channel, focus: LiveTvCardFocus(row: row, channelId: tile.channel.id),
+                     navigation: navigation, provider: provider) {
                 LiveProgrammeCard(
                     title: programmeTitle ?? tile.channel.name,
                     subtitle: programmeTitle == nil ? nil : tile.channel.name,
@@ -248,7 +354,7 @@ struct LiveTvScreen: View {
     /// Plays `channel` with the zapping of the whole list and a provider that
     /// re-reads it (the player's HUD and « Chaînes » panel).
     private func playLink<Label: View>(
-        _ channel: LiveChannel, navigation: [String: LiveChannelNavigationResult],
+        _ channel: LiveChannel, focus: LiveTvCardFocus, navigation: [String: LiveChannelNavigationResult],
         provider: @escaping LiveChannelProvider, @ViewBuilder label: @escaping () -> Label
     ) -> some View {
         let nav = navigation[channel.id] ?? .empty
@@ -263,6 +369,7 @@ struct LiveTvScreen: View {
         )
         #if os(tvOS)
         .buttonStyle(CinemaTVCardButtonStyle())
+        .focused($focusedCard, equals: focus)
         #else
         .buttonStyle(.plain)
         #endif
@@ -276,13 +383,13 @@ struct LiveTvScreen: View {
         return title
     }
 
-    /// « Ciné Premier, Tears of Steel, en direct »; « Ciné Premier, En
+    /// « Ciné Premier, Tears of Steel, en direct »; « Ciné Premier, en
     /// direct » without a programme.
     private func cardAccessibilityLabel(_ tile: LiveTvTile, programmeTitle: String?) -> String {
         if let programmeTitle {
             return String(format: loc.localized("liveTv.card.a11y"), tile.channel.name, programmeTitle)
         }
-        return "\(tile.channel.name), \(loc.localized("player.live.badge.a11y"))"
+        return String(format: loc.localized("liveTv.card.channelOnly.a11y"), tile.channel.name)
     }
 
     private func programmeImageURL(_ tile: LiveTvTile) -> URL? {
@@ -315,21 +422,30 @@ struct LiveTvScreen: View {
     }
 
     /// While the tab is on screen: read the guide now, then again just after
-    /// the first programme on air ends. Cancelled when the tab hides
-    /// (`task(id: isVisible)`); tvOS has no pull-to-refresh, so this is its
-    /// only re-read.
+    /// the first programme on air ends; in between, move the clock every
+    /// `clockTick` with no request (the progress bars). Cancelled when the tab
+    /// hides (`task(id: isVisible)`); tvOS has no pull-to-refresh, so this is
+    /// its only re-read.
     private func keepFresh() async {
         guard isVisible else { return }
         if store.channels.isEmpty { await store.refresh(using: appState) }
         await store.refreshAiring(using: appState)
         now = Date()
         firstReadDone = true
+        var nextRead = Date().addingTimeInterval(readDelay())
         while !Task.isCancelled {
-            let delay = max(1, LiveTvRefresh.nextDelay(airing: store.airing, now: Date()))
-            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-            await store.refreshAiring(using: appState)
+            let wait = min(Self.clockTick, max(1, nextRead.timeIntervalSinceNow))
+            do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+            if Date() >= nextRead {
+                await store.refreshAiring(using: appState)
+                nextRead = Date().addingTimeInterval(readDelay())
+            }
             now = Date()
         }
+    }
+
+    private func readDelay() -> TimeInterval {
+        max(1, LiveTvRefresh.nextDelay(airing: store.airing, now: Date()))
     }
 
     // MARK: - Metrics
@@ -393,5 +509,18 @@ private struct LiveTvDestinationView: View {
         case .allChannels: loc.localized("liveTv.allChannels")
         case .schedule: loc.localized("liveTv.schedule")
         }
+    }
+}
+
+private extension View {
+    /// tvOS: the row is a focus section, so Down from any card reaches the
+    /// next row however short it is. No-op on iOS.
+    @ViewBuilder
+    func rowFocusSection() -> some View {
+        #if os(tvOS)
+        focusSection()
+        #else
+        self
+        #endif
     }
 }

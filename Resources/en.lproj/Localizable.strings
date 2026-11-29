@@ -178,6 +178,8 @@
 "liveTv.timeRange" = "%1$@ – %2$@";
 "liveTv.card.a11y" = "%1$@, %2$@, live";
 "liveTv.hero.a11y" = "Live TV, %1$@";
+"liveTv.hero.range.a11y" = "from %1$@ to %2$@";
+"liveTv.card.channelOnly.a11y" = "%@, live";
 "liveTv.channelCount" = "%d channels";
 "liveTv.channelCount.one" = "%d channel";
 "liveTv.filter.favourites" = "Favorites";

@@ -32,6 +32,13 @@ struct LiveTvHeroSection: View {
     /// tvOS: the third hero button. `nil` hides it (iOS: the toolbar carries it).
     let onAllChannels: (() -> Void)?
 
+    /// The « EN DIRECT » pill's opacity — the missing-title card's
+    /// (`liveBadgeReadsOverAnyHero` checks the accent on it over a black and a
+    /// white image, both modes).
+    static let badgePillOpacity = MissingTitleCard.badgePillOpacity
+    /// iOS: the buttons' padding alone made them ≈ 41 pt tall.
+    private static let minimumTouchTarget: CGFloat = 44
+
     var body: some View {
         // Layout-bound — see `CinemaDynamicType`.
         heroBody.layoutBoundDynamicType()
@@ -108,6 +115,11 @@ struct LiveTvHeroSection: View {
         .accessibilityAddTraits(.isHeader)
     }
 
+    /// « EN DIRECT » in the accent, on its own pill: small accent text straight
+    /// on the image fell to 1.4–2.7:1 over a mid-tone backdrop in iOS light
+    /// mode, where the hero draws no shade. The pill is the missing-title
+    /// card's (`surfaceContainerLowest` at `badgePillOpacity`). No border. Spoken through the
+    /// hero's one label (« TV en direct, … »), so no label of its own.
     private var liveBadge: some View {
         HStack(spacing: CinemaSpacing.spacing1) {
             Circle()
@@ -119,8 +131,9 @@ struct LiveTvHeroSection: View {
                 .foregroundStyle(themeManager.accent)
                 .lineLimit(1)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(loc.localized("player.live.badge.a11y"))
+        .padding(.horizontal, CinemaSpacing.spacing2)
+        .padding(.vertical, CinemaSpacing.spacing1)
+        .background(Capsule().fill(CinemaColor.surfaceContainerLowest.opacity(Self.badgePillOpacity)))
     }
 
     // MARK: - Buttons
@@ -148,6 +161,7 @@ struct LiveTvHeroSection: View {
                 .padding(.vertical, buttonVerticalPadding)
                 .padding(.horizontal, CinemaSpacing.spacing4)
                 #if os(iOS)
+                .frame(minHeight: Self.minimumTouchTarget)
                 .background(themeManager.accentContainer)
                 .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
                 #endif
@@ -203,6 +217,7 @@ struct LiveTvHeroSection: View {
                 .padding(.vertical, buttonVerticalPadding)
                 .padding(.horizontal, CinemaSpacing.spacing4)
                 #if os(iOS)
+                .frame(minHeight: Self.minimumTouchTarget)
                 .heroSecondaryButtonBackground()
                 #endif
         }
@@ -252,10 +267,10 @@ struct LiveTvHeroSection: View {
         let startText = start.formatted(style)
         let endText = end.formatted(style)
         return (String(format: loc.localized("liveTv.timeRange"), startText, endText),
-                String(format: loc.localized("player.live.programme.a11y"), startText, endText))
+                String(format: loc.localized("liveTv.hero.range.a11y"), startText, endText))
     }
 
-    /// « TV en direct, Ciné Premier, Tears of Steel, Programme, de 20:30 à 22:05 ».
+    /// « TV en direct, Ciné Premier, Tears of Steel, de 20:30 à 22:05 ».
     private var heroAccessibilityLabel: String {
         let parts = [tile.channel.name, tile.programme?.title, timeRange?.spoken]
             .compactMap { $0 }

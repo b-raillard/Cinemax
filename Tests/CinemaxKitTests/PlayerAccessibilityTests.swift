@@ -284,6 +284,24 @@ struct SmallTextContrastTests {
             }
         }
     }
+
+    /// The TV tab's « EN DIRECT » (accent, 13 pt bold) sits on its own pill
+    /// straight on the hero image — no veil, and no shade in iOS light mode.
+    /// A black and a white image are the two extremes.
+    @Test("the TV hero's « EN DIRECT » reads over a black and a white image")
+    func liveBadgeReadsOverAnyHero() {
+        for dark in [false, true] {
+            let mode = dark ? "dark" : "light"
+            let lowest = hex(CinemaColor.surfaceContainerLowest, dark: dark)
+            for image: UInt in [0x000000, 0xFFFFFF] {
+                let pill = over(lowest, opacity: LiveTvHeroSection.badgePillOpacity, on: image)
+                for option in AccentOption.cyclingCases {
+                    let accent = dark ? option.palette.accentDark : option.palette.accentLight
+                    #expect(ratio(accent, pill) >= 4.5, "\(mode) \(option) « EN DIRECT » on \(name(image)): \(ratio(accent, pill))")
+                }
+            }
+        }
+    }
 }
 
 // MARK: - Toasts under VoiceOver (audit 2026-09-22, U3)

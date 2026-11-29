@@ -460,6 +460,49 @@ struct LiveTvPageChannelsTests {
         let channels = [pageChannel("a"), pageChannel("b")]
         #expect(LiveTvChannels.unique(channels) == channels)
     }
+
+    /// The film on c2 ends while its « Films en ce moment » card holds the
+    /// focus: the rebuilt page keeps that card (and so the row), and drops
+    /// nothing else's change. Without a held card the new page is untouched.
+    @Test func heldCategoryCardSurvivesItsProgrammeEnd() {
+        let channels = [pageChannel("c1"), pageChannel("c2"), pageChannel("c3")]
+        let before = LiveTvPage.build(
+            channels: channels,
+            airing: [pageProgramme("p1", channel: "c1", movie: true), pageProgramme("p2", channel: "c2", movie: true),
+                     pageProgramme("n3", channel: "c3", news: true)],
+            now: pageNow)
+        // p2 ended; c2 now airs a news programme, p1 left the guide too.
+        let after = LiveTvPage.build(
+            channels: channels,
+            airing: [pageProgramme("n2", channel: "c2", news: true), pageProgramme("n3", channel: "c3", news: true)],
+            now: pageNow)
+        #expect(after.categories.contains { $0.0 == .movies } == false)
+
+        let held = LiveTvCardFocus(row: .category(.movies), channelId: "c2")
+        let shown = LiveTvPageHold.keeping(held, in: after, previous: before)
+        #expect(shown.categories.map(\.0) == [.movies, .news])
+        #expect(shown.categories.first?.1.map(\.id) == ["c2"])
+        #expect(shown.categories.first?.1.first?.programme?.id == "p2")
+        #expect(shown.onNow == after.onNow)
+        #expect(LiveTvPageHold.keeping(nil, in: after, previous: before) == after)
+    }
+
+    @Test func heldOnNowCardKeepsItsPlace() {
+        let channels = [pageChannel("c1"), pageChannel("c2"), pageChannel("c3")]
+        let before = LiveTvPage.build(
+            channels: channels,
+            airing: ["c1", "c2", "c3"].map { pageProgramme("p\($0)", channel: $0) }, now: pageNow)
+        let after = LiveTvPage.build(
+            channels: channels,
+            airing: ["c1", "c3"].map { pageProgramme("p\($0)", channel: $0) }, now: pageNow)
+        let held = LiveTvCardFocus(row: .onNow, channelId: "c2")
+        #expect(LiveTvPageHold.keeping(held, in: after, previous: before).onNow.map(\.id) == ["c1", "c2", "c3"])
+        // A held card still in the new page is not duplicated.
+        let stays = LiveTvCardFocus(row: .onNow, channelId: "c1")
+        #expect(LiveTvPageHold.keeping(stays, in: after, previous: before) == after)
+        // No previous page: nothing to keep.
+        #expect(LiveTvPageHold.keeping(held, in: after, previous: nil) == after)
+    }
 }
 
 // MARK: - « Toutes les chaînes » (Task 6)
