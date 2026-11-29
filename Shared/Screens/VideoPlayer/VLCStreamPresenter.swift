@@ -1375,8 +1375,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         pauseIntended = true
         stampLivePause()
         // Paused while a restart / an open is still on its way: it opens,
-        // then pauses on its first tick.
-        if isLive, !hasValidTime { pauseOnOpen = true }
+        // then pauses on its first REAL tick — never now: a media paused
+        // before it ticks never ticks, a restart never lands (its watchdog
+        // then released the stream, the place lost).
+        if isLive, !hasValidTime {
+            pauseOnOpen = true
+            return
+        }
         player.pause()
     }
 
@@ -3342,8 +3347,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // left/right only reveal and select reveals the info bar.
             // Unrecognized presses are ignored (see `hiddenHUDIntent`) so they
             // can't reveal the HUD ahead of a Menu dismiss. `revealControls()`
-            // then moves focus into the HUD (`tvScrub`, a channel's control
-            // bar), so the NEXT press routes normally.
+            // then moves focus into the HUD (`tvScrub` — a channel's too, its
+            // timeshift bar), so the NEXT press routes normally.
             let live = isLive
             guard let intent = presses.lazy.compactMap({ VLCStreamPresenter.hiddenHUDIntent(for: $0, isLive: live) }).first else {
                 return
@@ -5727,8 +5732,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             return setPlayingFromRemote(!enginePlaying)
         case .seek:
             // A channel seeks inside its timeshift window once it has one
-            // (the funnel restarts its session at the clamped target).
-            guard !isLive || liveTimeline != nil else { return false }
+            // (the funnel restarts its session at the clamped target) — never
+            // behind « La chaîne ne répond plus », where nothing plays.
+            guard !isLive || (liveTimeline != nil && errorAlert == nil) else { return false }
             // Through `engineSeek`, the funnel every seek path shares: the
             // near-end clamp (libVLC refuses a seek to `lengthMs` and never
             // recovers) and the settle window that holds the spinner. Refused
