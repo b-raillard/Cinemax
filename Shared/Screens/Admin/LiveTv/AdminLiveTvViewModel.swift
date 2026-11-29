@@ -43,6 +43,11 @@ final class AdminLiveTvViewModel {
     /// Re-reads the app's channel list (`LiveTvStore.refresh`), wired by the
     /// screen. `nil` (a test, a host that wires nothing) schedules nothing.
     @ObservationIgnored var refreshChannels: (@MainActor @Sendable () async -> Void)?
+    /// Drops the client's cached channel list (`LiveTvAPI.invalidateLiveTvChannels`),
+    /// wired by the screen and called before EACH re-read: the immediate read
+    /// caches (60 s) the server's answer from before it finished the change,
+    /// and the delayed read would otherwise be served from that cache.
+    @ObservationIgnored var invalidateChannels: (@MainActor @Sendable () -> Void)?
     /// The ONE re-read after an add or a removal: now, then once more after
     /// `channelRefreshDelay` — the server reads a new list, and rebuilds the
     /// guide after a removal, in the background, so the first read often
@@ -165,9 +170,12 @@ final class AdminLiveTvViewModel {
         guard let refresh = refreshChannels else { return }
         channelRefreshTask?.cancel()
         let delay = channelRefreshDelay
+        let invalidate = invalidateChannels
         channelRefreshTask = Task {
+            invalidate?()
             await refresh()
             do { try await Task.sleep(for: delay) } catch { return }
+            invalidate?()
             await refresh()
         }
     }

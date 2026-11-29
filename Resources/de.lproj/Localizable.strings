@@ -826,8 +826,8 @@
 "settings.interface" = "Oberfläche";
 "settings.playback" = "Wiedergabe";
 "settings.liveTv" = "Live-TV";
-"settings.liveTv.favourites" = "Lieblingssender";
-"settings.liveTv.sources" = "Quellen und Programmführer";
+"settings.liveTv.favourites" = "Lieblings\U00ADsender";
+"settings.liveTv.sources" = "Quellen und Programm\U00ADführer";
 "settings.liveTv.sources.tvNote" = "Quellen und Programmführer richtest du in JellyGlass auf iPhone oder iPad ein, oder in der Weboberfläche von Jellyfin.";
 "settings.playback.languages" = "Sprachen";
 "settings.playback.languages.none" = "Keine";

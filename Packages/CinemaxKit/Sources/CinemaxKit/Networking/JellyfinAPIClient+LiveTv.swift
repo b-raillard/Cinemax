@@ -7,6 +7,13 @@ import JellyfinAPI
 // `APIClientProtocol.swift` — same RULE as `+SyncPlay.swift` / `+Playlists.swift`.
 
 extension JellyfinAPIClient: LiveTvAPI {
+    /// The channel list's cache key prefix (`livetv-channels-<userId>`).
+    static let liveTvChannelsCachePrefix = "livetv-channels-"
+
+    public func invalidateLiveTvChannels() {
+        cache.invalidate(prefix: Self.liveTvChannelsCachePrefix)
+    }
+
     /// Favourites first (`enableFavoriteSorting`), then `SortName` as the server orders it — channel-number order on the bench, which Jellyfin does not guarantee. The ONE channel order of the app.
     ///
     /// Cached 60 s under `livetv-channels-<userId>`. The key is deliberately NOT
@@ -17,7 +24,7 @@ extension JellyfinAPIClient: LiveTvAPI {
     /// it is what a server answers while it is still reading a just-added source.
     public func getLiveTvChannels(userId: String) async throws -> [LiveChannel] {
         guard let client = getClient() else { throw JellyfinError.notConnected }
-        let cacheKey = "livetv-channels-\(userId)"
+        let cacheKey = "\(Self.liveTvChannelsCachePrefix)\(userId)"
         let cacheStamp = cache.stamp()   // before the fetch: see APICache.stamp()
         if let cached: [LiveChannel] = cache.get(cacheKey) { return cached }
         let params = Paths.GetLiveTvChannelsParameters(

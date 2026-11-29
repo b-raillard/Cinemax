@@ -228,7 +228,12 @@ struct LiveChannelScheduleScreen: View {
     private var content: some View {
         switch phase {
         case .loading:
+            // tvOS: a focus anchor in every state (Settings RULE on screens
+            // pushed inside a cover) — with nothing focusable, focus stays on
+            // the screen underneath, and Menu in Réglages' favourites cover
+            // closed the whole cover instead of popping this page.
             LoadingStateView()
+                .tvFocusAnchor()
         case .failed(let message):
             ErrorStateView(message: message, retryTitle: loc.localized("action.retry")) {
                 Task { await reload() }
@@ -260,6 +265,9 @@ struct LiveChannelScheduleScreen: View {
                     )
                     .frame(maxWidth: .infinity)
                     .padding(.top, CinemaSpacing.spacing8)
+                    // An empty guide (an M3U source without XMLTV) is the
+                    // common case: same anchor as the loading state.
+                    .tvFocusAnchor()
                 } else {
                     ForEach(sections.map { DaySection(day: $0.0, programmes: $0.1) }) { section in
                         daySection(section.day, programmes: section.programmes,
@@ -753,4 +761,17 @@ struct LiveProgrammeSynopsisSheet: View {
         .focusSection()
     }
     #endif
+}
+
+private extension View {
+    /// tvOS: focusable without a focus effect, so a state with no control
+    /// still holds focus on this page. No-op on iOS.
+    @ViewBuilder
+    func tvFocusAnchor() -> some View {
+        #if os(tvOS)
+        self.focusable().focusEffectDisabled()
+        #else
+        self
+        #endif
+    }
 }

@@ -123,43 +123,26 @@ struct LiveTvSettingsScreen: View {
 
 #if os(tvOS)
 /// TV en direct → « Chaînes favorites » on tvOS: `LiveChannelListScreen` on
-/// `.favourites` (stars editable) under the design-system cover chrome — an
-/// accent Done in a `.focusSection()` (the list draws its own title, so the
-/// header carries none), which is also the focusable every state of the list
-/// needs. Its own `NavigationStack`: the list pushes
-/// « Programme de la chaîne » from a row's menu. `onExitCommand` sits on the
-/// stack's ROOT content, never on the presentation, so Menu on a pushed
-/// schedule pops it (an ancestor handler would swallow the pop). The presenter
-/// (`SettingsScreen.liveTvFavouritesSheet`) re-injects the environment.
+/// `.favourites` (stars editable), which draws the design-system cover chrome
+/// itself when given `onDone` — title (following the « Favoris » chip:
+/// « Chaînes favorites » / « Toutes les chaînes ») and an accent Done in a
+/// `.focusSection()` header, in every state. Its own `NavigationStack`: the
+/// list pushes « Programme de la chaîne » from a row's menu, a page that keeps
+/// a focus anchor in every state (Settings RULE on screens pushed inside a
+/// cover). `onExitCommand` sits on the stack's ROOT content, never on the
+/// presentation, so Menu on a pushed schedule pops it (an ancestor handler
+/// would swallow the pop). The presenter (`SettingsScreen.liveTvFavouritesSheet`)
+/// re-injects the environment.
 struct LiveTvFavouritesCover: View {
-    @Environment(LocalizationManager.self) private var loc
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            LiveChannelListScreen(filter: .favourites)
+            LiveChannelListScreen(filter: .favourites, onDone: { dismiss() })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // An inset, not a row above: the list's seasonal backdrop
-                // ignores the safe area, so it runs under the header too.
-                .safeAreaInset(edge: .top, spacing: 0) { header }
                 .background(CinemaColor.surface.ignoresSafeArea())
                 .onExitCommand { dismiss() }
         }
-    }
-
-    /// Done alone: the list carries its own title in its scroll view.
-    private var header: some View {
-        HStack(alignment: .center) {
-            Spacer(minLength: CinemaSpacing.spacing6)
-            CinemaButton(title: loc.localized("action.done"), style: .accent) {
-                dismiss()
-            }
-            .frame(width: CinemaTVLayout.ctaWidth)
-        }
-        .padding(.horizontal, CinemaTVLayout.pagePadding)
-        .padding(.top, CinemaSpacing.spacing8)
-        .padding(.bottom, CinemaSpacing.spacing5)
-        .focusSection()
     }
 }
 #endif

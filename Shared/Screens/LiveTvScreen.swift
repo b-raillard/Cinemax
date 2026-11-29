@@ -568,7 +568,7 @@ struct LiveTvDestinationView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(CinemaColor.surface.ignoresSafeArea())
             #if os(iOS)
-            .navigationTitle(title)
+            .modifier(OptionalNavigationTitle(title: title))
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .tvPushedScreen()
@@ -584,13 +584,31 @@ struct LiveTvDestinationView: View {
         }
     }
 
-    private var title: String {
+    /// `nil` for « Toutes les chaînes »: the list titles itself after its
+    /// « Favoris » chip (`LiveChannelListFilter.titleKey`), and a title set
+    /// here would override it.
+    private var title: String? {
         switch destination {
-        case .allChannels: loc.localized("liveTv.allChannels")
+        case .allChannels: nil
         case .schedule: loc.localized("liveTv.schedule")
         }
     }
 }
+
+#if os(iOS)
+/// `.navigationTitle` only when there is one to set.
+private struct OptionalNavigationTitle: ViewModifier {
+    let title: String?
+
+    func body(content: Content) -> some View {
+        if let title {
+            content.navigationTitle(title)
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 private extension View {
     /// tvOS: the row is a focus section, so Down from any card reaches the

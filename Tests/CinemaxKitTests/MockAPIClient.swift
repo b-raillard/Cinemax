@@ -499,6 +499,18 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
             return stubbedLiveChannels
         }
     }
+    /// Every `invalidateLiveTvChannels` call (the mock caches nothing).
+    private(set) var liveChannelsInvalidationCount = 0
+    /// Runs inside every `invalidateLiveTvChannels`, after it is counted.
+    var onInvalidateLiveTvChannels: (@Sendable () -> Void)?
+
+    func invalidateLiveTvChannels() {
+        let hook = recordLock.withLock {
+            liveChannelsInvalidationCount += 1
+            return onInvalidateLiveTvChannels
+        }
+        hook?()
+    }
     func getAiringPrograms(userId: String) async throws -> [LiveProgramme] {
         try recordLock.withLock {
             airingProgramsCallCount += 1

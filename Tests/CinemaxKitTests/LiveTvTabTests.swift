@@ -1205,3 +1205,87 @@ struct LiveTvAdminRefreshTests {
     }
 }
 #endif
+
+// MARK: - Task 9, fix round 1
+
+@Suite("Live TV channel list title")
+struct LiveChannelListTitleTests {
+    /// The title follows the filter (the « Favoris » chip flips both), so
+    /// Réglages' « Chaînes favorites » is not titled « Toutes les chaînes ».
+    @Test func titleFollowsTheFilter() {
+        #expect(LiveChannelListFilter.all.titleKey == "liveTv.allChannels")
+        #expect(LiveChannelListFilter.favourites.titleKey == "settings.liveTv.favourites")
+    }
+}
+
+@Suite("Live TV channel cache drop")
+struct LiveTvChannelCacheDropTests {
+    /// The real client drops the channel list by name, and only it.
+    @Test func clientDropsOnlyTheChannelList() {
+        let api = JellyfinAPIClient()
+        api.cache.set("livetv-channels-u1", value: [liveChannel("c1")], ttl: 60)
+        api.cache.set("item-x-u1", value: "kept", ttl: 60)
+        api.invalidateLiveTvChannels()
+        let channels: [LiveChannel]? = api.cache.get("livetv-channels-u1")
+        let other: String? = api.cache.get("item-x-u1")
+        #expect(channels == nil)
+        #expect(other == "kept")
+    }
+}
+
+#if os(iOS)
+/// The order of the channel re-read's steps.
+@MainActor
+private final class ChannelReadLog {
+    var events: [String] = []
+}
+
+/// Records the mock's reads and cache drops, from any isolation.
+private final class ServerReadLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String] = []
+    func append(_ event: String) { lock.withLock { storage.append(event) } }
+    var events: [String] { lock.withLock { storage } }
+}
+
+@Suite("Live TV admin re-read reaches the server")
+@MainActor
+struct LiveTvAdminReReadTests {
+    /// The cache is dropped before EACH read: the immediate read caches the
+    /// server's answer from before it finished the change, and the delayed
+    /// read must not be served from it.
+    @Test func cacheIsDroppedBeforeEachRead() async {
+        let log = ChannelReadLog()
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        vm.refreshChannels = { log.events.append("read") }
+        vm.invalidateChannels = { log.events.append("drop") }
+        vm.beginAdd()
+        vm.draftAddress = "/config/livetv/test.m3u"
+        #expect(await vm.add(using: MockAPIClient(), loc: LocalizationManager()))
+        await vm.channelRefreshTask?.value
+        #expect(log.events == ["drop", "read", "drop", "read"])
+    }
+
+    /// Wired as the screen wires it, against the store: the delayed read asks
+    /// the server (the mock counts its reads), after the cache was dropped.
+    @Test func delayedReadAsksTheServer() async {
+        let (app, api) = signedInApp()
+        api.stubbedLiveChannels = [liveChannel("c1")]
+        let reads = ServerReadLog()
+        api.onGetLiveTvChannels = { reads.append("read") }
+        api.onInvalidateLiveTvChannels = { reads.append("drop") }
+        let store = LiveTvStore()
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        vm.refreshChannels = { await store.refresh(using: app) }
+        vm.invalidateChannels = { app.apiClient.invalidateLiveTvChannels() }
+        api.stubbedLiveTvSources = [LiveTvSource(id: "a", kind: .m3u, url: "/a.m3u", friendlyName: nil, tunerCount: 0)]
+        let loc = LocalizationManager()
+        await vm.load(using: api, loc: loc)
+        #expect(await vm.remove(vm.sources[0], using: api, loc: loc))
+        await vm.channelRefreshTask?.value
+        #expect(reads.events == ["drop", "read", "drop", "read"])
+        #expect(api.liveChannelsCallCount == 2)
+        #expect(store.isAvailable)
+    }
+}
+#endif

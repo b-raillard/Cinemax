@@ -839,10 +839,19 @@ public protocol LiveTvAPI: Sendable {
     func getAiringPrograms(userId: String) async throws -> [LiveProgramme]
     /// One channel, from now to `until`, sorted by start.
     func getChannelPrograms(channelId: String, userId: String, until: Date) async throws -> [LiveProgramme]
+    /// Drops the cached channel list (`livetv-channels-`), so the next
+    /// `getLiveTvChannels` asks the server. Used before the admin's delayed
+    /// re-read after a source change: the immediate re-read had cached the
+    /// server's answer from before it finished processing the change.
+    func invalidateLiveTvChannels()
 }
 
 public extension LiveTvAPI {
     func getLiveTvChannels(userId: String) async throws -> [LiveChannel] { [] }
+    /// No-op default (mocks cache nothing). A requirement of the protocol, so
+    /// a call on an existential reaches the real client's witness; no default
+    /// argument (the protocol-extension trap of « Lire sur… »).
+    func invalidateLiveTvChannels() {}
     func getAiringPrograms(userId: String) async throws -> [LiveProgramme] { [] }
     func getChannelPrograms(channelId: String, userId: String, until: Date) async throws -> [LiveProgramme] { [] }
 }

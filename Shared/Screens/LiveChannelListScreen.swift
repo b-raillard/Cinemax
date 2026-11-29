@@ -22,6 +22,15 @@ enum LiveChannelListFilter: Equatable, Sendable {
         case .favourites: channels.filter(isFavorite)
         }
     }
+
+    /// The screen's title follows the filter (the « Favoris » chip flips
+    /// both): « Toutes les chaînes » / « Chaînes favorites ».
+    var titleKey: String {
+        switch self {
+        case .all: "liveTv.allChannels"
+        case .favourites: "settings.liveTv.favourites"
+        }
+    }
 }
 
 // MARK: - Frozen order
@@ -65,6 +74,10 @@ enum LiveChannelListOrder {
 /// (`LiveTvDestinationView`), so a host that does not push this screen does
 /// not register it as a pushed one.
 ///
+/// tvOS, `onDone` set (Réglages' favourites cover): the screen draws the cover
+/// chrome itself — its title (following the filter) and an accent Done in a
+/// `.focusSection()` header, in EVERY state, the in-scroll title left out.
+///
 /// A thin shell: the store comes from the environment; its `favourites` is
 /// the ONE owner of the stars' pending state, shared with every other surface.
 struct LiveChannelListScreen: View {
@@ -72,14 +85,16 @@ struct LiveChannelListScreen: View {
 
     private let filter: LiveChannelListFilter
     private let starsEditable: Bool
+    private let onDone: (() -> Void)?
 
-    init(filter: LiveChannelListFilter = .all, starsEditable: Bool = true) {
+    init(filter: LiveChannelListFilter = .all, starsEditable: Bool = true, onDone: (() -> Void)? = nil) {
         self.filter = filter
         self.starsEditable = starsEditable
+        self.onDone = onDone
     }
 
     var body: some View {
-        LiveChannelListContent(store: store, initialFilter: filter, starsEditable: starsEditable)
+        LiveChannelListContent(store: store, initialFilter: filter, starsEditable: starsEditable, onDone: onDone)
     }
 }
 
@@ -95,6 +110,8 @@ private struct LiveChannelListContent: View {
 
     let store: LiveTvStore
     let starsEditable: Bool
+    /// tvOS cover chrome (see `LiveChannelListScreen`); `nil` everywhere else.
+    let onDone: (() -> Void)?
 
     @State private var filter: LiveChannelListFilter
     /// The clock the rows are built against, moved after every re-read, so
@@ -112,9 +129,10 @@ private struct LiveChannelListContent: View {
     /// The ONE owner of the stars' pending state (the store's).
     private var favourites: LiveFavouriteToggle { store.favourites }
 
-    init(store: LiveTvStore, initialFilter: LiveChannelListFilter, starsEditable: Bool) {
+    init(store: LiveTvStore, initialFilter: LiveChannelListFilter, starsEditable: Bool, onDone: (() -> Void)?) {
         self.store = store
         self.starsEditable = starsEditable
+        self.onDone = onDone
         _filter = State(initialValue: initialFilter)
     }
 
@@ -124,8 +142,14 @@ private struct LiveChannelListContent: View {
             content
         }
         #if os(iOS)
-        .navigationTitle(loc.localized("liveTv.allChannels"))
+        .navigationTitle(loc.localized(filter.titleKey))
         .navigationBarTitleDisplayMode(.inline)
+        #else
+        // An inset, not a row above: the backdrop ignores the safe area, so
+        // it runs under the header too.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let onDone { coverHeader(onDone) }
+        }
         #endif
         .navigationDestination(item: $schedule) { destination in
             LiveTvDestinationView(destination: destination)
@@ -137,6 +161,25 @@ private struct LiveChannelListContent: View {
                 frozen: frozenOrder, fresh: LiveTvChannels.unique(store.channels)).map(\.id)
         }
     }
+
+    #if os(tvOS)
+    /// The design-system cover chrome (`WatchedHistoryScreen.tvHeader`): the
+    /// title rides in the header, Done guarantees a focusable in every state.
+    private func coverHeader(_ onDone: @escaping () -> Void) -> some View {
+        HStack(alignment: .center) {
+            Text(loc.localized(filter.titleKey))
+                .font(CinemaFont.headline(.large))
+                .foregroundStyle(CinemaColor.onSurface)
+            Spacer(minLength: CinemaSpacing.spacing6)
+            CinemaButton(title: loc.localized("action.done"), style: .accent, action: onDone)
+                .frame(width: CinemaTVLayout.ctaWidth)
+        }
+        .padding(.horizontal, CinemaTVLayout.pagePadding)
+        .padding(.top, CinemaSpacing.spacing8)
+        .padding(.bottom, CinemaSpacing.spacing5)
+        .focusSection()
+    }
+    #endif
 
     /// The server's order becomes the one shown (favourites first).
     private func adoptServerOrder() {
@@ -177,9 +220,11 @@ private struct LiveChannelListContent: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
                 #if os(tvOS)
-                Text(loc.localized("liveTv.allChannels"))
-                    .font(CinemaFont.headline(.large))
-                    .foregroundStyle(CinemaColor.onSurface)
+                if onDone == nil {
+                    Text(loc.localized(filter.titleKey))
+                        .font(CinemaFont.headline(.large))
+                        .foregroundStyle(CinemaColor.onSurface)
+                }
                 #endif
                 header(count: visible.count)
                 if visible.isEmpty {

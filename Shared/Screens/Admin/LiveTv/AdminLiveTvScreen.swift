@@ -49,6 +49,7 @@ struct AdminLiveTvScreen: View {
         .refreshable { await viewModel.load(using: appState.apiClient, loc: loc) }
         .task {
             viewModel.refreshChannels = { [liveTv, appState] in await liveTv.refresh(using: appState) }
+            viewModel.invalidateChannels = { [appState] in appState.apiClient.invalidateLiveTvChannels() }
             if viewModel.sources.isEmpty {
                 await viewModel.load(using: appState.apiClient, loc: loc)
             }
