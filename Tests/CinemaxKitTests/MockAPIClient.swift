@@ -474,6 +474,39 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         if shouldThrow { throw stubbedError }
     }
 
+    // MARK: - Live TV (channels, programmes)
+
+    var stubbedLiveChannels: [LiveChannel] = []
+    /// Thrown by `getLiveTvChannels` when set (the other calls are unaffected).
+    var liveChannelsError: Error?
+    private(set) var liveChannelsCallCount = 0
+    var stubbedAiringPrograms: [LiveProgramme] = []
+    var airingProgramsError: Error?
+    private(set) var airingProgramsCallCount = 0
+
+    /// Runs inside every `getLiveTvChannels`, after it is counted and before it
+    /// answers, so a test can hold the read open with a `TestLatch`.
+    var onGetLiveTvChannels: (@Sendable () async -> Void)?
+
+    func getLiveTvChannels(userId: String) async throws -> [LiveChannel] {
+        let hook = recordLock.withLock {
+            liveChannelsCallCount += 1
+            return onGetLiveTvChannels
+        }
+        if let hook { await hook() }
+        return try recordLock.withLock {
+            if let liveChannelsError { throw liveChannelsError }
+            return stubbedLiveChannels
+        }
+    }
+    func getAiringPrograms(userId: String) async throws -> [LiveProgramme] {
+        try recordLock.withLock {
+            airingProgramsCallCount += 1
+            if let airingProgramsError { throw airingProgramsError }
+            return stubbedAiringPrograms
+        }
+    }
+
     // MARK: - Admin Live TV sources
 
     var stubbedLiveTvSources: [LiveTvSource] = []

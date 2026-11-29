@@ -27,6 +27,10 @@ struct AppNavigation: View {
     static let sharedAppState = AppState()
     private static let sharedNetworkMonitor = NetworkMonitor()
     private static let sharedMenuConfig = MenuConfigStore()
+    /// Who sees Live TV (the « TV » tab) and its channel list — a process
+    /// singleton: the session's confirmation lives in memory only (R1), so a
+    /// scene-struct recreation must not forget it and pull the tab.
+    private static let sharedLiveTv = LiveTvStore()
     /// Owns the inbound remote-control socket. A process singleton for the same
     /// reason as the three above — scene-event struct recreation must not open a
     /// second `/socket` connection, which the server would treat as the same
@@ -78,6 +82,7 @@ struct AppNavigation: View {
     @State private var toasts = ToastCenter()
     @State private var network = AppNavigation.sharedNetworkMonitor
     @State private var menuConfig = AppNavigation.sharedMenuConfig
+    @State private var liveTv = Self.sharedLiveTv
     @State private var parentalLock = AppNavigation.sharedParentalLock
     @State private var seasonal = Self.sharedSeasonal
     @State private var entitlements = Self.sharedEntitlements
@@ -288,7 +293,11 @@ struct AppNavigation: View {
         // (`refreshCurrentUser`, directly or after a re-validation) —
         // unless the launch has not yet decided who is watching
         // (`arrivalGate`, released below).
-        appState.onCurrentUserRefreshed = { [seerr, appState, toasts, loc, settingsNav] in
+        appState.onCurrentUserRefreshed = { [seerr, liveTv, appState, toasts, loc, settingsNav] in
+            // Live TV re-reads the freshly read policy (`maxParentalRating`
+            // included) and the channel list — in its own task, so a slow
+            // Seerr never holds the tab back.
+            Task { await liveTv.refresh(using: appState) }
             Task {
                 await seerr.reload(appState: appState, isRoutine: true)
                 // The Réglages bubble (requests waiting + reports open):
@@ -302,9 +311,11 @@ struct AppNavigation: View {
                 await bubble
             }
         }
-        // Lifting the active account's age cap brings Seerr back at once.
-        appState.onAgeCapChanged = { [seerr, appState] in
+        // Lifting the active account's age cap brings Seerr back at once —
+        // and Live TV (a cap hides it, R4; setting one hides it at once).
+        appState.onAgeCapChanged = { [seerr, liveTv, appState] in
             Task { await seerr.reload(appState: appState) }
+            Task { await liveTv.refresh(using: appState) }
         }
         // The account the app is on RIGHT NOW: between `applyActiveServer`
         // and the reset, the session serves nothing of the previous one.
@@ -517,17 +528,18 @@ struct AppNavigation: View {
         #if os(iOS)
         RootEnvironment(
             appState: appState, themeManager: themeManager, loc: loc, toasts: toasts, network: network,
-            menuConfig: menuConfig, settingsNav: settingsNav, parentalLock: parentalLock, seasonal: seasonal,
-            entitlements: entitlements, earlyAdopter: earlyAdopter, proStore: proStore, accountLocks: accountLocks,
-            playlistPresenter: playlistPresenter, locale: loc.locale, ambianceEnabled: seasonal.ambianceEnabled,
-            reviewPrompt: reviewPrompt
+            menuConfig: menuConfig, liveTv: liveTv, settingsNav: settingsNav, parentalLock: parentalLock,
+            seasonal: seasonal, entitlements: entitlements, earlyAdopter: earlyAdopter, proStore: proStore,
+            accountLocks: accountLocks, playlistPresenter: playlistPresenter, locale: loc.locale,
+            ambianceEnabled: seasonal.ambianceEnabled, reviewPrompt: reviewPrompt
         )
         #else
         RootEnvironment(
             appState: appState, themeManager: themeManager, loc: loc, toasts: toasts, network: network,
-            menuConfig: menuConfig, settingsNav: settingsNav, parentalLock: parentalLock, seasonal: seasonal,
-            entitlements: entitlements, earlyAdopter: earlyAdopter, proStore: proStore, accountLocks: accountLocks,
-            playlistPresenter: playlistPresenter, locale: loc.locale, ambianceEnabled: seasonal.ambianceEnabled
+            menuConfig: menuConfig, liveTv: liveTv, settingsNav: settingsNav, parentalLock: parentalLock,
+            seasonal: seasonal, entitlements: entitlements, earlyAdopter: earlyAdopter, proStore: proStore,
+            accountLocks: accountLocks, playlistPresenter: playlistPresenter, locale: loc.locale,
+            ambianceEnabled: seasonal.ambianceEnabled
         )
         #endif
     }
@@ -635,6 +647,14 @@ struct AppNavigation: View {
         // the early close, not the only one.
         seerr.accountDidChange(to: newKey)
         seerrRequests.reset()
+        // Live TV belongs to the account: hidden at once, the session's
+        // confirmation forgotten, any answer in flight dropped — then asked
+        // again for the account now on (this also repairs a reset that lands
+        // after the `onCurrentUserRefreshed` refresh of the same switch).
+        liveTv.reset()
+        if newKey != nil {
+            Task { [liveTv, appState] in await liveTv.refresh(using: appState) }
+        }
         // Signed out (`nil`): keep the loaded profile, as `activate(nil)`
         // always did — re-signing in must find it intact.
         guard let newKey else { return }
@@ -1158,6 +1178,7 @@ private struct RootEnvironment: ViewModifier {
     let toasts: ToastCenter
     let network: NetworkMonitor
     let menuConfig: MenuConfigStore
+    let liveTv: LiveTvStore
     let settingsNav: SettingsNavCoordinator
     let parentalLock: ParentalLockController
     let seasonal: SeasonalThemeController
@@ -1185,6 +1206,7 @@ private struct RootEnvironment: ViewModifier {
             .environment(toasts)
             .environment(network)
             .environment(menuConfig)
+            .environment(liveTv)
             .environment(settingsNav)
             .environment(parentalLock)
             .environment(seasonal)
