@@ -289,3 +289,141 @@ struct LiveTvAvailabilityTests {
         #expect(store.airing.isEmpty)
     }
 }
+
+// MARK: - Page model
+
+private func pageChannel(_ id: String, favourite: Bool = false) -> LiveChannel {
+    var dto = BaseItemDto()
+    dto.id = id
+    dto.name = id
+    var data = UserItemDataDto(key: "")
+    data.isFavorite = favourite
+    dto.userData = data
+    return LiveChannel(dto: dto)
+}
+
+private let pageNow = Date(timeIntervalSince1970: 1_800_000_000)
+
+private func pageProgramme(
+    _ id: String, channel: String, start: TimeInterval = -600, end: TimeInterval = 600,
+    movie: Bool = false, sports: Bool = false, kids: Bool = false, news: Bool = false
+) -> LiveProgramme {
+    var dto = BaseItemDto()
+    dto.id = id
+    dto.channelID = channel
+    dto.name = id
+    dto.startDate = pageNow.addingTimeInterval(start)
+    dto.endDate = pageNow.addingTimeInterval(end)
+    dto.isMovie = movie
+    dto.isSports = sports
+    dto.isKids = kids
+    dto.isNews = news
+    return LiveProgramme(dto: dto)
+}
+
+@Suite("Live TV page")
+struct LiveTvPageTests {
+    @Test func heroIsTheFirstOfTheOrder() {
+        let favFirst = LiveTvPage.build(channels: [pageChannel("c3", favourite: true), pageChannel("c1"), pageChannel("c2")],
+                                        airing: [], now: pageNow)
+        #expect(favFirst.hero?.channel.id == "c3")
+        let plain = LiveTvPage.build(channels: [pageChannel("c1"), pageChannel("c2")], airing: [], now: pageNow)
+        #expect(plain.hero?.channel.id == "c1")
+    }
+
+    @Test func heroEmpty() {
+        let page = LiveTvPage.build(channels: [], airing: [], now: pageNow)
+        #expect(page.hero == nil)
+        #expect(page.onNow.isEmpty)
+    }
+
+    @Test func rowsFromFlags() {
+        let channels = [pageChannel("c1"), pageChannel("c2"), pageChannel("c3")]
+        let page = LiveTvPage.build(channels: channels, airing: [
+            pageProgramme("p1", channel: "c1", movie: true, news: true),
+            pageProgramme("p2", channel: "c2", sports: true)
+        ], now: pageNow)
+        #expect(page.hasGuide)
+        #expect(page.onNow.map(\.id) == ["c1", "c2"])
+        #expect(page.categories.map(\.0) == [.movies, .sports, .news])
+        #expect(page.categories.map { $0.1.map(\.id) } == [["c1"], ["c2"], ["c1"]])
+        #expect(page.onNow.first?.progress == 0.5)
+    }
+
+    @Test func endedDropped() {
+        let channels = [pageChannel("c1"), pageChannel("c2")]
+        let page = LiveTvPage.build(channels: channels, airing: [
+            pageProgramme("old", channel: "c1", start: -3600, end: -1, movie: true),
+            pageProgramme("p2", channel: "c2", movie: true)
+        ], now: pageNow)
+        #expect(page.onNow.map(\.id) == ["c2"])
+        #expect(page.categories.map { $0.1.map(\.id) } == [["c2"]])
+        #expect(page.hero?.channel.id == "c1")
+        #expect(page.hero?.programme == nil)
+        let future = LiveTvPage.build(channels: channels, airing: [pageProgramme("soon", channel: "c1", start: 1, end: 600)],
+                                      now: pageNow)
+        #expect(!future.hasGuide)
+    }
+
+    @Test func noGuide() {
+        let page = LiveTvPage.build(channels: [pageChannel("c1"), pageChannel("c2"), pageChannel("c3")],
+                                    airing: [], now: pageNow)
+        #expect(!page.hasGuide)
+        #expect(page.onNow.count == 3)
+        #expect(page.onNow.allSatisfy { $0.progress == nil && $0.programme == nil })
+        #expect(page.categories.isEmpty)
+    }
+
+    @Test func skewedGuide() {
+        let channels = [pageChannel("c1"), pageChannel("c2"), pageChannel("c3")]
+        let skewed = LiveTvPage.build(channels: channels, airing: [
+            pageProgramme("p1", channel: "c1", start: -3600, end: -300, movie: true),
+            pageProgramme("p2", channel: "c2", start: -3600, end: -300)
+        ], now: pageNow)
+        #expect(skewed == LiveTvPage.build(channels: channels, airing: [], now: pageNow))
+        #expect(!skewed.hasGuide)
+        #expect(skewed.onNow.count == 3)
+    }
+
+    @Test func favouritesRow() {
+        let page = LiveTvPage.build(channels: [pageChannel("c2", favourite: true), pageChannel("c1"),
+                                               pageChannel("c3", favourite: true)], airing: [], now: pageNow)
+        #expect(page.favourites.map(\.id) == ["c2", "c3"])
+        let none = LiveTvPage.build(channels: [pageChannel("c1")], airing: [], now: pageNow)
+        #expect(none.favourites.isEmpty)
+    }
+
+    @Test func orderIsTheChannelOrder() {
+        let page = LiveTvPage.build(channels: [pageChannel("c1"), pageChannel("c2")], airing: [
+            pageProgramme("p2", channel: "c2", movie: true), pageProgramme("p1", channel: "c1", movie: true)
+        ], now: pageNow)
+        #expect(page.onNow.map(\.id) == ["c1", "c2"])
+        #expect(page.categories.first?.1.map(\.id) == ["c1", "c2"])
+    }
+
+    @Test func nextDelay() {
+        let soon = pageProgramme("p1", channel: "c1", end: 90)
+        let later = pageProgramme("p2", channel: "c2", end: 900)
+        #expect(LiveTvRefresh.nextDelay(airing: [later, soon], now: pageNow) == 91)
+        #expect(LiveTvRefresh.nextDelay(airing: [], now: pageNow) == 60)
+        let ended = pageProgramme("p3", channel: "c3", start: -900, end: -300)
+        #expect(LiveTvRefresh.nextDelay(airing: [ended], now: pageNow) == 60)
+    }
+
+    @Test func buildAllMatchesBuild() {
+        let channels = (1...5).map { pageChannel("c\($0)") }
+        let all = LiveChannelNavigation.buildAll(channels)
+        #expect(all.count == 5)
+        for channel in channels {
+            let single = LiveChannelNavigation.build(for: channel.id, in: channels)
+            #expect(all[channel.id]?.previous?.id == single.previous?.id)
+            #expect(all[channel.id]?.next?.id == single.next?.id)
+        }
+        #expect(all["c1"]?.previous?.id == "c5")
+        #expect(all["c5"]?.next?.id == "c1")
+        let solo = LiveChannelNavigation.buildAll([pageChannel("only")])
+        #expect(solo["only"]?.previous == nil && solo["only"]?.next == nil)
+        #expect(solo["only"]?.navigator != nil)
+        #expect(LiveChannelNavigation.buildAll([]).isEmpty)
+    }
+}

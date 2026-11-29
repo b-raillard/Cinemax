@@ -1,0 +1,81 @@
+import Foundation
+import CinemaxKit
+
+/// A channel on the TV tab: the channel, what airs on it now (nil without a
+/// guide) and how far through it is.
+struct LiveTvTile: Identifiable, Equatable {
+    let channel: LiveChannel
+    let programme: LiveProgramme?
+    let progress: Double?
+
+    var id: String { channel.id }
+}
+
+/// What the TV tab shows, decided from the channel list (the ONE order,
+/// favourites first) and the programmes airing now. Pure: no view, no clock.
+struct LiveTvPage: Equatable {
+    /// The first channel of the one order — no sort of its own, no memory of
+    /// the last channel watched. nil when there is no channel.
+    let hero: LiveTvTile?
+    /// « Vos chaînes »: the favourites, in list order. Empty hides the row.
+    let favourites: [LiveChannel]
+    /// « En ce moment ».
+    let onNow: [LiveTvTile]
+    /// The non-empty category rows, in `Category` order.
+    let categories: [(LiveProgramme.Category, [LiveTvTile])]
+    /// False when no programme is left airing once the time filter ran.
+    let hasGuide: Bool
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.hero == rhs.hero && lhs.favourites == rhs.favourites && lhs.onNow == rhs.onNow
+            && lhs.hasGuide == rhs.hasGuide && lhs.categories.count == rhs.categories.count
+            && zip(lhs.categories, rhs.categories).allSatisfy { $0.0 == $1.0 && $0.1 == $1.1 }
+    }
+
+    /// A programme airs at `now` when it has not ended and has started — a nil
+    /// bound is unknown, never a reason to drop it.
+    static func isAiring(_ programme: LiveProgramme, now: Date) -> Bool {
+        if let end = programme.end, end <= now { return false }
+        if let start = programme.start, start > now { return false }
+        return true
+    }
+
+    static func build(channels: [LiveChannel], airing: [LiveProgramme], now: Date) -> Self {
+        let live = airing.filter { isAiring($0, now: now) }
+        let favourites = channels.filter(\.isFavorite)
+        guard !live.isEmpty else {
+            let tiles = channels.map { LiveTvTile(channel: $0, programme: nil, progress: nil) }
+            return Self(hero: tiles.first,
+                              favourites: favourites, onNow: tiles, categories: [], hasGuide: false)
+        }
+        var byChannel: [String: LiveProgramme] = [:]
+        for programme in live where byChannel[programme.channelId] == nil {
+            byChannel[programme.channelId] = programme
+        }
+        func tile(_ channel: LiveChannel) -> LiveTvTile {
+            let programme = byChannel[channel.id]
+            let progress = programme.flatMap {
+                LivePlaybackPolicy.programProgress(start: $0.start, end: $0.end, now: now)
+            }
+            return LiveTvTile(channel: channel, programme: programme, progress: progress)
+        }
+        let tiles = channels.map(tile)
+        let airingTiles = tiles.filter { $0.programme != nil }
+        let rows = LiveProgramme.Category.allCases.compactMap { category -> (LiveProgramme.Category, [LiveTvTile])? in
+            let inRow = airingTiles.filter { $0.programme?.categories.contains(category) == true }
+            return inRow.isEmpty ? nil : (category, inRow)
+        }
+        return Self(hero: tiles.first, favourites: favourites, onNow: airingTiles,
+                          categories: rows, hasGuide: true)
+    }
+}
+
+/// When the tab re-reads the guide.
+enum LiveTvRefresh {
+    /// Just after the earliest end among the programmes airing now; the
+    /// no-guide delay when none is.
+    static func nextDelay(airing: [LiveProgramme], now: Date) -> TimeInterval {
+        let earliest = airing.filter { LiveTvPage.isAiring($0, now: now) }.compactMap(\.end).min()
+        return LivePlaybackPolicy.programmeRefreshDelay(programEnd: earliest, now: now)
+    }
+}

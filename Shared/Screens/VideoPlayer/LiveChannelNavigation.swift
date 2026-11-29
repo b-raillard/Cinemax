@@ -21,14 +21,33 @@ enum LiveChannelNavigation {
     /// Wraps around: after the last channel comes the first.
     static func build(for channelId: String, in channels: [LiveChannel]) -> LiveChannelNavigationResult {
         guard channels.contains(where: { $0.id == channelId }) else { return .empty }
+        return result(for: channelId, neighbours: neighbourLookup(channels))
+    }
+
+    /// O(n): one index shared by every row — replaces a per-row `build` (O(n²)
+    /// over a whole list). Same answer as `build(for:in:)` for every id.
+    static func buildAll(_ channels: [LiveChannel]) -> [String: LiveChannelNavigationResult] {
+        let neighbours = neighbourLookup(channels)
+        var all: [String: LiveChannelNavigationResult] = [:]
+        all.reserveCapacity(channels.count)
+        for channel in channels where all[channel.id] == nil {
+            all[channel.id] = result(for: channel.id, neighbours: neighbours)
+        }
+        return all
+    }
+
+    private static func neighbourLookup(_ channels: [LiveChannel]) -> EpisodeNavigator {
         let refs = channels.map { EpisodeRef(id: $0.id, title: title(for: $0)) }
         let indexByID = Dictionary(refs.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let neighbours: @Sendable (String) -> (EpisodeRef?, EpisodeRef?)? = { id in
+        return { id in
             guard let index = indexByID[id], refs.count > 1 else {
                 return indexByID[id] == nil ? nil : (nil, nil)
             }
             return (refs[(index - 1 + refs.count) % refs.count], refs[(index + 1) % refs.count])
         }
+    }
+
+    private static func result(for channelId: String, neighbours: @escaping EpisodeNavigator) -> LiveChannelNavigationResult {
         let around = neighbours(channelId)
         return LiveChannelNavigationResult(previous: around?.0, next: around?.1, navigator: neighbours)
     }
