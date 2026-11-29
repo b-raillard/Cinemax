@@ -188,7 +188,7 @@ extension MenuSettingsScreen {
                 Button {
                     let result = store.toggle(entry.id)
                     if result == .refusedCapReached {
-                        toasts.info(String(format: loc.localized("menu.maxReached"), MenuConfigStore.maxEnabledTabs))
+                        toasts.info(String(format: loc.localized("menu.maxReached"), store.capacity))
                     }
                 } label: {
                     CinemaToggleIndicator(isOn: entry.enabled, accent: themeManager.accent, animated: motionEffects)

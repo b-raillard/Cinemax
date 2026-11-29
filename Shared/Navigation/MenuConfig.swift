@@ -53,6 +53,11 @@ struct MenuEntry: Codable, Identifiable, Equatable, Hashable {
     static let settingsID = "settings"
     static let moviesID = "movies"
     static let seriesID = "series"
+    /// « TV » (Live TV). A built-in entry ensured DISABLED in both lists
+    /// (`MenuTabPolicy.ensureLiveTvEntry`), hidden while the account has no
+    /// Live TV; the server's own `livetv` view is never a library tab
+    /// (`LibraryView.nonVideoCollectionTypes`) — this entry is the way in.
+    static let liveTvID = "livetv"
 
     /// Always present in custom mode. Toggle attempts are silently ignored.
     /// Only Settings is strictly mandatory — without it the user couldn't
@@ -118,6 +123,8 @@ struct ResolvedTab: Identifiable, Hashable {
         /// which lists the folders and drills into each one's contents — unlike
         /// `libraryView`, whose cards open item detail directly.
         case libraryFolders(id: String, name: String, isPlaylist: Bool)
+        /// « TV » — the Live TV page.
+        case liveTv
     }
 
     let id: String
@@ -132,6 +139,68 @@ struct ResolvedTab: Identifiable, Hashable {
     func displayTitle(_ loc: LocalizationManager) -> String {
         if let titleKey { return loc.localized(titleKey) }
         return title ?? ""
+    }
+}
+
+// MARK: - MenuTabPolicy
+
+/// Pure decisions about the bar's size and the « TV » tab. Every input is
+/// passed in; `MenuConfigStore` applies them.
+enum MenuTabPolicy {
+    /// 6 on iPad and Apple TV (idiom), 5 on iPhone — never the size class
+    /// (Conflict C1): a size-class capacity would add or remove a tab on every
+    /// Split View resize, the very live 5 ↔ 6 mutation the cap guards against.
+    nonisolated static func capacity(isPadOrTV: Bool) -> Int {
+        isPadOrTV ? 6 : 5
+    }
+
+    /// The idiom of the device the app runs on.
+    @MainActor static var isPadOrTV: Bool {
+        #if os(tvOS)
+        true
+        #else
+        UIDevice.current.userInterfaceIdiom == .pad
+        #endif
+    }
+
+    /// Default mode: the canonical five, plus « TV » after « Séries » when
+    /// available AND capacity > 5 (an iPhone's default bar keeps its five).
+    nonisolated static func defaultIDs(liveTvAvailable: Bool, capacity: Int) -> [String] {
+        var ids = [MenuEntry.homeID, MenuEntry.moviesID, MenuEntry.seriesID,
+                   MenuEntry.searchID, MenuEntry.settingsID]
+        if liveTvAvailable, capacity > ids.count,
+           let after = ids.firstIndex(of: MenuEntry.seriesID) {
+            ids.insert(MenuEntry.liveTvID, at: after + 1)
+        }
+        return ids
+    }
+
+    /// Adds `livetv` DISABLED before Search (else before Settings, else last)
+    /// when missing — on every device: a custom menu is the user's own
+    /// arrangement, « TV » joins only the DEFAULT bar by itself (R2). An empty
+    /// list is a library list never populated yet and stays empty, so
+    /// `ensureLibraryEntriesPopulated` still sees it as such.
+    nonisolated static func ensureLiveTvEntry(_ entries: [MenuEntry]) -> [MenuEntry] {
+        guard !entries.isEmpty, !entries.contains(where: { $0.id == MenuEntry.liveTvID }) else { return entries }
+        var result = entries
+        let index = result.firstIndex { $0.id == MenuEntry.searchID }
+            ?? result.firstIndex { $0.id == MenuEntry.settingsID }
+            ?? result.endIndex
+        result.insert(MenuEntry(id: MenuEntry.liveTvID, enabled: false), at: index)
+        return result
+    }
+
+    /// Enabled entries counted against the cap; a hidden `livetv` counts for nothing.
+    nonisolated static func enabledCount(_ entries: [MenuEntry], liveTvAvailable: Bool) -> Int {
+        entries.filter { $0.enabled && (liveTvAvailable || $0.id != MenuEntry.liveTvID) }.count
+    }
+
+    /// The tab to show when the selected one left the bar (« TV » is the first
+    /// tab that can vanish while selected): Home, else the first tab;
+    /// unchanged when still listed (or when there is nothing to pick from).
+    nonisolated static func selection(after selected: String, in tabIDs: [String]) -> String {
+        guard !tabIDs.contains(selected), let first = tabIDs.first else { return selected }
+        return tabIDs.contains(MenuEntry.homeID) ? MenuEntry.homeID : first
     }
 }
 
@@ -153,14 +222,23 @@ final class MenuConfigStore {
         var id: String { rawValue }
     }
 
-    /// Hard cap on the number of enabled entries. Matches iOS's native tab
-    /// bar capacity in compact width — beyond 5, `TabView` instantiates a
+    /// Hard cap on the number of enabled entries — the bar's capacity,
+    /// `MenuTabPolicy.capacity(isPadOrTV:)`: 5 on iPhone, 6 on iPad and
+    /// Apple TV (idiom, never size class). On iPhone it matches the native tab
+    /// bar in compact width — beyond 5, `TabView` instantiates a
     /// `UIMoreNavigationController` to host an overflow page, and any tab
     /// list mutation crossing the threshold tears it down and dumps the
     /// user back to the first tab (an UIKit lifecycle quirk we can't
-    /// override from SwiftUI). Refusing the 6th toggle keeps `TabView`
-    /// inside its happy-path and avoids that whole class of bug.
-    static let maxEnabledTabs = 5
+    /// override from SwiftUI). Refusing the toggle past it keeps `TabView`
+    /// inside its happy-path and avoids that whole class of bug. A hidden
+    /// « TV » entry counts for nothing (`MenuTabPolicy.enabledCount`).
+    let capacity: Int
+
+    /// Whether the active account has Live TV (`LiveTvStore.isAvailable`,
+    /// mirrored by the root through `setLiveTvAvailable`). Not persisted and
+    /// never written into an entry: a server that loses Live TV gets the same
+    /// menu back when it returns.
+    private(set) var liveTvAvailable = false
 
     // Stored properties — no `didSet` on purpose. Mixing `@Observable` macro
     // with `didSet` can cause subtle propagation issues: the macro instruments
@@ -224,13 +302,14 @@ final class MenuConfigStore {
     /// `persistActiveProfile`), this seed is the menu the user keeps looking
     /// at, and showing them the factory default instead would be a visible
     /// regression against the pre-profiles behaviour.
-    init() {
+    init(capacity: Int = MenuTabPolicy.capacity(isPadOrTV: MenuTabPolicy.isPadOrTV)) {
+        self.capacity = capacity
         self.profiles = Self.load([String: MenuProfile].self, forKey: SettingsKey.menuProfiles) ?? [:]
         let seed = Self.legacyProfileSeed() ?? MenuProfile.factoryDefault
         self.mode = seed.mode
         self.customKind = seed.customKind
-        self.contentTypeEntries = seed.contentTypeEntries
-        self.libraryEntries = seed.libraryEntries
+        self.contentTypeEntries = MenuTabPolicy.ensureLiveTvEntry(seed.contentTypeEntries)
+        self.libraryEntries = MenuTabPolicy.ensureLiveTvEntry(seed.libraryEntries)
         self.availableViews = seed.availableViews
         // Seed the memoized tab list from the restored state (all stored
         // properties are initialized by this point).
@@ -238,15 +317,17 @@ final class MenuConfigStore {
     }
 
     /// Trims the enabled flags of `entries` so the total enabled count does
-    /// not exceed `maxEnabledTabs`. Mandatory entries always stay enabled;
+    /// not exceed `capacity`. Mandatory entries always stay enabled;
     /// excess non-mandatory entries get their `enabled` flipped to false,
-    /// starting from the tail of the list.
-    private static func applyCap(to entries: [MenuEntry]) -> [MenuEntry] {
+    /// starting from the tail of the list. A hidden « TV » entry is neither
+    /// counted nor trimmed (`MenuTabPolicy.enabledCount`).
+    private func applyCap(to entries: [MenuEntry]) -> [MenuEntry] {
         let mandatoryEnabled = entries.filter { $0.isMandatory && $0.enabled }.count
-        let nonMandatoryBudget = max(0, maxEnabledTabs - mandatoryEnabled)
+        let nonMandatoryBudget = max(0, capacity - mandatoryEnabled)
         var nonMandatoryUsed = 0
         return entries.map { entry in
             if !entry.enabled || entry.isMandatory { return entry }
+            if entry.id == MenuEntry.liveTvID, !liveTvAvailable { return entry }
             if nonMandatoryUsed < nonMandatoryBudget {
                 nonMandatoryUsed += 1
                 return entry
@@ -271,6 +352,25 @@ final class MenuConfigStore {
         if value == .library { ensureLibraryEntriesPopulated() }
         persistActiveProfile()
         recomputeResolvedTabs()
+    }
+
+    /// Live TV came or went for the active account (`LiveTvStore`'s
+    /// `onAvailabilityChanged`, wired in `AppNavigation.bootstrap()`).
+    /// Recomputes the bar; persists nothing and mutates no stored entry.
+    func setLiveTvAvailable(_ available: Bool) {
+        guard liveTvAvailable != available else { return }
+        liveTvAvailable = available
+        recomputeResolvedTabs()
+    }
+
+    /// The active list as the editor shows it: the « TV » row only while Live
+    /// TV is available. `move` / `moveBy` take positions in THIS list.
+    var editableEntries: [MenuEntry] {
+        visible(customKind == .contentType ? contentTypeEntries : libraryEntries)
+    }
+
+    private func visible(_ entries: [MenuEntry]) -> [MenuEntry] {
+        liveTvAvailable ? entries : entries.filter { $0.id != MenuEntry.liveTvID }
     }
 
     func attach(apiClient: any LibraryAPI, userId: String?) {
@@ -349,9 +449,10 @@ final class MenuConfigStore {
         mode = profile.mode
         customKind = profile.customKind
         // Enforce the cap on restored state — defensive against snapshots
-        // saved before the cap existed.
-        contentTypeEntries = Self.applyCap(to: profile.contentTypeEntries)
-        libraryEntries = Self.applyCap(to: profile.libraryEntries)
+        // saved before the cap existed. « TV » is ensured (disabled) in both
+        // lists — a profile saved before it existed lacks it.
+        contentTypeEntries = applyCap(to: MenuTabPolicy.ensureLiveTvEntry(profile.contentTypeEntries))
+        libraryEntries = applyCap(to: MenuTabPolicy.ensureLiveTvEntry(profile.libraryEntries))
         availableViews = profile.availableViews
 
         if dirty { persistProfiles() }
@@ -415,7 +516,7 @@ final class MenuConfigStore {
         /// The entry is now disabled.
         case disabled
         /// Toggle refused — would have pushed enabled count past
-        /// `maxEnabledTabs`. UI should show a toast.
+        /// `capacity`. UI should show a toast.
         case refusedCapReached
         /// No-op (mandatory entry, or entry id not found).
         case noChange
@@ -440,10 +541,10 @@ final class MenuConfigStore {
         guard let idx = copy.firstIndex(where: { $0.id == id }) else { return .noChange }
         let wantsEnable = !copy[idx].enabled
         if wantsEnable {
-            let currentEnabled = copy.filter { $0.enabled }.count
+            let currentEnabled = MenuTabPolicy.enabledCount(copy, liveTvAvailable: liveTvAvailable)
             // `currentEnabled` doesn't include the flip-target yet (still
             // disabled in `copy`); enabling pushes the count to + 1.
-            if currentEnabled + 1 > Self.maxEnabledTabs {
+            if currentEnabled + 1 > capacity {
                 return .refusedCapReached
             }
         }
@@ -455,39 +556,48 @@ final class MenuConfigStore {
     }
 
     /// iOS native `.onMove` bridge — applies to whichever list is active.
+    /// Offsets are positions in `editableEntries` (the list the editor shows);
+    /// a hidden « TV » entry stays in front of the entry it preceded.
     func move(fromOffsets: IndexSet, toOffset: Int) {
         switch customKind {
         case .contentType:
-            var copy = contentTypeEntries
-            copy.move(fromOffsets: fromOffsets, toOffset: toOffset)
-            contentTypeEntries = copy
+            contentTypeEntries = movedVisible(contentTypeEntries, fromOffsets: fromOffsets, toOffset: toOffset)
         case .library:
-            var copy = libraryEntries
-            copy.move(fromOffsets: fromOffsets, toOffset: toOffset)
-            libraryEntries = copy
+            libraryEntries = movedVisible(libraryEntries, fromOffsets: fromOffsets, toOffset: toOffset)
         }
         persistActiveProfile()
         recomputeResolvedTabs()
     }
 
-    /// tvOS bridge — swap with neighbor at `delta` offset (-1 = up, +1 = down).
-    func moveBy(_ id: String, delta: Int) {
-        switch customKind {
-        case .contentType:
-            guard let i = contentTypeEntries.firstIndex(where: { $0.id == id }) else { return }
-            let target = i + delta
-            guard target >= 0, target < contentTypeEntries.count else { return }
-            var copy = contentTypeEntries
-            copy.swapAt(i, target)
-            contentTypeEntries = copy
-        case .library:
-            guard let i = libraryEntries.firstIndex(where: { $0.id == id }) else { return }
-            let target = i + delta
-            guard target >= 0, target < libraryEntries.count else { return }
-            var copy = libraryEntries
-            copy.swapAt(i, target)
-            libraryEntries = copy
+    private func movedVisible(_ entries: [MenuEntry], fromOffsets: IndexSet, toOffset: Int) -> [MenuEntry] {
+        var copy = entries
+        guard !liveTvAvailable, let hiddenIndex = copy.firstIndex(where: { $0.id == MenuEntry.liveTvID }) else {
+            copy.move(fromOffsets: fromOffsets, toOffset: toOffset)
+            return copy
         }
+        let hidden = copy.remove(at: hiddenIndex)
+        let anchor = hiddenIndex < copy.count ? copy[hiddenIndex].id : nil
+        copy.move(fromOffsets: fromOffsets, toOffset: toOffset)
+        let insertIndex = anchor.flatMap { id in copy.firstIndex { $0.id == id } } ?? copy.endIndex
+        copy.insert(hidden, at: insertIndex)
+        return copy
+    }
+
+    /// tvOS bridge — swap with the VISIBLE neighbor at `delta` offset
+    /// (-1 = up, +1 = down); a hidden « TV » entry is stepped over, never
+    /// swapped with (a press that visibly did nothing).
+    func moveBy(_ id: String, delta: Int) {
+        let keyPath: ReferenceWritableKeyPath<MenuConfigStore, [MenuEntry]> =
+            customKind == .contentType ? \.contentTypeEntries : \.libraryEntries
+        var copy = self[keyPath: keyPath]
+        let shown = visible(copy)
+        guard let i = shown.firstIndex(where: { $0.id == id }) else { return }
+        let target = i + delta
+        guard target >= 0, target < shown.count,
+              let from = copy.firstIndex(where: { $0.id == id }),
+              let to = copy.firstIndex(where: { $0.id == shown[target].id }) else { return }
+        copy.swapAt(from, to)
+        self[keyPath: keyPath] = copy
         // Only reached on a successful swap — the guards above `return` early
         // when nothing moved, so this never persists/recomputes for a no-op.
         persistActiveProfile()
@@ -545,7 +655,7 @@ final class MenuConfigStore {
     func reset() {
         mode = .default
         customKind = .contentType
-        contentTypeEntries = Self.defaultContentTypeEntries
+        contentTypeEntries = MenuTabPolicy.ensureLiveTvEntry(Self.defaultContentTypeEntries)
         libraryEntries = makeLibraryDefaultEntries(from: availableViews)
         persistActiveProfile()
         recomputeResolvedTabs()
@@ -631,9 +741,10 @@ final class MenuConfigStore {
     }
 
     /// Default library-mode layout. Home + Search + Settings are enabled by
-    /// default (3 of the 5 cap), and the first 2 libraries are enabled to
-    /// fill the remaining slots. Extra libraries land in the list **but
-    /// disabled**, leaving the user to pick which ones to surface.
+    /// default (3 of the `capacity`), and the first libraries are enabled to
+    /// fill the remaining slots (2 on iPhone, 3 on iPad / Apple TV). Extra
+    /// libraries land in the list **but disabled**, leaving the user to pick
+    /// which ones to surface. « TV » is ensured, disabled, before Search.
     ///
     /// Note: only Settings is *mandatory* (`isMandatory == true`) — Home and
     /// Search are toggleable but default-on for a sensible out-of-box
@@ -642,7 +753,7 @@ final class MenuConfigStore {
         // Reserve 3 slots for the built-in entries we enable by default
         // (home, search, settings). Whatever's left = libraries enabled.
         let reservedSlots = 3
-        let librarySlots = max(0, Self.maxEnabledTabs - reservedSlots)
+        let librarySlots = max(0, capacity - reservedSlots)
         var base: [MenuEntry] = [
             .init(id: MenuEntry.homeID, enabled: true)
         ]
@@ -654,7 +765,7 @@ final class MenuConfigStore {
         }
         base.append(.init(id: MenuEntry.searchID, enabled: true))
         base.append(.init(id: MenuEntry.settingsID, enabled: true))
-        return base
+        return MenuTabPolicy.ensureLiveTvEntry(base)
     }
 
     /// Reconcile persisted entries with the fresh view list: keep existing
@@ -688,7 +799,7 @@ final class MenuConfigStore {
             // Default new libraries to disabled if enabling them would push
             // past the cap — gives the user a chance to pick instead of
             // silently truncating what already worked.
-            var availableSlots = Self.maxEnabledTabs - result.filter { $0.enabled }.count
+            var availableSlots = capacity - MenuTabPolicy.enabledCount(result, liveTvAvailable: liveTvAvailable)
             for view in newViews.reversed() {
                 let enable = availableSlots > 0
                 if enable { availableSlots -= 1 }
@@ -700,7 +811,9 @@ final class MenuConfigStore {
             result.append(.init(id: id, enabled: true))
         }
 
-        return result
+        // « TV » never joins enabled like the three above (R2): ensured
+        // DISABLED, before Search.
+        return MenuTabPolicy.ensureLiveTvEntry(result)
     }
 
     // MARK: - Resolution
@@ -714,7 +827,7 @@ final class MenuConfigStore {
     /// `@Observable` + property observers), every mutator that changes an
     /// input to the resolution calls this at its end: `setMode`,
     /// `setCustomKind`, `toggleInternal`, `move`, `moveBy`, `reset`,
-    /// `refreshAvailableViews`, `activate`, plus `init`.
+    /// `refreshAvailableViews`, `activate`, `setLiveTvAvailable`, plus `init`.
     private func recomputeResolvedTabs() {
         let updated = computeResolvedTabs()
         if updated != resolvedTabs { resolvedTabs = updated }
@@ -743,25 +856,32 @@ final class MenuConfigStore {
         return resolved.isEmpty ? defaultResolved : resolved
     }
 
+    /// The canonical five, plus « TV » after « Séries » on a 6-slot bar while
+    /// Live TV is available (`MenuTabPolicy.defaultIDs`).
     private var defaultResolved: [ResolvedTab] {
-        [
-            .init(id: "home", icon: "house.fill", titleKey: "tab.home", title: nil, destination: .home),
-            .init(id: "movies", icon: "film", titleKey: "tab.movies", title: nil, destination: .mediaLibrary(.movie)),
-            .init(id: "tvShows", icon: "tv.fill", titleKey: "tab.tvShows", title: nil, destination: .mediaLibrary(.series)),
-            .init(id: "search", icon: "magnifyingglass", titleKey: "tab.search", title: nil, destination: .search),
-            .init(id: "settings", icon: "gearshape", titleKey: "tab.settings", title: nil, destination: .settings)
-        ]
+        MenuTabPolicy.defaultIDs(liveTvAvailable: liveTvAvailable, capacity: capacity)
+            .compactMap { builtinTab(for: $0) }
+    }
+
+    /// The enabled entries the bar shows. « TV » is dropped while unavailable,
+    /// and also when it would be the tab past `capacity` — reachable when the
+    /// user filled the bar while « TV » was hidden (a hidden entry counts for
+    /// nothing): its return must not push a live bar over its capacity (the
+    /// 5 ↔ 6 `UIMoreNavigationController` hazard). No stored entry changes.
+    private func shownEntries(_ entries: [MenuEntry]) -> [MenuEntry] {
+        let enabled = entries.filter(\.enabled)
+        guard enabled.contains(where: { $0.id == MenuEntry.liveTvID }) else { return enabled }
+        let others = enabled.filter { $0.id != MenuEntry.liveTvID }
+        return liveTvAvailable && others.count < capacity ? enabled : others
     }
 
     private func resolveContentType() -> [ResolvedTab] {
-        contentTypeEntries
-            .filter { $0.enabled }
-            .compactMap { builtinTab(for: $0.id) }
+        shownEntries(contentTypeEntries).compactMap { builtinTab(for: $0.id) }
     }
 
     private func resolveLibrary() -> [ResolvedTab] {
         var tabs: [ResolvedTab] = []
-        for entry in libraryEntries where entry.enabled {
+        for entry in shownEntries(libraryEntries) {
             if let tab = builtinTab(for: entry.id) {
                 tabs.append(tab)
             } else if let vid = entry.libraryViewID,
@@ -784,6 +904,9 @@ final class MenuConfigStore {
             return .init(id: "movies", icon: "film", titleKey: "tab.movies", title: nil, destination: .mediaLibrary(.movie))
         case MenuEntry.seriesID:
             return .init(id: "tvShows", icon: "tv.fill", titleKey: "tab.tvShows", title: nil, destination: .mediaLibrary(.series))
+        case MenuEntry.liveTvID:
+            return .init(id: MenuEntry.liveTvID, icon: "antenna.radiowaves.left.and.right",
+                         titleKey: "tab.liveTV", title: nil, destination: .liveTv)
         default:
             return nil
         }

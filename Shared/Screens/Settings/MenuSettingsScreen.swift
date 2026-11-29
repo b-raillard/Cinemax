@@ -41,6 +41,7 @@ struct MenuSettingsScreen: View {
         case MenuEntry.settingsID: return loc.localized("tab.settings")
         case MenuEntry.moviesID:   return loc.localized("tab.movies")
         case MenuEntry.seriesID:   return loc.localized("tab.tvShows")
+        case MenuEntry.liveTvID:   return loc.localized("tab.liveTV")
         default:
             if let vid = entry.libraryViewID,
                let view = store.availableViews.first(where: { $0.id == vid }) {
@@ -58,6 +59,7 @@ struct MenuSettingsScreen: View {
         case MenuEntry.settingsID: return "gearshape"
         case MenuEntry.moviesID:   return "film"
         case MenuEntry.seriesID:   return "tv.fill"
+        case MenuEntry.liveTvID:   return "antenna.radiowaves.left.and.right"
         default:
             if let vid = entry.libraryViewID,
                let view = store.availableViews.first(where: { $0.id == vid }) {
@@ -72,8 +74,11 @@ struct MenuSettingsScreen: View {
         }
     }
 
-    /// Active list driven by `customKind`.
+    /// Active list driven by `customKind`, as the editor shows it: the « TV »
+    /// row only while the account has Live TV (`MenuConfigStore.liveTvAvailable`,
+    /// mirrored from `LiveTvStore.isAvailable`). Reorders take positions in
+    /// THIS list — the store maps them around the hidden entry.
     var activeEntries: [MenuEntry] {
-        store.customKind == .contentType ? store.contentTypeEntries : store.libraryEntries
+        store.editableEntries
     }
 }

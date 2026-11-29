@@ -317,6 +317,15 @@ struct AppNavigation: View {
             Task { await seerr.reload(appState: appState) }
             Task { await liveTv.refresh(using: appState) }
         }
+        // « TV » in the bar follows Live TV's availability: the default bar
+        // of an iPad / Apple TV gains it, a custom menu offers its row
+        // (`MenuTabPolicy`). Both process singletons: captured strongly.
+        // Seeded at once — `bootstrap` can re-run with the store already
+        // answered.
+        liveTv.onAvailabilityChanged = { [menuConfig] available in
+            menuConfig.setLiveTvAvailable(available)
+        }
+        menuConfig.setLiveTvAvailable(liveTv.isAvailable)
         // The account the app is on RIGHT NOW: between `applyActiveServer`
         // and the reset, the session serves nothing of the previous one.
         seerr.activeAccountKeyProvider = { [appState] in appState.activeAccountKey }

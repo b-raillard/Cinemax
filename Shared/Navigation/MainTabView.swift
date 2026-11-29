@@ -139,9 +139,13 @@ struct MainTabView: View {
                 .task { playerCoordinator.localizationManager = loc }
             #else
             // iOS / iPadOS render the live resolved list directly — no
-            // snapshot, no freeze. The 5-tab cap (`maxEnabledTabs`) keeps
+            // snapshot, no freeze. The bar's capacity (`MenuConfigStore
+            // .capacity`: 5 on iPhone, 6 on iPad — by idiom, never size
+            // class, so a Split View resize never adds or drops a tab) keeps
             // every live mutation inside `TabView`'s happy path, so a
-            // toggle / reorder updates the bar the instant it happens.
+            // toggle / reorder updates the bar the instant it happens. A
+            // compact-width iPad shows « More » with six tabs: the tolerated
+            // static overflow (see the cap RULE).
             iOSTabLayout(tabs: menuConfig.resolvedTabs)
             #endif
         }
@@ -422,6 +426,9 @@ struct MainTabView: View {
         // ancestor handler wins over a descendant one on tvOS, so a second one
         // further down would simply never run.
         .onExitCommand(perform: tvExitCommand)
+        // The selected tab left the bar (« TV » when Live TV goes away):
+        // back to Accueil, else the first tab — never a selection naming no tab.
+        .onChange(of: tabs) { _, new in repairSelection(in: new) }
     }
 
     /// The avatar is offered to every tier (spec 2026-10-20): free lists the
@@ -483,8 +490,17 @@ struct MainTabView: View {
         .tabViewStyle(.sidebarAdaptable)
         .tint(themeManager.accentContainer)
         .sensoryFeedback(.selection, trigger: selectedTabID)
+        // The selected tab left the bar (« TV » when Live TV goes away):
+        // back to Accueil, else the first tab — never a selection naming no tab.
+        .onChange(of: tabs) { _, new in repairSelection(in: new) }
     }
     #endif
+
+    /// `MenuTabPolicy.selection(after:in:)` — written only when it changes.
+    private func repairSelection(in tabs: [ResolvedTab]) {
+        let repaired = MenuTabPolicy.selection(after: selectedTabID, in: tabs.map(\.id))
+        if repaired != selectedTabID { selectedTabID = repaired }
+    }
 
     // MARK: - Requests waiting + reports open (Seerr managers)
 
@@ -526,6 +542,11 @@ struct MainTabView: View {
             // managed while Home's « Voir tout » could. Collections keep the
             // folder read.
             LibraryFolderBrowseScreen(source: isPlaylist ? .playlists : .parent(id), title: name, isPlaylist: isPlaylist)
+        case .liveTv:
+            // Placeholder until the Live TV page lands (plan Task 5:
+            // `LiveTvScreen()`).
+            EmptyStateView(systemImage: "antenna.radiowaves.left.and.right",
+                           title: loc.localized("tab.liveTV"))
         }
     }
 }
