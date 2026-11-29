@@ -928,6 +928,47 @@ struct LiveScheduleTests {
     @Test func reReadJustAfterTheOnAirProgrammeEnds() {
         #expect(LiveTvRefresh.nextDelay(airing: [ended, onAir, lateTonight], now: now) == 15 * 60 + 1)
     }
+
+    /// Fix round 1 (I1): the next read is at local midnight when the
+    /// programme on air runs past it — 23:50, on air until 01:30 → 00:00.
+    @Test func nextReadIsCappedAtMidnight() {
+        let lateNow = scheduleDate(23, 50)
+        let overnight = scheduleProgramme("night", from: scheduleDate(23, 0), to: scheduleDate(day: 30, 1, 30))
+        #expect(LiveSchedule.nextReadDelay([overnight], now: lateNow, calendar: scheduleCalendar) == 10 * 60)
+        // Ending before midnight: just after its end, as before.
+        #expect(LiveSchedule.nextReadDelay([ended, onAir, lateTonight], now: now, calendar: scheduleCalendar)
+                == 15 * 60 + 1)
+        // Nothing on air: the no-guide delay, still capped by midnight.
+        #expect(LiveSchedule.nextReadDelay([], now: scheduleDate(23, 59).addingTimeInterval(30), calendar: scheduleCalendar) == 30)
+    }
+
+    /// The read made at midnight asks up to the end of the NEW tomorrow.
+    @Test func midnightReadMovesTheHorizon() async throws {
+        let api = MockAPIClient()
+        let midnight = scheduleDate(day: 30, 0, 0)
+        _ = try await LiveSchedule.load(channelId: "c1", userId: "u1", api: api, now: midnight,
+                                        calendar: scheduleCalendar)
+        let request = try #require(api.channelProgramsRequests.first)
+        #expect(request.until > scheduleDate(month: 12, day: 1, 23, 59))
+        #expect(request.until < scheduleDate(month: 12, day: 2, 0, 0))
+    }
+
+    /// A programme id listed twice is kept once, at its first place.
+    @Test func duplicateIdsKeptOnce() {
+        let twin = scheduleProgramme("p3", from: scheduleDate(23, 30), to: scheduleDate(day: 30, 0, 30))
+        let sections = LiveSchedule.sections([onAir, lateTonight, twin, tomorrowMorning], now: now,
+                                             calendar: scheduleCalendar)
+        #expect(sections.first?.1.map(\.id) == ["p2", "p3"])
+        #expect(sections.last?.1.map(\.id) == ["p4"])
+    }
+
+    @Test func onAirIdAndCancellation() {
+        #expect(LiveSchedule.onAirId([ended, onAir, lateTonight], now: now) == "p2")
+        #expect(LiveSchedule.onAirId([lateTonight], now: now) == nil)
+        #expect(LiveSchedule.isCancellation(CancellationError()))
+        #expect(LiveSchedule.isCancellation(URLError(.cancelled)))
+        #expect(!LiveSchedule.isCancellation(URLError(.timedOut)))
+    }
 }
 
 // MARK: - Favourites everywhere (Task 8)

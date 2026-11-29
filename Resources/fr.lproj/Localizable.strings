@@ -193,6 +193,7 @@
 "liveTv.schedule.empty.title" = "Pas de programme";
 "liveTv.schedule.empty.subtitle" = "Le guide n'annonce rien sur cette chaîne d'ici demain soir.";
 "liveTv.schedule.later.a11y" = "%1$@, à %2$@";
+"liveTv.schedule.when" = "%1$@, %2$@";
 
 // MARK: - End of Series
 

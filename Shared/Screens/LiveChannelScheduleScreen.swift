@@ -41,10 +41,13 @@ enum LiveSchedule {
 
     /// The programmes not ended, grouped by day in `programmes`' own order
     /// (the server sorts by start); an empty day has no section.
+    /// A programme id listed twice is kept once, at its first place (`ForEach`
+    /// on a duplicated id is undefined — the choice of `LiveTvChannels.unique`).
     static func sections(_ programmes: [LiveProgramme], now: Date, calendar: Calendar) -> [(Day, [LiveProgramme])] {
         var today: [LiveProgramme] = []
         var tomorrow: [LiveProgramme] = []
-        for programme in programmes where state(of: programme, now: now) != nil {
+        var seen = Set<String>()
+        for programme in programmes where state(of: programme, now: now) != nil && seen.insert(programme.id).inserted {
             switch day(of: programme, now: now, calendar: calendar) {
             case .today: today.append(programme)
             case .tomorrow: tomorrow.append(programme)
@@ -55,6 +58,29 @@ enum LiveSchedule {
         if !today.isEmpty { result.append((.today, today)) }
         if !tomorrow.isEmpty { result.append((.tomorrow, tomorrow)) }
         return result
+    }
+
+    /// The programme on air now (the first one), nil when none is.
+    static func onAirId(_ programmes: [LiveProgramme], now: Date) -> String? {
+        programmes.first { if case .onAir = state(of: $0, now: now) { true } else { false } }?.id
+    }
+
+    /// When the screen reads again: just after the programme on air ends
+    /// (`LiveTvRefresh.nextDelay`), but never later than the next local
+    /// midnight — there « Demain » becomes « Aujourd'hui » and the read's
+    /// horizon (`endOfTomorrow`) moves a day, which an overnight programme
+    /// would otherwise hold back for hours.
+    static func nextReadDelay(_ programmes: [LiveProgramme], now: Date, calendar: Calendar) -> TimeInterval {
+        let guide = LiveTvRefresh.nextDelay(airing: programmes, now: now)
+        guard let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
+        else { return guide }
+        return min(guide, midnight.timeIntervalSince(now))
+    }
+
+    /// Cancellation of the read: Swift's, or URLSession's own
+    /// (`URLError(.cancelled)`, what a cancelled task's request throws).
+    static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 
     /// The screen's one read: the channel, from now to the end of tomorrow
@@ -132,6 +158,16 @@ struct LiveChannelScheduleScreen: View {
     @State private var phase: Phase = .loading
     @State private var now = Date()
     @State private var synopsis: LiveProgrammeSynopsis?
+    #if os(tvOS)
+    /// The row tvOS focus is on.
+    @FocusState private var focusedRow: String?
+    /// The programme on air when a row last held focus: if focus drops while
+    /// it has changed since, a programme boundary took the focused row away
+    /// (the ended row left, the next one turned from a `Button` into a
+    /// `PlayLink`), and focus goes back to the first row. A drop with no
+    /// boundary is the user's own move (tab bar, a cover): left alone.
+    @State private var focusOnAirId: String?
+    #endif
 
     /// How often the clock moves between two reads.
     private static let clockTick: TimeInterval = 30
@@ -142,6 +178,13 @@ struct LiveChannelScheduleScreen: View {
             content
         }
         .task { await keepFresh() }
+        #if os(tvOS)
+        .onChange(of: focusedRow) { _, row in rehomeFocusIfBoundary(focused: row) }
+        .onChange(of: currentOnAirId) { _, onAir in
+            // Deferred: a drop in the same update is seen first.
+            Task { @MainActor in if focusedRow != nil { focusOnAirId = onAir } }
+        }
+        #endif
         #if os(iOS)
         .sheet(item: $synopsis) { item in
             LiveProgrammeSynopsisSheet(item: item)
@@ -162,6 +205,22 @@ struct LiveChannelScheduleScreen: View {
         }
         #endif
     }
+
+    #if os(tvOS)
+    private var currentOnAirId: String? { LiveSchedule.onAirId(programmes, now: now) }
+
+    private func rehomeFocusIfBoundary(focused row: String?) {
+        if row != nil {
+            focusOnAirId = currentOnAirId
+            return
+        }
+        let onAirAtFocus = focusOnAirId
+        Task { @MainActor in
+            guard focusedRow == nil, onAirAtFocus != currentOnAirId else { return }
+            focusedRow = LiveSchedule.sections(programmes, now: now, calendar: .current).first?.1.first?.id
+        }
+    }
+    #endif
 
     // MARK: - States
 
@@ -276,14 +335,19 @@ struct LiveChannelScheduleScreen: View {
         _ programme: LiveProgramme, day: LiveSchedule.Day,
         navigation: LiveChannelNavigationResult, provider: @escaping LiveChannelProvider
     ) -> some View {
-        switch LiveSchedule.state(of: programme, now: now) {
-        case .onAir(let progress):
-            onAirRow(programme, progress: progress, navigation: navigation, provider: provider)
-        case .later:
-            laterRow(programme, day: day)
-        case nil:
-            EmptyView()
+        Group {
+            switch LiveSchedule.state(of: programme, now: now) {
+            case .onAir(let progress):
+                onAirRow(programme, progress: progress, navigation: navigation, provider: provider)
+            case .later:
+                laterRow(programme, day: day)
+            case nil:
+                EmptyView()
+            }
         }
+        #if os(tvOS)
+        .focused($focusedRow, equals: programme.id)
+        #endif
     }
 
     /// The programme on air: plays the CHANNEL, with the zapping of the
@@ -446,7 +510,8 @@ struct LiveChannelScheduleScreen: View {
     /// « Demain, 20:30 – 22:05 ».
     private func whenText(_ programme: LiveProgramme, day: LiveSchedule.Day) -> String {
         let time = timeRange(programme) ?? programme.start.map(timeText)
-        return [dayLabel(day), time].compactMap { $0 }.joined(separator: ", ")
+        guard let time else { return dayLabel(day) }
+        return String(format: loc.localized("liveTv.schedule.when"), dayLabel(day), time)
     }
 
     private var logoURL: URL? {
@@ -469,12 +534,14 @@ struct LiveChannelScheduleScreen: View {
     /// failed re-read keeps the list on screen.
     private func reload() async {
         guard let userId = appState.currentUserId, !userId.isEmpty else { return }
+        // The clock first: an ended row leaves now, not once a slow read answers.
+        now = Date()
         do {
             let fresh = try await LiveSchedule.load(
                 channelId: channel.id, userId: userId, api: appState.apiClient, now: Date(), calendar: .current)
             if programmes != fresh { programmes = fresh }
             phase = .loaded
-        } catch is CancellationError {
+        } catch let error where LiveSchedule.isCancellation(error) {
             return
         } catch {
             if phase != .loaded { phase = .failed(loc.userFacingMessage(for: error)) }
@@ -483,25 +550,30 @@ struct LiveChannelScheduleScreen: View {
     }
 
     /// While the screen is up: read now, then again just after the programme
-    /// on air ends (`LiveTvRefresh.nextDelay`, the tab's own policy — retried
-    /// shortly while the 60 s cache may still serve the ended one); in
-    /// between, move the clock every `clockTick` without a request.
+    /// on air ends — and at the latest at local midnight
+    /// (`LiveSchedule.nextReadDelay`); in between, move the clock every
+    /// `clockTick` without a request. Each read recomputes its horizon
+    /// (`endOfTomorrow`) from the time it is made.
     private func keepFresh() async {
         await reload()
-        var nextRead = Date().addingTimeInterval(readDelay())
+        var nextRead = nextReadDate()
         while !Task.isCancelled {
             let wait = min(Self.clockTick, max(1, nextRead.timeIntervalSinceNow))
             do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+            now = Date()
             if Date() >= nextRead {
                 await reload()
-                nextRead = Date().addingTimeInterval(readDelay())
+                nextRead = nextReadDate()
             }
-            now = Date()
         }
     }
 
-    private func readDelay() -> TimeInterval {
-        max(1, LiveTvRefresh.nextDelay(airing: programmes, now: Date()))
+    /// One clock for both terms, so a midnight read lands at midnight, never
+    /// a hair before it (where the horizon would still be the old day's).
+    private func nextReadDate() -> Date {
+        let reference = Date()
+        return reference.addingTimeInterval(
+            max(1, LiveSchedule.nextReadDelay(programmes, now: reference, calendar: .current)))
     }
 
     // MARK: - Metrics
