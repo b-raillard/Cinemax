@@ -26,3 +26,44 @@ public struct LiveChannel: Sendable, Identifiable, Equatable {
         programEnd = dto.currentProgram?.endDate
     }
 }
+
+/// The ONE channel order of the app, built on the device: favourites first,
+/// then every other channel; inside each group the channel NUMBER ascending,
+/// compared numerically (« 2 » before « 10 », « 5.9 » before « 5.10 »), a
+/// channel without a number after the numbered ones; then the name, then the
+/// id (a total order, so two servers answering in different orders give the
+/// same list). Play history plays no part: Jellyfin's `enableFavoriteSorting`
+/// ranks every channel the account has user data for (played once, or starred
+/// then un-starred) ahead of the rest, which reshuffled the list the first
+/// time a channel was watched (bench acceptance, finding F1). Pure.
+public enum LiveChannelOrder {
+    public static func sorted(_ channels: [LiveChannel]) -> [LiveChannel] {
+        channels.sorted(by: precedes)
+    }
+
+    public static func precedes(_ lhs: LiveChannel, _ rhs: LiveChannel) -> Bool {
+        if lhs.isFavorite != rhs.isFavorite { return lhs.isFavorite }
+        switch (number(lhs), number(rhs)) {
+        case let (left?, right?):
+            let byNumber = left.compare(right, options: [.numeric])
+            if byNumber != .orderedSame { return byNumber == .orderedAscending }
+        case (.some, nil):
+            return true
+        case (nil, .some):
+            return false
+        case (nil, nil):
+            break
+        }
+        let byName = lhs.name.compare(rhs.name, options: [.numeric, .caseInsensitive, .diacriticInsensitive])
+        if byName != .orderedSame { return byName == .orderedAscending }
+        return lhs.id < rhs.id
+    }
+
+    /// A blank number is no number.
+    private static func number(_ channel: LiveChannel) -> String? {
+        guard let raw = channel.number?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+}

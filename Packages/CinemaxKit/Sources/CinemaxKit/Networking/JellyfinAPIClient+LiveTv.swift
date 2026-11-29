@@ -14,7 +14,15 @@ extension JellyfinAPIClient: LiveTvAPI {
         cache.invalidate(prefix: Self.liveTvChannelsCachePrefix)
     }
 
-    /// Favourites first (`enableFavoriteSorting`), then `SortName` as the server orders it — channel-number order on the bench, which Jellyfin does not guarantee. The ONE channel order of the app.
+    /// The ONE channel order of the app, built HERE on the device (`LiveChannelOrder`):
+    /// favourites first, then every other channel, each group by channel number,
+    /// then name. `enableFavoriteSorting` is deliberately NOT sent: Jellyfin's
+    /// favourite sort (`IsFavoriteOrLiked`) also ranks every channel the account
+    /// has user data for — played once, or starred then un-starred — ahead of the
+    /// rest, so watching a channel reshuffled the list (finding F1). The SDK has no
+    /// channel-number sort key, and the device order is total, so the server's
+    /// `SortName` order only makes its answer deterministic; 10.11 and 12.0 end in
+    /// the same list. The cache holds the ordered list.
     ///
     /// Cached 60 s under `livetv-channels-<userId>`. The key is deliberately NOT
     /// in `userDataCachePrefixes`: every stop report sweeps that list, so each
@@ -33,14 +41,13 @@ extension JellyfinAPIClient: LiveTvAPI {
             enableImageTypes: [.primary],
             enableUserData: true,
             sortBy: [.sortName],
-            enableFavoriteSorting: true,
             isAddCurrentProgram: true
         )
         do {
             let response = try await client.send(Paths.getLiveTvChannels(parameters: params))
-            let channels = (response.value.items ?? [])
+            let channels = LiveChannelOrder.sorted((response.value.items ?? [])
                 .map(LiveChannel.init(dto:))
-                .filter { !$0.id.isEmpty }
+                .filter { !$0.id.isEmpty })
             if LiveTvCachePolicy.cachesChannelList(count: channels.count) {
                 cache.set(cacheKey, value: channels, ttl: 60, stamp: cacheStamp)
             }

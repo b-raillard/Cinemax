@@ -833,7 +833,7 @@ public extension UserPreferencesAPI {
 
 /// Live TV channels. Conformance is declared in `JellyfinAPIClient+LiveTv.swift`.
 public protocol LiveTvAPI: Sendable {
-    /// Favourites first, then `SortName` as the server orders it (channel-number order on the bench, not guaranteed) — the ONE channel order of the app.
+    /// The ONE channel order of the app (`LiveChannelOrder`): favourites first, then the others, each group by channel number then name — never play history.
     func getLiveTvChannels(userId: String) async throws -> [LiveChannel]
     /// Every programme on air now, ONE request (`GET /LiveTv/Programs?isAiring=true`), flags read on the device.
     func getAiringPrograms(userId: String) async throws -> [LiveProgramme]

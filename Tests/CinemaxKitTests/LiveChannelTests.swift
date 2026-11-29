@@ -267,3 +267,76 @@ struct LiveProgrammeTests {
         #expect(LiveTvCachePolicy.cachesChannelList(count: 1))
     }
 }
+
+/// The ONE channel order (`LiveChannelOrder`, applied by `getLiveTvChannels`):
+/// favourites first, then the others, each by number then name — never the
+/// server's play-history promotion (bench acceptance, finding F1).
+@Suite("Live channel order")
+struct LiveChannelOrderTests {
+    private func channel(
+        _ id: String, _ name: String? = nil, number: String?, favourite: Bool = false, played: Bool = false
+    ) -> LiveChannel {
+        var dto = BaseItemDto()
+        dto.id = id
+        dto.name = name ?? id
+        dto.channelNumber = number
+        if favourite || played {
+            var userData = UserItemDataDto(key: id)
+            userData.isFavorite = favourite
+            if played {
+                userData.playCount = 3
+                userData.isPlayed = true
+                userData.lastPlayedDate = Date(timeIntervalSince1970: 1_800_000_000)
+            }
+            dto.userData = userData
+        }
+        return LiveChannel(dto: dto)
+    }
+
+    private func ids(_ channels: [LiveChannel]) -> [String] {
+        LiveChannelOrder.sorted(channels).map(\.id)
+    }
+
+    @Test func favouritesFirstEachGroupByNumber() {
+        let channels = [channel("c3", number: "3"), channel("c4", number: "4", favourite: true),
+                        channel("c1", number: "1"), channel("c9", number: "9", favourite: true),
+                        channel("c2", number: "2")]
+        #expect(ids(channels) == ["c4", "c9", "c1", "c2", "c3"])
+    }
+
+    @Test func numbersCompareNumerically() {
+        let channels = [channel("c10", number: "10"), channel("c2", number: "2"), channel("c40", number: "40"),
+                        channel("c5.10", number: "5.10"), channel("c5.9", number: "5.9"), channel("c1", number: "1")]
+        #expect(ids(channels) == ["c1", "c2", "c5.9", "c5.10", "c10", "c40"])
+    }
+
+    @Test func noNumberComesAfterTheNumbered() {
+        let channels = [channel("none", "Aaa", number: nil), channel("blank", "Bbb", number: "  "),
+                        channel("c7", "Zzz", number: "7"),
+                        channel("favNone", "Aaa", number: nil, favourite: true),
+                        channel("fav12", "Zzz", number: "12", favourite: true)]
+        #expect(ids(channels) == ["fav12", "favNone", "c7", "none", "blank"])
+    }
+
+    @Test func tiesGoByNameThenId() {
+        let channels = [channel("b", "Banc Ciné", number: "5"), channel("a", "banc cine", number: "5"),
+                        channel("x", "Écran", number: nil), channel("y", "Divers", number: nil),
+                        channel("z", "Alpha", number: "5")]
+        #expect(ids(channels) == ["z", "a", "b", "y", "x"])
+    }
+
+    /// The server's answer seen on the bench after a few zaps (4★, then the
+    /// played 1, 2, 3, 5, 40, 39, then the never-played): a played channel
+    /// without a star sits at its number.
+    @Test func playHistoryIsIrrelevant() {
+        let server = [channel("c4", number: "4", favourite: true),
+                      channel("c1", number: "1", played: true), channel("c2", number: "2", played: true),
+                      channel("c3", number: "3", played: true), channel("c5", number: "5", played: true),
+                      channel("c40", number: "40", played: true), channel("c39", number: "39", played: true),
+                      channel("c6", number: "6"), channel("c7", number: "7")]
+        #expect(ids(server) == ["c4", "c1", "c2", "c3", "c5", "c6", "c7", "c39", "c40"])
+        let neverPlayed = server.map { channel($0.id, number: $0.number, favourite: $0.isFavorite) }
+        #expect(ids(neverPlayed) == ids(server))
+        #expect(ids(server.reversed()) == ids(server))
+    }
+}

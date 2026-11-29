@@ -181,7 +181,7 @@ private struct LiveChannelListContent: View {
     }
     #endif
 
-    /// The server's order becomes the one shown (favourites first).
+    /// The ONE channel order (`getLiveTvChannels`: favourites first, then by number) becomes the one shown.
     private func adoptServerOrder() {
         frozenOrder = LiveTvChannels.unique(store.channels).map(\.id)
     }
