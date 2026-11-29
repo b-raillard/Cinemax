@@ -284,7 +284,7 @@ extension SettingsScreen {
     /// (`showsRequestsCategory`), its admin rows living inside the page.
     var tvLandingCategories: [SettingsCategory] {
         SettingsCategory.visibleCases(isAdmin: false, isTVOS: true, showsDebug: showsDebugCategory,
-                                      showsRequests: showsRequestsCategory)
+                                      showsRequests: showsRequestsCategory, showsLiveTV: showsLiveTVCategory)
     }
 
     @ViewBuilder
@@ -501,6 +501,8 @@ extension SettingsScreen {
                     tvInterfaceDetail
                 case .playback:
                     tvPlaybackDetail
+                case .liveTV:
+                    tvLiveTvDetail
                 case .debug:
                     tvDebugDetail
                 case .requests:
@@ -717,6 +719,33 @@ extension SettingsScreen {
             tvSleepTimerRow
             PlaybackLanguageSection()
                 .padding(.top, CinemaSpacing.spacing4)
+        }
+    }
+
+    // MARK: Live TV Detail (tvOS)
+
+    /// Page « TV en direct »: « Chaînes favorites » (a full-screen cover,
+    /// `LiveTvFavouritesCover`), then — for a manager — a read-only line: tvOS
+    /// has no admin screens, the sources are set up on iPhone / iPad or on the
+    /// web. Only listed while Live TV is available (`showsLiveTVCategory`).
+    var tvLiveTvDetail: some View {
+        VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
+            if liveTv.isAvailable {
+                tvActionRow(
+                    id: "liveTvFavourites",
+                    icon: "star",
+                    label: loc.localized("settings.liveTv.favourites"),
+                    showsChevron: true,
+                    action: { showLiveTvFavourites = true }
+                )
+            }
+            if LiveTvSettingsVisibility.showsSourcesNote(canManage: canManageLiveTv, isTVOS: true) {
+                Text(loc.localized("settings.liveTv.sources.tvNote"))
+                    .font(CinemaFont.label(.medium))
+                    .foregroundStyle(CinemaColor.onSurfaceVariant)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, CinemaSpacing.spacing2)
+            }
         }
     }
 

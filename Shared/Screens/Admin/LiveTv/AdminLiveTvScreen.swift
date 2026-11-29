@@ -11,6 +11,11 @@ struct AdminLiveTvScreen: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(LocalizationManager.self) private var loc
     @Environment(ToastCenter.self) private var toasts
+    /// The app's channel list, re-read after an add / a removal so the « TV »
+    /// tab and Réglages → « TV en direct » follow the change.
+    @Environment(LiveTvStore.self) private var liveTv
+    /// Whether the bar holds « TV » — the post-add note names it, or the menu.
+    @Environment(MenuConfigStore.self) private var menuConfig
 
     @State private var viewModel = AdminLiveTvViewModel()
 
@@ -43,6 +48,7 @@ struct AdminLiveTvScreen: View {
         }
         .refreshable { await viewModel.load(using: appState.apiClient, loc: loc) }
         .task {
+            viewModel.refreshChannels = { [liveTv, appState] in await liveTv.refresh(using: appState) }
             if viewModel.sources.isEmpty {
                 await viewModel.load(using: appState.apiClient, loc: loc)
             }
@@ -105,21 +111,18 @@ struct AdminLiveTvScreen: View {
 
     // MARK: - Added note
 
-    /// Where the new channels show up — the only channel list until the TV tab
-    /// ships is Réglages → Debug → « Chaînes (essai) ».
+    /// Where the new channels show up: the « TV » tab when the bar holds it,
+    /// else the custom menu (`AdminLiveTvViewModel.addedNotePlace`). Read from
+    /// the live `resolvedTabs`, so the wording follows the tab's arrival.
     private var addedNote: some View {
         HStack(alignment: .top, spacing: CinemaSpacing.spacing3) {
             Image(systemName: "clock.arrow.circlepath")
                 .font(.system(size: CinemaScale.pt(18)))
                 .foregroundStyle(themeManager.accent)
                 .accessibilityHidden(true)
-            // The three names come from their own keys, so the path cannot
-            // drift from what Réglages actually shows.
             Text(loc.localized(
                 "admin.liveTv.add.note",
-                loc.localized("tab.settings"),
-                loc.localized("settings.debug"),
-                loc.localized("settings.debug.liveChannels")
+                AdminLiveTvViewModel.addedNotePlace(tabIDs: menuConfig.resolvedTabs.map(\.id), loc: loc)
             ))
                 .font(CinemaFont.dynamicLabel(.medium))
                 .foregroundStyle(CinemaColor.onSurface)

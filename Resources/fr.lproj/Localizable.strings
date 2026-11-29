@@ -368,6 +368,10 @@
 "debug.skipToEnd" = "⏭ Aller à la fin (Debug)";
 "settings.interface" = "Interface";
 "settings.playback" = "Lecture";
+"settings.liveTv" = "TV en direct";
+"settings.liveTv.favourites" = "Chaînes favorites";
+"settings.liveTv.sources" = "Sources et guide";
+"settings.liveTv.sources.tvNote" = "Les sources et le guide se règlent dans JellyGlass sur iPhone ou iPad, ou dans l'interface web de Jellyfin.";
 "settings.playback.languages" = "Langues";
 "settings.playback.languages.none" = "Aucune";
 "settings.interface.menu" = "Menu principal";
@@ -650,7 +654,9 @@
 "admin.liveTv.add.submit" = "Ajouter";
 "admin.liveTv.add.unreadable" = "Le serveur n'a pas pu lire cette liste : l'adresse est peut-être fausse, ou injoignable depuis le serveur.";
 "admin.liveTv.add.success" = "Source ajoutée";
-"admin.liveTv.add.note" = "Les chaînes apparaîtront dès que le serveur aura lu la liste (cela peut prendre un moment), pour l'instant dans %1$@ → %2$@ → « %3$@ ».";
+"admin.liveTv.add.note" = "Les chaînes apparaîtront dès que le serveur aura lu la liste (cela peut prendre un moment), dans %1$@.";
+"admin.liveTv.add.where.tab" = "l'onglet « %1$@ »";
+"admin.liveTv.add.where.menu" = "le menu personnalisé (%1$@ → %2$@ → %3$@)";
 "admin.liveTv.type.m3u" = "Liste M3U";
 "admin.liveTv.type.unknown" = "Autre";
 "admin.liveTv.streams" = "%d flux simultanés";

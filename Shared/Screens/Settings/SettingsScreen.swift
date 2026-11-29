@@ -26,6 +26,12 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     case appearance
     case interface
     case playback
+    // Live TV (plan Task 9): « Chaînes favorites » and, for a manager on
+    // iPhone / iPad, the door to « Sources et guide ». Shown where Live TV is
+    // available, and to an iOS manager whose server has no channel yet
+    // (Conflict C3) — the caller computes it (`LiveTvSettingsVisibility`) and
+    // passes `showsLiveTV`. Not a Pro entry, not admin-only.
+    case liveTV
     case account
     // Seerr requests (spec 2026-11-06), right after Compte, both platforms.
     // Listed for a Jellyfin admin always (to set it up) and for anyone else
@@ -54,6 +60,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .appearance:     "paintpalette"
         case .interface:      "tv"
         case .playback:       "play.rectangle"
+        case .liveTV:         "antenna.radiowaves.left.and.right"
         case .account:        "person"
         case .requests:       "tray.and.arrow.down"
         case .server:         "server.rack"
@@ -68,6 +75,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .appearance:     loc.localized("settings.appearance")
         case .interface:      loc.localized("settings.interface")
         case .playback:       loc.localized("settings.playback")
+        case .liveTV:         loc.localized("settings.liveTv")
         case .account:        loc.localized("settings.account")
         case .requests:       loc.localized("settings.requests")
         case .server:         loc.localized("settings.server")
@@ -142,15 +150,18 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         #endif
     }
 
-    /// Filters `allCases` by admin visibility, platform, the Debug decision and
-    /// the Requests one (`SeerrAccess.showsSettingsCategory`, computed by the
-    /// caller). Use this instead of raw `allCases` in rendering code — keeps
+    /// Filters `allCases` by admin visibility, platform, the Debug decision,
+    /// the Requests one (`SeerrAccess.showsSettingsCategory`) and the Live TV
+    /// one (`LiveTvSettingsVisibility.showsCategory`), both computed by the
+    /// caller. Use this instead of raw `allCases` in rendering code — keeps
     /// gating in one place.
-    @MainActor static func visibleCases(isAdmin: Bool, isTVOS: Bool, showsDebug: Bool, showsRequests: Bool) -> [Self] {
+    @MainActor static func visibleCases(isAdmin: Bool, isTVOS: Bool, showsDebug: Bool, showsRequests: Bool,
+                                        showsLiveTV: Bool) -> [Self] {
         allCases.filter { category in
             if category == .pro { return false }
             if category == .debug { return showsDebug }
             if category == .requests { return showsRequests }
+            if category == .liveTV { return showsLiveTV }
             if isTVOS && category.isAdminOnly { return false }
             if category.isAdminOnly && !isAdmin { return false }
             return true
@@ -256,6 +267,9 @@ struct SettingsScreen: View {
     /// Whether « Demandes » is listed (both platforms) — read at render, so the
     /// row follows the account's Seerr configuration and age cap.
     @Environment(SeerrSession.self) var seerr
+    /// Whether « TV en direct » is listed (both platforms) and, on tvOS, what
+    /// its page shows — read at render, so the row follows availability.
+    @Environment(LiveTvStore.self) var liveTv
     @State var showLogOutAlert = false
     @State var showLicenses = false
     @State var showUserSwitch = false
@@ -275,6 +289,22 @@ struct SettingsScreen: View {
     var showsRequestsCategory: Bool {
         SeerrAccess.showsSettingsCategory(ageCapped: seerr.isAgeCapped, isAdmin: appState.isAdministrator,
                                           config: seerr.config)
+    }
+
+    /// The signed-in account may manage the server's Live TV sources.
+    var canManageLiveTv: Bool {
+        LiveTvSettingsVisibility.canManage(appState.currentUser?.policy)
+    }
+
+    /// « TV en direct »: wherever Live TV is available, and to a manager on
+    /// iPhone / iPad whose server has no channel yet (Conflict C3). A capped
+    /// profile reads `isAvailable == false` (the store applies both caps).
+    var showsLiveTVCategory: Bool {
+        #if os(tvOS)
+        LiveTvSettingsVisibility.showsCategory(available: liveTv.isAvailable, canManage: canManageLiveTv, isTVOS: true)
+        #else
+        LiveTvSettingsVisibility.showsCategory(available: liveTv.isAvailable, canManage: canManageLiveTv, isTVOS: false)
+        #endif
     }
 
     /// The « Seerr » entry's bubble: « 3 », « 99+ », or nothing
@@ -320,6 +350,9 @@ struct SettingsScreen: View {
     @State var showWhatsNew = false
     /// Debug → « Chaînes (essai) » (tvOS: a full-screen cover; iOS pushes it).
     @State var showLiveChannelsTrial = false
+    /// TV en direct → « Chaînes favorites » (tvOS: a full-screen cover; iOS
+    /// pushes it from `LiveTvSettingsScreen`).
+    @State var showLiveTvFavourites = false
     /// « Noter JellyGlass », on the landing of both platforms — what
     /// `AppUpdateChecker.rateAppURL` resolved when the landing appeared; `nil`
     /// hides the row.
@@ -627,6 +660,7 @@ struct SettingsScreen: View {
         .whatsNewPresentation(isPresented: $showWhatsNew) { whatsNewSheet }
         .fullScreenCover(isPresented: $showProfile) { profileSheet }
         .fullScreenCover(isPresented: $showLiveChannelsTrial) { liveChannelsTrialSheet }
+        .fullScreenCover(isPresented: $showLiveTvFavourites) { liveTvFavouritesSheet }
         #endif
     }
 
@@ -640,6 +674,19 @@ struct SettingsScreen: View {
             .environment(themeManager)
             .environment(loc)
             .environment(toasts)
+            .environment(playerCoordinator)
+    }
+
+    /// TV en direct → « Chaînes favorites »: the same re-injection, plus the
+    /// store the list reads and the presenter its rows' menus read.
+    private var liveTvFavouritesSheet: some View {
+        LiveTvFavouritesCover()
+            .environment(appState)
+            .environment(themeManager)
+            .environment(loc)
+            .environment(toasts)
+            .environment(liveTv)
+            .environment(cardActions)
             .environment(playerCoordinator)
     }
     #endif

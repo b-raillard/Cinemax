@@ -1045,3 +1045,163 @@ struct LivePlayerFavouriteLabelTests {
         #expect(hud.controlLabels.contains(hud.removeFavourite))
     }
 }
+
+// MARK: - Réglages → « TV en direct » (plan Task 9)
+
+@Suite("Live TV settings visibility")
+struct LiveTvSettingsVisibilityTests {
+    /// The category: wherever Live TV is available, and also for a manager on
+    /// iPhone / iPad whose server has no channel yet (Conflict C3) — there it
+    /// holds only the door to « Sources et guide ». tvOS has no admin.
+    @Test func categoryShowsWhenAvailableOrForAnIOSManager() {
+        #expect(LiveTvSettingsVisibility.showsCategory(available: true, canManage: false, isTVOS: true))
+        #expect(LiveTvSettingsVisibility.showsCategory(available: true, canManage: false, isTVOS: false))
+        #expect(LiveTvSettingsVisibility.showsCategory(available: true, canManage: true, isTVOS: true))
+        #expect(LiveTvSettingsVisibility.showsCategory(available: false, canManage: true, isTVOS: false))
+        #expect(!LiveTvSettingsVisibility.showsCategory(available: false, canManage: true, isTVOS: true))
+        #expect(!LiveTvSettingsVisibility.showsCategory(available: false, canManage: false, isTVOS: false))
+        #expect(!LiveTvSettingsVisibility.showsCategory(available: false, canManage: false, isTVOS: true))
+    }
+
+    /// The door is iOS-only and for a manager only; tvOS gets a read-only line.
+    @Test func sourcesDoorOnlyForAnIOSManager() {
+        #expect(LiveTvSettingsVisibility.showsSourcesDoor(canManage: true, isTVOS: false))
+        #expect(!LiveTvSettingsVisibility.showsSourcesDoor(canManage: true, isTVOS: true))
+        #expect(!LiveTvSettingsVisibility.showsSourcesDoor(canManage: false, isTVOS: false))
+        #expect(!LiveTvSettingsVisibility.showsSourcesDoor(canManage: false, isTVOS: true))
+        #expect(LiveTvSettingsVisibility.showsSourcesNote(canManage: true, isTVOS: true))
+        #expect(!LiveTvSettingsVisibility.showsSourcesNote(canManage: true, isTVOS: false))
+        #expect(!LiveTvSettingsVisibility.showsSourcesNote(canManage: false, isTVOS: true))
+    }
+
+    /// The manager test, shared by both platforms (the admin view model's
+    /// `canManage` forwards to it): administrator AND Live TV management.
+    @Test func managerNeedsBothFlags() {
+        func policy(admin: Bool?, manage: Bool?) -> UserPolicy {
+            var policy = UserPolicy(authenticationProviderID: "", passwordResetProviderID: "")
+            policy.isAdministrator = admin
+            policy.enableLiveTvManagement = manage
+            return policy
+        }
+        #expect(LiveTvSettingsVisibility.canManage(policy(admin: true, manage: true)))
+        #expect(!LiveTvSettingsVisibility.canManage(policy(admin: true, manage: false)))
+        #expect(!LiveTvSettingsVisibility.canManage(policy(admin: false, manage: true)))
+        #expect(!LiveTvSettingsVisibility.canManage(policy(admin: nil, manage: nil)))
+        #expect(!LiveTvSettingsVisibility.canManage(nil))
+    }
+}
+
+#if os(iOS)
+/// Counts the channel re-reads an admin change asks for.
+@MainActor
+private final class RefreshCounter {
+    var count = 0
+}
+
+@Suite("Live TV admin changes refresh the channels")
+@MainActor
+struct LiveTvAdminRefreshTests {
+    private func vm(delay: Duration, counter: RefreshCounter) -> AdminLiveTvViewModel {
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: delay)
+        vm.refreshChannels = { counter.count += 1 }
+        return vm
+    }
+
+    /// An add re-reads the channels now and once more after the delay — ONE task.
+    @Test func addRefreshesNowAndOnceLater() async {
+        let api = MockAPIClient()
+        let counter = RefreshCounter()
+        let vm = vm(delay: .zero, counter: counter)
+        vm.beginAdd()
+        vm.draftAddress = "/config/livetv/test.m3u"
+        #expect(await vm.add(using: api, loc: LocalizationManager()))
+        let task = vm.channelRefreshTask
+        #expect(task != nil)
+        await task?.value
+        #expect(counter.count == 2)
+    }
+
+    @Test func removeRefreshesNowAndOnceLater() async {
+        let api = MockAPIClient()
+        api.stubbedLiveTvSources = [LiveTvSource(id: "a", kind: .m3u, url: "/a.m3u", friendlyName: nil, tunerCount: 0)]
+        let counter = RefreshCounter()
+        let vm = vm(delay: .zero, counter: counter)
+        let loc = LocalizationManager()
+        await vm.load(using: api, loc: loc)
+        #expect(await vm.remove(vm.sources[0], using: api, loc: loc))
+        await vm.channelRefreshTask?.value
+        #expect(counter.count == 2)
+    }
+
+    /// A newer change supersedes the waiting re-read: its delayed read never runs.
+    @Test func newerChangeCancelsTheWaitingReRead() async {
+        let api = MockAPIClient()
+        let counter = RefreshCounter()
+        let vm = vm(delay: .seconds(3600), counter: counter)
+        let loc = LocalizationManager()
+        vm.beginAdd()
+        vm.draftAddress = "/config/livetv/one.m3u"
+        #expect(await vm.add(using: api, loc: loc))
+        let first = vm.channelRefreshTask
+        #expect(await eventually { counter.count == 1 })
+
+        vm.beginAdd()
+        vm.draftAddress = "/config/livetv/two.m3u"
+        #expect(await vm.add(using: api, loc: loc))
+        let second = vm.channelRefreshTask
+        await first?.value                       // cancelled in its wait: returns at once
+        #expect(await eventually { counter.count == 2 })
+        second?.cancel()
+        await second?.value
+        #expect(counter.count == 2)              // neither delayed read ran
+    }
+
+    /// A refused add and a screen that wired no refresher schedule nothing.
+    @Test func nothingScheduledWithoutASuccessOrARefresher() async {
+        let api = MockAPIClient()
+        api.addLiveTvSourceError = JellyfinError.liveTvSourceUnreadable
+        let counter = RefreshCounter()
+        let refused = vm(delay: .zero, counter: counter)
+        refused.beginAdd()
+        refused.draftAddress = "/config/livetv/nope.m3u"
+        #expect(await refused.add(using: api, loc: LocalizationManager()) == false)
+        #expect(refused.channelRefreshTask == nil)
+
+        let unwired = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        unwired.beginAdd()
+        unwired.draftAddress = "/config/livetv/test.m3u"
+        #expect(await unwired.add(using: MockAPIClient(), loc: LocalizationManager()))
+        #expect(unwired.channelRefreshTask == nil)
+        #expect(counter.count == 0)
+    }
+
+    /// The post-add note names the « TV » tab when the bar holds it, else the
+    /// custom menu (iPhone, or a customised iPad / Apple TV menu, R2) — with
+    /// the labels the app actually shows.
+    @Test func addedNoteNamesTheTabOrTheMenu() {
+        let loc = LocalizationManager()
+        let tab = AdminLiveTvViewModel.addedNotePlace(tabIDs: ["home", MenuEntry.liveTvID, "settings"], loc: loc)
+        #expect(tab == loc.localized("admin.liveTv.add.where.tab", loc.localized("tab.liveTV")))
+        let menu = AdminLiveTvViewModel.addedNotePlace(tabIDs: ["home", "search", "settings"], loc: loc)
+        #expect(menu == loc.localized("admin.liveTv.add.where.menu", loc.localized("tab.settings"),
+                                      loc.localized("settings.interface"), loc.localized("settings.interface.menu")))
+        #expect(tab != menu)
+        // The note carries the place and nothing else.
+        #expect(loc.localized("admin.liveTv.add.note", tab).hasSuffix(tab + "."))
+    }
+
+    /// The French wording is the plan's, exactly.
+    @Test func frenchWordingIsExact() throws {
+        let table = try #require(Bundle.main.path(forResource: "Localizable", ofType: "strings", inDirectory: nil,
+                                                  forLocalization: "fr"))
+        let strings = try #require(NSDictionary(contentsOfFile: table) as? [String: String])
+        let tab = String(format: try #require(strings["admin.liveTv.add.where.tab"]), "TV")
+        #expect(tab == "l'onglet « TV »")
+        let menu = String(format: try #require(strings["admin.liveTv.add.where.menu"]),
+                          "Réglages", "Interface", "Menu principal")
+        #expect(menu == "le menu personnalisé (Réglages → Interface → Menu principal)")
+        #expect(String(format: try #require(strings["admin.liveTv.add.note"]), tab)
+                == "Les chaînes apparaîtront dès que le serveur aura lu la liste (cela peut prendre un moment), dans l'onglet « TV ».")
+    }
+}
+#endif

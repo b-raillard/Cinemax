@@ -39,6 +39,22 @@ final class AdminLiveTvViewModel {
     /// The scheduled task that rebuilds the channel list and the guide.
     nonisolated static let refreshGuideTaskKey = "RefreshGuide"
 
+    // Channel re-read after a change
+    /// Re-reads the app's channel list (`LiveTvStore.refresh`), wired by the
+    /// screen. `nil` (a test, a host that wires nothing) schedules nothing.
+    @ObservationIgnored var refreshChannels: (@MainActor @Sendable () async -> Void)?
+    /// The ONE re-read after an add or a removal: now, then once more after
+    /// `channelRefreshDelay` — the server reads a new list, and rebuilds the
+    /// guide after a removal, in the background, so the first read often
+    /// predates the change. A newer change cancels it and starts its own; leaving
+    /// the screen does not (the second read is what brings the « TV » tab).
+    @ObservationIgnored private(set) var channelRefreshTask: Task<Void, Never>?
+    private let channelRefreshDelay: Duration
+
+    init(channelRefreshDelay: Duration = .seconds(30)) {
+        self.channelRefreshDelay = channelRefreshDelay
+    }
+
     var isEmpty: Bool {
         !isLoading && errorMessage == nil && sources.isEmpty
     }
@@ -47,7 +63,18 @@ final class AdminLiveTvViewModel {
     /// management — the server refuses the calls otherwise. An absent policy or
     /// flag reads as no.
     static func canManage(_ policy: UserPolicy?) -> Bool {
-        policy?.isAdministrator == true && policy?.enableLiveTvManagement == true
+        LiveTvSettingsVisibility.canManage(policy)
+    }
+
+    /// Where the post-add note sends the user: the « TV » tab when the bar
+    /// holds it, else the custom menu (iPhone, or a customised iPad / Apple TV
+    /// menu, R2). Built from the labels the app shows, so it cannot drift.
+    static func addedNotePlace(tabIDs: [String], loc: LocalizationManager) -> String {
+        if tabIDs.contains(MenuEntry.liveTvID) {
+            return loc.localized("admin.liveTv.add.where.tab", loc.localized("tab.liveTV"))
+        }
+        return loc.localized("admin.liveTv.add.where.menu", loc.localized("tab.settings"),
+                             loc.localized("settings.interface"), loc.localized("settings.interface.menu"))
     }
 
     // MARK: - Load
@@ -103,6 +130,7 @@ final class AdminLiveTvViewModel {
         didAddSource = true
         showAddSheet = false
         await load(using: apiClient, loc: loc)
+        scheduleChannelRefresh()
         return true
     }
 
@@ -127,7 +155,21 @@ final class AdminLiveTvViewModel {
         didAddSource = false
         await startGuideRefresh(using: apiClient)
         await load(using: apiClient, loc: loc)
+        scheduleChannelRefresh()
         return true
+    }
+
+    // MARK: - Channel re-read
+
+    private func scheduleChannelRefresh() {
+        guard let refresh = refreshChannels else { return }
+        channelRefreshTask?.cancel()
+        let delay = channelRefreshDelay
+        channelRefreshTask = Task {
+            await refresh()
+            do { try await Task.sleep(for: delay) } catch { return }
+            await refresh()
+        }
     }
 
     /// Best effort: a failure here never reports the removal as failed.

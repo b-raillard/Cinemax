@@ -1013,25 +1013,25 @@ struct SettingsCategoryTests {
     @Test("le landing non-admin résout les 5 catégories canoniques puis Debug, dans l'ordre, sur les deux plateformes")
     @MainActor func nonAdminOrder() {
         let expected: [SettingsCategory] = [.appearance, .interface, .playback, .account, .server, .debug]
-        #expect(SettingsCategory.visibleCases(isAdmin: false, isTVOS: false, showsDebug: true, showsRequests: false) == expected)
-        #expect(SettingsCategory.visibleCases(isAdmin: false, isTVOS: true, showsDebug: true, showsRequests: false) == expected)
+        #expect(SettingsCategory.visibleCases(isAdmin: false, isTVOS: false, showsDebug: true, showsRequests: false, showsLiveTV: false) == expected)
+        #expect(SettingsCategory.visibleCases(isAdmin: false, isTVOS: true, showsDebug: true, showsRequests: false, showsLiveTV: false) == expected)
         // « Demandes » (Seerr) sits right after « Compte », on BOTH platforms.
         let withRequests: [SettingsCategory] = [.appearance, .interface, .playback, .account, .requests, .server, .debug]
-        #expect(SettingsCategory.visibleCases(isAdmin: false, isTVOS: false, showsDebug: true, showsRequests: true) == withRequests)
-        #expect(SettingsCategory.visibleCases(isAdmin: false, isTVOS: true, showsDebug: true, showsRequests: true) == withRequests)
+        #expect(SettingsCategory.visibleCases(isAdmin: false, isTVOS: false, showsDebug: true, showsRequests: true, showsLiveTV: false) == withRequests)
+        #expect(SettingsCategory.visibleCases(isAdmin: false, isTVOS: true, showsDebug: true, showsRequests: true, showsLiveTV: false) == withRequests)
     }
 
     @Test("l'admin iOS ajoute UNE catégorie Administration, avant Debug ; tvOS ne la montre jamais, mais garde « Demandes »")
     @MainActor func adminGating() {
-        #expect(SettingsCategory.visibleCases(isAdmin: true, isTVOS: false, showsDebug: true, showsRequests: false)
+        #expect(SettingsCategory.visibleCases(isAdmin: true, isTVOS: false, showsDebug: true, showsRequests: false, showsLiveTV: false)
                 == [.appearance, .interface, .playback, .account, .server, .administration, .debug])
-        #expect(SettingsCategory.visibleCases(isAdmin: true, isTVOS: true, showsDebug: true, showsRequests: false)
+        #expect(SettingsCategory.visibleCases(isAdmin: true, isTVOS: true, showsDebug: true, showsRequests: false, showsLiveTV: false)
                 == [.appearance, .interface, .playback, .account, .server, .debug])
         // The Requests category carries admin rows on tvOS too (its
         // configuration) — a deliberate exception to « no admin on tvOS ».
-        #expect(SettingsCategory.visibleCases(isAdmin: true, isTVOS: false, showsDebug: true, showsRequests: true)
+        #expect(SettingsCategory.visibleCases(isAdmin: true, isTVOS: false, showsDebug: true, showsRequests: true, showsLiveTV: false)
                 == [.appearance, .interface, .playback, .account, .requests, .server, .administration, .debug])
-        #expect(SettingsCategory.visibleCases(isAdmin: true, isTVOS: true, showsDebug: true, showsRequests: true)
+        #expect(SettingsCategory.visibleCases(isAdmin: true, isTVOS: true, showsDebug: true, showsRequests: true, showsLiveTV: false)
                 == [.appearance, .interface, .playback, .account, .requests, .server, .debug])
     }
 
@@ -1041,10 +1041,10 @@ struct SettingsCategoryTests {
             for isAdmin in [false, true] {
                 for showsRequests in [false, true] {
                     let shown = SettingsCategory.visibleCases(isAdmin: isAdmin, isTVOS: isTVOS, showsDebug: true,
-                                                              showsRequests: showsRequests)
+                                                              showsRequests: showsRequests, showsLiveTV: false)
                     #expect(shown.last == .debug)
                     let hidden = SettingsCategory.visibleCases(isAdmin: isAdmin, isTVOS: isTVOS, showsDebug: false,
-                                                               showsRequests: showsRequests)
+                                                               showsRequests: showsRequests, showsLiveTV: false)
                     #expect(!hidden.contains(.debug))
                     #expect(hidden == shown.filter { $0 != .debug })
                     #expect(shown.contains(.requests) == showsRequests)
@@ -1082,7 +1082,7 @@ struct SettingsCategoryTests {
             for isAdmin in [false, true] {
                 for showsDebug in [false, true] {
                     #expect(!SettingsCategory.visibleCases(isAdmin: isAdmin, isTVOS: isTVOS, showsDebug: showsDebug,
-                                                           showsRequests: true).contains(.pro))
+                                                           showsRequests: true, showsLiveTV: false).contains(.pro))
                 }
             }
         }
@@ -1118,5 +1118,33 @@ struct SettingsCategoryTests {
     @Test("le hub Interface expose exactement les quatre sous-pages écran, dans l'ordre")
     func interfaceSubPages() {
         #expect(InterfaceSubcategory.allCases == [.menu, .homePage, .library, .detailPage])
+    }
+
+    /// Live TV (plan Task 9): « TV en direct » sits right after « Lecture »
+    /// on both platforms when the caller shows it (`LiveTvSettingsVisibility`),
+    /// is absent otherwise, and is neither admin-only nor a Pro entry — its
+    /// door to « Sources et guide » is not behind the Pro gate.
+    @Test("« TV en direct » suit « Lecture » sur les deux plateformes quand elle est montrée, absente sinon")
+    @MainActor func liveTVRightAfterPlayback() {
+        for isTVOS in [false, true] {
+            for isAdmin in [false, true] {
+                for showsRequests in [false, true] {
+                    let shown = SettingsCategory.visibleCases(isAdmin: isAdmin, isTVOS: isTVOS, showsDebug: true,
+                                                              showsRequests: showsRequests, showsLiveTV: true)
+                    let playback = shown.firstIndex(of: .playback)
+                    #expect(playback.map { shown[$0 + 1] } == .liveTV)
+                    let hidden = SettingsCategory.visibleCases(isAdmin: isAdmin, isTVOS: isTVOS, showsDebug: true,
+                                                               showsRequests: showsRequests, showsLiveTV: false)
+                    #expect(!hidden.contains(.liveTV))
+                    #expect(hidden == shown.filter { $0 != .liveTV })
+                }
+            }
+        }
+        #expect(SettingsCategory.visibleCases(isAdmin: false, isTVOS: true, showsDebug: false, showsRequests: false,
+                                              showsLiveTV: true)
+                == [.appearance, .interface, .playback, .liveTV, .account, .server])
+        #expect(!SettingsCategory.liveTV.isAdminOnly)
+        #expect(SettingsCategory.liveTV.proFeature == nil)
+        #expect(SettingsCategory.liveTV.icon == "antenna.radiowaves.left.and.right")
     }
 }

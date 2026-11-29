@@ -98,7 +98,8 @@ extension SettingsScreen {
         VStack(spacing: CinemaSpacing.spacing2) {
             ForEach(SettingsCategory.visibleCases(isAdmin: appState.isAdministrator, isTVOS: false,
                                                   showsDebug: showsDebugCategory,
-                                                  showsRequests: showsRequestsCategory)) { category in
+                                                  showsRequests: showsRequestsCategory,
+                                                  showsLiveTV: showsLiveTVCategory)) { category in
                 iOSCategoryButton(category)
             }
         }
@@ -287,6 +288,11 @@ extension SettingsScreen {
             // A standalone view: a pushed destination only redraws on
             // `@Observable` changes it reads itself (root RULE).
             RequestsSettingsScreen()
+        case .liveTV:
+            // Standalone: its rows follow `LiveTvStore.isAvailable` and the
+            // account's policy, which a pushed destination only redraws on
+            // when it reads them itself (root RULE).
+            LiveTvSettingsScreen()
         default:
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: CinemaSpacing.spacing5) {
@@ -303,7 +309,7 @@ extension SettingsScreen {
                         iOSPlaybackDetail
                     case .debug:
                         iOSDebugDetail
-                    case .pro, .administration, .requests:
+                    case .pro, .administration, .requests, .liveTV:
                         EmptyView() // handled above
                     }
                 }
