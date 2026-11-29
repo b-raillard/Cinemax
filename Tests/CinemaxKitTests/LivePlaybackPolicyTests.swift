@@ -87,6 +87,66 @@ struct LivePlaybackPolicyTests {
         #expect(timeline.progress(position: -5, at: now) == 0)
     }
 
+    @Test("Past 30 min the window slides: the bar and every reposition reach 30 min behind the edge, no further")
+    func timelineRewindCap() {
+        #expect(LiveTimeline.rewindLimitMs == 1_800_000)
+        let tuneIn = Date(timeIntervalSince1970: 1_000_000)
+        var timeline = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        // A young session: the tune-in is the start, as before.
+        let young = tuneIn.addingTimeInterval(20 * 60)
+        #expect(timeline.barStartMs(at: young) == 0)
+        #expect(timeline.clamp(0, at: young) == LiveTimeline.windowStartMs)
+        #expect(timeline.positionMs(atProgress: 0.5, at: young) == 600_000)
+        // 45 min in: the window is [15 min, 45 min].
+        let old = tuneIn.addingTimeInterval(45 * 60)
+        #expect(timeline.edgeMs(at: old) == 2_700_000)
+        #expect(timeline.barStartMs(at: old) == 900_000)
+        #expect(timeline.earliestTargetMs(at: old) == 900_000)
+        #expect(timeline.clamp(5_000, at: old) == 900_000)
+        #expect(timeline.clamp(1_000_000, at: old) == 1_000_000)
+        let farBack = timeline.reposition(to: 5_000, at: old)
+        #expect(farBack == 900_000)
+        #expect(!timeline.followsEdge)
+        // The bar maps onto the same window, both ways.
+        #expect(timeline.progress(position: 900_000, at: old) == 0)
+        #expect(timeline.progress(position: 1_800_000, at: old) == 0.5)
+        #expect(timeline.progress(position: 5_000, at: old) == 0)
+        #expect(timeline.positionMs(atProgress: 0, at: old) == 900_000)
+        #expect(timeline.positionMs(atProgress: 0.5, at: old) == 1_800_000)
+        #expect(timeline.positionMs(atProgress: 1, at: old) == 2_700_000)
+        // The far left says 30 min behind (the badge and VoiceOver value).
+        #expect(timeline.offsetMs(position: timeline.earliestTargetMs(at: old), at: old) == LiveTimeline.rewindLimitMs)
+        // The bench's shorter limit (DEBUG launch argument) slides the same way.
+        let short = LiveTimeline(anchorPositionMs: 0, at: tuneIn, rewindLimitMs: 120_000)
+        #expect(short.earliestTargetMs(at: young) == 1_080_000)
+        #expect(short.clamp(0, at: young) == 1_080_000)
+    }
+
+    @Test("A pause is not capped: paused near the edge it stays inside the window until the 10-min release; paused far back it resumes exactly")
+    func timelineRewindCapAndPause() {
+        #expect(LivePlaybackPolicy.pauseHoldLimit < TimeInterval(LiveTimeline.rewindLimitMs) / 1000)
+        let tuneIn = Date(timeIntervalSince1970: 1_000_000)
+        var timeline = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        // Paused at the edge of a 50-min session, held just short of the release.
+        let pausedAt = tuneIn.addingTimeInterval(50 * 60)
+        let picture = timeline.maxTargetMs(at: pausedAt)
+        timeline.notePause()
+        let resumeAt = pausedAt.addingTimeInterval(LivePlaybackPolicy.pauseHoldLimit - 1)
+        #expect(LivePlaybackPolicy.resumeAction(pausedFor: LivePlaybackPolicy.pauseHoldLimit - 1, longestSilence: 1) == .resumeInPlace)
+        #expect(picture >= timeline.earliestTargetMs(at: resumeAt))
+        #expect(timeline.resume(at: picture, at: resumeAt) == picture)
+        // Paused 25 min behind, held 9 min: 34 min behind, outside the window —
+        // the resume still restarts at the paused picture (only the 10-min
+        // release bounds a pause).
+        var behind = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        let backAt = tuneIn.addingTimeInterval(50 * 60)
+        let paused = behind.reposition(to: 3_000_000 - 1_500_000, at: backAt)
+        behind.notePause()
+        let later = backAt.addingTimeInterval(9 * 60)
+        #expect(paused < behind.earliestTargetMs(at: later))
+        #expect(behind.resume(at: paused, at: later) == paused)
+    }
+
     @Test("« Live » is a state: the session opens there, a pause or a step back leaves it, « Direct » comes back")
     func timelineLiveState() {
         let tuneIn = Date(timeIntervalSince1970: 1_000_000)

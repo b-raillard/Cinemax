@@ -1413,6 +1413,16 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         return LivePlaybackPolicy.pauseHoldLimit
     }
 
+    /// `LiveTimeline.rewindLimitMs`; a DEBUG build reads a shorter one from
+    /// the `-debug.liveRewindLimitSeconds` launch argument (bench only).
+    private var liveRewindLimitMs: Int32 {
+        #if DEBUG
+        let seconds = UserDefaults.standard.double(forKey: "debug.liveRewindLimitSeconds")
+        if seconds > 0 { return Int32(seconds * 1000) }
+        #endif
+        return LiveTimeline.rewindLimitMs
+    }
+
     /// The longest stretch without a heartbeat since the pause (an app
     /// suspended in the background sends no ping) — including the one
     /// ending now.
@@ -1541,7 +1551,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private func noteLiveFirstTick() -> Bool {
         let now = Date()
         guard let timeline = liveTimeline else {
-            liveTimeline = LiveTimeline(anchorPositionMs: currentMs, at: now)
+            liveTimeline = LiveTimeline(anchorPositionMs: currentMs, at: now, rewindLimitMs: liveRewindLimitMs)
             logger.notice("live timeline anchored at \(self.currentMs, privacy: .public) ms")
             return true
         }
@@ -3555,7 +3565,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.hideControlsWorkItem?.cancel()
             let len = self.scrubSpanMs
             guard len > 0 else { return }
-            let target = Int32(Float(len) * progress)
+            let target = self.scrubTargetMs(progress: progress)
             self.writeTimeLabels(position: target, lengthMs: len)
             self.updateTVScrubPreview(progress: progress, targetMs: target)
         }
@@ -3565,7 +3575,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             let len = self.scrubSpanMs
             self.isScrubbing = false
             guard len > 0, self.seeksAllowed else { self.scheduleHideControls(); return }
-            let target = Int32(Float(len) * progress)
+            let target = self.scrubTargetMs(progress: progress)
             // Hold the bar/labels at the target; the periodic tick keeps
             // showing it (not the stale pre-seek currentMs) until VLC's
             // position actually reaches it — no snap-back flicker.
@@ -7359,7 +7369,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// through the reporter's stop (latched — silent if it was released
     /// already), the engine stopped, and the pause kept. The next play press
     /// re-opens at the live edge (`enginePlay`, `liveReleasedWhilePaused`).
-    private func releasePausedLiveChannel(_ why: String) {
+    ///
+    /// `settles: false` (the app going to the background): the stop goes out
+    /// AT ONCE — a job still running is stopped as a zap stops it, and a
+    /// delayed stop would only leave when the suspended app wakes.
+    private func releasePausedLiveChannel(_ why: String, settles: Bool = true) {
         guard !liveReleasedWhilePaused else { return }
         logger.notice("live channel \(self.itemId, privacy: .public) paused: \(why, privacy: .public) — stream released, re-opened on play")
         liveReleasedWhilePaused = true
@@ -7385,8 +7399,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         player.stop()
         setLoading(false)
         let session = info.playSessionId
-        liveReleaseSettle = (session, Date().addingTimeInterval(Self.liveReleaseSettleDelay))
         paintLiveState(position: livePositionMs) // the badge goes
+        guard settles else {
+            liveReleaseSettle = nil
+            reporter?.reportStop(reason: .episodeSwap)
+            return
+        }
+        liveReleaseSettle = (session, Date().addingTimeInterval(Self.liveReleaseSettleDelay))
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.liveReleaseSettleDelay) { [weak self] in
             guard let self, !self.isTearingDown, self.info.playSessionId == session else { return }
             self.reporter?.reportStop(reason: .episodeSwap)
@@ -7930,7 +7949,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         hideControlsWorkItem?.cancel()
         let length = scrubSpanMs
         guard length > 0 else { return }
-        let target = Int32(Float(length) * slider.value)
+        let target = scrubTargetMs(progress: slider.value)
         if isLive {
             // The badge previews where the release lands: « EN DIRECT » at
             // the far right, else how far behind.
@@ -7955,7 +7974,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             #endif
             return
         }
-        userEngineSeek(ms: Int32(Float(length) * slider.value))
+        userEngineSeek(ms: scrubTargetMs(progress: slider.value))
         isScrubbing = false
         scheduleHideControls()
         #if os(iOS)
@@ -8675,6 +8694,17 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             didBackgroundWhilePlaying = false
             backgroundedAt = nil
         }
+        #if os(tvOS)
+        // A channel: a suspended app sends nothing, and the server kept its
+        // job writing segments for ~9 min (bench 29/11: app frozen while
+        // playing, reaped at 527 s; 100 s in the background, never reaped).
+        // The wake re-opens it at the live edge anyway (`handleDidBecomeActive`
+        // → `reResolveAndResume` → `reopenLive`, or the pause kept): release it
+        // now. iOS plays a channel on in the background (audio).
+        if isLive, didBackgroundWhilePlaying, !liveSwapInFlight, errorAlert == nil {
+            releasePausedLiveChannel("app in the background", settles: false)
+        }
+        #endif
     }
 
     private func handleDidBecomeActive() {
@@ -9053,6 +9083,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// timeshift window, tune-in → live edge (0 before its first tick).
     private var scrubSpanMs: Int32 {
         isLive ? (liveTimeline?.edgeMs(at: Date()) ?? 0) : lengthMs
+    }
+
+    /// The position a bar fill names: a share of a film's length; on a
+    /// channel, inside its window — the last 30 min at most (`LiveTimeline`).
+    private func scrubTargetMs(progress: Float) -> Int32 {
+        if isLive, let timeline = liveTimeline { return timeline.positionMs(atProgress: progress, at: Date()) }
+        return Int32(Float(scrubSpanMs) * progress)
     }
 
     /// Whether a seek entry may act: always on a film, on a channel once its

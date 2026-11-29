@@ -186,6 +186,12 @@ struct LiveTimeline: Equatable, Sendable {
     /// 3 at its live default (132–146 s into the session). 1 ms … 2 s all
     /// landed at the session's start: the window begins 1 s in.
     static let windowStartMs: Int32 = 1000
+    /// How far back the window reaches: 30 min behind the live edge, a
+    /// sliding window (owner, 2026-11-29: « 30 min max »). The bar spans
+    /// [edge − this, edge] once the session is older; every reposition is
+    /// clamped to it. A RESUME is not (`resume`): a pause keeps its picture,
+    /// bounded by the 10-min release only.
+    static let rewindLimitMs: Int32 = 1_800_000
     /// How far before the computed edge a reposition aims at most.
     static let edgeMarginMs: Int32 = 1000
     /// A reposition this close to the furthest target IS a return to the
@@ -218,10 +224,14 @@ struct LiveTimeline: Equatable, Sendable {
     /// The viewer follows the live edge (see the type's note).
     private(set) var followsEdge = true
 
-    init(anchorPositionMs: Int32, at anchorDate: Date) {
+    /// `rewindLimitMs`, or a shorter one a DEBUG build reads for the bench.
+    let rewindLimit: Int32
+
+    init(anchorPositionMs: Int32, at anchorDate: Date, rewindLimitMs: Int32 = Self.rewindLimitMs) {
         self.anchorPositionMs = anchorPositionMs
         self.anchorDate = anchorDate
         self.sessionStartDate = anchorDate
+        self.rewindLimit = rewindLimitMs
     }
 
     /// The live edge in session time.
@@ -234,9 +244,20 @@ struct LiveTimeline: Equatable, Sendable {
         max(Self.windowStartMs, edgeMs(at: now) - Self.edgeMarginMs)
     }
 
-    /// `target` inside the window: never before the tune-in, never past the edge.
+    /// Where the bar starts: the tune-in, or `rewindLimitMs` behind the edge.
+    func barStartMs(at now: Date) -> Int32 {
+        max(0, edgeMs(at: now) - rewindLimit)
+    }
+
+    /// The furthest back a reposition may aim.
+    func earliestTargetMs(at now: Date) -> Int32 {
+        min(max(Self.windowStartMs, barStartMs(at: now)), maxTargetMs(at: now))
+    }
+
+    /// `target` inside the window: never before its start (the tune-in, or
+    /// 30 min behind the edge), never past the edge.
     func clamp(_ target: Int32, at now: Date) -> Int32 {
-        min(max(target, Self.windowStartMs), maxTargetMs(at: now))
+        min(max(target, earliestTargetMs(at: now)), maxTargetMs(at: now))
     }
 
     /// How far behind the edge `position` is (≥ 0).
@@ -248,12 +269,21 @@ struct LiveTimeline: Equatable, Sendable {
         followsEdge && offsetMs(position: position, at: now) <= Self.driftToleranceMs
     }
 
-    /// The bar's fill, 0…1 over [tune-in, edge]: full at the live edge.
+    /// The bar's fill, 0…1 over [`barStartMs`, edge]: full at the live edge.
     func progress(position: Int32, at now: Date) -> Float {
         if isAtLiveEdge(position: position, at: now) { return 1 }
-        let edge = edgeMs(at: now)
-        guard edge > 0 else { return 1 }
-        return min(1, max(0, Float(position) / Float(edge)))
+        let start = barStartMs(at: now)
+        let span = edgeMs(at: now) - start
+        guard span > 0 else { return 1 }
+        return min(1, max(0, Float(position - start) / Float(span)))
+    }
+
+    /// The session time a bar fill names (a drag, a scrub release) — the
+    /// inverse of `progress`.
+    func positionMs(atProgress progress: Float, at now: Date) -> Int32 {
+        let start = barStartMs(at: now)
+        let span = edgeMs(at: now) - start
+        return start + Int32(Float(max(0, span)) * min(1, max(0, progress)))
     }
 
     /// A reposition to `target`: the clamped position to restart at. Aimed
@@ -276,7 +306,9 @@ struct LiveTimeline: Equatable, Sendable {
     /// snapped to the edge), and the viewer stays behind it.
     mutating func resume(at target: Int32, at now: Date) -> Int32 {
         followsEdge = false
-        return clamp(target, at: now)
+        // Not the window's start: a picture paused behind may have slid out of
+        // the last 30 min during the pause (paused at −25 min, held 9 min).
+        return min(max(target, Self.windowStartMs), maxTargetMs(at: now))
     }
 
     /// The live edge's restart target (« Direct »).
