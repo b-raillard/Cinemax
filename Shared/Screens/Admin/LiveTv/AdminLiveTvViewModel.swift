@@ -72,7 +72,7 @@ final class AdminLiveTvViewModel {
     }
 
     /// Where the post-add note sends the user: the « TV » tab when the bar
-    /// holds it, else the custom menu (iPhone, or a customised iPad / Apple TV
+    /// holds it, else the custom menu (iPhone and iPad, or a customised Apple TV
     /// menu, R2). Built from the labels the app shows, so it cannot drift.
     static func addedNotePlace(tabIDs: [String], loc: LocalizationManager) -> String {
         if tabIDs.contains(MenuEntry.liveTvID) {

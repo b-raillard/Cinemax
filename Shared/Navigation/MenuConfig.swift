@@ -147,17 +147,19 @@ struct ResolvedTab: Identifiable, Hashable {
 /// Pure decisions about the bar's size and the « TV » tab. Every input is
 /// passed in; `MenuConfigStore` applies them.
 enum MenuTabPolicy {
-    /// 6 on iPad and Apple TV (idiom), 5 on iPhone — never the size class
-    /// (Conflict C1): a size-class capacity would add or remove a tab on every
-    /// Split View resize, the very live 5 ↔ 6 mutation the cap guards against.
-    nonisolated static func capacity(isPadOrTV: Bool) -> Int {
-        isPadOrTV ? 6 : 5
+    /// 6 on Apple TV, 5 on iPhone AND iPad (owner's ruling 30/11/2026,
+    /// « Apple TV seulement pour l'instant »): the iPad bar stays as it was
+    /// before Live TV — « TV » never joins it by itself and is reached through
+    /// the custom menu, like on iPhone. A pure function of the platform so both
+    /// values stay testable from either test bundle; never the size class.
+    nonisolated static func capacity(isTV: Bool) -> Int {
+        isTV ? 6 : 5
     }
 
     /// The cap every entry OTHER than « TV » keeps on every device: 5, as
-    /// before Live TV (owner's ruling on review I1, 29/11). The 6th slot of an
-    /// iPad / Apple TV bar exists for « TV » alone — automatic library fills,
-    /// a newly added library and a manual toggle stay within five.
+    /// before Live TV (owner's ruling on review I1, 29/11). The 6th slot of the
+    /// Apple TV bar exists for « TV » alone — automatic library fills, a newly
+    /// added library and a manual toggle stay within five.
     nonisolated static func otherEntriesCap(capacity: Int) -> Int {
         min(capacity, 5)
     }
@@ -176,17 +178,17 @@ enum MenuTabPolicy {
         return min(capacity, otherEntriesCap(capacity: capacity) + (tvShown ? 1 : 0))
     }
 
-    /// The idiom of the device the app runs on.
-    @MainActor static var isPadOrTV: Bool {
+    /// Whether the app runs on Apple TV (the platform, fixed at compile time).
+    nonisolated static var isTV: Bool {
         #if os(tvOS)
         true
         #else
-        UIDevice.current.userInterfaceIdiom == .pad
+        false
         #endif
     }
 
     /// Default mode: the canonical five, plus « TV » after « Séries » when
-    /// available AND capacity > 5 (an iPhone's default bar keeps its five).
+    /// available AND capacity > 5 (only Apple TV; iPhone and iPad keep five).
     nonisolated static func defaultIDs(liveTvAvailable: Bool, capacity: Int) -> [String] {
         var ids = [MenuEntry.homeID, MenuEntry.moviesID, MenuEntry.seriesID,
                    MenuEntry.searchID, MenuEntry.settingsID]
@@ -245,8 +247,8 @@ final class MenuConfigStore {
     }
 
     /// Hard cap on the number of enabled entries — the bar's capacity,
-    /// `MenuTabPolicy.capacity(isPadOrTV:)`: 5 on iPhone, 6 on iPad and
-    /// Apple TV (idiom, never size class). On iPhone it matches the native tab
+    /// `MenuTabPolicy.capacity(isTV:)`: 5 on iPhone and iPad, 6 on Apple TV
+    /// (platform, never size class). On iPhone it matches the native tab
     /// bar in compact width — beyond 5, `TabView` instantiates a
     /// `UIMoreNavigationController` to host an overflow page, and any tab
     /// list mutation crossing the threshold tears it down and dumps the
@@ -333,7 +335,7 @@ final class MenuConfigStore {
     /// `persistActiveProfile`), this seed is the menu the user keeps looking
     /// at, and showing them the factory default instead would be a visible
     /// regression against the pre-profiles behaviour.
-    init(capacity: Int = MenuTabPolicy.capacity(isPadOrTV: MenuTabPolicy.isPadOrTV)) {
+    init(capacity: Int = MenuTabPolicy.capacity(isTV: MenuTabPolicy.isTV)) {
         self.capacity = capacity
         self.profiles = Self.load([String: MenuProfile].self, forKey: SettingsKey.menuProfiles) ?? [:]
         let seed = Self.legacyProfileSeed() ?? MenuProfile.factoryDefault
@@ -782,7 +784,7 @@ final class MenuConfigStore {
     /// Default library-mode layout. Home + Search + Settings are enabled by
     /// default (3 of the 5 `MenuTabPolicy.otherEntriesCap`), and the first
     /// libraries are enabled to fill the remaining 2 — on every device: the
-    /// 6th slot of an iPad / Apple TV is « TV »'s alone. Extra
+    /// 6th slot of the Apple TV bar is « TV »'s alone. Extra
     /// libraries land in the list **but disabled**, leaving the user to pick
     /// which ones to surface. « TV » is ensured, disabled, before Search.
     ///
@@ -903,7 +905,7 @@ final class MenuConfigStore {
         return resolved.isEmpty ? defaultTabs(withLiveTv: false) : resolved
     }
 
-    /// The canonical five, plus « TV » after « Séries » on a 6-slot bar while
+    /// The canonical five, plus « TV » after « Séries » on the Apple TV's 6-slot bar while
     /// Live TV is available (`MenuTabPolicy.defaultIDs`).
     private var defaultResolved: [ResolvedTab] {
         defaultTabs(withLiveTv: liveTvAvailable)

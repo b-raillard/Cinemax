@@ -1176,7 +1176,7 @@ struct LiveTvAdminRefreshTests {
     }
 
     /// The post-add note names the « TV » tab when the bar holds it, else the
-    /// custom menu (iPhone, or a customised iPad / Apple TV menu, R2) — with
+    /// custom menu (iPhone and iPad, or a customised Apple TV menu, R2) — with
     /// the labels the app actually shows.
     @Test func addedNoteNamesTheTabOrTheMenu() {
         let loc = LocalizationManager()

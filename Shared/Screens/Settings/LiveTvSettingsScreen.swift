@@ -63,7 +63,7 @@ struct LiveTvSettingsScreen: View {
                         if liveTv.isAvailable {
                             // Editable stars: this entry is how a user manages
                             // favourites; the list's chip reaches every channel
-                            // (the one route on a default iPhone menu).
+                            // (the one route on a default iPhone or iPad menu).
                             NavigationLink {
                                 LiveChannelListScreen(filter: .favourites)
                             } label: {

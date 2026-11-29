@@ -732,10 +732,36 @@ extension MenuConfigStoreTests {
 
         // MARK: Pure policy
 
-        @Test("capacity is the idiom's: 6 on iPad / Apple TV, 5 on iPhone")
+        @Test("capacity is the platform's: 6 on Apple TV, 5 on iPhone and iPad (owner 30/11)")
         func capacityByIdiom() {
-            #expect(MenuTabPolicy.capacity(isPadOrTV: true) == 6)
-            #expect(MenuTabPolicy.capacity(isPadOrTV: false) == 5)
+            #expect(MenuTabPolicy.capacity(isTV: true) == 6)
+            #expect(MenuTabPolicy.capacity(isTV: false) == 5)
+            #if os(tvOS)
+            #expect(MenuTabPolicy.isTV)
+            #else
+            #expect(!MenuTabPolicy.isTV)
+            #endif
+        }
+
+        @Test("iPad (capacity 5, R6): the default bar never gains « TV »; the custom menu offers it off, a 6th is refused")
+        func iPadKeepsFiveTabs() {
+            clearMenuDefaults()
+            defer { clearMenuDefaults() }
+            let store = makeStore(capacity: MenuTabPolicy.capacity(isTV: false))
+            store.setLiveTvAvailable(true)
+            #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: store.capacity) == Self.canonical)
+            #expect(store.resolvedTabs.map(\.id) == Self.canonicalTabs)
+
+            store.setMode(.custom)
+            #expect(store.editableEntries.first { $0.id == MenuEntry.liveTvID }?.enabled == false,
+                    "offered, off by default")
+            #expect(store.toggle(MenuEntry.liveTvID) == .refusedCapReached)
+            #expect(store.enableLimit(for: MenuEntry.liveTvID) == 5, "the cap toast says « Maximum 5 »")
+
+            // One tab off, « TV » on: it shows.
+            #expect(store.toggle(MenuEntry.seriesID) == .disabled)
+            #expect(store.toggle(MenuEntry.liveTvID) == .enabled)
+            #expect(store.resolvedTabs.map(\.id) == ["home", "movies", "livetv", "search", "settings"])
         }
 
         @Test("default ids: « TV » after « Séries » only when available AND there is a 6th slot")

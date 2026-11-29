@@ -318,7 +318,7 @@ struct AppNavigation: View {
             Task { await liveTv.refresh(using: appState) }
         }
         // « TV » in the bar follows Live TV's availability: the default bar
-        // of an iPad / Apple TV gains it, a custom menu offers its row
+        // of an Apple TV gains it, a custom menu offers its row
         // (`MenuTabPolicy`). Both process singletons: captured strongly.
         // Seeded at once — `bootstrap` can re-run with the store already
         // answered.
