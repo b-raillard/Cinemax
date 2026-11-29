@@ -105,6 +105,9 @@ private struct LiveChannelListContent: View {
     /// The ids in the order shown (`LiveChannelListOrder`), frozen at the
     /// appearance and at a pull-to-refresh.
     @State private var frozenOrder: [String] = []
+    /// « Programme de la chaîne » raised from a row's menu — hoisted here,
+    /// outside the lazy rows (SwiftUI ignores a destination inside them).
+    @State private var schedule: LiveTvDestination?
 
     /// The ONE owner of the stars' pending state (the store's).
     private var favourites: LiveFavouriteToggle { store.favourites }
@@ -124,6 +127,9 @@ private struct LiveChannelListContent: View {
         .navigationTitle(loc.localized("liveTv.allChannels"))
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .navigationDestination(item: $schedule) { destination in
+            LiveTvDestinationView(destination: destination)
+        }
         .task { await keepFresh() }
         .onAppear { adoptServerOrder() }
         .onChange(of: store.channels.map(\.id)) {
@@ -258,6 +264,10 @@ private struct LiveChannelListContent: View {
         #endif
         // « Chaîne 12, Banc Direct, Journal »; the star reads on its own.
         .accessibilityLabel(row.accessibilityLabel(numberedFormat: loc.localized("player.live.channels.row.a11y")))
+        .liveChannelContextMenu(channel: channel, logoURL: logoURL(channel), navigation: navigation,
+                                provider: provider) {
+            schedule = .schedule(channelId: channel.id, title: channel.name)
+        }
     }
 
     // MARK: - Row label

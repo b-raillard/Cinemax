@@ -21,6 +21,11 @@ final class VideoPlayerCoordinator {
     @AppStorage(SettingsKey.forceNativeAVPlayer) private var forceNativeAVPlayer: Bool = SettingsKey.Default.forceNativeAVPlayer
 
     var localizationManager: LocalizationManager?
+    /// The favourites' ONE owner and the toast center its toggle reports
+    /// through — set with `localizationManager`; a channel played with its
+    /// list gets its star in the player from them. `nil` ⇒ no star.
+    var liveTv: LiveTvStore?
+    var toasts: ToastCenter?
     /// Retained so the presenter isn't deallocated during playback.
     private var presenter: NativeVideoPresenter?
     /// VLC engine presenter (default online path). Same lifetime contract.
@@ -72,6 +77,10 @@ final class VideoPlayerCoordinator {
         }
         let bitrate = maxBitrate
         let apiClient = appState.apiClient
+        let liveFavourites: LivePlayerFavourites? = {
+            guard liveChannels != nil, let liveTv, let toasts else { return nil }
+            return LivePlayerFavourites(store: liveTv, appState: appState, toasts: toasts, loc: loc)
+        }()
         playTask?.cancel()
         // Drop any previous presenter reference before starting a new session, so a
         // stuck presenter (onDismiss never fired — crash, hardware back, edge cases)
@@ -136,6 +145,7 @@ final class VideoPlayerCoordinator {
                         imageBuilder: appState.imageBuilder, loc: loc,
                         accountPreferences: UserPlaybackPreferences(configuration: appState.currentUser?.configuration),
                         liveChannels: liveChannels,
+                        liveFavourites: liveFavourites,
                         onDismiss: { [weak self] in
                             guard let self, self.currentGeneration == generation else { return }
                             self.vlcPresenter = nil

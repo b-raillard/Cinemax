@@ -24,6 +24,17 @@ enum LiveChannelNavigation {
         return result(for: channelId, neighbours: neighbourLookup(channels))
     }
 
+    /// The player's zapping after a favourite star landed: rebuilt from the
+    /// FRESH list (favourites first, the ONE order) around the channel headed
+    /// to, so previous / next zap in the order the panel and the page show.
+    /// `nil` when that list does not name the channel (or is empty): the
+    /// player then keeps the navigator it has — a re-read never takes zapping
+    /// away.
+    static func rebuiltAfterStar(heading channelId: String, fresh: [LiveChannel]) -> LiveChannelNavigationResult? {
+        let rebuilt = build(for: channelId, in: fresh)
+        return rebuilt.navigator == nil ? nil : rebuilt
+    }
+
     /// O(n): one index shared by every row — replaces a per-row `build` (O(n²)
     /// over a whole list). Same answer as `build(for:in:)` for every id.
     static func buildAll(_ channels: [LiveChannel]) -> [String: LiveChannelNavigationResult] {

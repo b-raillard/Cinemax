@@ -985,7 +985,8 @@ struct AppNavigation: View {
             themeManager: themeManager,
             loc: loc,
             toast: toasts,
-            reviewPrompt: reviewPrompt
+            reviewPrompt: reviewPrompt,
+            liveTv: liveTv
         ))
         #endif
         // "Play on…" is now also raised from context menus, so the sheet is

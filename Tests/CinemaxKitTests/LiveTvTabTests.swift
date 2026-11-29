@@ -929,3 +929,78 @@ struct LiveScheduleTests {
         #expect(LiveTvRefresh.nextDelay(airing: [ended, onAir, lateTonight], now: now) == 15 * 60 + 1)
     }
 }
+
+// MARK: - Favourites everywhere (Task 8)
+
+@Suite("Live TV favourite star in the player")
+struct LivePlayerFavouriteTests {
+    /// After a star the player zaps in the NEW order (ONE-order RULE): c
+    /// starred moves first, so from a the previous is c and the next is b.
+    @Test func starRebuildsTheOrder() throws {
+        let before = [liveChannel("a", favourite: false), liveChannel("b", favourite: false),
+                      liveChannel("c", favourite: false)]
+        let old = LiveChannelNavigation.build(for: "a", in: before)
+        #expect(old.previous?.id == "c" && old.next?.id == "b")      // wrap-around before
+        let fresh = [liveChannel("c", favourite: true), liveChannel("a", favourite: false),
+                     liveChannel("b", favourite: false)]             // the server's order after the star
+        let rebuilt = try #require(LiveChannelNavigation.rebuiltAfterStar(heading: "a", fresh: fresh))
+        #expect(rebuilt.previous?.id == "c")
+        #expect(rebuilt.next?.id == "b")
+        let navigator = try #require(rebuilt.navigator)
+        #expect(navigator("c")?.1?.id == "a")                        // c → a → b → c
+        #expect(navigator("b")?.1?.id == "c")
+        // From b the order really changed: next was c → a… now c, previous a.
+        let fromB = try #require(LiveChannelNavigation.rebuiltAfterStar(heading: "b", fresh: fresh))
+        #expect(fromB.previous?.id == "a" && fromB.next?.id == "c")
+    }
+
+    /// A re-read that does not list the channel headed to (or lists nothing)
+    /// never takes zapping away: the player keeps the navigator it has.
+    @Test func aReadWithoutTheHeadingChannelKeepsTheOldNavigation() {
+        let fresh = [liveChannel("b", favourite: true), liveChannel("c", favourite: false)]
+        #expect(LiveChannelNavigation.rebuiltAfterStar(heading: "a", fresh: fresh) == nil)
+        #expect(LiveChannelNavigation.rebuiltAfterStar(heading: "a", fresh: []) == nil)
+    }
+
+    /// The store path end to end: the star written through the ONE owner,
+    /// its re-read lands, and the provider's next read rebuilds the order.
+    @MainActor @Test func theOwnersWriteThenTheProvidersReadGiveTheNewOrder() async throws {
+        let (app, api) = signedInApp()
+        api.stubbedLiveChannels = [liveChannel("a", favourite: false), liveChannel("b", favourite: false),
+                                   liveChannel("c", favourite: false)]
+        let store = LiveTvStore()
+        await store.refresh(using: app)
+        let favourites = LivePlayerFavourites(store: store, appState: app, toasts: ToastCenter(),
+                                              loc: LocalizationManager())
+        let channel = try #require(store.channels.first { $0.id == "c" })
+        #expect(!favourites.isFavorite(channel))
+        api.stubbedLiveChannels = [liveChannel("c", favourite: true), liveChannel("a", favourite: false),
+                                   liveChannel("b", favourite: false)]   // the server after the write
+        await favourites.toggle(channel)
+        #expect(api.setFavoriteCalls.map(\.favorite) == [true])
+        #expect(store.channels.map(\.id) == ["c", "a", "b"])            // the page / list see it too
+        // The owner's pending flag gave way to the list read after the write:
+        // the star is read on the FRESH channel (the player re-reads before
+        // it lets go of its own pending glyph).
+        #expect(favourites.isFavorite(try #require(store.channels.first { $0.id == "c" })))
+        let fresh = try await api.getLiveTvChannels(userId: "u1")
+        let rebuilt = try #require(LiveChannelNavigation.rebuiltAfterStar(heading: "a", fresh: fresh))
+        #expect(rebuilt.previous?.id == "c" && rebuilt.next?.id == "b")
+    }
+}
+
+@Suite("Live TV player favourite labels")
+struct LivePlayerFavouriteLabelTests {
+    /// The star's VoiceOver labels are the player's own, distinct, and read
+    /// in the app's language.
+    @Test func labelsComeFromTheTables() {
+        let hud = PlayerHUDAccessibility { key in [
+            "player.live.favourite.add": "Ajouter la chaîne aux favoris",
+            "player.live.favourite.remove": "Retirer la chaîne des favoris"
+        ][key] ?? key }
+        #expect(hud.addFavourite == "Ajouter la chaîne aux favoris")
+        #expect(hud.removeFavourite == "Retirer la chaîne des favoris")
+        #expect(hud.controlLabels.contains(hud.addFavourite))
+        #expect(hud.controlLabels.contains(hud.removeFavourite))
+    }
+}

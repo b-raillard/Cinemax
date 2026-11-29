@@ -160,6 +160,29 @@ final class LiveTvStore {
 
 // MARK: - Favourite stars
 
+/// What a UIKit surface (the live player) needs to show and flip a channel's
+/// star: the ONE owner (`LiveTvStore.favourites`) and the session objects its
+/// `toggle` takes. Built by the player's entry points from the objects they
+/// already hold, so the player, the page and the list can never disagree.
+@MainActor
+struct LivePlayerFavourites {
+    let store: LiveTvStore
+    let appState: AppState
+    let toasts: ToastCenter
+    let loc: LocalizationManager
+
+    func isFavorite(_ channel: LiveChannel) -> Bool {
+        store.favourites.isFavorite(channel)
+    }
+
+    /// The owner's toggle: the star flips at once, a failure is put back and
+    /// toasted (the toast window sits above the player), a success re-reads
+    /// the store's list — returns once all of that is done.
+    func toggle(_ channel: LiveChannel) async {
+        await store.favourites.toggle(channel, using: appState, toasts: toasts, loc: loc)
+    }
+}
+
 /// A channel's star, for EVERY surface — owned by `LiveTvStore.favourites`
 /// (one per store, so one per app: `AppNavigation.sharedLiveTv`).
 ///

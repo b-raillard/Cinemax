@@ -292,11 +292,20 @@ struct LiveTvScreen: View {
                             tile: hero,
                             navigation: navigation[hero.id] ?? .empty,
                             provider: provider,
-                            onSchedule: {
-                                destination = .schedule(channelId: hero.channel.id, title: hero.channel.name)
-                            },
+                            onSchedule: scheduleAction(for: hero.channel),
                             onAllChannels: allChannelsHeroAction
                         )
+                        #if os(iOS)
+                        // The hero's menu: iOS only (tvOS keeps its three
+                        // buttons and its focus section as they are).
+                        .liveChannelContextMenu(
+                            channel: hero.channel,
+                            logoURL: logoURL(hero.channel, maxWidth: 240),
+                            navigation: navigation[hero.id] ?? .empty,
+                            provider: provider,
+                            onSchedule: scheduleAction(for: hero.channel)
+                        )
+                        #endif
                         .id(scrollTopID)
                         .padding(.bottom, CinemaSpacing.spacing6)
                     } else {
@@ -411,7 +420,8 @@ struct LiveTvScreen: View {
     }
 
     /// Plays `channel` with the zapping of the whole list and a provider that
-    /// re-reads it (the player's HUD and « Chaînes » panel).
+    /// re-reads it (the player's HUD and « Chaînes » panel); its long-press
+    /// menu (`liveChannelContextMenu`) hangs off the same button.
     private func playLink<Label: View>(
         _ channel: LiveChannel, focus: LiveTvCardFocus, navigation: [String: LiveChannelNavigationResult],
         provider: @escaping LiveChannelProvider, @ViewBuilder label: @escaping () -> Label
@@ -432,6 +442,18 @@ struct LiveTvScreen: View {
         #else
         .buttonStyle(.plain)
         #endif
+        // The menu's preview lifts the logo the card itself loads: the tile
+        // of « Vos chaînes » at 360, the programme card's badge at 120.
+        .liveChannelContextMenu(channel: channel,
+                                logoURL: logoURL(channel, maxWidth: focus.row == .favourites ? 360 : 120),
+                                navigation: nav, provider: provider,
+                                onSchedule: scheduleAction(for: channel))
+    }
+
+    /// « Programme de la chaîne » for a channel — the hero's button and the
+    /// menus' entry push the same destination.
+    private func scheduleAction(for channel: LiveChannel) -> () -> Void {
+        { destination = .schedule(channelId: channel.id, title: channel.name) }
     }
 
     // MARK: - Labels and images
@@ -536,7 +558,8 @@ struct LiveTvScreen: View {
 
 /// The two pushed pages, « Toutes les chaînes » and « Programme de la
 /// chaîne ». Pushed only, so they carry `.tvPushedScreen()` (Menu pops them).
-private struct LiveTvDestinationView: View {
+/// Also the destination « Toutes les chaînes » pushes from its rows' menus.
+struct LiveTvDestinationView: View {
     @Environment(LocalizationManager.self) private var loc
     let destination: LiveTvDestination
 

@@ -47,6 +47,12 @@ struct VideoPlayerView: View {
     /// Optional on purpose: a presentation that re-injects its environment by
     /// hand and forgets this one must cost a rating request, never a crash.
     @Environment(ReviewPromptTracker.self) private var reviewPrompt: ReviewPromptTracker?
+    /// A channel's star in the player goes through the ONE favourites owner
+    /// (`LiveTvStore.favourites`). Optional on purpose, like `reviewPrompt`: a
+    /// host that re-injects its environment by hand and forgets them costs the
+    /// star, never a crash.
+    @Environment(LiveTvStore.self) private var liveTv: LiveTvStore?
+    @Environment(ToastCenter.self) private var toasts: ToastCenter?
     #endif
 
     @State private var errorMessage: String?
@@ -127,6 +133,12 @@ struct VideoPlayerView: View {
     // MARK: - iOS Playback
 
     #if os(iOS)
+    /// The star of a channel opened with its list; `nil` for anything else.
+    private var liveFavourites: LivePlayerFavourites? {
+        guard liveChannels != nil, let liveTv, let toasts else { return nil }
+        return LivePlayerFavourites(store: liveTv, appState: appState, toasts: toasts, loc: loc)
+    }
+
     private func startIOSPlayback() async {
         guard !didPresent else { return }
         guard let userId = appState.currentUserId else {
@@ -178,6 +190,7 @@ struct VideoPlayerView: View {
                     imageBuilder: appState.imageBuilder, loc: loc,
                     accountPreferences: UserPlaybackPreferences(configuration: appState.currentUser?.configuration),
                     liveChannels: liveChannels,
+                    liveFavourites: liveFavourites,
                     onDismiss: { closeShell() }
                 )
                 v.onPlaybackStarted = onPlaybackStarted

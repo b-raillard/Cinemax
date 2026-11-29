@@ -154,6 +154,8 @@
 "player.live.programme.a11y" = "Programme, from %1$@ to %2$@";
 "player.live.channels" = "Channels";
 "player.live.channels.a11y" = "Channel list";
+"player.live.favourite.add" = "Add channel to favorites";
+"player.live.favourite.remove" = "Remove channel from favorites";
 "player.live.channels.close" = "Close the channel list";
 "player.live.channels.loading" = "Loading channels…";
 "player.live.channels.empty" = "No channels";

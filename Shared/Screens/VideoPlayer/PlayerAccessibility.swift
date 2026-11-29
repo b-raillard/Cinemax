@@ -35,6 +35,9 @@ struct PlayerHUDAccessibility {
     let channels: String
     /// « Direct » behind the live edge — the whole action, « Revenir au direct ».
     let returnToLive: String
+    /// The channel's star (iOS HUD): the ACTION it performs, as the glyph says.
+    let addFavourite: String
+    let removeFavourite: String
     private let positionFormat: String
     private let behindLiveFormat: String
     private let programmeFormat: String
@@ -62,13 +65,16 @@ struct PlayerHUDAccessibility {
         programmeFormat = localize("player.live.programme.a11y")
         returnToLive = localize("player.live.return.a11y")
         behindLiveFormat = localize("player.live.behind.a11y")
+        addFavourite = localize("player.live.favourite.add")
+        removeFavourite = localize("player.live.favourite.remove")
     }
 
     /// Every control label — what `PlayerAccessibilityTests` walks.
     var controlLabels: [String] {
         [skipBack, skipForward, play, pause, loading, scrubBar, previousEpisode,
          nextEpisode, audio, subtitles, speed, pictureInPicture, stats, close,
-         previousChannel, nextChannel, liveBadge, channels, returnToLive]
+         previousChannel, nextChannel, liveBadge, channels, returnToLive,
+         addFavourite, removeFavourite]
     }
 
     /// The badge and the bar behind the live edge — « 1 minute et 24 secondes

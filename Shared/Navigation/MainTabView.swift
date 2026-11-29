@@ -21,6 +21,7 @@ struct MainTabView: View {
     @Environment(SeerrRequestPresenter.self) private var seerrRequests
     @Environment(SeerrSession.self) private var seerr
     @Environment(ToastCenter.self) private var toasts
+    @Environment(LiveTvStore.self) private var liveTv
     @State private var selectedTabID: String = "home"
     /// Deep-link item to present modally from the tab root when the user's
     /// custom menu has no Home tab to route through (see the deep-link
@@ -136,7 +137,12 @@ struct MainTabView: View {
             tvTabLayout(tabs: displayedTabs)
                 .environment(playerCoordinator)
                 .environment(tvBack)
-                .task { playerCoordinator.localizationManager = loc }
+                .task {
+                    playerCoordinator.localizationManager = loc
+                    // A channel's star in the player (the favourites' owner).
+                    playerCoordinator.liveTv = liveTv
+                    playerCoordinator.toasts = toasts
+                }
             #else
             // iOS / iPadOS render the live resolved list directly — no
             // snapshot, no freeze. The bar's capacity (`MenuConfigStore

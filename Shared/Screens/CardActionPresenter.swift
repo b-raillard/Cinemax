@@ -13,6 +13,10 @@ struct CardPlaybackRequest: Identifiable {
     let previousEpisode: EpisodeRef?
     let nextEpisode: EpisodeRef?
     let episodeNavigator: EpisodeNavigator?
+    /// A live TV channel's list, re-fetched on demand — what `PlayLink`
+    /// carries for a channel (the VLC presenter, the « Chaînes » panel, the
+    /// star). `nil` for anything else.
+    var liveChannels: LiveChannelProvider?
 }
 
 /// The prev / next / navigator trio `PlayLink` already takes, grouped so the
@@ -95,6 +99,9 @@ struct CardPlaybackPresentation: ViewModifier {
     let loc: LocalizationManager
     let toast: ToastCenter
     let reviewPrompt: ReviewPromptTracker
+    /// The favourites' owner — a channel played from a TV-tab menu gets its
+    /// star in the player through it.
+    let liveTv: LiveTvStore
 
     func body(content: Content) -> some View {
         content.fullScreenCover(item: $request) { request in
@@ -104,13 +111,15 @@ struct CardPlaybackPresentation: ViewModifier {
                 startTime: request.startTime,
                 previousEpisode: request.previousEpisode,
                 nextEpisode: request.nextEpisode,
-                episodeNavigator: request.episodeNavigator
+                episodeNavigator: request.episodeNavigator,
+                liveChannels: request.liveChannels
             )
             .environment(appState)
             .environment(themeManager)
             .environment(loc)
             .environment(toast)
             .environment(reviewPrompt)
+            .environment(liveTv)
         }
     }
 }

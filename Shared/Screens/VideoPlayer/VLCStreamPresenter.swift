@@ -49,6 +49,10 @@ final class VLCStreamPresenter: NSObject {
     /// The channel list a live player zaps through, re-fetched on demand —
     /// `nil` for anything that is not a channel. Handed to the view controller.
     private let liveChannels: LiveChannelProvider?
+    /// A channel's star in the player: the ONE owner of the favourite state
+    /// (`LiveTvStore.favourites`) — `nil` hides the star. Handed to the view
+    /// controller.
+    private let liveFavourites: LivePlayerFavourites?
     private let _initialItemId: String
     /// The `render4K`-derived ceiling the INITIAL play negotiated with. Carried
     /// so the wake re-resolve re-uses the SAME ceiling — otherwise it falls back
@@ -84,9 +88,11 @@ final class VLCStreamPresenter: NSObject {
         loc: LocalizationManager,
         accountPreferences: UserPlaybackPreferences?,
         liveChannels: LiveChannelProvider? = nil,
+        liveFavourites: LivePlayerFavourites? = nil,
         onDismiss: (() -> Void)?
     ) {
         self.title = title
+        self.liveFavourites = liveFavourites
         self.accountPreferences = accountPreferences
         self.liveChannels = liveChannels
         self.startTime = startTime
@@ -136,7 +142,7 @@ final class VLCStreamPresenter: NSObject {
             episodeNavigator: episodeNavigator, apiClient: apiClient, userId: userId,
             autoPlayNext: autoPlayNext, maxBitrate: maxBitrate,
             imageBuilder: imageBuilder, loc: loc, accountPreferences: accountPreferences,
-            liveChannels: liveChannels, onDismiss: onDismiss
+            liveChannels: liveChannels, liveFavourites: liveFavourites, onDismiss: onDismiss
         )
         vc.onPlaybackStarted = onPlaybackStarted
         vc.modalPresentationStyle = .overFullScreen
@@ -307,7 +313,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private var startTime: Double?
 
     private let titleText: String
-    private let episodeNavigator: EpisodeNavigator?
+    /// A `var` for one writer only: a channel's favourite star rebuilds the
+    /// zapping from the fresh list (`reorderAfterFavourite`). Every other path
+    /// reads it.
+    private var episodeNavigator: EpisodeNavigator?
     private let apiClient: any PlaybackAPI & LibraryAPI & ServerAPI & UserPreferencesAPI
     private let userId: String
     private let autoPlayNext: Bool
@@ -367,6 +376,21 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// Stored for the live HUD and the « Chaînes » panel — zapping itself runs
     /// on `episodeNavigator`, built from the list the caller already had.
     private let liveChannels: LiveChannelProvider?
+    /// The channel's star (iOS HUD button / table-mode block, tvOS info-panel
+    /// row): the ONE owner of the favourite state, shared with the page and
+    /// the list. `nil` = no star.
+    private let liveFavourites: LivePlayerFavourites?
+    /// The star tapped and not yet answered — shown at once, for that channel
+    /// only, until the owner's toggle returns (then the owner says).
+    private var favouritePending: FavouritePending?
+    private struct FavouritePending {
+        let channelId: String
+        let value: Bool
+        let tap: Int
+    }
+    private var favouriteTapCount = 0
+    /// Bumped by each post-star re-read: only the LAST one started rebuilds.
+    private var favouriteReadGeneration = 0
     /// A remembered subtitle whose track libVLC had not listed yet on the
     /// `.tracksChanged` that applied the defaults; selected as soon as it is.
     private var pendingRememberedSubtitleOrdinal: Int?
@@ -428,6 +452,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private var tvLiveBadgeConstraints: [NSLayoutConstraint] = []
     /// The info panel's speed entry, hidden on a channel.
     private var infoPanelSpeedButton: UIButton?
+    /// The info panel's « Ajouter aux favoris » / « Retirer des favoris »
+    /// entry — a channel with a star only (`offersFavourite`), last of the row.
+    private let infoPanelFavouriteButton = UIButton(type: .system)
     #endif
     /// "channelId|tag" of the logo shown or being fetched.
     private var channelLogoKey: String?
@@ -625,6 +652,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// in both constraint sets (the speed slot in the regular cluster, a block
     /// of the deck's settings row in table mode).
     private let channelsButton = UIButton(type: .system)
+    /// A channel's favourite star (`offersFavourite`): the cluster's leftmost
+    /// icon in the regular set (so nothing else moves), a block of the deck's
+    /// settings row in table mode.
+    private let favouriteButton = UIButton(type: .system)
     /// The « Chaînes » panel while it is open (`openChannelsPanel`), hosted
     /// over the picture in the rect `placeChannelsPanel` gives it.
     private var channelsPanelHost: UIHostingController<LiveChannelPanel>?
@@ -992,12 +1023,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         episodeNavigator: EpisodeNavigator?, apiClient: any PlaybackAPI & LibraryAPI & ServerAPI & UserPreferencesAPI,
         userId: String, autoPlayNext: Bool, maxBitrate: Int, imageBuilder: ImageURLBuilder,
         loc: LocalizationManager, accountPreferences: UserPlaybackPreferences?,
-        liveChannels: LiveChannelProvider? = nil, onDismiss: (() -> Void)?
+        liveChannels: LiveChannelProvider? = nil, liveFavourites: LivePlayerFavourites? = nil,
+        onDismiss: (() -> Void)?
     ) {
         self.itemId = itemId
         self.info = info
         self.accountPreferences = accountPreferences
         self.liveChannels = liveChannels
+        self.liveFavourites = liveFavourites
         self.titleText = title
         self.onScreenTitle = title
         self.startTime = startTime
@@ -3063,6 +3096,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         channelsButton.addTarget(self, action: #selector(channelsTapped), for: .touchUpInside)
         channelsButton.isHidden = true
         controlsContainer.addSubview(channelsButton)
+        // The channel's star: shown on a channel with a star only
+        // (`applyLiveVisibility`), dressed by `renderFavourite`.
+        configureIOS(favouriteButton, "star", pt: 17, hudA11y.addFavourite, compact: true)
+        favouriteButton.addTarget(self, action: #selector(favouriteTapped), for: .touchUpInside)
+        favouriteButton.isHidden = true
+        controlsContainer.addSubview(favouriteButton)
 
         transportRow.translatesAutoresizingMaskIntoConstraints = false
         transportRow.axis = .horizontal
@@ -3191,6 +3230,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // « Chaînes » takes that gap back on a channel with a list, so the
         // cluster keeps a film's count in portrait.
         let statsNeighbour: UIButton = offersChannelList ? channelsButton : speedSlot
+        // A channel's star: the LEFTMOST icon, left of stats, so every other
+        // icon keeps its place; the title stops at it.
+        let clusterLeading: UIButton = offersFavourite ? favouriteButton : statsButton
         // The live row (badge / « Direct », programme bar) sits on the
         // time labels' row, above the timeshift slider — a channel has no
         // film clock — and so keeps the slider's side reach on the iPhone
@@ -3208,9 +3250,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         titleTopConstraint?.isActive = !stacked
         let titleRow: [NSLayoutConstraint] = stacked
             ? [titleLabel.topAnchor.constraint(equalTo: closeButton.bottomAnchor, constant: 4)]
-            : [programmeLabel.trailingAnchor.constraint(lessThanOrEqualTo: statsButton.leadingAnchor, constant: -12),
-               titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: statsButton.leadingAnchor, constant: -12)]
+            : [programmeLabel.trailingAnchor.constraint(lessThanOrEqualTo: clusterLeading.leadingAnchor, constant: -12),
+               titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: clusterLeading.leadingAnchor, constant: -12)]
         return liveRow + titleRow + [
+            favouriteButton.trailingAnchor.constraint(equalTo: statsButton.leadingAnchor, constant: -4),
+            favouriteButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             channelsButton.trailingAnchor.constraint(equalTo: speedSlot.leadingAnchor, constant: -4),
             channelsButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             closeTrailing,
@@ -3756,6 +3800,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             infoPanelStack.addArrangedSubview(b)
             if action == #selector(openSpeedMenu) { infoPanelSpeedButton = b }
         }
+        // A channel's star, LAST: the panel's focus still lands on its first
+        // entry. Shown on a channel with a star only (`applyLiveVisibility`),
+        // titled by `renderFavourite`.
+        infoPanelFavouriteButton.addTarget(self, action: #selector(favouriteTapped), for: .primaryActionTriggered)
+        infoPanelFavouriteButton.isHidden = true
+        infoPanelStack.addArrangedSubview(infoPanelFavouriteButton)
+        renderFavourite()
 
         NSLayoutConstraint.activate([
             infoPanel.topAnchor.constraint(equalTo: view.topAnchor),
@@ -4519,8 +4570,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // « Chaînes » only on a channel with a list: it opens the panel over
         // the deck (`LiveChannelPanelPlacement.lowerHalf`) — a permanent list
         // has no room beside the film bar, transport, programme and settings.
+        // The channel's star after « Chaînes » (PiP stays last).
         let settings: [UIButton] = [subtitleButton, audioButton]
             + (offersChannelList ? [channelsButton] : [])
+            + (offersFavourite ? [favouriteButton] : [])
             + (hidden.contains(.speed) ? [] : [speedButton])
             + (!hidden.contains(.chapters) && chapterStartTicks.count > 1 ? [chaptersButton] : [])
             + [pipButton]
@@ -4562,7 +4615,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         programmeLabel.accessibilityElementsHidden = tabletop
         transportRow.alignment = tabletop ? .fill : .center
         transportRow.spacing = tabletop ? 10 : 24
-        let resizable: [UIButton] = [subtitleButton, audioButton, speedButton, chaptersButton, channelsButton, pipButton,
+        let resizable: [UIButton] = [subtitleButton, audioButton, speedButton, chaptersButton, channelsButton,
+                                     favouriteButton, pipButton,
                                      prevButton, skipBackButton, playPauseButton, skipFwdButton, nextButton,
                                      closeButton]
         if tabletop {
@@ -4602,6 +4656,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             configureIOS(subtitleButton, "captions.bubble", pt: 17, loc.localized("player.subtitles"), compact: true)
             configureIOS(speedButton, "gauge.with.needle", pt: 17, loc.localized("player.speed"), compact: true)
             configureIOS(channelsButton, "list.bullet", pt: 17, hudA11y.channels, compact: true)
+            renderFavourite()
             playPauseButton.configuration = {
                 var cfg = UIButton.Configuration.plain()
                 cfg.baseForegroundColor = .white
@@ -4652,6 +4707,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Never beside the chapters block: a channel has none.
         channelsButton.configuration = TabletopHUDStyle.block(symbol: "list.bullet", pointSize: 22,
                                                               title: loc.localized("player.live.channels"))
+        renderFavourite()
         lockButton.configuration = TabletopHUDStyle.lock(locked: hudLocked, accent: Self.accentColor())
         lockButton.accessibilityLabel = loc.localized(hudLocked ? "player.tabletop.lock.locked"
                                                                 : "player.tabletop.lock.unlocked")
@@ -6524,6 +6580,126 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         liveChannelList.first { $0.id == id }
     }
 
+    // MARK: - Live TV: the channel's favourite star
+
+    /// A channel opened with its list and the favourites' owner: the star
+    /// exists (iOS cluster / deck block, tvOS info-panel row). Fixed for the
+    /// player's life but for `isLive` — `applyLiveMode` re-applies it.
+    private var offersFavourite: Bool { isLive && liveChannels != nil && liveFavourites != nil }
+
+    /// The star the channel headed to shows: the tap not yet answered, else
+    /// the owner's flag (`LiveTvStore.favourites`) on the last list read.
+    /// `nil` while the list does not name that channel (the star is then
+    /// disabled — there is nothing to toggle yet).
+    private var shownFavourite: Bool? {
+        let id = liveHeadingId
+        if let pending = favouritePending, pending.channelId == id { return pending.value }
+        guard let favourites = liveFavourites, let channel = liveChannel(id) else { return nil }
+        return favourites.isFavorite(channel)
+    }
+
+    /// Dresses the star for the mode and the state — the ONE writer of its
+    /// glyph and labels. Called by every list read and zap
+    /// (`renderLiveProgramme`), each layout re-dress, and each tap.
+    private func renderFavourite() {
+        let shown = shownFavourite
+        let isFavourite = shown ?? false
+        let symbol = isFavourite ? "star.fill" : "star"
+        #if os(iOS)
+        if layoutMode == .tabletop {
+            favouriteButton.configuration = TabletopHUDStyle.block(
+                symbol: symbol, pointSize: 22, title: loc.localized("liveTv.filter.favourites"))
+        } else {
+            configureIOS(favouriteButton, symbol, pt: 17, "", compact: true)
+        }
+        favouriteButton.accessibilityLabel = isFavourite ? hudA11y.removeFavourite : hudA11y.addFavourite
+        favouriteButton.isEnabled = shown != nil
+        #else
+        var cfg = UIButton.Configuration.plain()
+        cfg.image = UIImage(systemName: symbol,
+                            withConfiguration: UIImage.SymbolConfiguration(pointSize: 28, weight: .semibold))
+        cfg.title = loc.localized(isFavourite ? "detail.favorite.remove" : "detail.favorite.add")
+        cfg.imagePadding = 10
+        cfg.baseForegroundColor = .white
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20)
+        infoPanelFavouriteButton.configuration = cfg
+        // A short label rather than a row running off the screen: the row is
+        // centred and unbounded, and « Ajouter aux favoris » beside the five
+        // other entries is wider than the screen (Apple TV simulator, FR).
+        // « Favoris » then, the star's fill saying which; VoiceOver keeps the
+        // whole action.
+        if !infoPanelFavouriteButton.isHidden, view.bounds.width > 0,
+           infoPanelStack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
+            > view.bounds.width - 2 * Self.infoPanelSideMargin {
+            cfg.title = loc.localized("liveTv.filter.favourites")
+            infoPanelFavouriteButton.configuration = cfg
+        }
+        infoPanelFavouriteButton.accessibilityLabel = isFavourite ? hudA11y.removeFavourite : hudA11y.addFavourite
+        infoPanelFavouriteButton.isEnabled = shown != nil
+        #endif
+    }
+
+    #if os(tvOS)
+    /// The least the info panel's row keeps from each screen edge.
+    private static let infoPanelSideMargin: CGFloat = 80
+    #endif
+
+    /// The star: written through the ONE owner (the page and the list see the
+    /// same flag), shown at once; a failure is put back by the owner, which
+    /// toasts it. Once the toggle returns, the zapping follows the new order
+    /// and the glyph is the fresh list's.
+    @objc private func favouriteTapped() {
+        guard offersFavourite, let favourites = liveFavourites,
+              let channel = liveChannel(liveHeadingId), let current = shownFavourite else { return }
+        favouriteTapCount &+= 1
+        let tap = favouriteTapCount
+        favouritePending = FavouritePending(channelId: channel.id, value: !current, tap: tap)
+        renderFavourite()
+        Task { [weak self] in
+            await favourites.toggle(channel)
+            guard let self, !isTearingDown else { return }
+            reorderAfterFavourite(tap: tap)
+        }
+    }
+
+    /// After a star: previous / next — and the lock-screen buttons and the
+    /// panel — follow the FRESH list (favourites first: the ONE order), or a
+    /// zap would go one way while the panel shows the other. Re-reads the
+    /// provider (the write dropped its cache; the owner's re-read filled it);
+    /// only the last read started applies, against the channel headed to
+    /// when it lands. A list without that channel keeps the zapping as it is.
+    /// The tap's pending glyph is let go only then: the owner's own flag has
+    /// already given way to ITS re-read, and the player's list is the one the
+    /// glyph is read on. Nothing else is touched: no restart, release or
+    /// timeline here.
+    private func reorderAfterFavourite(tap: Int) {
+        guard isLive, let provider = liveChannels else {
+            if favouritePending?.tap == tap { favouritePending = nil }
+            renderFavourite()
+            return
+        }
+        favouriteReadGeneration &+= 1
+        let generation = favouriteReadGeneration
+        Task { [weak self] in
+            let fresh = await provider()
+            guard let self, !isTearingDown, favouriteReadGeneration == generation else { return }
+            if favouritePending?.tap == tap { favouritePending = nil }
+            if isLive, let rebuilt = LiveChannelNavigation.rebuiltAfterStar(heading: liveHeadingId, fresh: fresh),
+               let navigator = rebuilt.navigator {
+                episodeNavigator = navigator
+                previousEpisode = rebuilt.previous
+                nextEpisode = rebuilt.next
+                refreshEpisodeButtons()
+                // The lock-screen buttons capture their destination.
+                remoteCommands.attach(previous: rebuilt.previous, next: rebuilt.next, hasNavigator: true)
+            }
+            // The panel / strip, the programme and the star: the same list
+            // (renders the star; an empty answer keeps the list shown).
+            _ = applyLiveChannelList(fresh, readFor: liveHeadingId)
+            renderFavourite()
+        }
+    }
+
     // MARK: - Live TV: the « Chaînes » panel (iOS) and strip (tvOS)
 
     private lazy var channelsPanelStrings = LiveChannelPanelStrings { [self] key in loc.localized(key) }
@@ -6817,6 +6993,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         renderLiveProgrammeViews(channel: channel, programme: programme, now: now)
         // The panel / strip follow the same reads and the same heading.
         refreshChannelsPanel()
+        renderFavourite()
     }
 
     /// The 1 s heartbeat: the bar moves on, and a programme whose end has
@@ -6979,6 +7156,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         speedButton.isHidden = hidden.contains(.speed)
         if hidden.contains(.chapters) { chaptersButton.isHidden = true }
         channelsButton.isHidden = !offersChannelList
+        favouriteButton.isHidden = !offersFavourite
         #else
         // A channel keeps the bar (its timeshift window; the programme bar
         // sits on the time labels' row above it); hidden, the bar leaves the
@@ -6993,6 +7171,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // seek, so they work on a live stream like on a film.
         tvSpeedButton.isHidden = hidden.contains(.speed)
         infoPanelSpeedButton?.isHidden = hidden.contains(.speed)
+        infoPanelFavouriteButton.isHidden = !offersFavourite
         if hidden.contains(.chapters) { chapterHeightConstraint?.constant = 0 }
         #endif
         if hidden.contains(.scrub) { scrubPreview.isHidden = true }
