@@ -6301,6 +6301,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 // From the `play()` on, a failure is the new channel's own.
                 self.endLiveSwap(gen)
                 self.livePausedAt = nil
+                if self.releaseSwapIfBackgrounded() { return }
             }
             self.lastPlayStart = Date()
             try? self.player.play(media)
@@ -7400,16 +7401,35 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         setLoading(false)
         let session = info.playSessionId
         paintLiveState(position: livePositionMs) // the badge goes
-        guard settles else {
-            liveReleaseSettle = nil
-            reporter?.reportStop(reason: .episodeSwap)
-            return
-        }
-        liveReleaseSettle = (session, Date().addingTimeInterval(Self.liveReleaseSettleDelay))
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.liveReleaseSettleDelay) { [weak self] in
+        let delay = settles ? Self.liveReleaseSettleDelay : 0
+        liveReleaseSettle = settles ? (session, Date().addingTimeInterval(delay)) : nil
+        // The stop must leave even if the app is suspended meanwhile (Home
+        // pressed inside the settle, or the background release itself): held
+        // under a background assertion until it has gone out (bounded by
+        // `liveReleaseTimeout`, then the system's own allowance).
+        let hold = LiveStopAssertion()
+        Task { [weak self] in
+            defer { hold.end() }
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             guard let self, !self.isTearingDown, self.info.playSessionId == session else { return }
-            self.reporter?.reportStop(reason: .episodeSwap)
+            await self.reporter?.awaitLiveRelease(self.reporter?.reportStop(reason: .episodeSwap))
         }
+    }
+
+    /// tvOS: a zap or a re-open about to `play()` while the app is in the
+    /// background — in flight when Home was pressed, or a remote command
+    /// received after it — releases its fresh stream instead: played, its job
+    /// wrote on while the app was suspended (bench 29/11, before this: still
+    /// writing 100 s later). The wake re-opens the channel on screen.
+    private func releaseSwapIfBackgrounded() -> Bool {
+        #if os(tvOS)
+        guard UIApplication.shared.applicationState == .background else { return false }
+        didBackgroundWhilePlaying = true
+        releasePausedLiveChannel("app in the background during a zap / re-open", settles: false)
+        return true
+        #else
+        return false
+        #endif
     }
 
     /// How long a released stream waits, engine stopped, before its stop and
@@ -7528,6 +7548,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             guard !self.isTearingDown, gen == self.navGeneration else { return }
             self.endLiveSwap(gen)
             self.livePausedAt = nil
+            if self.releaseSwapIfBackgrounded() { return }
             // Paused while it was in flight: the stream opens, then pauses on
             // its first time tick (stamped, so the next play re-opens at the
             // live edge). Nothing extra is released.
@@ -8701,7 +8722,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // The wake re-opens it at the live edge anyway (`handleDidBecomeActive`
         // → `reResolveAndResume` → `reopenLive`, or the pause kept): release it
         // now. iOS plays a channel on in the background (audio).
-        if isLive, didBackgroundWhilePlaying, !liveSwapInFlight, errorAlert == nil {
+        if isLive, liveSwapInFlight {
+            // Its stream is released where it would play
+            // (`releaseSwapIfBackgrounded`); the wake re-opens.
+            didBackgroundWhilePlaying = true
+        } else if isLive, didBackgroundWhilePlaying, errorAlert == nil {
             releasePausedLiveChannel("app in the background", settles: false)
         }
         #endif
@@ -9186,3 +9211,24 @@ extension HingeReading {
     }
 }
 #endif
+
+/// Keeps the app running long enough for one live stop to leave (a release's
+/// delayed stop, or the at-once stop of the tvOS background release). Ends
+/// when the stop has gone out, or when the system's allowance runs out;
+/// `end()` is idempotent. `DiagnosticsUploader`'s assertion, same shape.
+@MainActor
+private final class LiveStopAssertion {
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+
+    init() {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: "live-stop") { [weak self] in
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
+    }
+}
