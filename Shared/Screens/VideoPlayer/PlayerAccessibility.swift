@@ -33,7 +33,10 @@ struct PlayerHUDAccessibility {
     let liveBadge: String
     /// The « Chaînes » button of a channel's HUD (it opens the channel list).
     let channels: String
+    /// « Direct » behind the live edge — the whole action, « Revenir au direct ».
+    let returnToLive: String
     private let positionFormat: String
+    private let behindLiveFormat: String
     private let programmeFormat: String
 
     init(localize: (String) -> String) {
@@ -57,13 +60,21 @@ struct PlayerHUDAccessibility {
         liveBadge = localize("player.live.badge.a11y")
         channels = localize("player.live.channels.a11y")
         programmeFormat = localize("player.live.programme.a11y")
+        returnToLive = localize("player.live.return.a11y")
+        behindLiveFormat = localize("player.live.behind.a11y")
     }
 
     /// Every control label — what `PlayerAccessibilityTests` walks.
     var controlLabels: [String] {
         [skipBack, skipForward, play, pause, loading, scrubBar, previousEpisode,
          nextEpisode, audio, subtitles, speed, pictureInPicture, stats, close,
-         previousChannel, nextChannel, liveBadge, channels]
+         previousChannel, nextChannel, liveBadge, channels, returnToLive]
+    }
+
+    /// The badge and the bar behind the live edge — « 1 minute et 24 secondes
+    /// de retard sur le direct », words rather than « −1:24 ».
+    func behindLive(_ spokenOffset: String) -> String {
+        String(format: behindLiveFormat, spokenOffset)
     }
 
     /// The live programme bar — « Programme, de 20:30 à 22:05 ».

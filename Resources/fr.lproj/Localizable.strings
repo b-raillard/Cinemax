@@ -159,6 +159,9 @@
 "player.live.channels.empty.detail" = "Le serveur ne propose aucune chaîne pour le moment.";
 "player.live.channels.onAir" = "À l'écran";
 "player.live.channels.row.a11y" = "Chaîne %1$@, %2$@";
+"player.live.return" = "Direct";
+"player.live.return.a11y" = "Revenir au direct";
+"player.live.behind.a11y" = "%@ de retard sur le direct";
 
 // MARK: - End of Series
 

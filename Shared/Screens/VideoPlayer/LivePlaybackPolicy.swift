@@ -9,26 +9,56 @@ enum PlayerControl: CaseIterable, Sendable {
 /// effects (the re-open, the alert); this is what it asks. Locked by
 /// `LivePlaybackPolicyTests`.
 enum LivePlaybackPolicy {
-    /// How long a live stream may stay paused and still resume IN PLACE.
-    /// **0: every resume of a channel re-opens at the live edge** (bench
-    /// 2026-11-27, 2 runs of 2): libVLC does not resume a live HLS stream in
-    /// place — at the unpause it rebuilds its demux and decoders and restarts
-    /// earlier in the playlist, so a 5 s pause brought back a picture ~4–8.5 s
-    /// OLDER than the paused frame (the viewer re-watched what he had seen,
-    /// and ended further behind live than the pause itself). A ~2.3 s re-open
-    /// at the live edge is better than replaying 8 s. Raise it here, and only
-    /// here, once an in-place resume is measured to hold its position.
-    static let pauseHoldLimit: TimeInterval = 0
+    /// How long a paused channel keeps its play session for an in-place
+    /// resume (timeshift, owner 2026-11-29). The server keeps every segment
+    /// since the tune-in for as long as the session lives, and the paused
+    /// reports + pings the app already sends keep its job alive: measured
+    /// 600 s (curl, Jellyfin 10.11) and, in the app, 2 min ×3 and 6 min ×3 on
+    /// the bench (`docs/rules/live-tv.md`). Past it the resume re-opens at the
+    /// live edge, as every resume did before timeshift.
+    static let pauseHoldLimit: TimeInterval = 600
+    /// The longest the app may have been SILENT during the pause (no
+    /// heartbeat: an app suspended in the background sends no ping). Measured
+    /// in the app (iPad simulator, 10.11, 29/11): suspended 3 s into a pause,
+    /// the session's job was killed 57 s after its last request (« Transcoding
+    /// kill timer stopped »), and the restart 7 min later landed in a NEW
+    /// 6 s playlist, 18 s from its target. Past this the session may be gone,
+    /// so the resume re-opens at the live edge.
+    static let serverSilenceLimit: TimeInterval = 30
 
-    enum ResumeAction: Equatable { case resume, reopenAtLiveEdge }
+    enum ResumeAction: Equatable {
+        /// Plain engine resume: nothing was paused through `enginePause`.
+        case resume
+        /// Restart the SAME play session's stream at the paused position
+        /// (`LiveTimeline`): no server call; picture back in ~0.4–2.6 s in the
+        /// first half hour of the session, slower as it ages (3.1–4.7 s at 45 min).
+        case resumeInPlace
+        /// A fresh negotiation at the live edge — the session may be gone.
+        case reopenAtLiveEdge
+    }
 
-    /// A pause shorter than `pauseHoldLimit` resumes in place; any other —
-    /// with the limit at 0, every pause — re-opens the channel so the viewer
-    /// lands on what is on air. `nil` (no timed pause: nothing was paused
-    /// through `enginePause`) resumes, which is what the engine would do.
-    static func resumeAction(pausedFor seconds: TimeInterval?) -> ResumeAction {
+    /// A timed pause resumes in place while the session can be trusted to
+    /// still hold it: shorter than `pauseHoldLimit`, and never silent for
+    /// `serverSilenceLimit` or more. `nil` (no timed pause) resumes.
+    static func resumeAction(pausedFor seconds: TimeInterval?, longestSilence: TimeInterval) -> ResumeAction {
         guard let seconds else { return .resume }
-        return seconds < pauseHoldLimit ? .resume : .reopenAtLiveEdge
+        if seconds >= pauseHoldLimit || longestSilence >= serverSilenceLimit { return .reopenAtLiveEdge }
+        return .resumeInPlace
+    }
+
+    /// How far, either way, the first tick of a restart may sit from the
+    /// position it was asked for and still be that position (67 restarts on
+    /// the bench, 29/11: −4.0 … +0.9 s — the 2 s segment granularity). A
+    /// restart the playlist no longer holds lands somewhere else entirely
+    /// (a target past its end opened 1 266 s away, playing live with a
+    /// negative length): the session is not what the timeline believes, and
+    /// the player re-opens at the live edge instead.
+    static let restartEarlyToleranceMs: Int32 = 8000
+    static let restartLateToleranceMs: Int32 = 4000
+
+    static func restartLanded(targetMs: Int32, firstTickMs: Int32) -> Bool {
+        let delta = Int(firstTickMs) - Int(targetMs)
+        return delta >= -Int(restartEarlyToleranceMs) && delta <= Int(restartLateToleranceMs)
     }
 
     enum FailureAction: Equatable { case ignore, renegotiate, giveUp }
@@ -49,11 +79,13 @@ enum LivePlaybackPolicy {
         return now.timeIntervalSince(start) / end.timeIntervalSince(start)
     }
 
-    /// A channel has no timeline: no scrub bar, no clock, no ±N, no speed, no
-    /// chapters, no « Passer », no next-up card. ONE set, read by the HUD in
-    /// both of its layouts, so neither can show what the other hides.
+    /// A channel keeps its scrub bar and ±N (the timeshift window, tune-in →
+    /// live edge); it has no film clock (the badge says « EN DIRECT » or how
+    /// far behind), no speed, no chapters, no « Passer », no next-up card.
+    /// ONE set, read by the HUD in both of its layouts, so neither can show
+    /// what the other hides.
     static func hiddenControls(isLive: Bool) -> Set<PlayerControl> {
-        isLive ? Set(PlayerControl.allCases) : []
+        isLive ? [.time, .speed, .chapters, .skipSegment, .nextUp] : []
     }
 
     /// Re-read delay without a guide.
@@ -93,6 +125,12 @@ enum LivePlaybackPolicy {
         isLive ? nil : ticks
     }
 
+    /// The badge's text behind the live edge — « −1:24 », the offset behind
+    /// live, never a film clock.
+    static func offsetText(_ offsetMs: Int32) -> String {
+        "−" + PlayerTimeFormat.ms(max(0, offsetMs))
+    }
+
     /// Whether leaving the current media takes the LIVE swap mechanics
     /// (engine stopped, open loading armed, the release awaited before the
     /// next negotiation, swaps chained): a channel whose source forgot
@@ -101,5 +139,114 @@ enum LivePlaybackPolicy {
     /// stays `isLive`'s.
     static func leavesThroughLiveSwap(isLive: Bool, isChannel: Bool) -> Bool {
         isLive || isChannel
+    }
+}
+
+/// The app's own timeline of a channel's play session — the timeshift window
+/// (owner, 2026-11-29: go back in what was received since tuning in, never
+/// before, and a clear way back to the live edge).
+///
+/// Its clock is libVLC's: a channel's HLS session starts at segment 0 at the
+/// tune-in, and libVLC's time is that session's position — also after a
+/// restart of the same stream at `:start-time` (on-screen test-pattern clock
+/// minus libVLC's time constant to ±0.05 s over 67 restarts on the bench).
+/// libVLC's LENGTH is not used: it freezes while the playhead is behind and
+/// breaks after a restart. The EDGE is the wall clock since the session's
+/// first tick (`anchor`): a restart aimed there landed at the fresh-open lag
+/// (bench 29/11), one aimed 3 s past it opened in 3.2–3.8 s, a shifted clock.
+///
+/// « At the live edge » is a STATE, not a distance: the session opens there,
+/// a pause or a reposition short of the edge leaves it, « Direct » (or a
+/// reposition clamped to the edge) comes back. A distance alone cannot tell:
+/// a restart aimed at the edge sits 1–4 s behind its own aim once it shows a
+/// picture, and untouched playback slips ~2 s in 10 min — a threshold either
+/// flickers « EN DIRECT » away by itself or never lets « Direct » go. The
+/// state still gives way to the clock past `driftToleranceMs`, so a stream
+/// that stalled far behind never claims to be live.
+struct LiveTimeline: Equatable, Sendable {
+    /// `:start-time=0` is « no start time » to libVLC: it opened 3 times in
+    /// 3 at its live default (132–146 s into the session). 1 ms … 2 s all
+    /// landed at the session's start: the window begins 1 s in.
+    static let windowStartMs: Int32 = 1000
+    /// How far before the computed edge a reposition aims at most.
+    static let edgeMarginMs: Int32 = 1000
+    /// Past this behind the edge, the timeline no longer says « live ».
+    static let driftToleranceMs: Int32 = 10_000
+    /// Past this session age, a reposition TO THE EDGE (« Direct », a scrub
+    /// to the far right, a +10 there) re-opens the channel instead of
+    /// restarting the session: a restart's picture time grows with the
+    /// session's age (bench soak 29/11, a restart at the edge: 2.0 s at
+    /// 30 min, 4.7 s at 45 min) and it lands further behind the true edge
+    /// (lag 13.4 s at 30 min, 15.6 s at 45 min, against 10.1–10.3 s for a
+    /// re-open), while a re-open takes 2.2–2.3 s at any age. The window
+    /// restarts with it — which also makes the next pauses fast again.
+    static let edgeRestartAgeLimit: TimeInterval = 1800
+
+    /// libVLC's time at the session's first tick, and when that tick came.
+    let anchorPositionMs: Int32
+    let anchorDate: Date
+    /// The viewer follows the live edge (see the type's note).
+    private(set) var followsEdge = true
+
+    init(anchorPositionMs: Int32, at anchorDate: Date) {
+        self.anchorPositionMs = anchorPositionMs
+        self.anchorDate = anchorDate
+    }
+
+    /// The live edge in session time.
+    func edgeMs(at now: Date) -> Int32 {
+        Int32(clamping: Int(anchorPositionMs) + Int((now.timeIntervalSince(anchorDate) * 1000).rounded()))
+    }
+
+    /// The furthest a reposition may aim.
+    func maxTargetMs(at now: Date) -> Int32 {
+        max(Self.windowStartMs, edgeMs(at: now) - Self.edgeMarginMs)
+    }
+
+    /// `target` inside the window: never before the tune-in, never past the edge.
+    func clamp(_ target: Int32, at now: Date) -> Int32 {
+        min(max(target, Self.windowStartMs), maxTargetMs(at: now))
+    }
+
+    /// How far behind the edge `position` is (≥ 0).
+    func offsetMs(position: Int32, at now: Date) -> Int32 {
+        max(0, edgeMs(at: now) - position)
+    }
+
+    func isAtLiveEdge(position: Int32, at now: Date) -> Bool {
+        followsEdge && offsetMs(position: position, at: now) <= Self.driftToleranceMs
+    }
+
+    /// The bar's fill, 0…1 over [tune-in, edge]: full at the live edge.
+    func progress(position: Int32, at now: Date) -> Float {
+        if isAtLiveEdge(position: position, at: now) { return 1 }
+        let edge = edgeMs(at: now)
+        guard edge > 0 else { return 1 }
+        return min(1, max(0, Float(position) / Float(edge)))
+    }
+
+    /// A reposition to `target`: the clamped position to restart at. Aimed
+    /// at (or clamped to) the edge, the viewer follows it again; anywhere
+    /// short of it, he is behind.
+    mutating func reposition(to target: Int32, at now: Date) -> Int32 {
+        let clamped = clamp(target, at: now)
+        followsEdge = clamped >= maxTargetMs(at: now)
+        return clamped
+    }
+
+    /// The session is old enough that going back to the edge re-opens it
+    /// (`edgeRestartAgeLimit`).
+    func edgeReopens(at now: Date) -> Bool {
+        now.timeIntervalSince(anchorDate) >= Self.edgeRestartAgeLimit
+    }
+
+    /// The live edge's restart target (« Direct »).
+    mutating func returnToLive(at now: Date) -> Int32 {
+        reposition(to: maxTargetMs(at: now), at: now)
+    }
+
+    /// A pause leaves the edge: the session goes on without the viewer.
+    mutating func notePause() {
+        followsEdge = false
     }
 }

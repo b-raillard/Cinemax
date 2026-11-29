@@ -159,6 +159,9 @@
 "player.live.channels.empty.detail" = "The server has no channels to offer right now.";
 "player.live.channels.onAir" = "On screen";
 "player.live.channels.row.a11y" = "Channel %1$@, %2$@";
+"player.live.return" = "Go live";
+"player.live.return.a11y" = "Back to live";
+"player.live.behind.a11y" = "%@ behind live";
 
 // MARK: - End of Series
 

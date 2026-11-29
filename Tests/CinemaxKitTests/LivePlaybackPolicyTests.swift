@@ -6,17 +6,111 @@ import UIKit
 @Suite("Live playback policy")
 struct LivePlaybackPolicyTests {
 
-    @Test("Every resume of a paused channel re-opens at the live edge; no timed pause resumes")
+    @Test("A paused channel resumes in place while its session holds; a long or silent pause re-opens at the live edge")
     func resumeAction() {
-        // libVLC's in-place resume of a live HLS stream replays seconds
-        // already seen (bench 2026-11-27): no pause is short enough to keep.
-        #expect(LivePlaybackPolicy.pauseHoldLimit == 0)
-        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 0) == .reopenAtLiveEdge)
-        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 0.2) == .reopenAtLiveEdge)
-        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 5) == .reopenAtLiveEdge)
-        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 10) == .reopenAtLiveEdge)
-        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 600) == .reopenAtLiveEdge)
-        #expect(LivePlaybackPolicy.resumeAction(pausedFor: nil) == .resume)
+        // Timeshift (2026-11-29): the session keeps every segment since the
+        // tune-in while the app's paused reports keep its job alive.
+        #expect(LivePlaybackPolicy.pauseHoldLimit == 600)
+        #expect(LivePlaybackPolicy.serverSilenceLimit == 30)
+        for paused in [0, 0.2, 5, 120, 360, 599] as [TimeInterval] {
+            #expect(LivePlaybackPolicy.resumeAction(pausedFor: paused, longestSilence: 1) == .resumeInPlace)
+        }
+        // Past the hold limit: the session may be gone.
+        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 600, longestSilence: 1) == .reopenAtLiveEdge)
+        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 3600, longestSilence: 1) == .reopenAtLiveEdge)
+        // An app suspended during the pause sent no ping: the bench killed the
+        // session's job 57 s after its last request.
+        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 200, longestSilence: 29) == .resumeInPlace)
+        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 200, longestSilence: 30) == .reopenAtLiveEdge)
+        #expect(LivePlaybackPolicy.resumeAction(pausedFor: 400, longestSilence: 390) == .reopenAtLiveEdge)
+        // No timed pause (nothing went through `enginePause`): a plain resume.
+        #expect(LivePlaybackPolicy.resumeAction(pausedFor: nil, longestSilence: 0) == .resume)
+        #expect(LivePlaybackPolicy.resumeAction(pausedFor: nil, longestSilence: 500) == .resume)
+    }
+
+    @Test("A restart landed where it was asked, within the segment granularity; anywhere else re-opens")
+    func restartLanding() {
+        // Measured spread on the bench: −4.0 … +0.9 s.
+        #expect(LivePlaybackPolicy.restartLanded(targetMs: 60_000, firstTickMs: 60_000))
+        #expect(LivePlaybackPolicy.restartLanded(targetMs: 60_000, firstTickMs: 55_990))
+        #expect(LivePlaybackPolicy.restartLanded(targetMs: 60_000, firstTickMs: 60_900))
+        #expect(LivePlaybackPolicy.restartLanded(targetMs: 60_000, firstTickMs: 52_000))
+        #expect(LivePlaybackPolicy.restartLanded(targetMs: 60_000, firstTickMs: 64_000))
+        #expect(!LivePlaybackPolicy.restartLanded(targetMs: 60_000, firstTickMs: 51_999))
+        #expect(!LivePlaybackPolicy.restartLanded(targetMs: 60_000, firstTickMs: 64_001))
+        // The bench's target past the playlist: asked 1 274.6 s, opened at 8.4 s.
+        #expect(!LivePlaybackPolicy.restartLanded(targetMs: 1_274_600, firstTickMs: 8_400))
+    }
+
+    @Test("The window starts after the tune-in and stops short of the edge")
+    func timelineWindow() {
+        let tuneIn = Date(timeIntervalSince1970: 1_000_000)
+        var timeline = LiveTimeline(anchorPositionMs: 300, at: tuneIn)
+        let now = tuneIn.addingTimeInterval(120)
+        #expect(timeline.edgeMs(at: now) == 120_300)
+        #expect(timeline.maxTargetMs(at: now) == 119_300)
+        // Never before the tune-in — and never 0, libVLC's « no start time ».
+        #expect(timeline.clamp(-50_000, at: now) == LiveTimeline.windowStartMs)
+        #expect(timeline.clamp(0, at: now) == 1000)
+        #expect(timeline.clamp(60_000, at: now) == 60_000)
+        // Never past the edge.
+        #expect(timeline.clamp(500_000, at: now) == 119_300)
+        // A session a few hundred ms old still has a valid target.
+        let fresh = tuneIn.addingTimeInterval(0.2)
+        #expect(timeline.maxTargetMs(at: fresh) == LiveTimeline.windowStartMs)
+        #expect(timeline.clamp(-10_000, at: fresh) == LiveTimeline.windowStartMs)
+        // Offset behind live, never negative.
+        #expect(timeline.offsetMs(position: 36_300, at: now) == 84_000)
+        #expect(timeline.offsetMs(position: 200_000, at: now) == 0)
+        _ = timeline.reposition(to: 10_000, at: now)
+        #expect(timeline.progress(position: 60_150, at: now) == 0.5)
+        #expect(timeline.progress(position: -5, at: now) == 0)
+    }
+
+    @Test("« Live » is a state: the session opens there, a pause or a step back leaves it, « Direct » comes back")
+    func timelineLiveState() {
+        let tuneIn = Date(timeIntervalSince1970: 1_000_000)
+        var timeline = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        var now = tuneIn.addingTimeInterval(60)
+        // Opened at the edge: live, the bar full — even ~3 s behind its own
+        // aim, where a restart at the edge shows its picture.
+        #expect(timeline.isAtLiveEdge(position: 57_000, at: now))
+        #expect(timeline.progress(position: 57_000, at: now) == 1)
+        // A pause leaves it — the badge then says how far behind.
+        timeline.notePause()
+        #expect(!timeline.isAtLiveEdge(position: 59_000, at: now))
+        // « Direct »: back to following the edge, aimed just short of it.
+        now = now.addingTimeInterval(30)
+        #expect(timeline.returnToLive(at: now) == 89_000)
+        #expect(timeline.isAtLiveEdge(position: 87_500, at: now))
+        // A step back of 10 s is behind…
+        #expect(timeline.reposition(to: 77_000, at: now) == 77_000)
+        #expect(!timeline.isAtLiveEdge(position: 77_000, at: now))
+        // …and a step forward clamped to the edge is live again.
+        #expect(timeline.reposition(to: 97_000, at: now) == 89_000)
+        #expect(timeline.isAtLiveEdge(position: 88_000, at: now))
+        // A stream that fell far behind (a stall) never claims to be live.
+        #expect(!timeline.isAtLiveEdge(position: 79_999, at: now))
+        #expect(timeline.progress(position: 45_000, at: now) == 0.5)
+    }
+
+    @Test("Back to the edge of a session older than half an hour re-opens instead of restarting")
+    func edgeOfAnOldSessionReopens() {
+        let tuneIn = Date(timeIntervalSince1970: 1_000_000)
+        let timeline = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        #expect(LiveTimeline.edgeRestartAgeLimit == 1800)
+        #expect(!timeline.edgeReopens(at: tuneIn.addingTimeInterval(60)))
+        #expect(!timeline.edgeReopens(at: tuneIn.addingTimeInterval(1799)))
+        #expect(timeline.edgeReopens(at: tuneIn.addingTimeInterval(1800)))
+        #expect(timeline.edgeReopens(at: tuneIn.addingTimeInterval(3600)))
+    }
+
+    @Test("The badge behind live reads the offset, never a film clock")
+    func offsetText() {
+        #expect(LivePlaybackPolicy.offsetText(84_000) == "−1:24")
+        #expect(LivePlaybackPolicy.offsetText(9_400) == "−0:09")
+        #expect(LivePlaybackPolicy.offsetText(-3) == "−0:00")
+        #expect(LivePlaybackPolicy.offsetText(3_725_000) == "−1:02:05")
     }
 
     @Test("A failure renegotiates once, then gives up; in-flight signals are ignored")
@@ -53,11 +147,13 @@ struct LivePlaybackPolicyTests {
         #expect(LivePlaybackPolicy.reportedPositionTicks(isLive: false, ticks: 5) == 5)
     }
 
-    @Test("A channel hides every seek control, a film none")
-    func liveHidesTheSeekControls() {
+    @Test("A channel keeps the bar and ±N of its window, hides a film's clock, speed, chapters, « Passer », next-up; a film hides nothing")
+    func liveHidesTheFilmControls() {
         let live = LivePlaybackPolicy.hiddenControls(isLive: true)
-        #expect(live == [.scrub, .time, .skipBack, .skipForward, .speed, .chapters, .skipSegment, .nextUp])
-        #expect(live.count == 8)
+        #expect(live == [.time, .speed, .chapters, .skipSegment, .nextUp])
+        #expect(!live.contains(.scrub))
+        #expect(!live.contains(.skipBack))
+        #expect(!live.contains(.skipForward))
         #expect(LivePlaybackPolicy.hiddenControls(isLive: false).isEmpty)
     }
 

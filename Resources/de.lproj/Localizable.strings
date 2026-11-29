@@ -159,6 +159,9 @@
 "player.live.channels.empty.detail" = "Der Server bietet derzeit keine Sender an.";
 "player.live.channels.onAir" = "Läuft";
 "player.live.channels.row.a11y" = "Sender %1$@, %2$@";
+"player.live.return" = "Live";
+"player.live.return.a11y" = "Zurück zur Live-Übertragung";
+"player.live.behind.a11y" = "%@ hinter der Live-Übertragung";
 
 // MARK: - End of Series
 

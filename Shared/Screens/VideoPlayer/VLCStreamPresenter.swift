@@ -403,6 +403,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private let liveProgress = UIProgressView(progressViewStyle: .default)
     private let liveStartLabel = UILabel()
     private let liveEndLabel = UILabel()
+    /// « Direct »: back to the live edge, shown only behind it (timeshift).
+    /// iOS: beside the badge (`liveStatusStack`); tvOS: in the control bar.
+    private let liveReturnButton = UIButton(type: .system)
+    #if os(iOS)
+    /// The badge and « Direct », side by side — a hidden « Direct » collapses.
+    private let liveStatusStack = UIStackView()
+    #endif
     private let channelLogoView = UIImageView()
     private let programmeLabel = UILabel()
     private let openingLabel = UILabel()
@@ -857,6 +864,18 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private static let liveRenegotiationRenewSeconds = 30
     /// When the viewer paused the channel, for `LivePlaybackPolicy.resumeAction`.
     private var livePausedAt: Date?
+    /// The pause's last heartbeat, and its longest gap between two — an app
+    /// suspended during the pause sent no ping (`serverSilenceLimit`).
+    private var livePauseLastBeat: Date?
+    private var livePauseSilence: TimeInterval = 0
+    /// The timeshift window of the channel's play session — nil from a fresh
+    /// open (zap, re-open) until its first tick anchors it.
+    private var liveTimeline: LiveTimeline?
+    /// A restart of the same session on its way: its target (the position
+    /// until the first tick), when it started, and its no-picture watchdog.
+    private var liveRestartTargetMs: Int32?
+    private var liveRestartStartedAt: Date?
+    private var liveRestartWatchdog: DispatchWorkItem?
     /// The `navGeneration` of the live swap (a zap away from a channel, or a
     /// `reopenLive`) between its stop of the outgoing stream and the `play()`
     /// of the next one. A token rather than a Bool, like `pendingRetryToken`:
@@ -1255,9 +1274,18 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private var enginePlaying: Bool { player.state == .playing }
 
     private func makeSeekMachine() -> SeekMachine {
+        // A channel seeks in its timeshift window: its own position and its
+        // edge, never libVLC's length (frozen while behind, broken after a
+        // restart) — and every reposition restarts the session's stream.
         let machine = SeekMachine(
-            currentMs: { [weak self] in self?.currentMs ?? 0 },
-            lengthMs: { [weak self] in self?.lengthMs ?? 0 },
+            currentMs: { [weak self] in
+                guard let self else { return 0 }
+                return self.isLive ? self.livePositionMs : self.currentMs
+            },
+            lengthMs: { [weak self] in
+                guard let self else { return 0 }
+                return self.isLive ? self.liveSeekLengthMs : self.lengthMs
+            },
             engineState: { [weak self] in
                 guard let state = self?.player.state else { return .other("gone") }
                 switch state {
@@ -1270,7 +1298,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             }
         )
         machine.performSeek = { [weak self] target in
-            try? self?.player.seek(to: .milliseconds(Int(target)))
+            guard let self else { return }
+            if self.isLive {
+                // Nothing to restart (no timeline yet, a swap or the alert
+                // owns the screen): no settle window to wait out either.
+                if !self.restartLive(atMs: target, reason: "seek") { self.seeks.endSettle() }
+            } else {
+                try? self.player.seek(to: .milliseconds(Int(target)))
+            }
         }
         machine.commitUserSeek = { [weak self] target in
             self?.userEngineSeek(ms: target)
@@ -1297,34 +1332,232 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Control Center, a remote Unpause) must not re-open the channel and
         // take the alert down: « Réessayer » is the way back.
         if isLive, errorAlert != nil { return }
-        // A play press during a re-open cancels a pause asked meanwhile
-        // (`reopenLive` opens paused on `pauseOnOpen`).
+        // A play press during a re-open or a restart cancels a pause asked
+        // meanwhile (both open paused on `pauseOnOpen`).
         if isLive { pauseOnOpen = false }
-        // A paused live channel resumes on what is on air, through a fresh
-        // stream (`LivePlaybackPolicy.resumeAction` — every pause, since
-        // libVLC's own resume of a live HLS stream replays seconds already
-        // seen). Its stream stayed open during the pause; the re-open's swap
-        // closes it, ONCE (or, released meanwhile, its latched stop is silent).
+        // A paused channel resumes from the paused picture (timeshift,
+        // 2026-11-29): its play session kept every segment, so the SAME
+        // stream restarts at the paused position — libVLC's own resume of a
+        // live HLS stream lands ~12 s behind live whatever the pause. A pause
+        // the session may not have survived (`LivePlaybackPolicy.resumeAction`),
+        // or a stream released during the pause, re-opens at the live edge
+        // instead; its swap closes the old stream ONCE (or, released
+        // meanwhile, its latched stop is silent).
         if isLive, livePausedAt != nil || liveReleasedWhilePaused {
             let pausedFor = livePausedAt.map { Date().timeIntervalSince($0) }
+            let silence = livePauseLongestSilence(now: Date())
             let released = liveReleasedWhilePaused
             livePausedAt = nil
             liveReleasedWhilePaused = false
-            // Released during the pause: there is no stream to resume.
-            if !liveSwapInFlight,
-               released || LivePlaybackPolicy.resumeAction(pausedFor: pausedFor) == .reopenAtLiveEdge {
+            if !liveSwapInFlight {
                 pauseIntended = false
-                reopenLive(reason: released ? "resume after a release during the pause" : "resume after a pause")
-                return
+                if released {
+                    reopenLive(reason: "resume after a release during the pause")
+                    return
+                }
+                switch LivePlaybackPolicy.resumeAction(pausedFor: pausedFor, longestSilence: silence) {
+                case .reopenAtLiveEdge:
+                    reopenLive(reason: "resume after a pause the session may not have kept")
+                    return
+                case .resumeInPlace:
+                    if !restartLive(atMs: livePositionMs, reason: "resume in place") {
+                        reopenLive(reason: "resume: no timeline to resume in")
+                    }
+                    return
+                case .resume:
+                    break
+                }
             }
         }
         pauseIntended = false; player.resume()
     }
-    private func enginePause() { pauseIntended = true; stampLivePause(); player.pause() }
+    private func enginePause() {
+        pauseIntended = true
+        stampLivePause()
+        // Paused while a restart / an open is still on its way: it opens,
+        // then pauses on its first tick.
+        if isLive, !hasValidTime { pauseOnOpen = true }
+        player.pause()
+    }
 
-    /// Every pause of a live channel is timed — `enginePlay` asks how long.
+    /// Every pause of a live channel is timed — `enginePlay` asks how long,
+    /// and how long the app was silent meanwhile — and leaves the live edge.
     private func stampLivePause() {
-        if isLive { livePausedAt = Date() }
+        guard isLive else { return }
+        let now = Date()
+        livePausedAt = now
+        livePauseLastBeat = now
+        livePauseSilence = 0
+        liveTimeline?.notePause()
+    }
+
+    /// The longest stretch without a heartbeat since the pause (an app
+    /// suspended in the background sends no ping) — including the one
+    /// ending now.
+    private func livePauseLongestSilence(now: Date) -> TimeInterval {
+        max(livePauseSilence, livePauseLastBeat.map { now.timeIntervalSince($0) } ?? 0)
+    }
+
+    // MARK: - Live timeshift (restart of the same session)
+
+    /// The channel's position in its session: the target of a restart still
+    /// on its way (libVLC reads 0 then), else libVLC's time — the session's
+    /// own clock, also after a restart (see `LiveTimeline`).
+    private var livePositionMs: Int32 {
+        if let target = liveRestartTargetMs { return target }
+        if hasValidTime { return currentMs }
+        return liveTimeline?.edgeMs(at: Date()) ?? 0
+    }
+
+    /// What the seek machine clamps a channel's target to: the edge, minus
+    /// its margin (`SeekCoalescer.clamp` stops `endGuardMs` short of the
+    /// length it is given). 0 without a timeline (nothing to seek in yet).
+    private var liveSeekLengthMs: Int32 {
+        guard let timeline = liveTimeline else { return 0 }
+        return timeline.maxTargetMs(at: Date()) + SeekCoalescer.endGuardMs
+    }
+
+    /// Repositions a channel INSIDE its play session — a seek, a resume in
+    /// place, « Direct »: the SAME stream URL (no server call, nothing to
+    /// close), a fresh libVLC media at `:start-time`. One mechanism for every
+    /// reposition (bench 29/11: 67 restarts on the iPhone, 10 on the Apple TV,
+    /// picture in 0.4–2.6 s within the window, none lost; a plain libVLC seek
+    /// after one does nothing, its length broken). The target is clamped to
+    /// the window (`LiveTimeline`); it is the position until the first tick,
+    /// which must land near it (`LivePlaybackPolicy.restartLanded`) — or the
+    /// session is not what the timeline believes and the channel re-opens at
+    /// the live edge, as it also does when no tick comes
+    /// (`liveRestartTimeout`). Returns false when there is nothing to restart
+    /// (no timeline yet, a swap or the alert owns the screen).
+    @discardableResult
+    private func restartLive(atMs requested: Int32, reason: String) -> Bool {
+        guard isLive, !isTearingDown, !liveSwapInFlight, errorAlert == nil,
+              var timeline = liveTimeline else { return false }
+        let now = Date()
+        let target = timeline.reposition(to: requested, at: now)
+        liveTimeline = timeline
+        // Back to the edge of an OLD session: a re-open is faster and truer
+        // (`LiveTimeline.edgeRestartAgeLimit`); the window restarts with it.
+        // A pause held across it is kept (`reopenLive` clears it at entry,
+        // and opens paused on what it finds here when it plays).
+        if timeline.followsEdge, timeline.edgeReopens(at: now) {
+            let keepPause = pauseIntended
+            seeks.endSettle() // the re-open owns the spinner now
+            reopenLive(reason: "\(reason): back to the edge of a session older than \(Int(LiveTimeline.edgeRestartAgeLimit / 60)) min")
+            pauseIntended = keepPause
+            return true
+        }
+        logger.notice("live restart of \(self.itemId, privacy: .public) at \(target, privacy: .public) ms — \(reason, privacy: .public)")
+        liveRestartTargetMs = target
+        liveRestartStartedAt = Date()
+        beginOpenLoading()
+        cancelOpenWatchdog()
+        // Its stop is the old media's: `lastPlayStart` is nil from here to the
+        // new `play()` (`PlaybackEndPolicy`).
+        player.stop()
+        hasValidTime = false
+        mediaLengthMs = 0
+        let (url, viaProxy) = streamOpenURL(for: info, tryProxy: usingProxy)
+        usingProxy = viaProxy
+        guard let media = makeMedia(url) else {
+            liveRestartTargetMs = nil
+            reopenLive(reason: "restart: no media for the stream URL")
+            return true
+        }
+        media.addOption(":start-time=\(Double(target) / 1000)")
+        // A seek made while paused shows its picture, then stays paused.
+        pauseOnOpen = pauseIntended
+        scheduleLiveRestartWatchdog()
+        activateSessionThenPlay(media)
+        refreshTimeUISoon()
+        return true
+    }
+
+    /// A restart that shows no tick in this long re-opens at the live edge
+    /// (bench: the slowest within the window took 2.6 s; past the edge 3.8 s).
+    private static let liveRestartTimeout: TimeInterval = 10
+
+    private func scheduleLiveRestartWatchdog() {
+        liveRestartWatchdog?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isTearingDown, self.liveRestartTargetMs != nil, !self.liveSwapInFlight else { return }
+            self.liveRestartTargetMs = nil
+            self.abandonLiveRestart("restart never showed a picture")
+        }
+        liveRestartWatchdog = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.liveRestartTimeout, execute: work)
+    }
+
+    /// The first tick of a channel's media: a fresh session anchors its
+    /// timeline (its edge is the wall clock from here), a restart checks it
+    /// landed where it was asked. Returns false when it re-opened instead.
+    private func noteLiveFirstTick() -> Bool {
+        let now = Date()
+        guard let timeline = liveTimeline else {
+            liveTimeline = LiveTimeline(anchorPositionMs: currentMs, at: now)
+            return true
+        }
+        guard let target = liveRestartTargetMs else { return true }
+        liveRestartTargetMs = nil
+        liveRestartWatchdog?.cancel()
+        liveRestartWatchdog = nil
+        let took = liveRestartStartedAt.map { String(format: "%.2f", now.timeIntervalSince($0)) } ?? "?"
+        logger.notice("live restart landed at \(self.currentMs, privacy: .public) ms for \(target, privacy: .public) ms in \(took, privacy: .public) s (edge \(timeline.edgeMs(at: now), privacy: .public) ms)")
+        guard LivePlaybackPolicy.restartLanded(targetMs: target, firstTickMs: currentMs) else {
+            logger.error("live restart landed \(Int(self.currentMs) - Int(target), privacy: .public) ms away — the session is not the timeline's")
+            abandonLiveRestart("restart landed outside the session")
+            return false
+        }
+        return true
+    }
+
+    /// A fresh session (open, zap, re-open): no timeline until its first
+    /// tick, no restart on its way.
+    private func resetLiveTimeline() {
+        liveTimeline = nil
+        liveRestartTargetMs = nil
+        liveRestartWatchdog?.cancel()
+        liveRestartWatchdog = nil
+    }
+
+    /// A restart that failed: the channel re-opens at the live edge — or,
+    /// paused, releases its stream and stays paused (a paused channel never
+    /// starts by itself; the next play re-opens).
+    private func abandonLiveRestart(_ why: String) {
+        if pauseIntended {
+            releasePausedLiveChannel(why)
+        } else {
+            reopenLive(reason: why)
+        }
+    }
+
+    /// « Direct »: back to the live edge, inside the same session (the
+    /// window is kept) — from a pause too, unless the session may be gone.
+    @objc private func liveReturnTapped() {
+        guard isLive else { return }
+        seeks.cancelPending()
+        if let pausedAt = livePausedAt {
+            let action = LivePlaybackPolicy.resumeAction(pausedFor: Date().timeIntervalSince(pausedAt),
+                                                         longestSilence: livePauseLongestSilence(now: Date()))
+            livePausedAt = nil
+            pauseIntended = false
+            #if os(iOS)
+            setPlayPauseIcon(playing: true)
+            #endif
+            if action == .reopenAtLiveEdge {
+                reopenLive(reason: "back to live after a pause the session may not have kept")
+                return
+            }
+        }
+        if liveReleasedWhilePaused {
+            liveReleasedWhilePaused = false
+            pauseIntended = false
+            reopenLive(reason: "back to live after a release during the pause")
+            return
+        }
+        pauseIntended = false
+        if !restartLive(atMs: .max, reason: "back to live") { refreshTimeUISoon() }
+        scheduleHideControls()
     }
 
     /// Shows/hides the centered loading spinner. Driven from playback start, the
@@ -1550,6 +1783,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // `paintPosition`'s two gates (HUD hidden, unchanged whole second)
         // swallow the rest.
         refreshTimeUI()
+        // A paused channel's heartbeat: the longest gap between two is how
+        // long the app was silent (suspended) during the pause.
+        if isLive, livePausedAt != nil {
+            let now = Date()
+            livePauseSilence = livePauseLongestSilence(now: now)
+            livePauseLastBeat = now
+        }
         if isLive { tickLiveProgramme() }
         renewLiveRenegotiationIfHealthy()
         checkFeedStall()
@@ -2836,10 +3076,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // « Chaînes » takes that gap back on a channel with a list, so the
         // cluster keeps a film's count in portrait.
         let statsNeighbour: UIButton = offersChannelList ? channelsButton : speedSlot
-        // The live row takes the (hidden) slider's place — and so its side
-        // reach on the iPhone Duo closed (`applySideColumnReach`).
+        // The live row (badge / « Direct », programme bar) sits on the
+        // time labels' row, above the timeshift slider — a channel has no
+        // film clock — and so keeps the slider's side reach on the iPhone
+        // Duo closed (`applySideColumnReach`).
         let liveRow = liveRowConstraints(leading: slider.leadingAnchor, trailing: slider.trailingAnchor,
-                                         centerY: slider.centerYAnchor, inset: 0)
+                                         centerY: timeLabel.centerYAnchor, inset: 0)
         // A channel in a narrow window: the title block goes under the
         // cluster, at full width — beside six icons it was cut to « Ba… »
         // (owner: a short label, never a truncation). Anything else keeps the
@@ -3187,11 +3429,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // when the bar is not focused.
         tvScrub.translatesAutoresizingMaskIntoConstraints = false
         tvScrub.accessibilityLabel = loc.localized("player.scrubBar")
-        // Every seek entry of the bar refuses a channel (no timeline): the bar
-        // is hidden there, these keep it inert even if reached (VoiceOver's
-        // adjust, a focus that outlived a swap).
+        // On a channel the bar spans its timeshift window (tune-in → live
+        // edge) and every entry seeks inside it (`scrubSpanMs`); none before
+        // the window exists (`seeksAllowed`).
         tvScrub.onSeek = { [weak self] delta in
-            guard let self, !self.isLive else { return }
+            guard let self, self.seeksAllowed else { return }
             let forward = delta >= 0
             self.seeks.skip(bySeconds: forward ? PlayerSkipConfig.intervalSeconds : -PlayerSkipConfig.intervalSeconds)
             self.showSkipGlyph(forward: forward)
@@ -3202,11 +3444,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // (no engine thrash), single seek committed on release.
         tvScrub.onScrubPreview = { [weak self] progress in
             // Before `isScrubbing` is set: only the commit clears it.
-            guard let self, !self.isLive else { return }
+            guard let self, self.seeksAllowed else { return }
             self.isScrubbing = true
             self.seeks.cancelPending() // a live drag supersedes a queued skip
             self.hideControlsWorkItem?.cancel()
-            let len = self.lengthMs
+            let len = self.scrubSpanMs
             guard len > 0 else { return }
             let target = Int32(Float(len) * progress)
             self.writeTimeLabels(position: target, lengthMs: len)
@@ -3215,9 +3457,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         tvScrub.onScrubCommit = { [weak self] progress in
             guard let self else { return }
             self.scrubPreview.isHidden = true
-            let len = self.lengthMs
+            let len = self.scrubSpanMs
             self.isScrubbing = false
-            guard len > 0, !self.isLive else { self.scheduleHideControls(); return }
+            guard len > 0, self.seeksAllowed else { self.scheduleHideControls(); return }
             let target = Int32(Float(len) * progress)
             // Hold the bar/labels at the target; the periodic tick keeps
             // showing it (not the stale pre-seek currentMs) until VLC's
@@ -3229,16 +3471,18 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.scheduleHideControls()
         }
         controlsContainer.addSubview(tvScrub)
-        // A channel's programme bar and its two times, on the bar's row.
+        // A channel's programme bar and its two times, on the time labels'
+        // row above the bar (a channel has no film clock; the bar itself is
+        // the timeshift window).
         setupLiveRow()
         NSLayoutConstraint.activate([
             liveStartLabel.leadingAnchor.constraint(equalTo: tvScrub.leadingAnchor),
-            liveStartLabel.centerYAnchor.constraint(equalTo: tvScrub.centerYAnchor),
+            liveStartLabel.centerYAnchor.constraint(equalTo: timeLabel.centerYAnchor),
             liveProgress.leadingAnchor.constraint(equalTo: liveStartLabel.trailingAnchor, constant: 20),
             liveProgress.trailingAnchor.constraint(equalTo: liveEndLabel.leadingAnchor, constant: -20),
-            liveProgress.centerYAnchor.constraint(equalTo: tvScrub.centerYAnchor),
+            liveProgress.centerYAnchor.constraint(equalTo: timeLabel.centerYAnchor),
             liveEndLabel.trailingAnchor.constraint(equalTo: tvScrub.trailingAnchor),
-            liveEndLabel.centerYAnchor.constraint(equalTo: tvScrub.centerYAnchor)
+            liveEndLabel.centerYAnchor.constraint(equalTo: timeLabel.centerYAnchor)
         ])
         // « EN DIRECT » after the channel's name (`applyLiveVisibility`
         // activates these on a channel only).
@@ -3266,6 +3510,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Same contract as the iOS transport row — see the note there.
         controlBar.addArrangedSubview(tvPrevButton)
         controlBar.addArrangedSubview(tvNextButton)
+        // « Direct » after the channel buttons, behind the live edge only.
+        controlBar.addArrangedSubview(liveReturnButton)
         refreshEpisodeButtons()
         controlBar.addArrangedSubview(tvAudioButton)
         controlBar.addArrangedSubview(tvSubtitleButton)
@@ -4100,7 +4346,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             skipFwdButton.widthAnchor.constraint(equalTo: skipBackButton.widthAnchor),
             playPauseButton.widthAnchor.constraint(equalTo: skipBackButton.widthAnchor, multiplier: 1.45)
         ]
-        var constraints: [NSLayoutConstraint] = playWidth + liveRowConstraints(
+        // A channel: the badge / « Direct » take the clock's slot at the
+        // block's start (the slider starts after them); the programme bar is
+        // the film bar's (« number · programme »), hidden here.
+        let liveSlot: [NSLayoutConstraint] = isLive
+            ? [timeLabel.widthAnchor.constraint(greaterThanOrEqualTo: liveStatusStack.widthAnchor)] : []
+        var constraints: [NSLayoutConstraint] = playWidth + liveSlot + liveRowConstraints(
             leading: scrubBlock.leadingAnchor, trailing: scrubBlock.trailingAnchor,
             centerY: scrubBlock.centerYAnchor, inset: 20
         ) + [
@@ -4405,18 +4656,19 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         if let done = endOfSeriesDoneButton, done.window != nil { return [done] }
         guard controlsContainer.alpha > 0 else { return [] }
         guard isLive else { return [tvScrub] }
-        // A channel has no scrub bar (hidden, so unfocusable). Every reveal
-        // re-asks this (`showControls` → `updateFocusIfNeeded`), so: keep the
-        // control-bar button the viewer stands on (after « Chaîne suivante »,
-        // the swap's end must not move them onto « précédente »); else the
-        // audio button — never hidden, and a second click there zaps nothing;
-        // else the bar. The « Chaînes » strip, just asked for, takes the first
-        // focus on the CURRENT channel; once there, a card held keeps it.
+        // A channel. Every reveal re-asks this (`showControls` →
+        // `updateFocusIfNeeded`), so: keep the control-bar button the viewer
+        // stands on (after « Chaîne suivante », the swap's end must not move
+        // them onto « précédente »); else its timeshift bar, as a film's (a
+        // click there pauses, never zaps); else the audio button; else the
+        // bar. The « Chaînes » strip, just asked for, takes the first focus
+        // on the CURRENT channel; once there, a card held keeps it.
         if channelStripVisible, channelStripWantsFocus, let card = channelStrip.currentCard { return [card] }
         // `!isHidden`: a button hidden under focus (a neighbour gone after a
         // zap) still reports `isFocused` until the engine moves on.
         if let focused = controlBar.arrangedSubviews.first(where: { $0.isFocused && !$0.isHidden }) { return [focused] }
         if channelStripVisible, let card = channelStrip.focusedCard { return [card] }
+        if !tvScrub.isHidden { return [tvScrub] }
         if !tvAudioButton.isHidden { return [tvAudioButton] }
         return [controlBar]
     }
@@ -5231,6 +5483,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     private func startPlayback() {
         hasValidTime = false
+        resetLiveTimeline()
         didApplyServerTrackDefaults = false
         trackRestore = nil
         pendingRememberedSubtitleOrdinal = nil
@@ -5473,8 +5726,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         case .playPause:
             return setPlayingFromRemote(!enginePlaying)
         case .seek:
-            // A channel has no timeline to seek in.
-            guard !isLive else { return false }
+            // A channel seeks inside its timeshift window once it has one
+            // (the funnel restarts its session at the clamped target).
+            guard !isLive || liveTimeline != nil else { return false }
             // Through `engineSeek`, the funnel every seek path shares: the
             // near-end clamp (libVLC refuses a seek to `lengthMs` and never
             // recovers) and the settle window that holds the spinner. Refused
@@ -6493,12 +6747,25 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             liveEndLabel.text = endText
             liveProgress.accessibilityLabel = hudA11y.programme(start: startText, end: endText)
         }
-        for view in [liveProgress, liveStartLabel, liveEndLabel] as [UIView] { view.isHidden = progress == nil }
+        liveProgrammeBarHasProgress = progress != nil
+        applyLiveProgrammeBarVisibility()
         updateChannelLogo(for: channel)
         renderOpeningLabel()
         #if os(iOS)
         refreshTabletopValues()
         #endif
+    }
+
+    /// The programme bar shows when the guide gives a progress — never in
+    /// table mode, where the timeshift slider fills the scrub block and the
+    /// film bar already reads « number · programme ».
+    private var liveProgrammeBarHasProgress = false
+    private func applyLiveProgrammeBarVisibility() {
+        var shown = isLive && liveProgrammeBarHasProgress
+        #if os(iOS)
+        shown = shown && layoutMode != .tabletop
+        #endif
+        for view in [liveProgress, liveStartLabel, liveEndLabel] as [UIView] { view.isHidden = !shown }
     }
 
     private func setProgrammeLineVisible(_ visible: Bool) {
@@ -6593,10 +6860,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         if hidden.contains(.chapters) { chaptersButton.isHidden = true }
         channelsButton.isHidden = !offersChannelList
         #else
-        // The bar gives way to the programme bar on its row; hidden, it also
-        // leaves the focus chain (`preferredFocusEnvironments` then names the
-        // control bar). The tvOS ±N skips have no button: their entries (the
-        // bar's clickpad, the hidden-HUD left / right) refuse a channel.
+        // A channel keeps the bar (its timeshift window; the programme bar
+        // sits on the time labels' row above it); hidden, the bar leaves the
+        // focus chain (`preferredFocusEnvironments` then names the control
+        // bar). The tvOS ±N skips have no button: the bar's clickpad skips
+        // inside the window; the hidden-HUD left / right only reveal.
         let scrubLosesFocus = hidden.contains(.scrub) && tvScrub.isFocused
         tvScrub.isHidden = hidden.contains(.scrub)
         if hidden.contains(.scrub) { isScrubbing = false }
@@ -6615,12 +6883,21 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         if hidden.contains(.nextUp), nextUpCard != nil { tearDownNextUpCard() }
         let live = isLive
         liveBadge.isHidden = !live
+        #if os(iOS)
+        liveStatusStack.isHidden = !live
+        applyLiveProgrammeBarVisibility()
+        #endif
+        // « Direct » is the position painter's (`paintLiveState`); a film
+        // never shows it, and a channel repaints it at once.
+        if !live { liveReturnButton.isHidden = true }
+        lastLiveBarProgress = -1
+        if live { paintLiveState(position: livePositionMs) }
         #if os(tvOS)
         // A channel's name is read from the sofa: the title block grows on a
         // channel only, and a film opened after one gets its 18 pt back.
         titleLabel.font = .systemFont(ofSize: live ? Self.tvLiveTitleFontSize : Self.tvTitleFontSize, weight: .semibold)
         let scale = live ? Self.tvLiveTitleFontSize / Self.tvTitleFontSize : 1
-        liveBadge.font = .systemFont(ofSize: (Self.tvLiveBadgeBaseFontSize * scale).rounded(), weight: .bold)
+        liveBadge.font = .monospacedDigitSystemFont(ofSize: (Self.tvLiveBadgeBaseFontSize * scale).rounded(), weight: .bold)
         programmeLabel.font = .systemFont(ofSize: (Self.tvProgrammeBaseFontSize * scale).rounded(), weight: .medium)
         #endif
         if !live {
@@ -6628,6 +6905,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             closeChannelsSurface()
             liveOpening = nil
             openingLabel.isHidden = true
+            liveProgrammeBarHasProgress = false
             for view in [liveProgress, liveStartLabel, liveEndLabel] as [UIView] { view.isHidden = true }
             programmeLabel.text = nil
             setProgrammeLineVisible(false)
@@ -6761,8 +7039,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         ])
     }
 
-    /// The badge, the programme bar and its two times (iOS: the scrub bar's
-    /// row; tvOS: the badge after the title, the rest on `tvScrub`'s row).
+    /// The badge, « Direct », the programme bar and its two times (iOS: the
+    /// time labels' row above the timeshift slider; tvOS: the badge after the
+    /// title, « Direct » in the control bar, the programme on the time
+    /// labels' row).
     private func setupLiveRow() {
         #if os(tvOS)
         let badgeFont: CGFloat = Self.tvLiveBadgeBaseFontSize
@@ -6773,12 +7053,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #endif
         liveBadge.text = loc.localized("player.live.badge")
         liveBadge.accessibilityLabel = hudA11y.liveBadge
-        liveBadge.font = .systemFont(ofSize: badgeFont, weight: .bold)
+        // Monospaced digits: « −1:24 » must not jitter as it counts.
+        liveBadge.font = .monospacedDigitSystemFont(ofSize: badgeFont, weight: .bold)
         liveBadge.textColor = Self.accentColor()
         liveBadge.backgroundColor = UIColor.black.withAlphaComponent(0.45)
         liveBadge.clipsToBounds = true
         liveBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
         liveBadge.setContentHuggingPriority(.required, for: .horizontal)
+        configureLiveReturnButton()
         liveProgress.progressTintColor = .white
         // Chrome, not a control: a tap on it toggles the HUD like the empty
         // area around it (`PassthroughView` lets only non-hit views through);
@@ -6793,11 +7075,66 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             label.setContentCompressionResistancePriority(.required, for: .horizontal)
             label.setContentHuggingPriority(.required, for: .horizontal)
         }
-        for view in [liveBadge, liveStartLabel, liveProgress, liveEndLabel] as [UIView] {
+        #if os(iOS)
+        liveStatusStack.axis = .horizontal
+        liveStatusStack.alignment = .center
+        liveStatusStack.spacing = 8
+        liveStatusStack.addArrangedSubview(liveBadge)
+        liveStatusStack.addArrangedSubview(liveReturnButton)
+        let rowViews: [UIView] = [liveStatusStack, liveStartLabel, liveProgress, liveEndLabel]
+        #else
+        let rowViews: [UIView] = [liveBadge, liveStartLabel, liveProgress, liveEndLabel]
+        #endif
+        for view in rowViews {
             view.translatesAutoresizingMaskIntoConstraints = false
             view.isHidden = true
             controlsContainer.addSubview(view)
         }
+    }
+
+    /// « Direct »: a short label that is never truncated, the accent on a
+    /// dark capsule like the badge (no grey button), its VoiceOver label the
+    /// whole action (« Revenir au direct »). Hidden until the viewer is behind.
+    private func configureLiveReturnButton() {
+        var cfg = UIButton.Configuration.plain()
+        #if os(tvOS)
+        let pointSize: CGFloat = 26
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 24, bottom: 14, trailing: 24)
+        #else
+        let pointSize: CGFloat = 13
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
+        cfg.background.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        cfg.cornerStyle = .capsule
+        #endif
+        cfg.image = UIImage(systemName: "arrow.right.to.line",
+                            withConfiguration: UIImage.SymbolConfiguration(pointSize: pointSize, weight: .bold))
+        cfg.imagePadding = 6
+        var title = AttributedString(loc.localized("player.live.return"))
+        title.uiKit.font = .systemFont(ofSize: pointSize, weight: .bold)
+        cfg.attributedTitle = title
+        cfg.baseForegroundColor = Self.accentColor()
+        cfg.titleLineBreakMode = .byClipping
+        liveReturnButton.configuration = cfg
+        liveReturnButton.accessibilityLabel = hudA11y.returnToLive
+        liveReturnButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        liveReturnButton.setContentHuggingPriority(.required, for: .horizontal)
+        liveReturnButton.translatesAutoresizingMaskIntoConstraints = false
+        #if os(tvOS)
+        liveReturnButton.addTarget(self, action: #selector(liveReturnTapped), for: .primaryActionTriggered)
+        // Its focus must read from the sofa: the white platter of the control
+        // bar's other buttons (a titled button drew none on the simulator).
+        let accent = Self.accentColor()
+        liveReturnButton.configurationUpdateHandler = { button in
+            guard var config = button.configuration else { return }
+            config.background.backgroundColor = button.isFocused ? .white : .clear
+            config.baseForegroundColor = button.isFocused ? .black : accent
+            config.cornerStyle = .capsule
+            button.configuration = config
+        }
+        #else
+        liveReturnButton.addTarget(self, action: #selector(liveReturnTapped), for: .touchUpInside)
+        #endif
+        liveReturnButton.isHidden = true
     }
 
     #if os(iOS)
@@ -6806,9 +7143,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private func liveRowConstraints(leading: NSLayoutXAxisAnchor, trailing: NSLayoutXAxisAnchor,
                                     centerY: NSLayoutYAxisAnchor, inset: CGFloat) -> [NSLayoutConstraint] {
         [
-            liveBadge.leadingAnchor.constraint(equalTo: leading, constant: inset),
-            liveBadge.centerYAnchor.constraint(equalTo: centerY),
-            liveStartLabel.leadingAnchor.constraint(equalTo: liveBadge.trailingAnchor, constant: 12),
+            liveStatusStack.leadingAnchor.constraint(equalTo: leading, constant: inset),
+            liveStatusStack.centerYAnchor.constraint(equalTo: centerY),
+            liveStartLabel.leadingAnchor.constraint(equalTo: liveStatusStack.trailingAnchor, constant: 12),
             liveStartLabel.centerYAnchor.constraint(equalTo: centerY),
             liveProgress.leadingAnchor.constraint(equalTo: liveStartLabel.trailingAnchor, constant: 12),
             liveProgress.trailingAnchor.constraint(equalTo: liveEndLabel.leadingAnchor, constant: -12),
@@ -6839,6 +7176,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         liveSwapGeneration = gen
         livePausedAt = nil
         liveReleasedWhilePaused = false // this swap opens a fresh stream
+        // A new session: its window starts at its own tune-in.
+        resetLiveTimeline()
         liveHealthySeconds = 0
         beginOpenLoading()
         // The outgoing media's own watchdog is moot; the next open arms its own.
@@ -6900,6 +7239,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         guard !liveReleasedWhilePaused else { return }
         logger.notice("live channel \(self.itemId, privacy: .public) paused: \(why, privacy: .public) — stream released, re-opened on play")
         liveReleasedWhilePaused = true
+        // A restart on its way restarted a stream now released.
+        liveRestartTargetMs = nil
+        liveRestartWatchdog?.cancel()
         cancelOpenWatchdog()
         seeks.endSettle()
         progressTimer?.invalidate()
@@ -7052,6 +7394,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// (`viewWillDisappear`) silent.
     private func giveUpOnLiveChannel(_ why: String, restricted: Bool = false) {
         logger.error("live channel \(self.itemId, privacy: .public): \(why, privacy: .public) — giving up")
+        liveRestartTargetMs = nil
+        liveRestartWatchdog?.cancel()
         cancelOpenWatchdog()
         seeks.endSettle()
         progressTimer?.invalidate()
@@ -7205,8 +7549,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             pendingTapWork?.cancel()
             pendingTapWork = nil
             lastTapTime = 0
-            // A channel has no timeline: a double tap seeks nothing.
-            guard !isLive else { return }
+            // A channel seeks inside its window — none before it exists.
+            guard seeksAllowed else { return }
             if x < view.bounds.width / 2 {
                 seeks.skip(bySeconds: -PlayerSkipConfig.intervalSeconds)
                 showSkipGlyph(forward: false)
@@ -7345,16 +7689,16 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     // The funnel of the ±10 s buttons, the VoiceOver adjust of the scrub bar
-    // and the keyboard arrows: inert on a channel even if reached.
+    // and the keyboard arrows: on a channel, inside its window only.
     @objc private func iosSkipBack() {
-        guard !isLive else { return }
+        guard seeksAllowed else { return }
         seeks.skip(bySeconds: -PlayerSkipConfig.intervalSeconds)
         showSkipGlyph(forward: false)
         scheduleHideControls()
     }
 
     @objc private func iosSkipForward() {
-        guard !isLive else { return }
+        guard seeksAllowed else { return }
         seeks.skip(bySeconds: PlayerSkipConfig.intervalSeconds)
         showSkipGlyph(forward: true)
         scheduleHideControls()
@@ -7392,13 +7736,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     @objc private func keyTogglePlayPause() { showControls(); playPauseTapped() }
-    // No seek on a live channel: the arrows only show the controls.
-    @objc private func keySeekBackward() { showControls(); if !isLive { iosSkipBack() } }
-    @objc private func keySeekForward() { showControls(); if !isLive { iosSkipForward() } }
+    // A channel seeks inside its window (`iosSkipBack` / `iosSkipForward` gate it).
+    @objc private func keySeekBackward() { showControls(); iosSkipBack() }
+    @objc private func keySeekForward() { showControls(); iosSkipForward() }
 
     @objc private func scrubberTouchDown() {
-        // Hidden on a channel; never a drag that could seek one.
-        guard !isLive else { return }
+        // A channel drags inside its window, once it has one.
+        guard seeksAllowed else { return }
         isScrubbing = true
         seeks.cancelPending() // a live drag supersedes a queued skip
         // Freeze the HUD for the whole drag — re-armed on touch-up.
@@ -7423,12 +7767,20 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         //
         // Testing `isTracking` and still falling through is NOT enough: that
         // fixes the flag but keeps the cancel, which leaves the HUD up for good.
-        guard slider.isTracking, !isLive else { return }
+        guard slider.isTracking, seeksAllowed else { return }
         isScrubbing = true
         hideControlsWorkItem?.cancel()
-        let length = lengthMs
+        let length = scrubSpanMs
         guard length > 0 else { return }
-        timeLabel.text = PlayerTimeFormat.ms(Int32(Float(length) * slider.value))
+        let target = Int32(Float(length) * slider.value)
+        if isLive {
+            // The badge previews where the release lands: « EN DIRECT » at
+            // the far right, else how far behind.
+            paintLiveState(position: target, preview: true)
+            updateScrubPreview()
+            return
+        }
+        timeLabel.text = PlayerTimeFormat.ms(target)
         // Only `timeLabel` is written here, so the mirror no longer describes the
         // screen — drop it rather than record a half-truth.
         lastPaintedPosition = nil
@@ -7437,8 +7789,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     @objc private func scrubberDone() {
         scrubPreview.isHidden = true
-        let length = lengthMs
-        guard length > 0, !isLive else {
+        let length = scrubSpanMs
+        guard length > 0, seeksAllowed else {
             isScrubbing = false
             #if os(iOS)
             if layoutModePending { applyLayoutMode(force: true) }
@@ -8397,6 +8749,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         refreshTimeUI()
         if currentMs > 0 {
             let firstFrame = !hasValidTime
+            // A channel's first tick anchors its timeline, or checks that a
+            // restart landed where it was asked (else it re-opens: stop here).
+            // Not a tick of a stream a swap or the give-up already closed.
+            if firstFrame, isLive, !liveSwapInFlight, errorAlert == nil, !noteLiveFirstTick() { return }
             hasValidTime = true; noteMediaOpened()
             #if os(iOS)
             if firstFrame, tabletopThumbnail == nil { refreshTabletopThumbnail() }
@@ -8417,7 +8773,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // A re-opened media (rebuild, retry) plays on open; the viewer had
         // paused. After the resume seek, never before it: paused, the engine
         // sends no more time updates, and the seek would never leave.
-        if pauseOnOpen, !startSeekPending {
+        // A channel's restart pauses on its first REAL tick (libVLC reads 0
+        // before it): paused earlier, it never ticks and never lands.
+        if pauseOnOpen, !startSeekPending, !(isLive && liveRestartTargetMs != nil) {
             pauseOnOpen = false
             stampLivePause()
             player.pause()
@@ -8443,6 +8801,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// as a mirror of the screen. Scrub previews paint a *target* position
     /// through here too, which is exactly the value the labels then show.
     private func writeTimeLabels(position ms: Int32, lengthMs: Int32) {
+        // A channel has no film clock: its badge says where the viewer is.
+        if isLive {
+            paintLiveState(position: ms, preview: isScrubbing)
+            return
+        }
         timeLabel.text = PlayerTimeFormat.ms(ms)
         durationLabel.text = "-" + PlayerTimeFormat.ms(max(0, lengthMs - ms))
         lastPaintedPosition = (ms / 1000, lengthMs)
@@ -8499,6 +8862,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     ///    is never swallowed.
     private func paintPosition(_ ms: Int32, lengthMs: Int32) {
         guard controlsVisible else { return }
+        // A channel: the bar over its window and the badge, whose offset
+        // grows during a pause while the position does not move — so not
+        // behind the same-second gate below.
+        if isLive {
+            paintLiveState(position: ms)
+            return
+        }
         if let last = lastPaintedPosition, last.seconds == ms / 1000, last.lengthMs == lengthMs { return }
         writeTimeLabels(position: ms, lengthMs: lengthMs)
         guard lengthMs > 0 else { return }
@@ -8513,6 +8883,71 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// a rapid scrub burst coalesces instead of stacking dozens of closures
     /// (each call cancels the previous follow-ups before scheduling fresh ones).
     private var pendingTimeRefreshes: [DispatchWorkItem] = []
+
+    /// The span the scrub bar maps onto: a film's length; a channel's
+    /// timeshift window, tune-in → live edge (0 before its first tick).
+    private var scrubSpanMs: Int32 {
+        isLive ? (liveTimeline?.edgeMs(at: Date()) ?? 0) : lengthMs
+    }
+
+    /// Whether a seek entry may act: always on a film, on a channel once its
+    /// window exists.
+    private var seeksAllowed: Bool { !isLive || liveTimeline != nil }
+
+    /// A channel's half of the position painter: the bar over its window,
+    /// the badge — « EN DIRECT » in the accent at the live edge, else the
+    /// offset behind it (« −1:24 ») — « Direct » shown only behind, and the
+    /// spoken value of both. `preview` (a drag in progress): where the
+    /// release would land, the bar left to the finger.
+    private func paintLiveState(position ms: Int32, preview: Bool = false) {
+        let now = Date()
+        let atEdge: Bool
+        let offset: Int32
+        let progress: Float
+        if let timeline = liveTimeline {
+            atEdge = preview ? ms >= timeline.maxTargetMs(at: now) : timeline.isAtLiveEdge(position: ms, at: now)
+            offset = atEdge ? 0 : timeline.offsetMs(position: ms, at: now)
+            progress = timeline.progress(position: ms, at: now)
+        } else {
+            // Opening: the session starts at the edge.
+            atEdge = true
+            offset = 0
+            progress = 1
+        }
+        let text = atEdge ? loc.localized("player.live.badge") : LivePlaybackPolicy.offsetText(offset)
+        if liveBadge.text != text {
+            liveBadge.text = text
+            liveBadge.textColor = atEdge ? Self.accentColor() : .white
+            let spoken = atEdge ? hudA11y.liveBadge
+                : hudA11y.behindLive(PlayerTimeFormat.spoken(offset, using: spokenTime))
+            liveBadge.accessibilityLabel = spoken
+            #if os(iOS)
+            slider.accessibilityValue = spoken
+            #else
+            tvScrub.accessibilityValue = spoken
+            #endif
+        }
+        guard !preview else { return }
+        if liveReturnButton.isHidden != atEdge {
+            #if os(tvOS)
+            // Focus on « Direct » as it goes: back to the bar.
+            let losesFocus = atEdge && liveReturnButton.isFocused
+            #endif
+            liveReturnButton.isHidden = atEdge
+            #if os(tvOS)
+            if losesFocus { setNeedsFocusUpdate() }
+            #endif
+        }
+        // The bar moves by whole thousandths (a 1-hour window: 3.6 s).
+        guard !isScrubbing, abs(progress - lastLiveBarProgress) >= 0.001 || progress == 1 && lastLiveBarProgress != 1 else { return }
+        lastLiveBarProgress = progress
+        #if os(iOS)
+        slider.value = progress
+        #else
+        updateScrubBar(progress: progress)
+        #endif
+    }
+    private var lastLiveBarProgress: Float = -1
 
     /// Refreshes now and again shortly after — VLC applies a seek asynchronously,
     /// so `mediaPlayer.time` may not reflect the new position for a beat.
