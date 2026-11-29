@@ -922,6 +922,53 @@ extension MenuConfigStoreTests {
             #expect(store.libraryEntries.first { $0.id == MenuEntry.liveTvID }?.enabled == false)
         }
 
+        @Test("the cap applied at a load never switches an entry off to make room for « TV »")
+        func loadCapIgnoresTV() {
+            clearMenuDefaults()
+            defer { clearMenuDefaults() }
+            // The five on, « TV » on too — reachable when the user filled the
+            // slot « TV » left while it was hidden.
+            let stored: [MenuEntry] = [
+                .init(id: MenuEntry.homeID, enabled: true),
+                .init(id: MenuEntry.moviesID, enabled: true),
+                .init(id: MenuEntry.seriesID, enabled: true),
+                .init(id: MenuEntry.liveTvID, enabled: true),
+                .init(id: MenuEntry.searchID, enabled: true),
+                .init(id: MenuEntry.settingsID, enabled: true)
+            ]
+            let profile = MenuProfile(mode: .custom, customKind: .contentType,
+                                      contentTypeEntries: stored, libraryEntries: [], availableViews: [])
+            if let data = try? JSONEncoder().encode(["server-tv": profile]) {
+                UserDefaults.standard.set(data, forKey: SettingsKey.menuProfiles)
+            }
+
+            // Live TV already known when the profile loads (launch timing).
+            let store = MenuConfigStore(capacity: 5)
+            store.setLiveTvAvailable(true)
+            store.activate(serverId: "server-tv", knownServerIds: ["server-tv"])
+
+            #expect(store.contentTypeEntries == stored, "no entry switched off by the load")
+            // …and the bar still holds its capacity: « TV » is the one left out.
+            #expect(store.resolvedTabs.map(\.id) == Self.canonicalTabs)
+        }
+
+        @Test("the never-empty fallback of a customised menu never adds « TV » (R2)")
+        func customFallbackWithoutTV() {
+            clearMenuDefaults()
+            defer { clearMenuDefaults() }
+            // custom + library with nothing stored yet (a legacy seed without
+            // the library key) — the resolution is empty and falls back.
+            let profile = MenuProfile(mode: .custom, customKind: .library,
+                                      contentTypeEntries: MenuConfigStore.defaultContentTypeEntries,
+                                      libraryEntries: [], availableViews: [])
+            if let data = try? JSONEncoder().encode(["server-tv": profile]) {
+                UserDefaults.standard.set(data, forKey: SettingsKey.menuProfiles)
+            }
+            let store = makeStore(capacity: 6)
+            store.setLiveTvAvailable(true)
+            #expect(store.resolvedTabs.map(\.id) == Self.canonicalTabs)
+        }
+
         @Test("library mode: a Live TV view is never a library tab; the built-in entry resolves to .liveTv")
         func libraryModeUsesBuiltInEntry() async {
             clearMenuDefaults()

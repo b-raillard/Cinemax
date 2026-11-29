@@ -319,15 +319,18 @@ final class MenuConfigStore {
     /// Trims the enabled flags of `entries` so the total enabled count does
     /// not exceed `capacity`. Mandatory entries always stay enabled;
     /// excess non-mandatory entries get their `enabled` flipped to false,
-    /// starting from the tail of the list. A hidden « TV » entry is neither
-    /// counted nor trimmed (`MenuTabPolicy.enabledCount`).
+    /// starting from the tail of the list. « TV » is neither counted nor
+    /// trimmed, WHATEVER Live TV's availability: the cap applied at a profile
+    /// load must never switch off an entry the user had on to make room for
+    /// « TV » — and launch timing decides whether availability is known yet.
+    /// The bar still never exceeds `capacity` through « TV » (`shownEntries`).
     private func applyCap(to entries: [MenuEntry]) -> [MenuEntry] {
         let mandatoryEnabled = entries.filter { $0.isMandatory && $0.enabled }.count
         let nonMandatoryBudget = max(0, capacity - mandatoryEnabled)
         var nonMandatoryUsed = 0
         return entries.map { entry in
             if !entry.enabled || entry.isMandatory { return entry }
-            if entry.id == MenuEntry.liveTvID, !liveTvAvailable { return entry }
+            if entry.id == MenuEntry.liveTvID { return entry }
             if nonMandatoryUsed < nonMandatoryBudget {
                 nonMandatoryUsed += 1
                 return entry
@@ -842,7 +845,9 @@ final class MenuConfigStore {
     /// with no recovery affordance. A custom/library resolution can
     /// legitimately come up empty (library cache invalidated by a server
     /// switch, then a fresh login that hasn't re-fetched views yet), so an
-    /// empty resolution falls back to the canonical default 5.
+    /// empty resolution falls back to the canonical default 5 — WITHOUT
+    /// « TV »: the profile is customised, and « TV » never switches itself
+    /// on in a customised menu (R2).
     private func computeResolvedTabs() -> [ResolvedTab] {
         let resolved: [ResolvedTab]
         switch mode {
@@ -853,13 +858,17 @@ final class MenuConfigStore {
             case .library: resolved = resolveLibrary()
             }
         }
-        return resolved.isEmpty ? defaultResolved : resolved
+        return resolved.isEmpty ? defaultTabs(withLiveTv: false) : resolved
     }
 
     /// The canonical five, plus « TV » after « Séries » on a 6-slot bar while
     /// Live TV is available (`MenuTabPolicy.defaultIDs`).
     private var defaultResolved: [ResolvedTab] {
-        MenuTabPolicy.defaultIDs(liveTvAvailable: liveTvAvailable, capacity: capacity)
+        defaultTabs(withLiveTv: liveTvAvailable)
+    }
+
+    private func defaultTabs(withLiveTv: Bool) -> [ResolvedTab] {
+        MenuTabPolicy.defaultIDs(liveTvAvailable: withLiveTv, capacity: capacity)
             .compactMap { builtinTab(for: $0) }
     }
 
