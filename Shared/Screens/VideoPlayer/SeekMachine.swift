@@ -218,6 +218,15 @@ final class SeekMachine {
         pendingTargetMs = target
     }
 
+    /// The engine reached the committed target on its own terms — a live
+    /// channel's restart, whose first tick may land up to 4 s PAST the target
+    /// (`LivePlaybackPolicy.restartLanded`), where `displayPosition`'s 1.2 s
+    /// test would hold the bar at the target until the next seek. Stops
+    /// holding the HUD; a skip still accumulating keeps its target.
+    func releaseCommittedTarget() {
+        if commitWork == nil { pendingTargetMs = nil }
+    }
+
     /// Drop any uncommitted skip (scrub takeover, media reload, teardown) so a
     /// stale target can't seek the wrong position / a freshly-loaded episode.
     func cancelPending() {

@@ -94,6 +94,59 @@ struct LivePlaybackPolicyTests {
         #expect(timeline.progress(position: 45_000, at: now) == 0.5)
     }
 
+    @Test("A +10 clamped at one date and committed 0.3 s later still returns to the edge")
+    func edgeSnapAcrossTheCommitDelay() {
+        // Review 29/11, I1: `SeekMachine` clamps a ±N when pressed and commits
+        // it `commitDelay` later; compared at the second date the clamped
+        // target was always short of the moving edge.
+        let tuneIn = Date(timeIntervalSince1970: 1_000_000)
+        var timeline = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        let pressed = tuneIn.addingTimeInterval(120)
+        timeline.notePause()
+        let clampedAtPress = timeline.clamp(500_000, at: pressed)          // the +10 at the edge
+        let committed = pressed.addingTimeInterval(0.3) // SeekMachine.commitDelay
+        let target = timeline.reposition(to: clampedAtPress, at: committed)
+        #expect(timeline.isAtLiveEdge(position: target, at: committed))
+        #expect(target == timeline.maxTargetMs(at: committed))              // snapped to the edge
+        // −10 then +10, the −10 landed up to 3 s early: still the edge
+        // (`edgeSnapSlackMs`); a −10 from the edge never snaps.
+        timeline.notePause()
+        #expect(timeline.reposition(to: timeline.maxTargetMs(at: committed) - 3_900, at: committed)
+            == timeline.maxTargetMs(at: committed))
+        #expect(timeline.followsEdge)
+        let back = timeline.maxTargetMs(at: committed) - 10_000
+        #expect(timeline.reposition(to: back, at: committed) == back)
+        #expect(!timeline.followsEdge)
+    }
+
+    @Test("Untouched watching that drifts behind is re-based while it follows the edge; a stall or a viewer behind is not")
+    func driftIsRebasedOnlyWhileFollowingSteadily() {
+        // Review 29/11, I3 (measured: ~+2 s in 18 min untouched).
+        let tuneIn = Date(timeIntervalSince1970: 1_000_000)
+        var timeline = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        let now = tuneIn.addingTimeInterval(1800)
+        // 3.5 s behind after 30 min, the playhead moved 9.9 s in 10 s: re-based.
+        let rebased = timeline.followPlayhead(position: 1_796_500, advancedMs: 9_900, over: 10, at: now)
+        #expect(rebased)
+        #expect(timeline.offsetMs(position: 1_796_500, at: now) == LiveTimeline.rebasedOffsetMs)
+        #expect(timeline.isAtLiveEdge(position: 1_796_500, at: now))
+        // Small jitter (≤ 3 s) is left alone.
+        var jitter = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        let jitterRebased = jitter.followPlayhead(position: 1_797_500, advancedMs: 10_000, over: 10, at: now)
+        #expect(!jitterRebased)
+        // A stalled playhead is never re-based: the drift guard must see it.
+        var stalled = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        let stalledRebased = stalled.followPlayhead(position: 1_780_000, advancedMs: 2_000, over: 10, at: now)
+        #expect(!stalledRebased)
+        #expect(!stalled.isAtLiveEdge(position: 1_780_000, at: now.addingTimeInterval(10)))
+        // A viewer behind the edge keeps his offset.
+        var behind = LiveTimeline(anchorPositionMs: 0, at: tuneIn)
+        behind.notePause()
+        let behindRebased = behind.followPlayhead(position: 1_700_000, advancedMs: 10_000, over: 10, at: now)
+        #expect(!behindRebased)
+        #expect(behind.offsetMs(position: 1_700_000, at: now) == 100_000)
+    }
+
     @Test("Back to the edge of a session older than half an hour re-opens instead of restarting")
     func edgeOfAnOldSessionReopens() {
         let tuneIn = Date(timeIntervalSince1970: 1_000_000)
@@ -168,6 +221,24 @@ struct LivePlaybackPolicyTests {
         // Ended longer ago than the cache can explain (an offline read keeps
         // the last list): back to the minute cadence, not a 15 s poll for ever.
         #expect(LivePlaybackPolicy.programmeRefreshDelay(programEnd: now.addingTimeInterval(-76), now: now) == 60)
+    }
+
+    @Test("A restart that fails before its first tick is the restart's, never the channel's")
+    func restartFailureIsAbandoned() {
+        // Review 29/11, I2: an `.error` of a restart spent the re-negotiation
+        // or raised « La chaîne ne répond plus ».
+        #expect(LivePlaybackPolicy.failureAction(didRenegotiate: false, reopenInFlight: false,
+                                                 alertShowing: false, restartInFlight: true) == .abandonRestart)
+        #expect(LivePlaybackPolicy.failureAction(didRenegotiate: true, reopenInFlight: false,
+                                                 alertShowing: false, restartInFlight: true) == .abandonRestart)
+        // In-flight signals still win: a swap or the alert owns the screen.
+        #expect(LivePlaybackPolicy.failureAction(didRenegotiate: false, reopenInFlight: true,
+                                                 alertShowing: false, restartInFlight: true) == .ignore)
+        #expect(LivePlaybackPolicy.failureAction(didRenegotiate: false, reopenInFlight: false,
+                                                 alertShowing: true, restartInFlight: true) == .ignore)
+        // No restart on its way: unchanged.
+        #expect(LivePlaybackPolicy.failureAction(didRenegotiate: false, reopenInFlight: false,
+                                                 alertShowing: false, restartInFlight: false) == .renegotiate)
     }
 
     @Test("A programme title is never shown past its end")

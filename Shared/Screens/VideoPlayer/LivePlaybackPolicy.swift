@@ -61,14 +61,21 @@ enum LivePlaybackPolicy {
         return delta >= -Int(restartEarlyToleranceMs) && delta <= Int(restartLateToleranceMs)
     }
 
-    enum FailureAction: Equatable { case ignore, renegotiate, giveUp }
+    enum FailureAction: Equatable { case ignore, renegotiate, giveUp, abandonRestart }
 
     /// A live failure gets ONE fresh negotiation (a channel's stream URL is
     /// session-bound, retrying the same one is pointless), then gives up.
     /// `.ignore` while a re-open is already in flight or the alert is up:
-    /// the abandoned stream's own trailing stop must not count as a second failure.
-    static func failureAction(didRenegotiate: Bool, reopenInFlight: Bool, alertShowing: Bool) -> FailureAction {
+    /// the abandoned stream's own trailing stop must not count as a second
+    /// failure. A failure of a RESTART still on its way (timeshift: an
+    /// `.error`, a never-opened stop) is the restart's, not the channel's:
+    /// it ends as its timeout and its mis-landing do (`.abandonRestart` — a
+    /// re-open at the live edge, or a release when paused), never spending
+    /// the re-negotiation nor raising « La chaîne ne répond plus ».
+    static func failureAction(didRenegotiate: Bool, reopenInFlight: Bool, alertShowing: Bool,
+                              restartInFlight: Bool = false) -> FailureAction {
         if reopenInFlight || alertShowing { return .ignore }
+        if restartInFlight { return .abandonRestart }
         return didRenegotiate ? .giveUp : .renegotiate
     }
 
@@ -170,6 +177,15 @@ struct LiveTimeline: Equatable, Sendable {
     static let windowStartMs: Int32 = 1000
     /// How far before the computed edge a reposition aims at most.
     static let edgeMarginMs: Int32 = 1000
+    /// A reposition this close to the furthest target IS a return to the
+    /// edge: a ±N is clamped when pressed and committed `SeekMachine.commitDelay`
+    /// (0.3 s) later, when the edge has moved on — compared at the second
+    /// date, a +10 at the edge never came back to « EN DIRECT » (review
+    /// 29/11). 4 s covers that delay AND a restart's early landing (down to
+    /// −3 s on the bench), so −10 then +10 comes back too (seen on the
+    /// iPhone: a −10 landed 0.9 s early, the +10 snapped); a −10 never falls
+    /// in it.
+    static let edgeSnapSlackMs: Int32 = 4000
     /// Past this behind the edge, the timeline no longer says « live ».
     static let driftToleranceMs: Int32 = 10_000
     /// Past this session age, a reposition TO THE EDGE (« Direct », a scrub
@@ -182,9 +198,10 @@ struct LiveTimeline: Equatable, Sendable {
     /// restarts with it — which also makes the next pauses fast again.
     static let edgeRestartAgeLimit: TimeInterval = 1800
 
-    /// libVLC's time at the session's first tick, and when that tick came.
-    let anchorPositionMs: Int32
-    let anchorDate: Date
+    /// libVLC's time at the session's first tick, and when that tick came —
+    /// re-based while the viewer follows the edge (`followPlayhead`).
+    private(set) var anchorPositionMs: Int32
+    private(set) var anchorDate: Date
     /// The viewer follows the live edge (see the type's note).
     private(set) var followsEdge = true
 
@@ -230,8 +247,9 @@ struct LiveTimeline: Equatable, Sendable {
     /// short of it, he is behind.
     mutating func reposition(to target: Int32, at now: Date) -> Int32 {
         let clamped = clamp(target, at: now)
-        followsEdge = clamped >= maxTargetMs(at: now)
-        return clamped
+        let maxTarget = maxTargetMs(at: now)
+        followsEdge = clamped >= maxTarget - Self.edgeSnapSlackMs
+        return followsEdge ? maxTarget : clamped
     }
 
     /// The session is old enough that going back to the edge re-opens it
@@ -243,6 +261,30 @@ struct LiveTimeline: Equatable, Sendable {
     /// The live edge's restart target (« Direct »).
     mutating func returnToLive(at now: Date) -> Int32 {
         reposition(to: maxTargetMs(at: now), at: now)
+    }
+
+    /// Untouched watching falls behind the wall clock: on the bench (Apple
+    /// TV, 29/11, one untouched hour) the offset grew from ~1 s to ~3 s in
+    /// 18 min — on track to cross `driftToleranceMs` after ~80 min and flip
+    /// « EN DIRECT » to « −0:10 » with nobody touching anything (review I3).
+    /// So while the viewer follows the edge and the playhead advanced
+    /// STEADILY over the sample (`steadyAdvanceRatio` of the wall time), an
+    /// offset past `rebaseThresholdMs` re-bases the edge on the playhead
+    /// (`rebasedOffsetMs` ahead of it, the fresh-open offset). A stalled
+    /// playhead is never re-based: the drift guard still sees it.
+    static let rebaseThresholdMs: Int32 = 3000
+    static let rebasedOffsetMs: Int32 = 1000
+    static let steadyAdvanceRatio = 0.8
+
+    /// Returns whether the edge was re-based.
+    @discardableResult
+    mutating func followPlayhead(position: Int32, advancedMs: Int32, over elapsed: TimeInterval, at now: Date) -> Bool {
+        guard followsEdge, elapsed > 0,
+              Double(advancedMs) >= Self.steadyAdvanceRatio * elapsed * 1000,
+              offsetMs(position: position, at: now) > Self.rebaseThresholdMs else { return false }
+        anchorPositionMs = position + Self.rebasedOffsetMs
+        anchorDate = now
+        return true
     }
 
     /// A pause leaves the edge: the session goes on without the viewer.

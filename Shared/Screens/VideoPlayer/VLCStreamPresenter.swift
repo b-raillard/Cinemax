@@ -1436,8 +1436,21 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// (no timeline yet, a swap or the alert owns the screen).
     @discardableResult
     private func restartLive(atMs requested: Int32, reason: String) -> Bool {
-        guard isLive, !isTearingDown, !liveSwapInFlight, errorAlert == nil,
+        // Never on a stream the app has closed (released during a pause,
+        // given up on): its URL would start an orphan transcode nobody stops
+        // (bench 29/11, review C1 — the kill timer reaped it 64 s later).
+        guard isLive, !isTearingDown, !liveSwapInFlight, errorAlert == nil, !liveReleasedWhilePaused,
               var timeline = liveTimeline else { return false }
+        // A seek during a pause the session may not have survived (too long,
+        // or the app silent): restarting it started a NEW 6 s transcode under
+        // the old session (bench 29/11). Release it and keep the pause — the
+        // next play re-opens at the live edge.
+        if let pausedAt = livePausedAt,
+           LivePlaybackPolicy.resumeAction(pausedFor: Date().timeIntervalSince(pausedAt),
+                                           longestSilence: livePauseLongestSilence(now: Date())) == .reopenAtLiveEdge {
+            releasePausedLiveChannel("\(reason) after a pause the session may not have kept")
+            return false
+        }
         let now = Date()
         let target = timeline.reposition(to: requested, at: now)
         liveTimeline = timeline
@@ -1455,6 +1468,16 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         logger.notice("live restart of \(self.itemId, privacy: .public) at \(target, privacy: .public) ms — \(reason, privacy: .public)")
         liveRestartTargetMs = target
         liveRestartStartedAt = Date()
+        // The new media re-selects its defaults: carry the tracks on screen
+        // over (as a rebuild does — `applyServerTrackDefaultsIfNeeded`), and
+        // invalidate a picker opened on the old media's track objects.
+        if didApplyServerTrackDefaults, !player.audioTracks.isEmpty {
+            trackRestore = (audio: player.selectedAudioTrack.flatMap { player.audioTracks.firstIndex(of: $0) },
+                            subtitle: player.selectedSubtitleTrack.flatMap { player.subtitleTracks.firstIndex(of: $0) })
+        }
+        didApplyServerTrackDefaults = false
+        pendingRememberedSubtitleOrdinal = nil
+        mediaToken += 1
         beginOpenLoading()
         cancelOpenWatchdog()
         // Its stop is the old media's: `lastPlayStart` is nil from here to the
@@ -1473,7 +1496,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // A seek made while paused shows its picture, then stays paused.
         pauseOnOpen = pauseIntended
         scheduleLiveRestartWatchdog()
-        activateSessionThenPlay(media)
+        activateSessionThenPlay(media, isLiveRestart: true)
         refreshTimeUISoon()
         return true
     }
@@ -1500,6 +1523,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let now = Date()
         guard let timeline = liveTimeline else {
             liveTimeline = LiveTimeline(anchorPositionMs: currentMs, at: now)
+            logger.notice("live timeline anchored at \(self.currentMs, privacy: .public) ms")
             return true
         }
         guard let target = liveRestartTargetMs else { return true }
@@ -1513,13 +1537,61 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             abandonLiveRestart("restart landed outside the session")
             return false
         }
+        // Landed (maybe past the target): the bar follows the engine again.
+        seeks.releaseCommittedTarget()
         return true
     }
+
+    /// Once a minute while a channel plays: where the timeline puts the
+    /// viewer — what a « EN DIRECT » that flips by itself would show in an
+    /// export (the drift between the wall-clock edge and the playhead).
+    private func logLiveTimelineMinutely() {
+        guard isLive, let timeline = liveTimeline, hasValidTime else { return }
+        liveTimelineLogTicks += 1
+        guard liveTimelineLogTicks % 60 == 0 else { return }
+        let now = Date()
+        let position = livePositionMs
+        logger.notice("""
+            live timeline pos=\(position, privacy: .public) edge=\(timeline.edgeMs(at: now), privacy: .public) \
+            offset=\(timeline.offsetMs(position: position, at: now), privacy: .public) \
+            follows=\(timeline.followsEdge, privacy: .public) atEdge=\(timeline.isAtLiveEdge(position: position, at: now), privacy: .public) \
+            state=\(self.player.state.description, privacy: .public)
+            """)
+    }
+    private var liveTimelineLogTicks = 0
+
+    /// Samples the playhead every `liveSteadySampleSeconds` of steady
+    /// playback and lets the timeline re-base on it (`LiveTimeline.followPlayhead`).
+    /// Any reposition, pause, restart or seek in flight drops the sample.
+    private func followLivePlayhead() {
+        guard isLive, liveTimeline != nil, hasValidTime, enginePlaying,
+              liveRestartTargetMs == nil, !seeks.isSettling else {
+            liveSteadySample = nil
+            return
+        }
+        let now = Date()
+        let position = currentMs
+        guard let sample = liveSteadySample else {
+            liveSteadySample = (position, now)
+            return
+        }
+        let elapsed = now.timeIntervalSince(sample.date)
+        guard elapsed >= Self.liveSteadySampleSeconds else { return }
+        liveSteadySample = (position, now)
+        let before = liveTimeline?.offsetMs(position: position, at: now) ?? 0
+        if liveTimeline?.followPlayhead(position: position, advancedMs: position - sample.position,
+                                        over: elapsed, at: now) == true {
+            logger.notice("live edge re-based on the playhead: offset \(before, privacy: .public) → \(LiveTimeline.rebasedOffsetMs, privacy: .public) ms")
+        }
+    }
+    private var liveSteadySample: (position: Int32, date: Date)?
+    private static let liveSteadySampleSeconds: TimeInterval = 10
 
     /// A fresh session (open, zap, re-open): no timeline until its first
     /// tick, no restart on its way.
     private func resetLiveTimeline() {
         liveTimeline = nil
+        liveSteadySample = nil
         liveRestartTargetMs = nil
         liveRestartWatchdog?.cancel()
         liveRestartWatchdog = nil
@@ -1539,29 +1611,26 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// « Direct »: back to the live edge, inside the same session (the
     /// window is kept) — from a pause too, unless the session may be gone.
     @objc private func liveReturnTapped() {
-        guard isLive else { return }
+        // Nothing is touched when nothing can happen (a swap or the alert
+        // owns the screen): the pause and its icon stay as they are.
+        guard isLive, !isTearingDown, !liveSwapInFlight, errorAlert == nil else { return }
         seeks.cancelPending()
-        if let pausedAt = livePausedAt {
-            let action = LivePlaybackPolicy.resumeAction(pausedFor: Date().timeIntervalSince(pausedAt),
-                                                         longestSilence: livePauseLongestSilence(now: Date()))
-            livePausedAt = nil
-            pauseIntended = false
-            #if os(iOS)
-            setPlayPauseIcon(playing: true)
-            #endif
-            if action == .reopenAtLiveEdge {
-                reopenLive(reason: "back to live after a pause the session may not have kept")
-                return
-            }
-        }
-        if liveReleasedWhilePaused {
-            liveReleasedWhilePaused = false
-            pauseIntended = false
-            reopenLive(reason: "back to live after a release during the pause")
-            return
-        }
+        let sessionGone = liveReleasedWhilePaused || livePausedAt.map { pausedAt in
+            LivePlaybackPolicy.resumeAction(pausedFor: Date().timeIntervalSince(pausedAt),
+                                            longestSilence: livePauseLongestSilence(now: Date())) == .reopenAtLiveEdge
+        } ?? false
+        guard sessionGone || liveTimeline != nil else { return }
+        livePausedAt = nil
+        liveReleasedWhilePaused = false
         pauseIntended = false
-        if !restartLive(atMs: .max, reason: "back to live") { refreshTimeUISoon() }
+        #if os(iOS)
+        setPlayPauseIcon(playing: true)
+        #endif
+        if sessionGone {
+            reopenLive(reason: "back to live after a pause the session may not have kept")
+        } else {
+            restartLive(atMs: .max, reason: "back to live")
+        }
         scheduleHideControls()
     }
 
@@ -1790,12 +1859,26 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         refreshTimeUI()
         // A paused channel's heartbeat: the longest gap between two is how
         // long the app was silent (suspended) during the pause.
-        if isLive, livePausedAt != nil {
+        if isLive, let pausedAt = livePausedAt {
             let now = Date()
             livePauseSilence = livePauseLongestSilence(now: now)
             livePauseLastBeat = now
+            // Past the hold limit the session is released, which frees the
+            // tuner the pause held — the next play re-opens at the live edge.
+            // NOT on the first tick after a silence: libVLC's paused engine
+            // re-requests the playlist the moment the app wakes, the server
+            // restarts the killed job for it, and a stop landing in that same
+            // second sent Jellyfin's « q » to an ffmpeg not yet started — it
+            // lived on, unknown to the server, for 34 min (bench, 29/11).
+            // After a silence the play press (or a seek) decides, seconds later.
+            if !liveReleasedWhilePaused, !liveSwapInFlight, errorAlert == nil,
+               now.timeIntervalSince(pausedAt) >= LivePlaybackPolicy.pauseHoldLimit {
+                releasePausedLiveChannel("paused past the hold limit")
+            }
         }
         if isLive { tickLiveProgramme() }
+        followLivePlayhead()
+        logLiveTimelineMinutely()
         renewLiveRenegotiationIfHealthy()
         checkFeedStall()
         checkPictureStall()
@@ -7245,9 +7328,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         guard !liveReleasedWhilePaused else { return }
         logger.notice("live channel \(self.itemId, privacy: .public) paused: \(why, privacy: .public) — stream released, re-opened on play")
         liveReleasedWhilePaused = true
-        // A restart on its way restarted a stream now released.
-        liveRestartTargetMs = nil
-        liveRestartWatchdog?.cancel()
+        // The session is closed: no window left to seek in, no restart on
+        // its way (`restartLive`, `seeksAllowed`); the next play re-opens.
+        resetLiveTimeline()
         cancelOpenWatchdog()
         seeks.endSettle()
         progressTimer?.invalidate()
@@ -7400,8 +7483,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// (`viewWillDisappear`) silent.
     private func giveUpOnLiveChannel(_ why: String, restricted: Bool = false) {
         logger.error("live channel \(self.itemId, privacy: .public): \(why, privacy: .public) — giving up")
-        liveRestartTargetMs = nil
-        liveRestartWatchdog?.cancel()
+        // The session is closed: no window, no restart on its way.
+        resetLiveTimeline()
         cancelOpenWatchdog()
         seeks.endSettle()
         progressTimer?.invalidate()
@@ -7501,8 +7584,16 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let action = LivePlaybackPolicy.failureAction(
             didRenegotiate: liveDidRenegotiate || recoveryExhausted,
             reopenInFlight: liveSwapInFlight,
-            alertShowing: errorAlert != nil
+            alertShowing: errorAlert != nil,
+            restartInFlight: liveRestartTargetMs != nil
         )
+        if action == .abandonRestart {
+            liveRestartTargetMs = nil
+            liveRestartWatchdog?.cancel()
+            liveRestartWatchdog = nil
+            abandonLiveRestart("restart failed before its first tick")
+            return
+        }
         // Failed while paused: nothing is lost by waiting for the play press,
         // which re-opens at the live edge — the one re-negotiation is not
         // spent here, and no alert interrupts a pause.
@@ -7522,6 +7613,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // Read before `reopenLive`, whose swap clears `mediaConfirmedOpen`.
             if !usingProxy, !mediaConfirmedOpen { StreamTransportPolicy.shared.noteDirectPlaybackFailed() }
             reopenLive(reason: "stream failure")
+        case .abandonRestart:
+            break // handled above
         case .giveUp:
             // The last attempt failed THROUGH the proxy: release the sticky
             // pin, as the film give-up does (`noteProxiedPlaybackFailed`).
@@ -8464,12 +8557,16 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     ///   synchronously, then opens its own media) while we wait. Without the
     ///   generation re-check a slow activation would replay the *previous*
     ///   episode's media over the new one.
-    private func activateSessionThenPlay(_ media: Media) {
+    private func activateSessionThenPlay(_ media: Media, isLiveRestart: Bool = false) {
         let gen = navGeneration
         Task { [weak self] in
             guard self?.isTearingDown == false else { return }
             await PlaybackAudioSession.activate()
             guard let self, !self.isTearingDown, gen == self.navGeneration else { return }
+            // A give-up or a paused release during the hop does not bump the
+            // generation: a restart then has nothing left to play (its target
+            // is cleared by both — `resetLiveTimeline`).
+            if isLiveRestart, self.liveRestartTargetMs == nil || self.errorAlert != nil { return }
             // If this is an error retry, it becomes the media on screen here:
             // from now on a failure is its own, so the give-up branch may speak.
             self.pendingRetryToken = nil
@@ -8758,6 +8855,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // A channel's first tick anchors its timeline, or checks that a
             // restart landed where it was asked (else it re-opens: stop here).
             // Not a tick of a stream a swap or the give-up already closed.
+            // A tick queued by the media a restart stopped, before the new
+            // `play()` (`lastPlayStart` is nil until then), is not the restart's.
+            if firstFrame, isLive, liveRestartTargetMs != nil, lastPlayStart == nil { return }
             if firstFrame, isLive, !liveSwapInFlight, errorAlert == nil, !noteLiveFirstTick() { return }
             hasValidTime = true; noteMediaOpened()
             #if os(iOS)
@@ -8898,7 +8998,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     /// Whether a seek entry may act: always on a film, on a channel once its
     /// window exists.
-    private var seeksAllowed: Bool { !isLive || liveTimeline != nil }
+    private var seeksAllowed: Bool {
+        !isLive || (liveTimeline != nil && !liveReleasedWhilePaused && errorAlert == nil)
+    }
 
     /// A channel's half of the position painter: the bar over its window,
     /// the badge — « EN DIRECT » in the accent at the live edge, else the
