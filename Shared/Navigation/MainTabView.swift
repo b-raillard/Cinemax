@@ -543,10 +543,7 @@ struct MainTabView: View {
             // folder read.
             LibraryFolderBrowseScreen(source: isPlaylist ? .playlists : .parent(id), title: name, isPlaylist: isPlaylist)
         case .liveTv:
-            // Placeholder until the Live TV page lands (plan Task 5:
-            // `LiveTvScreen()`).
-            EmptyStateView(systemImage: "antenna.radiowaves.left.and.right",
-                           title: loc.localized("tab.liveTV"))
+            LiveTvScreen()
         }
     }
 }

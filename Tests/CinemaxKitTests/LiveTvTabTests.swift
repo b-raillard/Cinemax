@@ -427,3 +427,37 @@ struct LiveTvPageTests {
         #expect(LiveChannelNavigation.buildAll([]).isEmpty)
     }
 }
+
+// MARK: - Page view boundary (Task 5)
+
+@Suite("Live TV page channels")
+struct LiveTvPageChannelsTests {
+    /// A channel id listed twice by the server is kept once, at its first
+    /// place: every row's `ForEach` is then keyed on unique ids, and the
+    /// order is the one `buildAll` zaps through.
+    @Test func duplicateIdsKeptOnceAtFirstPlace() {
+        var renamed = BaseItemDto()
+        renamed.id = "c1"
+        renamed.name = "c1 again"
+        let channels = [pageChannel("c1", favourite: true), pageChannel("c2"), LiveChannel(dto: renamed), pageChannel("c3")]
+        let unique = LiveTvChannels.unique(channels)
+        #expect(unique.map(\.id) == ["c1", "c2", "c3"])
+        #expect(unique.first?.name == "c1")
+        #expect(unique.first?.isFavorite == true)
+
+        let page = LiveTvPage.build(
+            channels: unique,
+            airing: [pageProgramme("p1", channel: "c1", movie: true), pageProgramme("p2", channel: "c3", movie: true)],
+            now: pageNow)
+        #expect(page.onNow.map(\.id) == ["c1", "c3"])
+        #expect(Set(page.onNow.map(\.id)).count == page.onNow.count)
+        #expect(page.favourites.map(\.id) == ["c1"])
+        #expect(LiveChannelNavigation.buildAll(unique).count == unique.count)
+    }
+
+    @Test func emptyAndUniqueListsUnchanged() {
+        #expect(LiveTvChannels.unique([]).isEmpty)
+        let channels = [pageChannel("a"), pageChannel("b")]
+        #expect(LiveTvChannels.unique(channels) == channels)
+    }
+}

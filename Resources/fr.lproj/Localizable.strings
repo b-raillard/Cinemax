@@ -164,6 +164,21 @@
 "player.live.return.a11y" = "Revenir au direct";
 "player.live.behind.a11y" = "%@ de retard sur le direct";
 
+/* TV en direct — l'onglet « TV » */
+"liveTv.watch" = "Regarder";
+"liveTv.schedule" = "Programme de la chaîne";
+"liveTv.schedule.short" = "Programme";
+"liveTv.allChannels" = "Toutes les chaînes";
+"liveTv.yourChannels" = "Vos chaînes";
+"liveTv.onNow" = "En ce moment";
+"liveTv.category.movies" = "Films en ce moment";
+"liveTv.category.sports" = "Sport en ce moment";
+"liveTv.category.kids" = "Jeunesse en ce moment";
+"liveTv.category.news" = "Info en ce moment";
+"liveTv.timeRange" = "%1$@ – %2$@";
+"liveTv.card.a11y" = "%1$@, %2$@, en direct";
+"liveTv.hero.a11y" = "TV en direct, %1$@";
+
 // MARK: - End of Series
 
 "player.finishedSeries.title" = "Vous avez terminé %@";
