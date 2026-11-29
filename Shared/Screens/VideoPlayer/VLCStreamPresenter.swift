@@ -702,6 +702,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// up, down-swipes belong to the focus engine.
     private let infoPanel = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
     private let infoPanelStack = UIStackView()
+    /// The row scrolls with focus, like the chapter strip: on a channel the
+    /// star makes it six entries, wider than the 1920 pt screen (measured
+    /// ≈ 2 100 pt in French), and an unbounded centred row cut BOTH ends —
+    /// the focused first entry included. Centred while it fits.
+    private let infoPanelScroll = UIScrollView()
+    /// Kept from each screen edge at the row's two ends.
+    private static let infoPanelSideMargin: CGFloat = 80
     private var infoPanelVisible = false
     /// The « Chaînes » strip of a channel's HUD, above the control bar —
     /// hidden (out of the focus map) for anything else and until a hidden-HUD
@@ -3777,7 +3784,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         infoPanelStack.axis = .horizontal
         infoPanelStack.alignment = .center
         infoPanelStack.spacing = 12
-        infoPanel.contentView.addSubview(infoPanelStack)
+        infoPanelScroll.translatesAutoresizingMaskIntoConstraints = false
+        infoPanelScroll.showsHorizontalScrollIndicator = false
+        // The focused entry's lift must not be cut by the scroll's frame.
+        infoPanelScroll.clipsToBounds = false
+        infoPanelScroll.addSubview(infoPanelStack)
+        infoPanel.contentView.addSubview(infoPanelScroll)
 
         let entries: [(String, String, Selector)] = [
             ("gauge.with.needle", "player.speed", #selector(openSpeedMenu)),
@@ -3812,10 +3824,31 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             infoPanel.topAnchor.constraint(equalTo: view.topAnchor),
             infoPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             infoPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            infoPanelStack.centerXAnchor.constraint(equalTo: infoPanel.contentView.centerXAnchor),
-            infoPanelStack.topAnchor.constraint(equalTo: safe.topAnchor, constant: 24),
-            infoPanelStack.bottomAnchor.constraint(equalTo: infoPanel.bottomAnchor, constant: -32)
-        ])
+            infoPanelScroll.leadingAnchor.constraint(equalTo: infoPanel.contentView.leadingAnchor),
+            infoPanelScroll.trailingAnchor.constraint(equalTo: infoPanel.contentView.trailingAnchor),
+            infoPanelScroll.topAnchor.constraint(equalTo: safe.topAnchor, constant: 24),
+            infoPanelScroll.bottomAnchor.constraint(equalTo: infoPanel.bottomAnchor, constant: -32)
+        ] + infoPanelRowConstraints())
+    }
+
+    /// The row inside its scroll: the content is the screen's width while
+    /// the row fits (row centred, as before), else the row plus a margin at
+    /// each end — the focus engine then scrolls the focused entry into view.
+    private func infoPanelRowConstraints() -> [NSLayoutConstraint] {
+        let content = infoPanelScroll.contentLayoutGuide
+        let frame = infoPanelScroll.frameLayoutGuide
+        let margin = Self.infoPanelSideMargin
+        let fitsScreen = content.widthAnchor.constraint(equalTo: frame.widthAnchor)
+        fitsScreen.priority = .defaultLow
+        return [
+            infoPanelStack.topAnchor.constraint(equalTo: content.topAnchor),
+            infoPanelStack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            infoPanelStack.heightAnchor.constraint(equalTo: frame.heightAnchor),
+            infoPanelStack.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            content.widthAnchor.constraint(greaterThanOrEqualTo: frame.widthAnchor),
+            content.widthAnchor.constraint(greaterThanOrEqualTo: infoPanelStack.widthAnchor, constant: 2 * margin),
+            fitsScreen
+        ]
     }
 
     /// Menu button target (press gesture recognizer). Routes to `handleMenu`.
@@ -6623,11 +6656,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         cfg.baseForegroundColor = .white
         cfg.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20)
         infoPanelFavouriteButton.configuration = cfg
-        // A short label rather than a row running off the screen: the row is
-        // centred and unbounded, and « Ajouter aux favoris » beside the five
-        // other entries is wider than the screen (Apple TV simulator, FR).
-        // « Favoris » then, the star's fill saying which; VoiceOver keeps the
-        // whole action.
+        // A short label when the row is wider than the screen (it scrolls
+        // then, `infoPanelScroll`): « Favoris », the star's fill saying which;
+        // VoiceOver keeps the whole action.
         if !infoPanelFavouriteButton.isHidden, view.bounds.width > 0,
            infoPanelStack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
             > view.bounds.width - 2 * Self.infoPanelSideMargin {
@@ -6638,11 +6669,6 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         infoPanelFavouriteButton.isEnabled = shown != nil
         #endif
     }
-
-    #if os(tvOS)
-    /// The least the info panel's row keeps from each screen edge.
-    private static let infoPanelSideMargin: CGFloat = 80
-    #endif
 
     /// The star: written through the ONE owner (the page and the list see the
     /// same flag), shown at once; a failure is put back by the owner, which
