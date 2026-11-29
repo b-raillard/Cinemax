@@ -197,6 +197,26 @@ struct LiveTvAvailabilityTests {
         #expect(recorder.flips == [true, false])
     }
 
+    /// The root's user-change path (`currentUserDidChange`: reset, then
+    /// refresh) when the new user's record could not be read yet: the cached
+    /// user is the previous one's, so the policy is unknown — and the reset
+    /// has forgotten the previous user's confirmation, so nothing is kept.
+    @MainActor @Test func aUserChangeWithAnUnreadPolicyStaysHidden() async {
+        let (app, api) = signedInApp()
+        let (store, recorder) = observedStore()
+        api.stubbedLiveChannels = [liveChannel("c1")]
+        await store.refresh(using: app)
+        #expect(store.isAvailable)
+
+        app.currentUserId = "u2"                          // `currentUser` still u1's
+        store.reset()
+        await store.refresh(using: app)
+        #expect(!store.isAvailable)
+        #expect(store.channels.isEmpty)
+        #expect(api.liveChannelsCallCount == 1)           // no request on an unknown policy
+        #expect(recorder.flips == [true, false])
+    }
+
     @MainActor @Test func anAnswerForTheAccountLeftIsDropped() async {
         let (app, api) = signedInApp()
         let (store, recorder) = observedStore()

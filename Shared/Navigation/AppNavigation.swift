@@ -693,6 +693,18 @@ struct AppNavigation: View {
 
     private func currentUserDidChange(from oldId: String?, to newId: String?) {
         menuConfig.attach(apiClient: appState.apiClient, userId: newId)
+        // Live TV belongs to the USER too: `accountDidChange` above never
+        // fires while `activeServerId` is nil (the account key is then nil
+        // for everyone), so a switch or a logout there would keep the
+        // previous user's tab and channels. Reset, then ask again for
+        // whoever is signed in now; on the healthy path this repeats the
+        // account handler's pair — the generation drops its answer.
+        if oldId != newId {
+            liveTv.reset()
+            if newId != nil {
+                Task { [liveTv, appState] in await liveTv.refresh(using: appState) }
+            }
+        }
         // Single owner of the library-mode view refresh: fires on EVERY
         // transition that establishes or changes the signed-in user —
         // cold-launch session restore (`restoreSession` sets the id from
