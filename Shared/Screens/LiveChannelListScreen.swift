@@ -1,8 +1,5 @@
 import SwiftUI
 import CinemaxKit
-import OSLog
-
-private let logger = Logger(subsystem: "com.cinemax", category: "LiveTv")
 
 // MARK: - Filter
 
@@ -17,70 +14,6 @@ enum LiveChannelListFilter: Equatable, Sendable {
         switch self {
         case .all: channels
         case .favourites: channels.filter(\.isFavorite)
-        }
-    }
-}
-
-// MARK: - Favourite toggle
-
-/// A channel's star: the flag flips AT ONCE (an optimistic override), the
-/// write goes to the server, a failure puts the flag back and says so in a
-/// toast; a success re-reads the channel list (`store.refresh` — the favourite
-/// write already dropped its `livetv-channels-` cache) and posts
-/// `.cinemaxFavoritesChanged`.
-///
-/// The override is dropped only once the refreshed list AGREES with it: a
-/// re-read that fails keeps the last list, and the star must not fall back to
-/// the old value over a write the server accepted. A second tap on a channel
-/// whose write is still in flight is ignored. Shared by the channel list and
-/// the player's star (plan Task 8).
-@MainActor
-@Observable
-final class LiveFavouriteToggle {
-    @ObservationIgnored private let store: LiveTvStore
-    /// Channel id → the flag shown until the store's list says the same.
-    private var overrides: [String: Bool] = [:]
-    @ObservationIgnored private var inFlight: Set<String> = []
-
-    init(store: LiveTvStore) {
-        self.store = store
-    }
-
-    func isFavorite(_ channel: LiveChannel) -> Bool {
-        overrides[channel.id] ?? channel.isFavorite
-    }
-
-    func toggle(_ channel: LiveChannel, using appState: AppState, toasts: ToastCenter, loc: LocalizationManager) async {
-        let id = channel.id
-        guard !id.isEmpty, !inFlight.contains(id),
-              let userId = appState.currentUserId, !userId.isEmpty else { return }
-        let previousOverride = overrides[id]
-        let wanted = !isFavorite(channel)
-        inFlight.insert(id)
-        defer { inFlight.remove(id) }
-        overrides[id] = wanted
-
-        do {
-            try await appState.apiClient.setFavorite(itemId: id, userId: userId, favorite: wanted)
-        } catch {
-            logger.error("Live TV ▸ favourite write failed: \(error.localizedDescription, privacy: .public)")
-            guard appState.currentUserId == userId else {
-                overrides[id] = nil
-                return
-            }
-            overrides[id] = previousOverride
-            toasts.error(loc.localized("liveTv.favourite.failed"))
-            return
-        }
-        // Another account since: its list says nothing about this write.
-        guard appState.currentUserId == userId else {
-            overrides[id] = nil
-            return
-        }
-        await store.refresh(using: appState)
-        NotificationCenter.default.post(name: .cinemaxFavoritesChanged, object: nil)
-        if store.channels.first(where: { $0.id == id })?.isFavorite == wanted, overrides[id] == wanted {
-            overrides[id] = nil
         }
     }
 }
@@ -104,8 +37,8 @@ final class LiveFavouriteToggle {
 /// (`LiveTvDestinationView`), so a host that does not push this screen does
 /// not register it as a pushed one.
 ///
-/// A thin shell: the store comes from the environment and the favourite
-/// toggle needs it at init, so the content view owns the toggle.
+/// A thin shell: the store comes from the environment; its `favourites` is
+/// the ONE owner of the stars' pending state, shared with every other surface.
 struct LiveChannelListScreen: View {
     @Environment(LiveTvStore.self) private var store
 
@@ -136,18 +69,19 @@ private struct LiveChannelListContent: View {
     let starsEditable: Bool
 
     @State private var filter: LiveChannelListFilter
-    @State private var favourites: LiveFavouriteToggle
     /// The clock the rows are built against, moved after every re-read, so
     /// a programme that ended leaves its row (`LivePlaybackPolicy.programmeTitle`).
     @State private var now = Date()
     /// The first read of this appearance has answered (success or not).
     @State private var firstReadDone = false
 
+    /// The ONE owner of the stars' pending state (the store's).
+    private var favourites: LiveFavouriteToggle { store.favourites }
+
     init(store: LiveTvStore, initialFilter: LiveChannelListFilter, starsEditable: Bool) {
         self.store = store
         self.starsEditable = starsEditable
         _filter = State(initialValue: initialFilter)
-        _favourites = State(initialValue: LiveFavouriteToggle(store: store))
     }
 
     var body: some View {
@@ -471,23 +405,18 @@ private struct LiveChannelListContent: View {
     }
 
     /// While the screen is up: read the list now, then again just after the
-    /// first programme on air ends — at most a minute apart (the list is
-    /// cached 60 s, so a re-read past an end can still serve it once).
+    /// first programme on air ends (`LiveTvRefresh.nextDelay(channels:now:)`,
+    /// the player's own policy — retried shortly while the 60 s cache may
+    /// still serve the ended one). The clock moves when the timer fires, so
+    /// an ended title leaves before the read answers.
     private func keepFresh() async {
         await reload()
         while !Task.isCancelled {
-            let delay = Self.refreshDelay(channels: store.channels, now: Date())
+            let delay = max(1, LiveTvRefresh.nextDelay(channels: store.channels, now: Date()))
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            now = Date()
             await reload()
         }
-    }
-
-    /// Seconds until the next re-read: one past the earliest programme end
-    /// still ahead, within [5, 60].
-    static func refreshDelay(channels: [LiveChannel], now: Date) -> TimeInterval {
-        let nextEnd = channels.compactMap(\.programEnd).filter { $0 > now }.min()
-        guard let nextEnd else { return 60 }
-        return min(60, max(5, nextEnd.timeIntervalSince(now) + 1))
     }
 
     // MARK: - Metrics

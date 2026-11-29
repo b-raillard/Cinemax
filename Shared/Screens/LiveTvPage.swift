@@ -78,4 +78,13 @@ enum LiveTvRefresh {
         let earliest = airing.filter { LiveTvPage.isAiring($0, now: now) }.compactMap(\.end).min()
         return LivePlaybackPolicy.programmeRefreshDelay(programEnd: earliest, now: now)
     }
+
+    /// The channel list's own guide (« Toutes les chaînes »): the soonest
+    /// re-read any channel's programme asks for (`programmeRefreshDelay`, so
+    /// an ended programme is retried while the 60 s cache may still serve
+    /// it); the no-guide delay without a channel.
+    static func nextDelay(channels: [LiveChannel], now: Date) -> TimeInterval {
+        channels.map { LivePlaybackPolicy.programmeRefreshDelay(programEnd: $0.programEnd, now: now) }.min()
+            ?? LivePlaybackPolicy.noGuideRefreshDelay
+    }
 }

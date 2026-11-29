@@ -47,6 +47,12 @@ final class LiveTvStore {
     /// A guide answer exists (an empty one = the server has no guide).
     private(set) var airingLoaded = false
 
+    /// The ONE owner of the channels' pending favourite state: every surface
+    /// that shows or changes a channel's star reads and writes through it
+    /// (the list, the player, the tiles' menus), never a toggle of its own —
+    /// which is why `LiveFavouriteToggle`'s init is fileprivate.
+    let favourites: LiveFavouriteToggle
+
     /// Called on every real flip of `isAvailable` (never for an equal write).
     /// Wired to the menu by the root (Task 3); a no-op until then.
     @ObservationIgnored var onAvailabilityChanged: @MainActor (Bool) -> Void = { _ in }
@@ -57,8 +63,14 @@ final class LiveTvStore {
     /// Bumped by `reset()`: an answer for the account being left is dropped.
     @ObservationIgnored private var generation = 0
     /// Bumped by every `refresh` / `refreshAiring`: only the latest pass writes.
-    @ObservationIgnored private var refreshPass = 0
+    /// Read by `favourites` to tell a list read after its write from one before.
+    @ObservationIgnored fileprivate var refreshPass = 0
     @ObservationIgnored private var airingPass = 0
+
+    init() {
+        favourites = LiveFavouriteToggle()
+        favourites.store = self
+    }
 
     /// Policy → channels → `isAvailable`. The policy is the signed-in user's
     /// as `refreshCurrentUser` last read it (`maxParentalRating` included);
@@ -94,6 +106,7 @@ final class LiveTvStore {
             policyAllows: policyAllows, ageCapped: ageCapped,
             channelCount: channelCount, confirmedThisSession: confirmedThisSession)
         if available, let fresh, channels != fresh { channels = fresh }
+        if available, fresh != nil { favourites.listArrived(fromPass: pass.refresh) }
         apply(available: available)
     }
 
@@ -134,6 +147,7 @@ final class LiveTvStore {
     private func apply(available: Bool) {
         confirmedThisSession = available
         if !available {
+            favourites.forgetAll()
             if !channels.isEmpty { channels = [] }
             if !airing.isEmpty { airing = [] }
             if airingLoaded { airingLoaded = false }
@@ -141,5 +155,115 @@ final class LiveTvStore {
         guard isAvailable != available else { return }
         isAvailable = available
         onAvailabilityChanged(available)
+    }
+}
+
+// MARK: - Favourite stars
+
+/// A channel's star, for EVERY surface — owned by `LiveTvStore.favourites`
+/// (one per store, so one per app: `AppNavigation.sharedLiveTv`).
+///
+/// - A tap flips the flag AT ONCE (an override keyed by channel id), then
+///   writes it. A tap while that channel's write is still out is QUEUED: the
+///   flag follows the tap, and the running write sends the last wanted value
+///   once it lands — two quick taps end on the last one, server included.
+/// - A failure puts back what the server holds (the flag before the taps, or
+///   the last value it accepted) and says so in a toast; the raw error is
+///   only logged.
+/// - After a success: `store.refresh` (the write already dropped the
+///   `livetv-channels-` cache), then `.cinemaxFavoritesChanged` (its two
+///   consumers ask for films and series only — a channel never reaches the
+///   Favoris page nor Home).
+/// - The override gives way to the FIRST channel list read that started
+///   after the write landed (`listArrived`), whichever surface asked for it —
+///   the toggle's own re-read, a superseding one (`keepFresh`, pull-to-
+///   refresh, the root) — so a change made elsewhere afterwards shows. A
+///   failed re-read keeps it until the next good one.
+@MainActor
+@Observable
+final class LiveFavouriteToggle {
+    @ObservationIgnored fileprivate weak var store: LiveTvStore?
+    /// Channel id → the flag shown until a later list read takes over.
+    private var overrides: [String: Bool] = [:]
+    /// Ids whose write is out.
+    @ObservationIgnored private var writing: Set<String> = []
+    /// Id → the value the last tap during a write asked for.
+    @ObservationIgnored private var queued: [String: Bool] = [:]
+    /// Id → the store's refresh pass count when its write landed.
+    @ObservationIgnored private var landedAfterPass: [String: Int] = [:]
+
+    fileprivate init() {}
+
+    func isFavorite(_ channel: LiveChannel) -> Bool {
+        overrides[channel.id] ?? channel.isFavorite
+    }
+
+    func toggle(_ channel: LiveChannel, using appState: AppState, toasts: ToastCenter, loc: LocalizationManager) async {
+        let id = channel.id
+        guard let store, !id.isEmpty,
+              let userId = appState.currentUserId, !userId.isEmpty else { return }
+        let before = overrides[id]
+        let wanted = !isFavorite(channel)
+        overrides[id] = wanted
+        if writing.contains(id) {
+            queued[id] = wanted          // the running write takes it up when it lands
+            return
+        }
+        writing.insert(id)
+
+        var target = wanted
+        var accepted: Bool?
+        var failed = false
+        while true {
+            do {
+                try await appState.apiClient.setFavorite(itemId: id, userId: userId, favorite: target)
+                accepted = target
+            } catch {
+                logger.error("Live TV ▸ favourite write failed: \(error.localizedDescription, privacy: .public)")
+                failed = true
+                break
+            }
+            guard appState.currentUserId == userId,
+                  let next = queued.removeValue(forKey: id), next != target else { break }
+            target = next
+        }
+        writing.remove(id)
+        queued[id] = nil
+
+        // Another account since: its list says nothing about this write.
+        guard appState.currentUserId == userId else {
+            overrides[id] = nil
+            landedAfterPass[id] = nil
+            return
+        }
+        if failed {
+            toasts.error(loc.localized("liveTv.favourite.failed"))
+            guard let accepted else {
+                // Nothing reached the server: back to what was shown before
+                // (an earlier write's override keeps its own hand-over).
+                overrides[id] = before
+                return
+            }
+            overrides[id] = accepted
+        }
+        landedAfterPass[id] = store.refreshPass
+        await store.refresh(using: appState)
+        NotificationCenter.default.post(name: .cinemaxFavoritesChanged, object: nil)
+    }
+
+    /// A channel list read by pass `pass` has just been applied: every
+    /// override whose write landed before that pass started gives way to it.
+    fileprivate func listArrived(fromPass pass: Int) {
+        for (id, landed) in landedAfterPass where pass > landed && !writing.contains(id) {
+            overrides[id] = nil
+            landedAfterPass[id] = nil
+        }
+    }
+
+    /// Sign-out, account change, Live TV gone: nothing pending survives.
+    fileprivate func forgetAll() {
+        if !overrides.isEmpty { overrides = [:] }
+        queued = [:]
+        landedAfterPass = [:]
     }
 }
