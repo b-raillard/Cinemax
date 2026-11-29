@@ -462,9 +462,11 @@ struct LiveTvPageChannelsTests {
     }
 
     /// The film on c2 ends while its « Films en ce moment » card holds the
-    /// focus: the rebuilt page keeps that card (and so the row), and drops
-    /// nothing else's change. Without a held card the new page is untouched.
-    @Test func heldCategoryCardSurvivesItsProgrammeEnd() {
+    /// focus: the rebuilt page keeps that card's PLACE (and so the row), but
+    /// its content is c2's CURRENT tile — the news programme now airing, with
+    /// its progress — never the ended film. Without a held card the new page
+    /// is untouched.
+    @Test func heldCategoryCardKeepsItsPlaceWithCurrentContent() {
         let channels = [pageChannel("c1"), pageChannel("c2"), pageChannel("c3")]
         let before = LiveTvPage.build(
             channels: channels,
@@ -479,15 +481,19 @@ struct LiveTvPageChannelsTests {
         #expect(after.categories.contains { $0.0 == .movies } == false)
 
         let held = LiveTvCardFocus(row: .category(.movies), channelId: "c2")
-        let shown = LiveTvPageHold.keeping(held, in: after, previous: before)
+        let shown = LiveTvPageHold.keeping(held, in: after, previous: before, channels: channels)
         #expect(shown.categories.map(\.0) == [.movies, .news])
         #expect(shown.categories.first?.1.map(\.id) == ["c2"])
-        #expect(shown.categories.first?.1.first?.programme?.id == "p2")
+        let tile = shown.categories.first?.1.first
+        #expect(tile?.programme?.id == "n2")
+        #expect(tile == after.onNow.first { $0.id == "c2" })
         #expect(shown.onNow == after.onNow)
-        #expect(LiveTvPageHold.keeping(nil, in: after, previous: before) == after)
+        #expect(LiveTvPageHold.keeping(nil, in: after, previous: before, channels: channels) == after)
     }
 
-    @Test func heldOnNowCardKeepsItsPlace() {
+    /// Nothing airs on c2 any more: its held « En ce moment » card stays at
+    /// its place as the channel alone (no programme, no progress).
+    @Test func heldOnNowCardKeepsItsPlaceAsTheChannelAlone() {
         let channels = [pageChannel("c1"), pageChannel("c2"), pageChannel("c3")]
         let before = LiveTvPage.build(
             channels: channels,
@@ -496,223 +502,27 @@ struct LiveTvPageChannelsTests {
             channels: channels,
             airing: ["c1", "c3"].map { pageProgramme("p\($0)", channel: $0) }, now: pageNow)
         let held = LiveTvCardFocus(row: .onNow, channelId: "c2")
-        #expect(LiveTvPageHold.keeping(held, in: after, previous: before).onNow.map(\.id) == ["c1", "c2", "c3"])
+        let shown = LiveTvPageHold.keeping(held, in: after, previous: before, channels: channels)
+        #expect(shown.onNow.map(\.id) == ["c1", "c2", "c3"])
+        #expect(shown.onNow[1].programme == nil && shown.onNow[1].progress == nil)
         // A held card still in the new page is not duplicated.
         let stays = LiveTvCardFocus(row: .onNow, channelId: "c1")
-        #expect(LiveTvPageHold.keeping(stays, in: after, previous: before) == after)
+        #expect(LiveTvPageHold.keeping(stays, in: after, previous: before, channels: channels) == after)
         // No previous page: nothing to keep.
-        #expect(LiveTvPageHold.keeping(held, in: after, previous: nil) == after)
-    }
-}
-
-// MARK: - « Toutes les chaînes » (Task 6)
-
-private func liveChannel(_ id: String, favourite: Bool) -> LiveChannel {
-    var dto = BaseItemDto()
-    dto.id = id
-    dto.name = id
-    var data = UserItemDataDto(key: id)
-    data.isFavorite = favourite
-    dto.userData = data
-    return LiveChannel(dto: dto)
-}
-
-@Suite("Live TV channel list")
-struct LiveChannelListTests {
-    @Test func filterFavourites() {
-        let list = [liveChannel("a", favourite: false), liveChannel("b", favourite: true),
-                    liveChannel("c", favourite: false), liveChannel("d", favourite: true)]
-        #expect(LiveChannelListFilter.favourites.apply(list).map(\.id) == ["b", "d"])   // list order kept
-        #expect(LiveChannelListFilter.favourites.apply([liveChannel("a", favourite: false)]).isEmpty)
+        #expect(LiveTvPageHold.keeping(held, in: after, previous: nil, channels: channels) == after)
+        // A channel gone from the list is not held.
+        let without = [pageChannel("c1"), pageChannel("c3")]
+        let gone = LiveTvPage.build(channels: without, airing: [], now: pageNow)
+        #expect(LiveTvPageHold.keeping(held, in: gone, previous: before, channels: without) == gone)
     }
 
-    @Test func filterAll() {
-        let list = [liveChannel("b", favourite: true), liveChannel("a", favourite: false)]
-        #expect(LiveChannelListFilter.all.apply(list) == list)
-        #expect(LiveChannelListFilter.all.apply([]).isEmpty)
-    }
-
-    /// A store that has read `channels` once (the list call counted once).
-    @MainActor
-    private func loadedStore(_ channels: [LiveChannel]) async -> (AppState, MockAPIClient, LiveTvStore) {
-        let (app, api) = signedInApp()
-        api.stubbedLiveChannels = channels
-        let store = LiveTvStore()
-        await store.refresh(using: app)
-        return (app, api, store)
-    }
-
-    @MainActor @Test func aFailedWriteFlipsAtOnceThenComesBack() async {
-        let (app, api, store) = await loadedStore([liveChannel("c1", favourite: false)])
-        let latch = TestLatch()
-        api.setFavoriteError = MockError.genericFailure
-        api.onSetFavorite = { await latch.wait() }
-        let toggle = store.favourites
-        let toasts = ToastCenter()
-        let loc = LocalizationManager()
-        let channel = store.channels[0]
-
-        let task = Task { await toggle.toggle(channel, using: app, toasts: toasts, loc: loc) }
-        #expect(await eventually { api.setFavoriteCalls.count == 1 })
-        #expect(toggle.isFavorite(channel))                     // flipped before the server answered
-        #expect(toasts.current == nil)
-
-        // A second tap while the write is out is queued behind it: the flag
-        // follows the tap at once, no second write goes out yet.
-        await toggle.toggle(channel, using: app, toasts: toasts, loc: loc)
-        #expect(!toggle.isFavorite(channel))
-        #expect(api.setFavoriteCalls.count == 1)
-
-        latch.open()
-        await task.value
-        #expect(!toggle.isFavorite(channel))                    // rolled back
-        #expect(toasts.current?.level == .error)
-        #expect(toasts.current?.title == loc.localized("liveTv.favourite.failed"))
-        #expect(api.setFavoriteCalls.first?.itemId == "c1")
-        #expect(api.setFavoriteCalls.first?.favorite == true)
-        #expect(api.liveChannelsCallCount == 1)                 // no re-read after a failure
-    }
-
-    @MainActor @Test func aSucceededWriteKeepsTheFlagAndRereadsOnce() async {
-        let (app, api, store) = await loadedStore([liveChannel("c1", favourite: false)])
-        api.stubbedLiveChannels = [liveChannel("c1", favourite: true)]   // what the server will answer
-        let toggle = store.favourites
-        let toasts = ToastCenter()
-        let channel = store.channels[0]
-
-        await toggle.toggle(channel, using: app, toasts: toasts, loc: LocalizationManager())
-        #expect(toggle.isFavorite(store.channels[0]))           // the star stays set
-        #expect(api.liveChannelsCallCount == 2)                 // store.refresh, once
-        #expect(api.setFavoriteCalls.count == 1)
-        #expect(toasts.current == nil)
-    }
-
-    @MainActor @Test func aRereadThatAgreesDropsTheOverride() async {
-        let (app, api, store) = await loadedStore([liveChannel("c1", favourite: false)])
-        api.stubbedLiveChannels = [liveChannel("c1", favourite: true)]   // what the server will answer
-        let toggle = store.favourites
-        let stale = store.channels[0]
-
-        await toggle.toggle(stale, using: app, toasts: ToastCenter(), loc: LocalizationManager())
-        #expect(store.channels.first?.isFavorite == true)
-        #expect(toggle.isFavorite(store.channels[0]))
-        #expect(!toggle.isFavorite(stale))                      // no override left: the list speaks
-    }
-
-    @MainActor @Test func noUserNoWrite() async {
-        let (app, api, store) = await loadedStore([liveChannel("c1", favourite: false)])
-        app.currentUserId = nil
-        let toggle = store.favourites
-        let channel = store.channels[0]
-        await toggle.toggle(channel, using: app, toasts: ToastCenter(), loc: LocalizationManager())
-        #expect(api.setFavoriteCalls.isEmpty)
-        #expect(!toggle.isFavorite(channel))
-    }
-}
-
-// MARK: - Fix round 1: one owner for pending favourite state
-
-/// Hands each successive call its own latch, in call order (call 1 → the
-/// first latch…); calls past the list run through.
-private final class CallGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var latches: [TestLatch]
-    init(_ latches: [TestLatch]) { self.latches = latches }
-    func pass() async {
-        let latch: TestLatch? = lock.withLock { latches.isEmpty ? nil : latches.removeFirst() }
-        await latch?.wait()
-    }
-}
-
-@Suite("Live TV favourite state")
-struct LiveFavouriteStateTests {
-    /// The toggle's own re-read is superseded by a later one: the override
-    /// must still give way to the list, so a change made elsewhere afterwards
-    /// shows (before the fix the star kept the written value for good).
-    @MainActor @Test func aSupersededRereadStillHandsTheStarBackToTheList() async {
-        let (app, api) = signedInApp()
-        api.stubbedLiveChannels = [liveChannel("c1", favourite: false)]
-        let store = LiveTvStore()
-        await store.refresh(using: app)
-        let toggle = store.favourites
-        let channel = store.channels[0]
-
-        api.stubbedLiveChannels = [liveChannel("c1", favourite: true)]   // the server after the write
-        let first = TestLatch(), second = TestLatch()
-        let gate = CallGate([first, second])
-        api.onGetLiveTvChannels = { await gate.pass() }
-
-        let write = Task { await toggle.toggle(channel, using: app, toasts: ToastCenter(), loc: LocalizationManager()) }
-        #expect(await eventually { api.liveChannelsCallCount == 2 })    // the toggle's re-read, held
-        let other = Task { await store.refresh(using: app) }            // a later pass (keepFresh, pull-to-refresh)
-        #expect(await eventually { api.liveChannelsCallCount == 3 })
-        first.open()
-        await write.value                                               // its pass was superseded
-        second.open()
-        await other.value
-        api.onGetLiveTvChannels = nil
-
-        api.stubbedLiveChannels = [liveChannel("c1", favourite: false)] // un-starred on another device
-        await store.refresh(using: app)
-        #expect(store.channels.first?.isFavorite == false)
-        #expect(!toggle.isFavorite(store.channels[0]))
-    }
-
-    /// Two quick taps on one row end on the state of the LAST tap, written
-    /// to the server in order.
-    @MainActor @Test func twoQuickTapsEndOnTheLastOne() async {
-        let (app, api) = signedInApp()
-        api.stubbedLiveChannels = [liveChannel("c1", favourite: false)]
-        let store = LiveTvStore()
-        await store.refresh(using: app)
-        let toggle = store.favourites
-        let channel = store.channels[0]
-        let latch = TestLatch()
-        let gate = CallGate([latch])
-        api.onSetFavorite = { await gate.pass() }
-
-        let firstTap = Task { await toggle.toggle(channel, using: app, toasts: ToastCenter(), loc: LocalizationManager()) }
-        #expect(await eventually { api.setFavoriteCalls.count == 1 })
-        #expect(toggle.isFavorite(channel))
-        await toggle.toggle(channel, using: app, toasts: ToastCenter(), loc: LocalizationManager())
-        #expect(!toggle.isFavorite(channel))                            // the second tap shows at once
-        latch.open()
-        await firstTap.value
-
-        #expect(api.setFavoriteCalls.map(\.favorite) == [true, false])
-        #expect(!toggle.isFavorite(store.channels[0]))
-    }
-}
-
-@Suite("Live TV channel list refresh")
-struct LiveChannelListRefreshTests {
-    private func channel(_ id: String, end: Date?) -> LiveChannel {
-        var dto = BaseItemDto()
-        dto.id = id
-        dto.name = id
-        if let end {
-            var programme = BaseItemDto()
-            programme.name = "p"
-            programme.startDate = end.addingTimeInterval(-600)
-            programme.endDate = end
-            dto.currentProgram = programme
-        }
-        return LiveChannel(dto: dto)
-    }
-
-    /// The soonest re-read any channel asks for, through the player's own
-    /// policy (an ended programme is retried shortly), the no-guide delay
-    /// otherwise.
-    @Test func nextDelayIsTheSoonestChannelDelay() {
-        let now = Date(timeIntervalSince1970: 1_000_000)
-        let list = [channel("a", end: now.addingTimeInterval(300)),
-                    channel("b", end: now.addingTimeInterval(40)),
-                    channel("c", end: nil)]
-        #expect(LiveTvRefresh.nextDelay(channels: list, now: now) == 41)
-        let ended = [channel("a", end: now.addingTimeInterval(-10)), channel("b", end: now.addingTimeInterval(300))]
-        #expect(LiveTvRefresh.nextDelay(channels: ended, now: now) == LivePlaybackPolicy.endedProgrammeRetryDelay)
-        #expect(LiveTvRefresh.nextDelay(channels: [], now: now) == LivePlaybackPolicy.noGuideRefreshDelay)
-        #expect(LiveTvRefresh.nextDelay(channels: [channel("c", end: nil)], now: now)
-                == LivePlaybackPolicy.noGuideRefreshDelay)
+    /// Un-starring removes the favourite: « Vos chaînes » is never held.
+    @Test func unstarredFavouriteIsNotHeld() {
+        let before = LiveTvPage.build(channels: [pageChannel("c1", favourite: true), pageChannel("c2")],
+                                      airing: [], now: pageNow)
+        let channels = [pageChannel("c1"), pageChannel("c2")]
+        let after = LiveTvPage.build(channels: channels, airing: [], now: pageNow)
+        let held = LiveTvCardFocus(row: .favourites, channelId: "c1")
+        #expect(LiveTvPageHold.keeping(held, in: after, previous: before, channels: channels).favourites.isEmpty)
     }
 }

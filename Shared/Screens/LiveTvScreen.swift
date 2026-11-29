@@ -44,50 +44,88 @@ struct LiveTvCardFocus: Hashable, Sendable {
     let channelId: String
 }
 
-/// Keeps the card tvOS focus sits on (or last sat on, a player having taken
-/// the focus away) where it was, when a rebuild of the page would drop it:
-/// a category row lists the channels whose CURRENT programme carries that
-/// category, so the film's end removes its card — or the whole row — under
-/// the focus, and focus has nothing to come back to. The held card keeps its
-/// previous tile at its previous place (clamped); a row that vanished keeps
-/// that one card, at its category's place. Everything else is the new page.
-/// `LiveTvPage.build`'s rules are untouched. Pure.
+/// Keeps the PLACE of the card tvOS focus sits on (or will come back to, a
+/// player presented over the tab having taken the focus away), when a rebuild
+/// would drop it: a category row lists the channels whose CURRENT programme
+/// carries that category, so the film's end removes its card — or the whole
+/// row — under the focus, and focus has nothing to come back to.
+///
+/// The place and the identity are kept (same row, same channel id, at its
+/// previous index, clamped; a row that vanished keeps that one card at its
+/// category's place), never the old CONTENT: the card shows the channel's
+/// current tile from the fresh page — its programme and progress now, or the
+/// channel alone when nothing airs on it — so an ended programme is never
+/// shown. « Vos chaînes » is not held: a favourite leaves that row only when
+/// it is un-starred, which is the user's own removal. A channel gone from
+/// the list is not held either. `LiveTvPage.build`'s rules are untouched. Pure.
 enum LiveTvPageHold {
-    static func keeping(_ card: LiveTvCardFocus?, in page: LiveTvPage, previous: LiveTvPage?) -> LiveTvPage {
-        guard let card, let previous else { return page }
-        var favourites = page.favourites
+    static func keeping(
+        _ card: LiveTvCardFocus?, in page: LiveTvPage, previous: LiveTvPage?, channels: [LiveChannel]
+    ) -> LiveTvPage {
+        guard let card, let previous, let current = currentTile(card.channelId, in: page, channels: channels)
+        else { return page }
         var onNow = page.onNow
         var categories = page.categories
         switch card.row {
         case .favourites:
-            favourites = spliced(page.favourites, previous: previous.favourites, id: card.channelId)
+            return page
         case .onNow:
-            onNow = spliced(page.onNow, previous: previous.onNow, id: card.channelId)
+            onNow = placed(current, in: page.onNow, previous: previous.onNow)
         case .category(let category):
             guard let old = previous.categories.first(where: { $0.0 == category }) else { return page }
             if let index = categories.firstIndex(where: { $0.0 == category }) {
-                categories[index].1 = spliced(categories[index].1, previous: old.1, id: card.channelId)
-            } else if let tile = old.1.first(where: { $0.id == card.channelId }) {
+                categories[index].1 = placed(current, in: categories[index].1, previous: old.1)
+            } else if old.1.contains(where: { $0.id == card.channelId }) {
                 let order = LiveProgramme.Category.allCases
                 let rank = order.firstIndex(of: category) ?? order.count
                 let at = categories.firstIndex { (order.firstIndex(of: $0.0) ?? order.count) > rank } ?? categories.count
-                categories.insert((category, [tile]), at: at)
+                categories.insert((category, [current]), at: at)
             }
         }
-        return LiveTvPage(hero: page.hero, favourites: favourites, onNow: onNow,
+        return LiveTvPage(hero: page.hero, favourites: page.favourites, onNow: onNow,
                           categories: categories, hasGuide: page.hasGuide)
     }
 
-    private static func spliced<Element: Identifiable>(
-        _ items: [Element], previous: [Element], id: String
-    ) -> [Element] where Element.ID == String {
-        guard !items.contains(where: { $0.id == id }),
-              let index = previous.firstIndex(where: { $0.id == id }) else { return items }
+    /// The channel's tile in the fresh page: what airs on it now, else the
+    /// channel alone. nil when the channel left the list.
+    static func currentTile(_ channelId: String, in page: LiveTvPage, channels: [LiveChannel]) -> LiveTvTile? {
+        if let tile = page.onNow.first(where: { $0.id == channelId }) { return tile }
+        if let hero = page.hero, hero.id == channelId { return hero }
+        return channels.first { $0.id == channelId }.map { LiveTvTile(channel: $0, programme: nil, progress: nil) }
+    }
+
+    /// `tile` at the place its channel had in `previous`, unless the row
+    /// already lists it.
+    private static func placed(_ tile: LiveTvTile, in items: [LiveTvTile], previous: [LiveTvTile]) -> [LiveTvTile] {
+        guard !items.contains(where: { $0.id == tile.id }),
+              let index = previous.firstIndex(where: { $0.id == tile.id }) else { return items }
         var items = items
-        items.insert(previous[index], at: min(index, items.count))
+        items.insert(tile, at: min(index, items.count))
         return items
     }
 }
+
+#if os(tvOS)
+/// Where a tvOS focus update went: inside a presented controller (the
+/// player, an alert, a cover) or on the page / tab bar underneath.
+enum LiveTvFocusDestination {
+    /// true when the next focused item lives in a presented controller — the
+    /// one case the TV tab's hold survives, focus coming back to the card
+    /// when it closes. `nil` when the update carries no next item.
+    static func isInPresentedController(_ notification: Notification) -> Bool? {
+        guard let context = notification.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey] as? UIFocusUpdateContext,
+              let item = context.nextFocusedItem else { return nil }
+        var environment: (any UIFocusEnvironment)? = item
+        while let current = environment {
+            if let controller = current as? UIViewController, controller.presentingViewController != nil {
+                return true
+            }
+            environment = current.parentFocusEnvironment
+        }
+        return false
+    }
+}
+#endif
 
 /// The « TV » tab: a hero on the first channel of the one order (R5), then
 /// « Vos chaînes » (favourites, logo tiles), « En ce moment » and the
@@ -108,7 +146,8 @@ enum LiveTvPageHold {
 /// between, the clock moves every `clockTick` without a request, so the
 /// progress bars advance. The page shown is `shownPage`, rebuilt on every
 /// change and passed through `LiveTvPageHold`, so on tvOS a rebuild never
-/// drops the card under the focus (nor the one a player took it from).
+/// drops the card under the focus (nor the one a player took it from) — it
+/// keeps its place and shows the channel's current content.
 struct LiveTvScreen: View {
     @Environment(AppState.self) private var appState
     @Environment(LocalizationManager.self) private var loc
@@ -129,9 +168,11 @@ struct LiveTvScreen: View {
     @State private var firstReadDone = false
     /// The page on screen — the last `rebuild()`.
     @State private var shownPage: LiveTvPage?
-    /// tvOS: the card focus is on, or last was on (a player presented over
-    /// the tab takes the focus without any `onDisappear`). Released when the
-    /// tab hides. Always nil on iOS.
+    /// tvOS: the card focus is on, or will come back to once a player (or
+    /// any presented controller) over the tab closes — such a presentation
+    /// takes the focus without any `onDisappear`. Released as soon as focus
+    /// settles anywhere else on the page or in the tab bar, and when the tab
+    /// hides. Always nil on iOS.
     @State private var heldCard: LiveTvCardFocus?
     #if os(tvOS)
     @FocusState private var focusedCard: LiveTvCardFocus?
@@ -181,18 +222,36 @@ struct LiveTvScreen: View {
         .onChange(of: heldCard) { rebuild() }
         #if os(tvOS)
         .onChange(of: focusedCard) { _, card in
-            // Only a NEW card moves the hold: nil is also what a player
-            // presented over the tab leaves behind.
+            // A new card moves the hold; nil alone says nothing (it is also
+            // what a player presented over the tab leaves behind) — the focus
+            // update below decides.
             if let card { heldCard = card }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { note in
+            releaseHoldIfFocusLeft(note)
         }
         #endif
     }
 
+    #if os(tvOS)
+    /// Focus went to the hero, another part of the page or the tab bar —
+    /// not into a presented controller (the player), and not to a card:
+    /// nothing will come back to the held card, so it is let go and the row
+    /// takes the fresh page. Checked on the next turn, once `focusedCard` has
+    /// settled for this update.
+    private func releaseHoldIfFocusLeft(_ note: Notification) {
+        guard heldCard != nil, LiveTvFocusDestination.isInPresentedController(note) == false else { return }
+        Task { @MainActor in
+            if focusedCard == nil { heldCard = nil }
+        }
+    }
+    #endif
+
     /// Builds the page against `now` and keeps the held card in it.
     private func rebuild() {
-        let built = LiveTvPage.build(channels: LiveTvChannels.unique(store.channels),
-                                     airing: store.airing, now: now)
-        shownPage = LiveTvPageHold.keeping(heldCard, in: built, previous: shownPage)
+        let channels = LiveTvChannels.unique(store.channels)
+        let built = LiveTvPage.build(channels: channels, airing: store.airing, now: now)
+        shownPage = LiveTvPageHold.keeping(heldCard, in: built, previous: shownPage, channels: channels)
     }
 
     // MARK: - States
