@@ -835,10 +835,16 @@ public extension UserPreferencesAPI {
 public protocol LiveTvAPI: Sendable {
     /// Favourites first, then `SortName` as the server orders it (channel-number order on the bench, not guaranteed) — the ONE channel order of the app.
     func getLiveTvChannels(userId: String) async throws -> [LiveChannel]
+    /// Every programme on air now, ONE request (`GET /LiveTv/Programs?isAiring=true`), flags read on the device.
+    func getAiringPrograms(userId: String) async throws -> [LiveProgramme]
+    /// One channel, from now to `until`, sorted by start.
+    func getChannelPrograms(channelId: String, userId: String, until: Date) async throws -> [LiveProgramme]
 }
 
 public extension LiveTvAPI {
     func getLiveTvChannels(userId: String) async throws -> [LiveChannel] { [] }
+    func getAiringPrograms(userId: String) async throws -> [LiveProgramme] { [] }
+    func getChannelPrograms(channelId: String, userId: String, until: Date) async throws -> [LiveProgramme] { [] }
 }
 
 // MARK: - Aggregate

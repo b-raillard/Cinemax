@@ -835,16 +835,23 @@ extension JellyfinAPIClient {
             } else {
                 _ = try await client.send(Paths.unmarkFavoriteItem(itemID: itemId, userID: userId))
             }
-            // The Favorites row refetches uncached; the cached surfaces carrying
-            // favorite state are the resume list's userData and this item's
-            // short-TTL getItem entry. Scope the invalidation to those rather
-            // than nuking genres / latest / serverInfo.
-            cache.invalidate(prefix: "resume-")
-            cache.invalidate(prefix: "item-\(itemId)-")
+            for prefix in Self.favoriteInvalidationPrefixes(itemId: itemId) {
+                cache.invalidate(prefix: prefix)
+            }
         } catch {
             notifyIfUnauthorized(error)
             throw error
         }
+    }
+
+    /// What a favourite write drops, and nothing else. The Favorites row
+    /// refetches uncached; the cached surfaces carrying favourite state are the
+    /// resume list's userData, this item's short-TTL getItem entry and the Live
+    /// TV channel list (favourites first — `livetv-channels-` is OUTSIDE
+    /// `userDataCachePrefixes`, so it is dropped here BY NAME). Scoped to those
+    /// rather than nuking genres / latest / serverInfo.
+    internal static func favoriteInvalidationPrefixes(itemId: String) -> [String] {
+        ["resume-", "item-\(itemId)-", "livetv-channels-"]
     }
 
     // MARK: - Persons

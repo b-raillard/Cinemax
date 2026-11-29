@@ -1,7 +1,7 @@
 import Testing
 import Foundation
 import JellyfinAPI
-import CinemaxKit
+@testable import CinemaxKit
 @testable import Cinemax
 
 @Suite("Live channels")
@@ -164,5 +164,106 @@ struct LiveTvSourceTests {
         #expect(LiveTvSource(host: TunerHostInfo(id: "x", type: "satip"))?.kind == .other("satip"))
         #expect(LiveTvSource(host: TunerHostInfo(type: "m3u", url: "/a.m3u")) == nil)
         #expect(LiveTvSource(host: TunerHostInfo(id: "", type: "m3u")) == nil)
+    }
+}
+
+/// The TV tab's guide data: a programme read from the server, how long a
+/// programme answer may be cached, the guide's horizon, and the favourite
+/// write's cache invalidation.
+@Suite("Live programmes")
+struct LiveProgrammeTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func mapsDto() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let end = Date(timeIntervalSince1970: 2_000)
+        var dto = BaseItemDto()
+        dto.id = "p1"
+        dto.channelID = "c1"
+        dto.name = "Journal"
+        dto.overview = "Les titres du jour."
+        dto.startDate = start
+        dto.endDate = end
+        dto.isMovie = true
+        dto.isNews = true
+        dto.imageTags = ["Primary": "t"]
+        let programme = LiveProgramme(dto: dto)
+        #expect(programme.id == "p1")
+        #expect(programme.channelId == "c1")
+        #expect(programme.title == "Journal")
+        #expect(programme.overview == "Les titres du jour.")
+        #expect(programme.start == start)
+        #expect(programme.end == end)
+        #expect(programme.imageTag == "t")
+        #expect(programme.categories == [.movies, .news])
+    }
+
+    @Test func mapsNoFlags() {
+        var dto = BaseItemDto()
+        dto.id = "p1"
+        dto.channelID = "c1"
+        let programme = LiveProgramme(dto: dto)
+        #expect(programme.categories.isEmpty)
+        #expect(programme.imageTag == nil)
+        #expect(programme.title == "")
+        #expect(LiveProgramme(dto: BaseItemDto()).id == "")
+        #expect(LiveProgramme(dto: BaseItemDto()).channelId == "")
+    }
+
+    @Test func categoryRowOrder() {
+        #expect(LiveProgramme.Category.allCases == [.movies, .sports, .kids, .news])
+    }
+
+    @Test func ttlStopsAtTheEarliestEnd() {
+        let ttl = LiveTvCachePolicy.ttl
+        #expect(ttl([now + 20, now + 600], now) == 20)
+        #expect(ttl([now + 600, now + 61], now) == 60)
+        #expect(ttl([now + 30, now - 1], now) == 0)
+        #expect(ttl([now], now) == 0)
+        #expect(ttl([], now) == 60)
+        #expect(ttl([nil], now) == 60)
+        #expect(ttl([nil, now + 20, nil], now) == 20)
+        #expect(LiveTvCachePolicy.ceiling == 60)
+    }
+
+    private func paris() throws -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Paris"))
+        return calendar
+    }
+
+    private func date(_ calendar: Calendar, _ y: Int, _ mo: Int, _ d: Int, _ h: Int, _ mi: Int, _ s: Int = 0) throws -> Date {
+        try #require(calendar.date(from: DateComponents(year: y, month: mo, day: d, hour: h, minute: mi, second: s)))
+    }
+
+    @Test func endOfTomorrow() throws {
+        let calendar = try paris()
+        let lateEvening = try date(calendar, 2026, 11, 28, 23, 30)
+        let expected = try date(calendar, 2026, 11, 29, 23, 59, 59).addingTimeInterval(0.999)
+        #expect(abs(LiveTvCachePolicy.endOfTomorrow(now: lateEvening, calendar: calendar)
+            .timeIntervalSince(expected)) < 0.0005)
+
+        // The day before the spring-forward change (Paris, 28/03/2027): the
+        // horizon is the local end of that 23-hour day, not now + 48 h.
+        let beforeDST = try date(calendar, 2027, 3, 27, 10, 0)
+        let expectedDST = try date(calendar, 2027, 3, 28, 23, 59, 59).addingTimeInterval(0.999)
+        #expect(abs(LiveTvCachePolicy.endOfTomorrow(now: beforeDST, calendar: calendar)
+            .timeIntervalSince(expectedDST)) < 0.0005)
+    }
+
+    @Test func favoriteWriteDropsTheChannelList() {
+        let prefixes = JellyfinAPIClient.favoriteInvalidationPrefixes(itemId: "c1")
+        #expect(prefixes.contains("livetv-channels-"))
+        #expect(prefixes.contains("item-c1-"))
+        #expect(prefixes == ["resume-", "item-c1-", "livetv-channels-"])
+        // The guide's keys stay out of the stop-report sweep, like the channel list.
+        for key in ["livetv-airing-u1", "livetv-programs-c1-u1"] {
+            #expect(!JellyfinAPIClient.userDataCachePrefixes.contains { key.hasPrefix($0) })
+        }
+    }
+
+    @Test func emptyListIsNotCached() {
+        #expect(!LiveTvCachePolicy.cachesChannelList(count: 0))
+        #expect(LiveTvCachePolicy.cachesChannelList(count: 1))
     }
 }
