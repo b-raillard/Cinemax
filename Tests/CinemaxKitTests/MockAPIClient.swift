@@ -1011,7 +1011,21 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     private(set) var markUnplayedCalls: [String] = []
     func markItemUnplayed(itemId: String, userId: String) async throws { recordLock.withLock { markUnplayedCalls.append(itemId) } }
     func markItemPlayed(itemId: String, userId: String) async throws { recordLock.withLock { markPlayedCalls.append(itemId) } }
-    func setFavorite(itemId: String, userId: String, favorite: Bool) async throws {}
+    /// Thrown by `setFavorite` when set (after the call is recorded).
+    var setFavoriteError: Error?
+    /// Every `setFavorite`, in order.
+    private(set) var setFavoriteCalls: [(itemId: String, favorite: Bool)] = []
+    /// Runs inside every `setFavorite`, after it is recorded and before it
+    /// answers, so a test can hold the write open with a `TestLatch`.
+    var onSetFavorite: (@Sendable () async -> Void)?
+    func setFavorite(itemId: String, userId: String, favorite: Bool) async throws {
+        let hook = recordLock.withLock {
+            setFavoriteCalls.append((itemId, favorite))
+            return onSetFavorite
+        }
+        if let hook { await hook() }
+        if let error = recordLock.withLock({ setFavoriteError }) { throw error }
+    }
     /// `includeProviderIds` / `limit` of every `getPersonItems` call, in order.
     private(set) var personItemsProviderIdFlags: [Bool] = []
     private(set) var personItemsLimits: [Int] = []

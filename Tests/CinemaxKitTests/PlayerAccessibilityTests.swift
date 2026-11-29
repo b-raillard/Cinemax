@@ -400,7 +400,9 @@ struct PluralRuleTests {
                     "seerr.settings.section.issuesCount", "seerr.hub.issues.count", "seerr.settings.issuesBubble",
                     "seerr.issues.missingEpisodes",
                     // Seerr — the arrival message.
-                    "seerr.arrival.several"]
+                    "seerr.arrival.several",
+                    // Live TV — « Toutes les chaînes ».
+                    "liveTv.channelCount"]
         for language in AppLanguage.supported {
             let bundle = Bundle.localizedBundle(for: language)
             for key in keys {

@@ -178,6 +178,12 @@
 "liveTv.timeRange" = "%1$@ – %2$@";
 "liveTv.card.a11y" = "%1$@, %2$@, en direct";
 "liveTv.hero.a11y" = "TV en direct, %1$@";
+"liveTv.channelCount" = "%d chaînes";
+"liveTv.channelCount.one" = "%d chaîne";
+"liveTv.filter.favourites" = "Favoris";
+"liveTv.favourites.empty.title" = "Aucune chaîne favorite";
+"liveTv.favourites.empty.subtitle" = "Ajoutez une chaîne aux favoris avec son étoile.";
+"liveTv.favourite.failed" = "Impossible de modifier les favoris";
 
 // MARK: - End of Series
 

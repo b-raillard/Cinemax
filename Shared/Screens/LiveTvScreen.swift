@@ -381,7 +381,7 @@ private struct LiveTvDestinationView: View {
     private var placeholder: some View {
         switch destination {
         case .allChannels:
-            EmptyStateView(systemImage: "list.bullet", title: loc.localized("liveTv.allChannels"))
+            LiveChannelListScreen()
         case .schedule(_, let channelTitle):
             EmptyStateView(systemImage: "calendar", title: loc.localized("liveTv.schedule"),
                            subtitle: channelTitle)

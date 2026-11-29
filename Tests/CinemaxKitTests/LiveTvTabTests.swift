@@ -461,3 +461,105 @@ struct LiveTvPageChannelsTests {
         #expect(LiveTvChannels.unique(channels) == channels)
     }
 }
+
+// MARK: - « Toutes les chaînes » (Task 6)
+
+private func liveChannel(_ id: String, favourite: Bool) -> LiveChannel {
+    var dto = BaseItemDto()
+    dto.id = id
+    dto.name = id
+    var data = UserItemDataDto(key: id)
+    data.isFavorite = favourite
+    dto.userData = data
+    return LiveChannel(dto: dto)
+}
+
+@Suite("Live TV channel list")
+struct LiveChannelListTests {
+    @Test func filterFavourites() {
+        let list = [liveChannel("a", favourite: false), liveChannel("b", favourite: true),
+                    liveChannel("c", favourite: false), liveChannel("d", favourite: true)]
+        #expect(LiveChannelListFilter.favourites.apply(list).map(\.id) == ["b", "d"])   // list order kept
+        #expect(LiveChannelListFilter.favourites.apply([liveChannel("a", favourite: false)]).isEmpty)
+    }
+
+    @Test func filterAll() {
+        let list = [liveChannel("b", favourite: true), liveChannel("a", favourite: false)]
+        #expect(LiveChannelListFilter.all.apply(list) == list)
+        #expect(LiveChannelListFilter.all.apply([]).isEmpty)
+    }
+
+    /// A store that has read `channels` once (the list call counted once).
+    @MainActor
+    private func loadedStore(_ channels: [LiveChannel]) async -> (AppState, MockAPIClient, LiveTvStore) {
+        let (app, api) = signedInApp()
+        api.stubbedLiveChannels = channels
+        let store = LiveTvStore()
+        await store.refresh(using: app)
+        return (app, api, store)
+    }
+
+    @MainActor @Test func aFailedWriteFlipsAtOnceThenComesBack() async {
+        let (app, api, store) = await loadedStore([liveChannel("c1", favourite: false)])
+        let latch = TestLatch()
+        api.setFavoriteError = MockError.genericFailure
+        api.onSetFavorite = { await latch.wait() }
+        let toggle = LiveFavouriteToggle(store: store)
+        let toasts = ToastCenter()
+        let loc = LocalizationManager()
+        let channel = store.channels[0]
+
+        let task = Task { await toggle.toggle(channel, using: app, toasts: toasts, loc: loc) }
+        #expect(await eventually { api.setFavoriteCalls.count == 1 })
+        #expect(toggle.isFavorite(channel))                     // flipped before the server answered
+        #expect(toasts.current == nil)
+
+        // A second tap while the write is in flight is ignored.
+        await toggle.toggle(channel, using: app, toasts: toasts, loc: loc)
+        #expect(api.setFavoriteCalls.count == 1)
+
+        latch.open()
+        await task.value
+        #expect(!toggle.isFavorite(channel))                    // rolled back
+        #expect(toasts.current?.level == .error)
+        #expect(toasts.current?.title == loc.localized("liveTv.favourite.failed"))
+        #expect(api.setFavoriteCalls.first?.itemId == "c1")
+        #expect(api.setFavoriteCalls.first?.favorite == true)
+        #expect(api.liveChannelsCallCount == 1)                 // no re-read after a failure
+    }
+
+    @MainActor @Test func aSucceededWriteKeepsTheFlagAndRereadsOnce() async {
+        let (app, api, store) = await loadedStore([liveChannel("c1", favourite: false)])
+        let toggle = LiveFavouriteToggle(store: store)
+        let toasts = ToastCenter()
+        let channel = store.channels[0]
+
+        await toggle.toggle(channel, using: app, toasts: toasts, loc: LocalizationManager())
+        #expect(toggle.isFavorite(channel))                     // the mock's list still says no: kept
+        #expect(api.liveChannelsCallCount == 2)                 // store.refresh, once
+        #expect(api.setFavoriteCalls.count == 1)
+        #expect(toasts.current == nil)
+    }
+
+    @MainActor @Test func aRereadThatAgreesDropsTheOverride() async {
+        let (app, api, store) = await loadedStore([liveChannel("c1", favourite: false)])
+        api.stubbedLiveChannels = [liveChannel("c1", favourite: true)]   // what the server will answer
+        let toggle = LiveFavouriteToggle(store: store)
+        let stale = store.channels[0]
+
+        await toggle.toggle(stale, using: app, toasts: ToastCenter(), loc: LocalizationManager())
+        #expect(store.channels.first?.isFavorite == true)
+        #expect(toggle.isFavorite(store.channels[0]))
+        #expect(!toggle.isFavorite(stale))                      // no override left: the list speaks
+    }
+
+    @MainActor @Test func noUserNoWrite() async {
+        let (app, api, store) = await loadedStore([liveChannel("c1", favourite: false)])
+        app.currentUserId = nil
+        let toggle = LiveFavouriteToggle(store: store)
+        let channel = store.channels[0]
+        await toggle.toggle(channel, using: app, toasts: ToastCenter(), loc: LocalizationManager())
+        #expect(api.setFavoriteCalls.isEmpty)
+        #expect(!toggle.isFavorite(channel))
+    }
+}
