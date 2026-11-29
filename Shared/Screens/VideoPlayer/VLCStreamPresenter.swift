@@ -1397,9 +1397,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     /// The channel is paused for real: stamped through `enginePause` AND the
-    /// engine paused (a PiP-window play leaves the stamp on a playing engine).
+    /// engine not playing (a PiP-window play leaves the stamp on a playing
+    /// engine; a wake leaves a paused one `.buffering` for a moment).
     private var livePausedForReal: Bool {
-        livePausedAt != nil && pauseIntended && player.state == .paused
+        livePausedAt != nil && pauseIntended && player.state != .playing
     }
 
     /// `LivePlaybackPolicy.pauseHoldLimit`; a DEBUG build reads a shorter one
@@ -6154,13 +6155,16 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // `isLive`'s (`applyLiveMode`).
         let leavingLive = LivePlaybackPolicy.leavesThroughLiveSwap(isLive: info.isLive, isChannel: info.isChannel)
         let release: Task<Void, Never>?
+        var releaseTimeout = PlaybackReporter.liveReleaseTimeout
         // The swap this zap overtakes, if any: its negotiation may still be
         // open on the server (see `liveSwapTask`).
         let previousSwap = leavingLive ? liveSwapTask?.task : nil
         if leavingLive {
             // Another channel: its own one re-negotiation.
             liveDidRenegotiate = false
-            release = beginLiveSwap(gen: gen)
+            let swapRelease = beginLiveSwap(gen: gen)
+            release = swapRelease.release
+            releaseTimeout = swapRelease.timeout
             // The HUD moves to the target now, so the next press counts from it.
             headLiveZap(to: ref, navigator: navigator)
         } else {
@@ -6183,7 +6187,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 // Overtaken while waiting: skip the negotiation altogether,
                 // so there is nothing of ours to release.
                 guard !self.isTearingDown, gen == self.navGeneration else { return }
-                await self.reporter?.awaitLiveRelease(release)
+                await self.reporter?.awaitLiveRelease(release, timeout: releaseTimeout)
                 // Closed meanwhile, or another zap took over: that one owns
                 // the screen (and its own release) — nothing to undo here.
                 guard !self.isTearingDown, gen == self.navGeneration else { return }
@@ -7277,7 +7281,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// zap) and closing the old stream a second time. Its trailing `.stopped`
     /// is ignored: `lastPlayStart` is nil (`PlaybackEndPolicy.decide`).
     /// Returns the release, for `awaitLiveRelease`.
-    private func beginLiveSwap(gen: Int) -> Task<Void, Never>? {
+    private func beginLiveSwap(gen: Int) -> (release: Task<Void, Never>?, timeout: TimeInterval) {
+        // A release still settling (a play press right after a wake): its
+        // stop waits for the settle, as the release's own delayed stop does
+        // (the reporter's latch keeps the two to one close). `info` is still
+        // this session's then — the swap negotiates only once it is awaited.
+        let settleWait = LivePlaybackPolicy.releaseSettleWait(
+            settlesAt: liveReleaseSettle?.at, releasedSession: liveReleaseSettle?.session,
+            leavingSession: info.playSessionId, now: Date())
         liveSwapGeneration = gen
         livePausedAt = nil
         liveReleasedWhilePaused = false // this swap opens a fresh stream
@@ -7288,9 +7299,17 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // The outgoing media's own watchdog is moot; the next open arms its own.
         cancelOpenWatchdog()
         player.stop()
-        let release = reporter?.reportStop(reason: .episodeSwap)
         progressTimer?.invalidate()
-        return release
+        guard settleWait > 0 else {
+            return (reporter?.reportStop(reason: .episodeSwap), PlaybackReporter.liveReleaseTimeout)
+        }
+        logger.notice("live swap waits \(String(format: "%.1f", settleWait), privacy: .public) s for the release to settle")
+        let release = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(settleWait))
+            guard let self, !self.isTearingDown else { return }
+            await self.reporter?.awaitLiveRelease(self.reporter?.reportStop(reason: .episodeSwap))
+        }
+        return (release, settleWait + PlaybackReporter.liveReleaseTimeout)
     }
 
     /// Ends the live swap of generation `gen` — only if it is still the one
@@ -7366,6 +7385,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         player.stop()
         setLoading(false)
         let session = info.playSessionId
+        liveReleaseSettle = (session, Date().addingTimeInterval(Self.liveReleaseSettleDelay))
+        paintLiveState(position: livePositionMs) // the badge goes
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.liveReleaseSettleDelay) { [weak self] in
             guard let self, !self.isTearingDown, self.info.playSessionId == session else { return }
             self.reporter?.reportStop(reason: .episodeSwap)
@@ -7375,6 +7396,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// How long a released stream waits, engine stopped, before its stop and
     /// close go out — long past any playlist request the engine had in flight.
     private static let liveReleaseSettleDelay: TimeInterval = 5
+    /// The last release's session and the moment its stop goes out — a swap
+    /// leaving that session waits for it (`beginLiveSwap`).
+    private var liveReleaseSettle: (session: String?, at: Date)?
 
     /// Re-opens the CURRENT channel at the live edge: a fresh negotiation,
     /// hence a new play session and a new live stream. The ordered zap of
@@ -7410,7 +7434,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let channelId = itemId
         logger.notice("live re-open of \(channelId, privacy: .public) — \(reason, privacy: .public)")
         let previousSwap = liveSwapTask?.task
-        let release = beginLiveSwap(gen: gen)
+        let (release, releaseTimeout) = beginLiveSwap(gen: gen)
         showLiveOpening(of: channelId, fallbackName: onScreenTitle)
         let swap = Task { [weak self] in
             guard let self else { return }
@@ -7418,7 +7442,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // Chained behind a swap it overtook, as a zap is.
             await Self.awaitBounded(previousSwap, seconds: Self.liveSwapChainTimeout)
             guard !self.isTearingDown, gen == self.navGeneration else { return }
-            await self.reporter?.awaitLiveRelease(release)
+            await self.reporter?.awaitLiveRelease(release, timeout: releaseTimeout)
             // A newer zap / re-open, or the teardown, owns the screen now.
             guard !self.isTearingDown, gen == self.navGeneration else { return }
             await ServerRouteController.shared.awaitPendingProbe()
@@ -9060,9 +9084,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             progress = 1
         }
         let text = atEdge ? loc.localized("player.live.badge") : LivePlaybackPolicy.offsetText(offset)
-        // Released during a pause: nothing is live on screen, the next play
-        // re-opens — the badge reads « EN DIRECT » without the accent.
-        let badgeColor: UIColor = atEdge && !liveReleasedWhilePaused ? Self.accentColor() : .white
+        // Released during a pause: nothing is live on screen (the engine is
+        // stopped, the next play re-opens) — no badge until it does.
+        if liveBadge.isHidden != liveReleasedWhilePaused { liveBadge.isHidden = liveReleasedWhilePaused }
+        let badgeColor: UIColor = atEdge ? Self.accentColor() : .white
         if liveBadge.textColor != badgeColor { liveBadge.textColor = badgeColor }
         if liveBadge.text != text {
             liveBadge.text = text

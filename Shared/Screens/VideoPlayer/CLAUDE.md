@@ -74,7 +74,7 @@ New files: `LivePlaybackPolicy` (pure live decisions + `hiddenControls` + `LiveT
 - **A channel stream is closed exactly ONCE** — by `PlaybackReporter`, latched per play session, the close sent at once beside the stop report and the only thing a zap awaits; never add a second `closeLiveStream` / `releaseServerSession` for a reported session.
 - **A live stop is never an end** (`PlaybackEndPolicy.decide(isLive:)`); a failure gets one re-negotiation, then « La chaîne ne répond plus ».
 - **Every RE-OPEN is a fresh negotiation at the live edge and starts a new rewind window, and a paused channel never restarts by itself. Timeshift (owner, 2026-11-29): every REPOSITION inside the session — a seek, the resume of a pause, « Direct » — restarts the SAME stream at `:start-time` (`restartLive`, no server call), on the app's own timeline (`LiveTimeline`, never libVLC's length); a restart that lands elsewhere, or a pause the session may not have kept (`LivePlaybackPolicy.resumeAction`), re-opens at the edge.** Nothing zaps behind « La chaîne ne répond plus ».
-- **A live swap stops the engine and arms `beginOpenLoading()` before its first `await`, and swaps are chained** (`beginLiveSwap`, `liveSwapTask`).
+- **A live swap stops the engine and arms `beginOpenLoading()` before its first `await`, and swaps are chained** (`beginLiveSwap`, `liveSwapTask`). **A swap leaving a session whose pause-release is still settling sends its stop only at the settle's end** (`LivePlaybackPolicy.releaseSettleWait`; the release itself stops the engine at once and the server 5 s later).
 - **`applyLiveMode()` is the single applier of the live HUD**; previous / next count from `liveHeadingId`.
 
 

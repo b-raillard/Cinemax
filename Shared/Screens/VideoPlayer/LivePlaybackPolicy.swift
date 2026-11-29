@@ -46,6 +46,17 @@ enum LivePlaybackPolicy {
         return .resumeInPlace
     }
 
+    /// How long a live swap must still wait before stopping the session it
+    /// leaves: a release during the pause (engine stopped, stop and close
+    /// delayed until `settlesAt`) of THAT session is still settling. A play
+    /// press at a wake re-opens within that window; stopping at once is the
+    /// race the delay exists for. 0 once settled, or for another session.
+    static func releaseSettleWait(settlesAt: Date?, releasedSession: String?,
+                                  leavingSession: String?, now: Date) -> TimeInterval {
+        guard let settlesAt, releasedSession == leavingSession else { return 0 }
+        return max(0, settlesAt.timeIntervalSince(now))
+    }
+
     /// How far, either way, the first tick of a restart may sit from the
     /// position it was asked for and still be that position (67 restarts on
     /// the bench, 29/11: −4.0 … +0.9 s — the 2 s segment granularity). A

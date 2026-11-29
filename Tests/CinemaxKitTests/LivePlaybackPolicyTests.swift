@@ -28,6 +28,26 @@ struct LivePlaybackPolicyTests {
         #expect(LivePlaybackPolicy.resumeAction(pausedFor: nil, longestSilence: 500) == .resume)
     }
 
+    @Test("A swap leaving a session whose release is still settling waits for the rest of the settle, and only then")
+    func releaseSettleWait() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let settles = now.addingTimeInterval(3.5)
+        // Play pressed 1.5 s after a wake release: 3.5 s left before the stop.
+        #expect(LivePlaybackPolicy.releaseSettleWait(settlesAt: settles, releasedSession: "a",
+                                                     leavingSession: "a", now: now) == 3.5)
+        // Settled already, or exactly at the settle: the stop goes out at once.
+        #expect(LivePlaybackPolicy.releaseSettleWait(settlesAt: settles, releasedSession: "a",
+                                                     leavingSession: "a", now: settles) == 0)
+        #expect(LivePlaybackPolicy.releaseSettleWait(settlesAt: settles, releasedSession: "a",
+                                                     leavingSession: "a", now: settles.addingTimeInterval(60)) == 0)
+        // Another session (a re-open since, a zap): nothing to wait for.
+        #expect(LivePlaybackPolicy.releaseSettleWait(settlesAt: settles, releasedSession: "a",
+                                                     leavingSession: "b", now: now) == 0)
+        // No release yet.
+        #expect(LivePlaybackPolicy.releaseSettleWait(settlesAt: nil, releasedSession: nil,
+                                                     leavingSession: "a", now: now) == 0)
+    }
+
     @Test("A restart landed where it was asked, within the segment granularity; anywhere else re-opens")
     func restartLanding() {
         // Measured spread on the bench: −4.0 … +0.9 s.
