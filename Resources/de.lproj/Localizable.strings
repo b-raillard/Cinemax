@@ -186,6 +186,11 @@
 "liveTv.favourites.empty.title" = "Keine Lieblingssender";
 "liveTv.favourites.empty.subtitle" = "Markiere einen Sender mit dem Stern, um ihn hier zu finden.";
 "liveTv.favourite.failed" = "Favoriten konnten nicht geändert werden";
+"liveTv.schedule.today" = "Heute";
+"liveTv.schedule.tomorrow" = "Morgen";
+"liveTv.schedule.empty.title" = "Kein Programm";
+"liveTv.schedule.empty.subtitle" = "Der Programmführer zeigt für diesen Sender bis morgen Abend nichts an.";
+"liveTv.schedule.later.a11y" = "%1$@, um %2$@";
 
 // MARK: - End of Series
 

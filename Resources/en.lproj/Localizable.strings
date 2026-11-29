@@ -186,6 +186,11 @@
 "liveTv.favourites.empty.title" = "No favorite channels";
 "liveTv.favourites.empty.subtitle" = "Star a channel to find it here.";
 "liveTv.favourite.failed" = "Couldn't update favorites";
+"liveTv.schedule.today" = "Today";
+"liveTv.schedule.tomorrow" = "Tomorrow";
+"liveTv.schedule.empty.title" = "No schedule";
+"liveTv.schedule.empty.subtitle" = "The guide lists nothing on this channel until tomorrow night.";
+"liveTv.schedule.later.a11y" = "%1$@, at %2$@";
 
 // MARK: - End of Series
 

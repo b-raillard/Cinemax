@@ -534,9 +534,8 @@ struct LiveTvScreen: View {
     }
 }
 
-/// The two pushed pages, placeholders until plan Tasks 6 (« Toutes les
-/// chaînes ») and 7 (« Programme de la chaîne ») replace them. Pushed only,
-/// so they carry `.tvPushedScreen()` (Menu pops them).
+/// The two pushed pages, « Toutes les chaînes » and « Programme de la
+/// chaîne ». Pushed only, so they carry `.tvPushedScreen()` (Menu pops them).
 private struct LiveTvDestinationView: View {
     @Environment(LocalizationManager.self) private var loc
     let destination: LiveTvDestination
@@ -557,9 +556,8 @@ private struct LiveTvDestinationView: View {
         switch destination {
         case .allChannels:
             LiveChannelListScreen()
-        case .schedule(_, let channelTitle):
-            EmptyStateView(systemImage: "calendar", title: loc.localized("liveTv.schedule"),
-                           subtitle: channelTitle)
+        case .schedule(let channelId, let channelTitle):
+            LiveChannelScheduleDestination(channelId: channelId, title: channelTitle)
         }
     }
 

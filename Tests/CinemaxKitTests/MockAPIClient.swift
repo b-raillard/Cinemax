@@ -507,6 +507,19 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         }
     }
 
+    var stubbedChannelPrograms: [LiveProgramme] = []
+    var channelProgramsError: Error?
+    /// Every `getChannelPrograms` call, in order: the channel and the `until` asked.
+    private(set) var channelProgramsRequests: [(channelId: String, until: Date)] = []
+
+    func getChannelPrograms(channelId: String, userId: String, until: Date) async throws -> [LiveProgramme] {
+        try recordLock.withLock {
+            channelProgramsRequests.append((channelId, until))
+            if let channelProgramsError { throw channelProgramsError }
+            return stubbedChannelPrograms
+        }
+    }
+
     // MARK: - Admin Live TV sources
 
     var stubbedLiveTvSources: [LiveTvSource] = []

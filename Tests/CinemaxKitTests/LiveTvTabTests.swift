@@ -813,3 +813,119 @@ struct LiveFavouriteAccountTests {
         #expect(toggle.isFavorite(store.channels[0]))                    // B's star stands
     }
 }
+
+// MARK: - Channel schedule (plan Task 7)
+
+/// A fixed calendar: the day boundaries must not follow the machine's zone.
+private let scheduleCalendar: Calendar = {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Europe/Paris") ?? .gmt
+    return calendar
+}()
+
+/// 2026-11-`day` (or 12-01 with `month: 12`) at `hour`:`minute`, Paris.
+private func scheduleDate(month: Int = 11, day: Int = 29, _ hour: Int, _ minute: Int = 0) -> Date {
+    scheduleCalendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour, minute: minute))
+        ?? .distantPast
+}
+
+private func scheduleProgramme(_ id: String, from start: Date?, to end: Date?) -> LiveProgramme {
+    var dto = BaseItemDto()
+    dto.id = id
+    dto.channelID = "c1"
+    dto.name = id
+    dto.startDate = start
+    dto.endDate = end
+    return LiveProgramme(dto: dto)
+}
+
+@Suite("Live TV channel schedule")
+struct LiveScheduleTests {
+    /// 20:45 on the 29th.
+    private let now = scheduleDate(20, 45)
+    private let ended = scheduleProgramme("p1", from: scheduleDate(20, 0), to: scheduleDate(20, 30))
+    private let onAir = scheduleProgramme("p2", from: scheduleDate(20, 30), to: scheduleDate(21, 0))
+    private let lateTonight = scheduleProgramme("p3", from: scheduleDate(23, 30), to: scheduleDate(day: 30, 0, 30))
+    private let tomorrowMorning = scheduleProgramme("p4", from: scheduleDate(day: 30, 8, 0), to: scheduleDate(day: 30, 9, 0))
+
+    @Test func stateOfEachProgramme() {
+        #expect(LiveSchedule.state(of: ended, now: now) == nil)
+        #expect(LiveSchedule.state(of: onAir, now: now) == .onAir(progress: 0.5))
+        #expect(LiveSchedule.state(of: lateTonight, now: now) == .later)
+        #expect(LiveSchedule.state(of: tomorrowMorning, now: now) == .later)
+    }
+
+    /// Ended dropped; a programme belongs to the day it STARTS (23:30 → 00:30 is today's).
+    @Test func sectionsByStartDay() {
+        let sections = LiveSchedule.sections([ended, onAir, lateTonight, tomorrowMorning], now: now,
+                                             calendar: scheduleCalendar)
+        #expect(sections.map { $0.0 } == [.today, .tomorrow])
+        #expect(sections.first?.1.map(\.id) == ["p2", "p3"])
+        #expect(sections.last?.1.map(\.id) == ["p4"])
+    }
+
+    /// Just after midnight, the programme that started yesterday is on air — today's.
+    @Test func onAirSinceYesterdayIsToday() {
+        let afterMidnight = scheduleDate(day: 30, 0, 10)
+        let sections = LiveSchedule.sections([lateTonight, tomorrowMorning], now: afterMidnight,
+                                             calendar: scheduleCalendar)
+        #expect(sections.map { $0.0 } == [.today])
+        #expect(sections.first?.1.map(\.id) == ["p3", "p4"])
+        #expect(LiveSchedule.state(of: lateTonight, now: afterMidnight) == .onAir(progress: 40.0 / 60.0))
+    }
+
+    /// A start past the end of tomorrow is never listed; an empty day has no section.
+    @Test func pastTomorrowDroppedAndEmptyDayOmitted() {
+        let dayAfter = scheduleProgramme("p5", from: scheduleDate(month: 12, day: 1, 0, 0),
+                                         to: scheduleDate(month: 12, day: 1, 1, 0))
+        let sections = LiveSchedule.sections([tomorrowMorning, dayAfter], now: now, calendar: scheduleCalendar)
+        #expect(sections.map { $0.0 } == [.tomorrow])
+        #expect(sections.first?.1.map(\.id) == ["p4"])
+        #expect(LiveSchedule.sections([ended], now: now, calendar: scheduleCalendar).isEmpty)
+        #expect(LiveSchedule.sections([], now: now, calendar: scheduleCalendar).isEmpty)
+    }
+
+    /// An unknown bound is never a reason to drop (`LiveTvPage.isAiring`'s
+    /// rule); on air with an unknown bound has no measurable progress (0).
+    @Test func unknownBounds() {
+        let noStart = scheduleProgramme("a", from: nil, to: scheduleDate(21, 0))
+        let noEnd = scheduleProgramme("b", from: scheduleDate(20, 0), to: nil)
+        let laterNoEnd = scheduleProgramme("c", from: scheduleDate(22, 0), to: nil)
+        #expect(LiveSchedule.state(of: noStart, now: now) == .onAir(progress: 0))
+        #expect(LiveSchedule.state(of: noEnd, now: now) == .onAir(progress: 0))
+        #expect(LiveSchedule.state(of: laterNoEnd, now: now) == .later)
+        let sections = LiveSchedule.sections([noStart, noEnd, laterNoEnd], now: now, calendar: scheduleCalendar)
+        #expect(sections.map { $0.0 } == [.today])
+        #expect(sections.first?.1.map(\.id) == ["a", "b", "c"])
+    }
+
+    /// The screen's read asks up to the end of tomorrow, never further.
+    @Test func readAsksUntilEndOfTomorrow() async throws {
+        let api = MockAPIClient()
+        api.stubbedChannelPrograms = [onAir, lateTonight]
+        let programmes = try await LiveSchedule.load(channelId: "c1", userId: "u1", api: api, now: now,
+                                                     calendar: scheduleCalendar)
+        #expect(programmes.map(\.id) == ["p2", "p3"])
+        #expect(api.channelProgramsRequests.count == 1)
+        let request = try #require(api.channelProgramsRequests.first)
+        #expect(request.channelId == "c1")
+        #expect(request.until == LiveTvCachePolicy.endOfTomorrow(now: now, calendar: scheduleCalendar))
+        #expect(request.until < scheduleDate(month: 12, day: 1, 0, 0))
+        #expect(request.until > scheduleDate(day: 30, 23, 59))
+    }
+
+    /// A failed read surfaces as an error (the screen keeps what it showed).
+    @Test func readFailureThrows() async {
+        let api = MockAPIClient()
+        api.channelProgramsError = MockError.genericFailure
+        await #expect(throws: (any Error).self) {
+            _ = try await LiveSchedule.load(channelId: "c1", userId: "u1", api: api, now: now,
+                                            calendar: scheduleCalendar)
+        }
+    }
+
+    /// The list re-reads just after the programme on air ends.
+    @Test func reReadJustAfterTheOnAirProgrammeEnds() {
+        #expect(LiveTvRefresh.nextDelay(airing: [ended, onAir, lateTonight], now: now) == 15 * 60 + 1)
+    }
+}
