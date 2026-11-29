@@ -738,3 +738,78 @@ struct LiveChannelListRefreshTests {
                 == LivePlaybackPolicy.noGuideRefreshDelay)
     }
 }
+
+// MARK: - Fix round 2: « Toutes les chaînes » keeps its order while on screen
+
+@Suite("Live TV channel list frozen order")
+struct LiveChannelListFrozenOrderTests {
+    @Test func aStarKeepsItsRowsPlace() {
+        // Shown a, b, c; b starred → the server now answers b first.
+        let fresh = [liveChannel("b", favourite: true), liveChannel("a", favourite: false),
+                     liveChannel("c", favourite: false)]
+        let shown = LiveChannelListOrder.displayed(frozen: ["a", "b", "c"], fresh: fresh)
+        #expect(shown.map(\.id) == ["a", "b", "c"])
+        #expect(shown[1].isFavorite)                                     // the fresh data, in the old place
+    }
+
+    @Test func aNewChannelIsAppended() {
+        let fresh = [liveChannel("n", favourite: true), liveChannel("a", favourite: false),
+                     liveChannel("b", favourite: false)]
+        #expect(LiveChannelListOrder.displayed(frozen: ["a", "b"], fresh: fresh).map(\.id) == ["a", "b", "n"])
+    }
+
+    @Test func aRemovedChannelLeaves() {
+        let fresh = [liveChannel("c", favourite: false), liveChannel("a", favourite: false)]
+        #expect(LiveChannelListOrder.displayed(frozen: ["a", "b", "c"], fresh: fresh).map(\.id) == ["a", "c"])
+    }
+
+    /// A new appearance (or a pull-to-refresh) starts from no frozen order:
+    /// the server's own order, favourites first.
+    @Test func noFrozenOrderAdoptsTheServers() {
+        let fresh = [liveChannel("b", favourite: true), liveChannel("a", favourite: false)]
+        #expect(LiveChannelListOrder.displayed(frozen: [], fresh: fresh).map(\.id) == ["b", "a"])
+    }
+
+    /// Under « Favoris » a row un-starred on screen leaves at once (the
+    /// shown flag, not the list's).
+    @Test func theFavouritesFilterDropsARowUnstarredOnScreen() {
+        let list = [liveChannel("a", favourite: true), liveChannel("b", favourite: true)]
+        let shown = LiveChannelListFilter.favourites.apply(list, isFavorite: { $0.id != "b" })
+        #expect(shown.map(\.id) == ["a"])
+        #expect(LiveChannelListFilter.all.apply(list, isFavorite: { _ in false }).map(\.id) == ["a", "b"])
+    }
+}
+
+@Suite("Live TV favourite state across accounts")
+struct LiveFavouriteAccountTests {
+    /// Account A's write still out, account B taps the same channel: B's tap
+    /// is B's own write, never queued behind A's and dropped.
+    @MainActor @Test func anotherAccountsTapIsNotSwallowedByAWriteStillOut() async {
+        let (app, api) = signedInApp()
+        api.stubbedLiveChannels = [liveChannel("c1", favourite: false)]
+        let store = LiveTvStore()
+        await store.refresh(using: app)
+        let toggle = store.favourites
+        let channel = store.channels[0]
+        let latch = TestLatch()
+        let gate = CallGate([latch])
+        api.onSetFavorite = { await gate.pass() }
+
+        let tapA = Task { await toggle.toggle(channel, using: app, toasts: ToastCenter(), loc: LocalizationManager()) }
+        #expect(await eventually { api.setFavoriteCalls.count == 1 })
+        store.reset()                                                    // account change
+        app.currentUserId = "u2"
+        var user = UserDto()
+        user.id = "u2"
+        user.policy = livePolicy()
+        app.currentUser = user
+        api.stubbedLiveChannels = [liveChannel("c1", favourite: true)]   // the server after B's write
+        await toggle.toggle(channel, using: app, toasts: ToastCenter(), loc: LocalizationManager())
+        #expect(api.setFavoriteCalls.count == 2)                         // B's own write went out
+        latch.open()
+        await tapA.value                                                 // A's write lands disowned
+        #expect(api.setFavoriteCalls.count == 2)
+        #expect(store.channels.first?.isFavorite == true)
+        #expect(toggle.isFavorite(store.channels[0]))                    // B's star stands
+    }
+}

@@ -11,10 +11,38 @@ enum LiveChannelListFilter: Equatable, Sendable {
 
     /// The channels to list, in the list's own order (never re-sorted).
     func apply(_ channels: [LiveChannel]) -> [LiveChannel] {
+        apply(channels, isFavorite: \.isFavorite)
+    }
+
+    /// Same, judged on the flag the screen SHOWS (`LiveFavouriteToggle`):
+    /// under « Favoris » a row un-starred on screen leaves at once.
+    func apply(_ channels: [LiveChannel], isFavorite: (LiveChannel) -> Bool) -> [LiveChannel] {
         switch self {
         case .all: channels
-        case .favourites: channels.filter(\.isFavorite)
+        case .favourites: channels.filter(isFavorite)
         }
+    }
+}
+
+// MARK: - Frozen order
+
+/// The order « Toutes les chaînes » SHOWS while it is on screen (owner,
+/// 2026-11-29): a star does not move its row — the server's favourites-first
+/// order moved the row under the finger, and a second tap at the same spot
+/// starred the channel that slid into it. The rows keep the order frozen at
+/// the screen's appearance (or at a pull-to-refresh, an explicit gesture);
+/// a channel new to the list goes after them, one gone from it leaves.
+/// Display only: the store's list, the page and the zapping keep the ONE
+/// channel order. Pure.
+enum LiveChannelListOrder {
+    /// `frozen`: the ids shown, in order (empty = adopt `fresh`'s order).
+    /// `fresh`: the store's list, ids unique. Each row carries the FRESH data.
+    static func displayed(frozen: [String], fresh: [LiveChannel]) -> [LiveChannel] {
+        guard !frozen.isEmpty else { return fresh }
+        var byId: [String: LiveChannel] = [:]
+        for channel in fresh where byId[channel.id] == nil { byId[channel.id] = channel }
+        let known = Set(frozen)
+        return frozen.compactMap { byId[$0] } + fresh.filter { !known.contains($0.id) }
     }
 }
 
@@ -74,6 +102,9 @@ private struct LiveChannelListContent: View {
     @State private var now = Date()
     /// The first read of this appearance has answered (success or not).
     @State private var firstReadDone = false
+    /// The ids in the order shown (`LiveChannelListOrder`), frozen at the
+    /// appearance and at a pull-to-refresh.
+    @State private var frozenOrder: [String] = []
 
     /// The ONE owner of the stars' pending state (the store's).
     private var favourites: LiveFavouriteToggle { store.favourites }
@@ -94,6 +125,16 @@ private struct LiveChannelListContent: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task { await keepFresh() }
+        .onAppear { adoptServerOrder() }
+        .onChange(of: store.channels.map(\.id)) {
+            frozenOrder = LiveChannelListOrder.displayed(
+                frozen: frozenOrder, fresh: LiveTvChannels.unique(store.channels)).map(\.id)
+        }
+    }
+
+    /// The server's order becomes the one shown (favourites first).
+    private func adoptServerOrder() {
+        frozenOrder = LiveTvChannels.unique(store.channels).map(\.id)
     }
 
     // MARK: - States
@@ -113,16 +154,18 @@ private struct LiveChannelListContent: View {
                 LoadingStateView()
             }
         } else {
-            list(channels)
+            list(LiveChannelListOrder.displayed(frozen: frozenOrder, fresh: channels), zapOrder: channels)
         }
     }
 
     // MARK: - List
 
-    private func list(_ channels: [LiveChannel]) -> some View {
-        let visible = filter.apply(channels)
-        // The zapping walks the whole list, whatever the filter shows.
-        let navigation = LiveChannelNavigation.buildAll(channels)
+    /// `shown`: the rows in the frozen display order; `zapOrder`: the store's
+    /// list — the zapping walks the WHOLE list in the one channel order,
+    /// whatever the filter and the frozen order show.
+    private func list(_ shown: [LiveChannel], zapOrder: [LiveChannel]) -> some View {
+        let visible = filter.apply(shown, isFavorite: favourites.isFavorite)
+        let navigation = LiveChannelNavigation.buildAll(zapOrder)
         let provider = channelProvider()
         let firstId = visible.first?.id
         return ScrollView {
@@ -149,7 +192,10 @@ private struct LiveChannelListContent: View {
             .padding(.vertical, verticalPadding)
         }
         #if os(iOS)
-        .refreshable { await reload() }
+        .refreshable {
+            await reload()
+            adoptServerOrder()       // an explicit gesture may reorder
+        }
         #endif
     }
 

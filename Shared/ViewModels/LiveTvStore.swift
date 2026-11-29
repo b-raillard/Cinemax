@@ -191,6 +191,9 @@ final class LiveFavouriteToggle {
     @ObservationIgnored private var queued: [String: Bool] = [:]
     /// Id → the store's refresh pass count when its write landed.
     @ObservationIgnored private var landedAfterPass: [String: Int] = [:]
+    /// Bumped by `forgetAll`: a write still out from before touches nothing
+    /// when it lands (another account's tap on the same channel is its own).
+    @ObservationIgnored private var generation = 0
 
     fileprivate init() {}
 
@@ -210,6 +213,7 @@ final class LiveFavouriteToggle {
             return
         }
         writing.insert(id)
+        let generation = self.generation
 
         var target = wanted
         var accepted: Bool?
@@ -219,10 +223,12 @@ final class LiveFavouriteToggle {
                 try await appState.apiClient.setFavorite(itemId: id, userId: userId, favorite: target)
                 accepted = target
             } catch {
+                guard generation == self.generation else { return }
                 logger.error("Live TV ▸ favourite write failed: \(error.localizedDescription, privacy: .public)")
                 failed = true
                 break
             }
+            guard generation == self.generation else { return }
             guard appState.currentUserId == userId,
                   let next = queued.removeValue(forKey: id), next != target else { break }
             target = next
@@ -261,8 +267,12 @@ final class LiveFavouriteToggle {
     }
 
     /// Sign-out, account change, Live TV gone: nothing pending survives.
+    /// Every write still out is disowned (`generation`): it lands silently,
+    /// and a new tap on the same channel starts its own write.
     fileprivate func forgetAll() {
+        generation &+= 1
         if !overrides.isEmpty { overrides = [:] }
+        writing = []
         queued = [:]
         landedAfterPass = [:]
     }
