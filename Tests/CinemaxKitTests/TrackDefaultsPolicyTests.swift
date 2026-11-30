@@ -83,23 +83,25 @@ struct TrackDefaultsPolicyTests {
         #expect(decision.audio == 1 && decision.audioReason == .fileDefault)
     }
 
-    @Test("a silent default gives way to an audible track of its language")
-    func silentDefaultKeepsLanguage() {
+    /// Rewritten 2026-11-30: TrueHD plays (`TrueHDTempoPolicy`) and is an
+    /// ordinary track again — these three used to lock that it was skipped.
+    @Test("a TrueHD file default is taken like any default")
+    func trueHDFileDefaultIsTaken() {
         let tracks = [audio(1, "spa"), audio(2, "jpn", codec: "truehd", isDefault: true), audio(3, "jpn", codec: "eac3")]
         let decision = decide(audio: tracks, interface: "fr")
-        #expect(decision.audio == 2 && decision.audioReason == .fileDefault)
-    }
-
-    @Test("no match and no default: the first audible track")
-    func firstAudible() {
-        let decision = decide(audio: [audio(1, "spa", codec: "truehd"), audio(2, "jpn")], interface: "fr")
-        #expect(decision.audio == 1 && decision.audioReason == .firstAudible)
-    }
-
-    @Test("a matching language is never taken silent")
-    func silentMatchIsSkipped() {
-        let decision = decide(audio: [audio(1, "fra", codec: "truehd"), audio(2, "eng", isDefault: true)], interface: "fr")
         #expect(decision.audio == 1 && decision.audioReason == .fileDefault)
+    }
+
+    @Test("no match and no default: the first track, TrueHD included")
+    func firstTrackIncludesTrueHD() {
+        let decision = decide(audio: [audio(1, "spa", codec: "truehd"), audio(2, "jpn")], interface: "fr")
+        #expect(decision.audio == 0 && decision.audioReason == .firstAudible)
+    }
+
+    @Test("a TrueHD track in the matching language is taken")
+    func trueHDLanguageMatchIsTaken() {
+        let decision = decide(audio: [audio(1, "fra", codec: "truehd"), audio(2, "eng", isDefault: true)], interface: "fr")
+        #expect(decision.audio == 0 && decision.audioReason == .interface)
     }
 
     // MARK: Subtitles

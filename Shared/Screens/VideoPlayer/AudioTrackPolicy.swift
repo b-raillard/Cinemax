@@ -5,29 +5,32 @@ import CinemaxKit
 ///
 /// Jellyfin hands us a default (`MediaSourceInfo.defaultAudioStreamIndex`),
 /// derived from the file's own `IsDefault` flag and the account's audio-language
-/// preference. This policy keeps a Dolby TrueHD / MLP track from being picked
-/// AS THE DEFAULT when another track exists.
+/// preference. This policy can steer the default away from codecs listed in
+/// `silentCodecs` — a list that is EMPTY since 2026-11-30.
 ///
 /// History: libVLC on Apple played TrueHD silent, and applying the server's
 /// default verbatim opened « Hunger Games : La Révolte - partie 2 » on its
 /// English TrueHD Atmos track while a working French DTS-HD track sat next to
-/// it (measured 2026-08-31). Since 2026-11-30 a TrueHD track IS audible — the
-/// engine plays it at 48001/48000 so `scaletempo` regroups its 40-frame blocks
-/// (`TrueHDTempoPolicy`) — and a hand pick is no longer tagged or explained.
-/// Whether TrueHD may be the DEFAULT again is the owner's call and lives in a
-/// separate change: until then `silentCodecs` keeps steering the default away.
+/// it (measured 2026-08-31), so `truehd` / `mlp` were refused as the default.
+/// Since 2026-11-30 a TrueHD track is audible — the engine plays it at
+/// 48001/48000 so `scaletempo` regroups its 40-frame blocks
+/// (`TrueHDTempoPolicy`) — and the owner made it an ordinary track again,
+/// eligible as the default through the language cascade (`TrackDefaultsPolicy`).
+/// The mechanism stays, empty, for a codec that would ever again be known to
+/// play silent.
 ///
 /// Pure and unit-tested (`AudioTrackPolicyTests`), like `SeekCoalescer` and
 /// `PlaybackEndPolicy` — the presenter keeps ownership of the engine call.
 enum AudioTrackPolicy {
 
-    /// Codecs never chosen as the DEFAULT track while another exists (the
-    /// historical name: they used to play silent on this engine). `mlp` is
-    /// TrueHD's own core codec name, which some muxes report instead.
+    /// Codecs known to play SILENT on this engine, never chosen as the default
+    /// while another track exists. Empty: TrueHD / MLP left it on 2026-11-30
+    /// when they became audible (`TrueHDTempoPolicy`).
     ///
-    /// Deliberately **not** a general "codecs we dislike" list: DTS-HD, EAC3 and
-    /// AC3 decode fine and must never be added.
-    static let silentCodecs: Set<String> = ["truehd", "mlp"]
+    /// Deliberately **not** a general "codecs we dislike" list: only a codec
+    /// that cannot produce sound belongs here. DTS-HD, EAC3 and AC3 decode fine
+    /// and must never be added.
+    static let silentCodecs: Set<String> = []
 
     /// A track we have no reason to believe is silent. An unknown or absent
     /// codec counts as audible: the server not reporting one is not evidence of

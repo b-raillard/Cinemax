@@ -3,9 +3,9 @@ import CinemaxKit
 @testable import Cinemax
 
 /// A file whose default audio track was Dolby TrueHD opened **silent** on the
-/// VLC engine (2026-08-31), so the default steers away from TrueHD when another
-/// track exists. TrueHD plays since 2026-11-30 (`TrueHDTempoPolicy`); whether it
-/// may be the default again is the owner's separate decision.
+/// VLC engine (2026-08-31), so the default used to steer away from TrueHD.
+/// TrueHD plays since 2026-11-30 (`TrueHDTempoPolicy`) and the owner made it an
+/// ordinary track again: these tests now lock that it is NOT refused any more.
 @Suite("AudioTrackPolicy.defaultOrdinal")
 struct AudioTrackPolicyTests {
 
@@ -31,54 +31,54 @@ struct AudioTrackPolicyTests {
         #expect(AudioTrackPolicy.defaultOrdinal(tracks: tracks, serverDefaultId: 2) == 1)
     }
 
-    /// The measured case: « Hunger Games : La Révolte - partie 2 ».
-    @Test("a TrueHD default is replaced by the audible alternative")
-    func trueHDDefaultIsReplaced() {
+    /// The measured case: « Hunger Games : La Révolte - partie 2 » — its
+    /// English TrueHD default is now kept (the language cascade decides
+    /// between it and the French DTS-HD, upstream of this policy).
+    @Test("a TrueHD default is kept: TrueHD plays")
+    func trueHDDefaultIsKept() {
         let tracks = [
             track(1, codec: "dts", language: "fre"),
             track(2, codec: "truehd", language: "eng", isDefault: true),
         ]
-        #expect(AudioTrackPolicy.defaultOrdinal(tracks: tracks, serverDefaultId: 2) == 0)
+        #expect(AudioTrackPolicy.defaultOrdinal(tracks: tracks, serverDefaultId: 2) == 1)
     }
 
-    @Test("mlp — TrueHD's own core codec name — is refused too")
-    func mlpIsRefused() {
+    @Test("mlp — TrueHD's own core codec name — is kept too")
+    func mlpDefaultIsKept() {
         let tracks = [track(1, codec: "mlp", language: "eng", isDefault: true), track(2, codec: "eac3", language: "eng")]
-        #expect(AudioTrackPolicy.defaultOrdinal(tracks: tracks, serverDefaultId: 1) == 1)
+        #expect(AudioTrackPolicy.defaultOrdinal(tracks: tracks, serverDefaultId: 1) == 0)
     }
 
-    @Test("the codec test is case- and whitespace-insensitive")
-    func codecMatchingIsLenient() {
+    @Test("no codec is refused any more, whatever its case or padding")
+    func noCodecIsRefused() {
+        #expect(AudioTrackPolicy.silentCodecs.isEmpty)
         let tracks = [track(1, codec: " TrueHD ", language: "eng", isDefault: true), track(2, codec: "ac3", language: "eng")]
-        #expect(AudioTrackPolicy.defaultOrdinal(tracks: tracks, serverDefaultId: 1) == 1)
+        #expect(AudioTrackPolicy.defaultOrdinal(tracks: tracks, serverDefaultId: 1) == 0)
     }
 
-    @Test("the replacement keeps the language when an audible track shares it")
-    func languageIsPreserved() {
-        // Dropping to "first audible" here would switch the user to French as a
-        // side effect of a codec problem.
+    @Test("a TrueHD default does not switch to another track of its language")
+    func trueHDDefaultIsNotSwitched() {
         let tracks = [
             track(1, codec: "ac3", language: "fre"),
             track(2, codec: "truehd", language: "eng", isDefault: true),
             track(3, codec: "ac3", language: "eng"),
         ]
-        #expect(AudioTrackPolicy.defaultOrdinal(tracks: tracks, serverDefaultId: 2) == 2)
+        #expect(AudioTrackPolicy.defaultOrdinal(tracks: tracks, serverDefaultId: 2) == 1)
     }
 
-    @Test("regional variants count as the same language")
-    func regionalVariantsMatch() {
+    @Test("TrueHD counts as audible, so it has no replacement to look for")
+    func trueHDNeedsNoReplacement() {
         let tracks = [
             track(1, codec: "ac3", language: "fre"),
             track(2, codec: "truehd", language: "EN-GB", isDefault: true),
             track(3, codec: "ac3", language: "en"),
         ]
-        #expect(AudioTrackPolicy.defaultOrdinal(tracks: tracks, serverDefaultId: 2) == 2)
+        #expect(AudioTrackPolicy.isAudible(tracks[1]))
+        #expect(AudioTrackPolicy.defaultOrdinal(tracks: tracks, serverDefaultId: 2) == 1)
     }
 
-    @Test("a source with only silent tracks keeps the server's choice")
-    func allSilentKeepsServerPick() {
-        // Nothing better to offer — diverging would only make this client
-        // disagree with every other one for no gain.
+    @Test("a source with only TrueHD tracks keeps the server's choice")
+    func trueHDOnlySourceKeepsServerPick() {
         let tracks = [track(1, codec: "truehd", language: "eng"), track(2, codec: "truehd", language: "fre", isDefault: true)]
         #expect(AudioTrackPolicy.defaultOrdinal(tracks: tracks, serverDefaultId: 2) == 1)
     }
