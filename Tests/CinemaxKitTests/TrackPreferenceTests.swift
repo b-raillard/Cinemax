@@ -141,5 +141,50 @@ struct TrackPreferenceTests {
         #expect(store.preference(userId: "u2", titleId: "s9") == nil)
         #expect(store.entries(userId: "u2").count == 1)
     }
+
+    // MARK: The held subtitle decision (SubtitleHoldPolicy)
+
+    private func hold(
+        _ held: TrackPreferencePolicy.SubtitleChoice?, _ engine: SubtitleHoldPolicy.Engine, corrections: Int = 0
+    ) -> SubtitleHoldPolicy.Action {
+        SubtitleHoldPolicy.action(held: held, engine: engine, corrections: corrections)
+    }
+
+    private func shown(_ selected: Int?, listed: Int = 3) -> SubtitleHoldPolicy.Engine {
+        SubtitleHoldPolicy.Engine(selected: selected, listed: listed)
+    }
+
+    @Test("« off » holds: the track libVLC selects by itself is taken off again")
+    func heldOffIsReasserted() {
+        // The opening decided while nothing was selected yet: nothing to do then…
+        #expect(hold(.off, shown(nil)) == .none)
+        // …and libVLC then selected the track the file flags default.
+        #expect(hold(.off, shown(0)) == .unselect)
+        #expect(hold(.off, shown(2)) == .unselect)
+    }
+
+    @Test("a held track comes back when the engine shows another one, or none")
+    func heldTrackIsReasserted() {
+        #expect(hold(.ordinal(1), shown(1)) == .none)
+        #expect(hold(.ordinal(1), shown(0)) == .select(1))
+        #expect(hold(.ordinal(1), shown(nil)) == .select(1))
+    }
+
+    @Test("nothing is asserted before the wanted track is listed, or on another media's list")
+    func heldTrackWaitsForItsList() {
+        #expect(hold(.ordinal(3), shown(nil, listed: 3)) == .none)
+        #expect(hold(.ordinal(0), shown(nil, listed: 0)) == .none)
+        #expect(hold(.ordinal(1), .init(selected: 0, listed: 3, listIsCurrent: false)) == .none)
+        #expect(hold(.off, .init(selected: 0, listed: 3, listIsCurrent: false)) == .none)
+        // A remembered track still on its way selects itself (`LateSubtitles`).
+        #expect(hold(.ordinal(1), .init(selected: nil, listed: 3, awaitingTrack: true)) == .none)
+    }
+
+    @Test("no decision held, nothing done; the fight is bounded")
+    func holdIsBounded() {
+        #expect(hold(nil, shown(0)) == .none)
+        #expect(hold(.off, shown(0), corrections: SubtitleHoldPolicy.maxCorrections - 1) == .unselect)
+        #expect(hold(.off, shown(0), corrections: SubtitleHoldPolicy.maxCorrections) == .none)
+    }
 }
 

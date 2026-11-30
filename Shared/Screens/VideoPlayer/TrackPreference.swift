@@ -88,6 +88,58 @@ enum TrackPreferencePolicy {
     }
 }
 
+/// The subtitle decision of the media on screen — the opening's (remembered,
+/// cascade, wake restore) or, once made, the viewer's pick — HELD for as long
+/// as that media plays, and put back whenever libVLC's selection disagrees.
+///
+/// libVLC selects the subtitle track the FILE flags default by itself as the
+/// input starts, a few ms AFTER the opening's `.tracksChanged` decided: an
+/// « off » applied while nothing was selected yet unselected nothing, and the
+/// English track flagged default came up on every opening (measured on the
+/// Apple TV simulator 2026-11-30, PGS, 29/29). A rebuild's restore that read
+/// the PREVIOUS media's list selected nothing either, with the same result
+/// (1/3). An explicit selection made before that moment is kept.
+enum SubtitleHoldPolicy {
+    enum Action: Equatable {
+        case none
+        case unselect
+        case select(Int)
+    }
+
+    /// Bounds a fight with an engine that keeps changing it back.
+    static let maxCorrections = 10
+    /// How long after the last `.tracksChanged` of a burst the selection is
+    /// read: inside the burst it is transient (see `scheduleSubtitleHold`).
+    static let settleDelay: Duration = .milliseconds(200)
+
+    /// What the engine shows when the decision is checked.
+    struct Engine {
+        /// The ordinal libVLC has selected, nil = none.
+        var selected: Int?
+        /// How many subtitle tracks libVLC lists.
+        var listed: Int
+        /// False while the list may still be another media's (a transcode
+        /// before its files are added — `LateSubtitles`).
+        var listIsCurrent = true
+        /// The wanted track is still to come in
+        /// (`pendingRememberedSubtitleOrdinal`), whose own path selects it.
+        var awaitingTrack = false
+    }
+
+    static func action(held: TrackPreferencePolicy.SubtitleChoice?, engine: Engine, corrections: Int) -> Action {
+        guard let held, engine.listIsCurrent, !engine.awaitingTrack, corrections < maxCorrections else {
+            return .none
+        }
+        switch held {
+        case .off:
+            return engine.selected == nil ? .none : .unselect
+        case .ordinal(let wanted):
+            guard wanted < engine.listed, engine.selected != wanted else { return .none }
+            return .select(wanted)
+        }
+    }
+}
+
 /// The device's copy (`player.trackPreferences` in `UserDefaults`), read at
 /// every opening so the player never waits on the network: every title's
 /// choice keyed by account AND title (the series id for an episode, the item

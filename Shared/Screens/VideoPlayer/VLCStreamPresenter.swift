@@ -285,6 +285,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// A remembered subtitle whose track libVLC had not listed yet on the
     /// `.tracksChanged` that applied the defaults; selected as soon as it is.
     private var pendingRememberedSubtitleOrdinal: Int?
+    /// The subtitle decision of the media on screen, held and put back when
+    /// libVLC selects otherwise (`SubtitleHoldPolicy`, `holdSubtitleDecision`):
+    /// set by the opening, replaced by the viewer's pick, nil from each open.
+    private var heldSubtitle: TrackPreferencePolicy.SubtitleChoice?
+    private var subtitleCorrections = 0
+    private var subtitleHoldCheck: Task<Void, Never>?
     /// A transcode's text subtitles, downloaded in the background and added to
     /// the running player (`LateSubtitles`): the files landed so far, in the
     /// order of `LateSubtitles.tracks`, and what they were downloaded for.
@@ -901,6 +907,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         noticeHide?.cancel()
         lateSubtitleTask?.cancel()
         lateSubtitleNotice?.cancel()
+        subtitleHoldCheck?.cancel()
         try? FileManager.default.removeItem(at: lateSubtitleDirectory)
         centerGlyphHide?.cancel()
         skipGlyphHide?.cancel()
@@ -1137,6 +1144,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 case .tracksChanged:
                     self.applyServerTrackDefaultsIfNeeded()
                     self.applyPendingRememberedSubtitleIfListed()
+                    self.scheduleSubtitleHold()
                     #if os(iOS)
                     self.updateMirror()   // the aspect is known now
                     // The deck's subtitle / audio blocks: SwiftVLC's
@@ -1217,6 +1225,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // `paintPosition`'s two gates (HUD hidden, unchanged whole second)
         // swallow the rest.
         refreshTimeUI()
+        holdSubtitleDecision()
         checkFeedStall()
         checkPictureStall()
         logVerboseFeedSample()
@@ -4108,6 +4117,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// the way out would be a cost with no benefit.
     private func selectSubtitleTrack(_ track: Track?) {
         pendingRememberedSubtitleOrdinal = nil // the viewer's pick wins over a remembered one still waiting
+        // …and becomes the decision held for this media, never the opening's.
+        subtitleCorrections = 0
+        if let track {
+            heldSubtitle = player.subtitleTracks.firstIndex { $0.id == track.id }.map { .ordinal($0) }
+        } else {
+            heldSubtitle = .off
+        }
         // Remembered even when unchanged, like the audio: a confirmation.
         if let track {
             if let ordinal = player.subtitleTracks.firstIndex(of: track), ordinal < vlcSubtitleTracks.count {
@@ -4334,6 +4350,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
         if let kept = trackRestore {
             trackRestore = nil
+            heldSubtitle = kept.subtitle.map { .ordinal($0) } ?? .off
             if let audio = kept.audio, audio < player.audioTracks.count {
                 player.selectedAudioTrack = player.audioTracks[audio]
             }
@@ -4381,6 +4398,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // exactly the question a build sent out for testing raises.
         logAudioTrackChoice(applied: decision.audio, reason: isTranscode ? "transcodage — choix du serveur" : decision.audioReason.rawValue)
 
+        heldSubtitle = decision.subtitle
         switch decision.subtitle {
         case .off:
             player.selectedSubtitleTrack = nil
@@ -4534,6 +4552,58 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         }
     }
 
+    /// Checks the held subtitle decision once a burst of `.tracksChanged` is
+    /// over, never inside it. Inside, every reading is transient: SwiftVLC
+    /// refreshes its track cache in its OWN event task, so the presenter reads
+    /// the state before its last selection, and libVLC itself shows the
+    /// default-flagged track for a moment before an explicit selection wins —
+    /// acting on those re-selected a remembered track up to 9 times per
+    /// opening (bench, 2026-11-30).
+    private func scheduleSubtitleHold() {
+        subtitleHoldCheck?.cancel()
+        subtitleHoldCheck = Task { [weak self] in
+            try? await Task.sleep(for: SubtitleHoldPolicy.settleDelay)
+            guard let self, !Task.isCancelled, !self.isTearingDown else { return }
+            self.holdSubtitleDecision()
+        }
+    }
+
+    /// Puts the held subtitle decision back when libVLC's selection disagrees
+    /// with it (`SubtitleHoldPolicy`): libVLC selects the file's default-flagged
+    /// track by itself after the opening decided, so an « off » or a restored
+    /// track did not hold. The ONE place that re-asserts it: shortly after a
+    /// burst of `.tracksChanged` (`scheduleSubtitleHold`), and every second.
+    /// A bare assignment, never a re-anchor: a stale reading can make it
+    /// re-select what is already selected.
+    private func holdSubtitleDecision() {
+        let tracks = player.subtitleTracks
+        let selected = tracks.firstIndex(where: \.isSelected)
+        let action = SubtitleHoldPolicy.action(
+            held: heldSubtitle,
+            engine: .init(
+                selected: selected,
+                listed: tracks.count,
+                listIsCurrent: info.playMethod != .transcode || tracks.count == lateSubtitlesAdded,
+                awaitingTrack: pendingRememberedSubtitleOrdinal != nil
+            ),
+            corrections: subtitleCorrections
+        )
+        let wanted: String
+        switch action {
+        case .none:
+            return
+        case .unselect:
+            wanted = "aucun"
+            player.selectedSubtitleTrack = nil
+        case .select(let ordinal):
+            wanted = "[\(ordinal)] \(tracks[ordinal].language ?? "?")"
+            player.selectedSubtitleTrack = tracks[ordinal]
+        }
+        subtitleCorrections += 1
+        let engineChoice = selected.map { "[\($0)] \(tracks[$0].language ?? "?")" } ?? "aucun"
+        logger.notice("CINEMAX-SUBS ▸ le lecteur avait pris \(engineChoice, privacy: .public), réaffirmé : \(wanted, privacy: .public)")
+    }
+
     /// The title a pick is remembered for: the SERIES of an episode (every
     /// episode shares it), else the item itself — a film, resumed later.
     private var trackMemoryId: String { info.seriesId ?? itemId }
@@ -4657,6 +4727,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         didApplyServerTrackDefaults = false
         trackRestore = nil
         pendingRememberedSubtitleOrdinal = nil
+        heldSubtitle = nil
+        subtitleCorrections = 0
         seeks.cancelPending()
         beginOpenLoading()
         mediaLengthMs = 0
@@ -5214,6 +5286,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // tracks by hand earlier in the series (`TrackPreference`).
             self.trackRestore = nil
             self.pendingRememberedSubtitleOrdinal = nil
+            self.heldSubtitle = nil
+            self.subtitleCorrections = 0
             self.mediaLengthMs = 0
             // Per-file state: the countdown card baked in the old "next" title,
             // and delays compensate per-file mux drift. Speed persists.
@@ -6084,6 +6158,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 // across every retry of a cut file, where libVLC took French).
                 self.didApplyServerTrackDefaults = false
                 self.pendingRememberedSubtitleOrdinal = nil
+                self.heldSubtitle = nil
+                self.subtitleCorrections = 0
                 self.recordPlaybackDiagnostics()
                 // A drop AFTER playback began (HTTP/2 RST on a proxied
                 // server, transient blip): resume where it dropped instead
@@ -6418,6 +6494,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.didReportEnd = false
             self.didApplyServerTrackDefaults = false
             self.pendingRememberedSubtitleOrdinal = nil
+            self.heldSubtitle = nil
+            self.subtitleCorrections = 0
             // Only when the server kept the source: another version's ordinals
             // would name different tracks.
             self.trackRestore = (fresh.mediaSourceId == keptSourceId) ? keptTracks : nil
