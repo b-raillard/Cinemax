@@ -38,7 +38,7 @@ struct SeasonalHomeRowTests {
     }
 
     @Test("« Films de Noël »: one `christmas` query with the match fields, read on the device")
-    func narrowedRow() async {
+    func filteredRow() async {
         let api = MockAPIClient()
         api.stubbedGenres = ["Action", "Animation", "Familial"]
         api.stubbedTaggedItems = [
@@ -63,7 +63,7 @@ struct SeasonalHomeRowTests {
     }
 
     @Test("« Films de Noël » shows on a server without any family genre")
-    func narrowedRowWithoutGenres() async {
+    func filteredRowWithoutFamilyGenre() async {
         let api = MockAPIClient()
         api.stubbedGenres = ["Action", "Drame"]
         api.stubbedTaggedItems = [
@@ -75,6 +75,23 @@ struct SeasonalHomeRowTests {
         #expect(vm.seasonRowItems.map(\.id) == ["violent-night"])
         // The genres ride on the items: the server's genre list is not asked.
         #expect(api.getGenresCallCount == 0)
+    }
+
+    @Test("« Films de Noël » hides on a failed or empty keyword query, no retry chip")
+    func filteredRowFailureOrEmptyHides() async {
+        let api = MockAPIClient()
+        api.stubbedTaggedItems = [item("klaus", genres: ["Animation"], tags: ["christmas"])]
+        api.shouldThrow = true
+        let vm = HomeViewModel(defaults: defaults)
+        vm.setSeasonRow(SeasonalThemeCatalogue.christmas.row)
+        await vm.refreshSeasonRow(using: appState(api))
+        #expect(vm.seasonRowItems.isEmpty)
+        #expect(api.getItemsQueries.contains { $0.tags == ["christmas"] })
+
+        api.shouldThrow = false
+        api.stubbedTaggedItems = []
+        await vm.refreshSeasonRow(using: appState(api))
+        #expect(vm.seasonRowItems.isEmpty)
     }
 
     @Test("No matching genre hides the row")
@@ -207,72 +224,108 @@ struct SeasonalHomeRowTests {
 
     private var christmasFilter: SeasonRowFilter { SeasonalThemeCatalogue.christmas.row!.filter! }
 
-    /// The 16 titles tagged `christmas` on the owner's NAS (diagnosis of
-    /// 2026-11-30), in the diagnosis's order — names as the NAS reported them,
-    /// genres too except for « L'âge de glace fête Noël » and « Panique à
-    /// Noël » (TMDb's; the NAS attests only that each carries one of
-    /// Animation / Familial / Kids). Tags: Violent Night's as the NAS reported
-    /// them; the others are each film's TMDb keywords read on themoviedb.org
-    /// on 2026-11-30, plus the `christmas` the NAS carries (TMDb no longer
-    /// shows it on Harry Potter or Iron Man 3) — a reconstruction, not the
-    /// NAS's own tags. Which 7 of the 8 Harry Potter films the NAS has is not
-    /// known; the 7 below stand for them.
+    /// The 16 titles tagged `christmas` on the owner's NAS (Jellyfin 12.4.0,
+    /// read 2026-11-30: `Tags=christmas&Fields=Tags,Genres,OriginalTitle`),
+    /// names, original titles, kinds, genres and tags as the server returned
+    /// them. The Harry Potter films carry 21 to 31 tags each, none of them a
+    /// Christmas sign besides the bare keyword: the four they all share stand
+    /// for them.
     private struct NASTitle {
         let name: String
+        let originalTitle: String
         let genres: [String]
         let tags: [String]
         var kind: BaseItemKind = .movie
     }
 
-    private static let potterTags = [
-        "witch", "based on novel or book", "magic", "school of witchcraft", "wizard", "ghost", "teen fantasy", "christmas"
-    ]
+    private static let potterTags = ["wizard", "witch", "magic", "christmas"]
+
+    private static func potter(_ name: String, _ originalTitle: String) -> NASTitle {
+        NASTitle(name: name, originalTitle: originalTitle, genres: ["Aventure", "Fantastique"], tags: potterTags)
+    }
 
     private static let nasTitles: [NASTitle] = [
-        NASTitle(name: "Violent Night", genres: ["Action", "Comédie"], tags: [
+        NASTitle(name: "Violent Night", originalTitle: "Violent Night", genres: ["Action", "Comédie"], tags: [
             "holiday", "santa claus", "mercenary", "saving christmas", "booby trap", "questioning",
             "duringcreditsstinger", "christmas", "audacious"
         ]),
-        NASTitle(name: "Noël à la page", genres: ["Romance", "Comédie"], tags: [
+        NASTitle(name: "Noël à la page", originalTitle: "Clashing Through the Snow", genres: ["Romance", "Comédie"], tags: [
             "co-workers relationship", "duringcreditsstinger", "christmas", "enemies to lovers", "holiday road trip"
         ]),
-        NASTitle(name: "Un Noël à Ashford", genres: ["Téléfilm", "Romance", "Comédie"], tags: ["holiday", "virginia", "christmas"]),
-        NASTitle(name: "Esprit de famille", genres: ["Comédie", "Drame", "Romance"], tags: [
-            "holiday", "big family", "connecticut", "family relationships", "christmas", "christmas tradition", "christmas romance"
+        NASTitle(
+            name: "Un Noël à Ashford", originalTitle: "Coming Home for Christmas",
+            genres: ["Téléfilm", "Romance", "Comédie"], tags: ["holiday", "virginia", "christmas"]
+        ),
+        NASTitle(name: "Esprit de famille", originalTitle: "The Family Stone", genres: ["Comédie", "Drame", "Romance"], tags: [
+            "big family", "christmas", "christmas romance", "christmas tradition", "cliché", "comedy of errors",
+            "connecticut", "engagement ring", "falling in love", "family relationships", "fish out of water",
+            "holiday", "unassuming", "hilarious"
         ]),
-        NASTitle(name: "Hawkeye", genres: ["Action & Adventure", "Comédie", "Drame"], tags: [
-            "holiday", "new york city", "superhero", "based on comic", "miniseries", "christmas"
+        NASTitle(name: "Hawkeye", originalTitle: "Hawkeye", genres: ["Action & Adventure", "Comédie", "Drame"], tags: [
+            "based on comic", "buddy comedy", "christmas", "crime fighter", "holiday", "marvel cinematic universe (mcu)",
+            "miniseries", "new york city", "sign languages", "superhero", "suspenseful", "witty"
         ], kind: .series),
-        NASTitle(name: "Silent Night, Deadly Night", genres: ["Horreur", "Thriller"], tags: [
-            "holiday", "slasher", "christmas horror", "christmas", "holiday horror", "santa"
+        NASTitle(
+            name: "L'âge de glace fête Noël", originalTitle: "Ice Age: A Mammoth Christmas",
+            genres: ["Animation", "Familial", "Téléfilm"], tags: ["christmas", "holiday", "prehistory", "short film"]
+        ),
+        NASTitle(name: "Panique à Noël", originalTitle: "Hvis ingen går i fella", genres: ["Animation", "Comédie", "Familial"], tags: [
+            "cgi-live action hybrid", "christmas", "human animal relationship", "hunt", "live action and animation",
+            "mice", "mouse"
         ]),
-        NASTitle(name: "Iron Man 3", genres: ["Action", "Aventure", "Science-Fiction"], tags: [
-            "california", "war on terror", "superhero", "based on comic", "terrorism", "christmas"
+        NASTitle(name: "Silent Night, Deadly Night", originalTitle: "Silent Night, Deadly Night", genres: ["Horreur", "Thriller"], tags: [
+            "axe murder", "chainsaw kill", "christmas", "christmas horror", "dead parents", "death of parent",
+            "detached", "festive", "gore", "holiday", "holiday horror", "horror", "inner voice", "love story",
+            "psychological", "psychological horror", "reboot", "remake", "romance", "santa", "shotgun murder",
+            "slasher", "trauma", "vindictive"
         ]),
-        NASTitle(name: "Harry Potter à l'école des sorciers", genres: ["Aventure", "Fantastique"], tags: potterTags),
-        NASTitle(name: "Harry Potter et la Chambre des secrets", genres: ["Aventure", "Fantastique"], tags: potterTags),
-        NASTitle(name: "Harry Potter et le Prisonnier d'Azkaban", genres: ["Aventure", "Fantastique"], tags: potterTags),
-        NASTitle(name: "Harry Potter et la Coupe de feu", genres: ["Aventure", "Fantastique"], tags: potterTags),
-        NASTitle(name: "Harry Potter et l'Ordre du phénix", genres: ["Aventure", "Fantastique"], tags: potterTags),
-        NASTitle(name: "Harry Potter et le Prince de sang-mêlé", genres: ["Aventure", "Fantastique"], tags: potterTags),
-        NASTitle(name: "Harry Potter et les Reliques de la Mort : 1re partie", genres: ["Aventure", "Fantastique"], tags: potterTags),
-        NASTitle(name: "L'âge de glace fête Noël", genres: ["Animation", "Familial", "Téléfilm"], tags: [
-            "holiday", "prehistory", "christmas", "short film"
+        NASTitle(name: "Iron Man 3", originalTitle: "Iron Man 3", genres: ["Action", "Aventure", "Science-Fiction"], tags: [
+            "aftercreditsstinger", "america", "based on comic", "billionaire", "california", "christmas", "malibu",
+            "marvel cinematic universe (mcu)", "sequel", "superhero", "tennessee", "war on terror"
         ]),
-        NASTitle(name: "Panique à Noël", genres: ["Comédie", "Familial"], tags: [
-            "holiday", "based on novel or book", "christmas party", "christmas tree", "christmas"
-        ])
+        potter("Harry Potter et la Chambre des secrets", "Harry Potter and the Chamber of Secrets"),
+        potter("Harry Potter et la Coupe de feu", "Harry Potter and the Goblet of Fire"),
+        potter("Harry Potter et le Prince de sang-mêlé", "Harry Potter and the Half-Blood Prince"),
+        potter("Harry Potter et le Prisonnier d'Azkaban", "Harry Potter and the Prisoner of Azkaban"),
+        potter("Harry Potter et les Reliques de la Mort - 1ère partie", "Harry Potter and the Deathly Hallows: Part 1"),
+        potter("Harry Potter et les Reliques de la Mort - 2ème partie", "Harry Potter and the Deathly Hallows: Part 2"),
+        potter("Harry Potter et l'Ordre du Phénix", "Harry Potter and the Order of the Phoenix")
     ]
+
+    private func nasTitle(_ name: String) -> NASTitle {
+        Self.nasTitles.first { $0.name == name }!
+    }
 
     @Test("The NAS's 16 `christmas` titles: the 7 Christmas films kept, Harry Potter, Iron Man 3 and the horror out")
     func nasTable() {
         let items = Self.nasTitles.enumerated().map { index, title in
-            item("nas-\(index)", title.kind, name: title.name, genres: title.genres, tags: title.tags)
+            var dto = item("nas-\(index)", title.kind, name: title.name, genres: title.genres, tags: title.tags)
+            dto.originalTitle = title.originalTitle
+            return dto
         }
         #expect(christmasFilter.kept(items).map(\.name) == [
             "Violent Night", "Noël à la page", "Un Noël à Ashford", "Esprit de famille", "Hawkeye",
             "L'âge de glace fête Noël", "Panique à Noël"
         ])
+    }
+
+    @Test("On the NAS, Panique à Noël is kept without any tag sign, Hawkeye by `holiday` alone")
+    func nasDecidingSigns() {
+        let filter = christmasFilter
+        let tagOnly = { (title: NASTitle) in
+            filter.keeps(name: nil, originalTitle: nil, genres: [], tags: title.tags)
+        }
+        // Panique à Noël: no tag sign — its family genres and its title decide.
+        let panique = nasTitle("Panique à Noël")
+        #expect(!tagOnly(panique))
+        #expect(filter.keeps(name: panique.name, originalTitle: panique.originalTitle, genres: panique.genres, tags: panique.tags))
+        #expect(filter.keeps(name: "X", originalTitle: nil, genres: panique.genres, tags: panique.tags))
+        #expect(filter.keeps(name: panique.name, originalTitle: nil, genres: ["Comédie"], tags: panique.tags))
+        // Hawkeye: no family genre, no title word — `holiday` is its only sign.
+        let hawkeye = nasTitle("Hawkeye")
+        #expect(filter.keeps(name: hawkeye.name, originalTitle: hawkeye.originalTitle, genres: hawkeye.genres, tags: hawkeye.tags))
+        let withoutHoliday = hawkeye.tags.filter { $0 != "holiday" }
+        #expect(!filter.keeps(name: hawkeye.name, originalTitle: hawkeye.originalTitle, genres: hawkeye.genres, tags: withoutHoliday))
     }
 
     @Test("Each sign on its own: a family genre, another Christmas tag, a title")
