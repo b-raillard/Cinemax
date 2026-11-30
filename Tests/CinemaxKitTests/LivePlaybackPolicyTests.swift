@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import UIKit
+import CinemaxKit
 @testable import Cinemax
 
 @Suite("Live playback policy")
@@ -322,7 +323,7 @@ struct LivePlaybackPolicyTests {
         #expect(LivePlaybackPolicy.freshOpenStartSeconds(isLive: true, isRestart: false) == Double(LiveTimeline.windowStartMs) / 1000)
     }
 
-    /// Four 5 s segments took up to 13.4 s to a first picture on a real
+    /// Four 5 s segments took up to 14.2 s to a first picture on a real
     /// channel (bench 30/11); the regular 15 s leash would fire on a slow one,
     /// and its re-negotiation restarts the whole wait.
     @Test("A channel's first open gets a longer leash than a film's; a film's is unchanged")
@@ -331,7 +332,9 @@ struct LivePlaybackPolicyTests {
         #expect(LivePlaybackPolicy.firstOpenTimeout(isLive: false, regular: 15) == 15)
         // Never shorter than the regular leash.
         #expect(LivePlaybackPolicy.firstOpenTimeout(isLive: true, regular: 40) == 40)
-        #expect(LivePlaybackPolicy.liveFirstOpenTimeout >= 4 * 5)
+        // The leash follows the wait: `liveMinSegments` segments of a 5 s
+        // GOP must fit, so raising the constant without the leash fails here.
+        #expect(LivePlaybackPolicy.liveFirstOpenTimeout >= Double(PlaybackNegotiationPolicy.liveMinSegments) * 5)
     }
 
     @Test("Programme progress is nil outside its window or without a guide")

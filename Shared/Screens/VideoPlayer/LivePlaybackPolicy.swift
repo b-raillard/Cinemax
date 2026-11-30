@@ -111,13 +111,19 @@ enum LivePlaybackPolicy {
     /// picture waits for `PlaybackNegotiationPolicy.liveMinSegments` encoded
     /// segments, each one source GOP long: measured with 4 on the bench
     /// (30/11), 4.3–5.1 s on 2 s segments, 10.3–11.0 s on 5 s ones and
-    /// 12.0–13.4 s on « Alerte à Malibu » (5 s, a real upstream) — while the
-    /// slowest Malibu open with 3 segments already took 13.8 s, i.e. ~19–20 s
-    /// with one more (its slowest clean segment interval was 6.5 s). The
-    /// regular 15 s would fire on such an open, and the re-negotiation it
-    /// triggers restarts the whole wait (5 / 5 at 5 segments: never opened).
-    /// 25 s keeps ~5 s above that worst case. Films keep their 15 s; the
-    /// second attempt keeps its 30 s.
+    /// 12.0–14.2 s on « Alerte à Malibu » (5 s, a real upstream) — while the
+    /// slowest Malibu open with 3 segments already took 13.8 s, so ≈ 19–20 s
+    /// with one more, extrapolated (its slowest clean segment interval was
+    /// 6.5 s). The regular 15 s would fire on such an open, and the
+    /// re-negotiation it triggers restarts the whole wait (5 / 5 at 5
+    /// segments: never opened). 25 s keeps ~5 s above that estimate. Films
+    /// keep their 15 s and their retry 30 s; a channel's re-negotiated open
+    /// gets 25 s again (`reopenLive` clears `didRetry`), so a channel that
+    /// never answers alerts after 2 × 25 s. Ceiling: four segments of one GOP
+    /// each must exist within 25 s — 4 × GOP ≤ 25 s, i.e. GOP ≤ 6.25 s, for a
+    /// source with no backlog; with an upstream backlog the server reads at
+    /// once (the bench: two segments), ≈ 2 × GOP + 0.5 s ≤ 25 s, i.e. GOP up
+    /// to ≈ 12 s. A longer GOP never opens.
     static let liveFirstOpenTimeout: TimeInterval = 25
 
     static func firstOpenTimeout(isLive: Bool, regular: TimeInterval) -> TimeInterval {
