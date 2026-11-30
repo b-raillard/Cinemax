@@ -314,9 +314,9 @@ struct RetryLoopGuard: Equatable {
 enum PlaybackGiveUpReason: Equatable {
     /// The one retry of an open failed too (or a retry was impossible).
     case retryFailed
-    /// `RetryLoopGuard` spent: the third failure at the same place. Reached
-    /// only from a `.retry` decision, i.e. after the previous reopen was
-    /// CONFIRMED open (`noteMediaOpened` renewed `didRetry`).
+    /// `RetryLoopGuard` spent: the third failure within 5 s of the same place,
+    /// counted on `.retry` decisions — so each reopen between them had
+    /// renewed `didRetry`, i.e. was confirmed open (`noteMediaOpened`).
     case samePlace
     /// A rebuild net (frozen picture, cut feed, stranded seek) found the
     /// shared budget spent.
@@ -328,8 +328,9 @@ enum PlaybackFailureVerdict: Equatable {
     /// « Lecture impossible », unchanged.
     case generic
     /// « Fichier endommagé » at `positionMs`, with « Reprendre plus loin »
-    /// reopening at `resumeFromMs` — nil when that would be past the end, and
-    /// then the button is not offered.
+    /// reopening at `resumeFromMs` — nil when that would be past the end, the
+    /// length is unknown or the player is in a Watch Together group, and then
+    /// the button is not offered.
     case damagedFile(positionMs: Int64, resumeFromMs: Int64?)
 }
 
@@ -338,8 +339,9 @@ enum PlaybackFailureVerdict: Equatable {
 /// libVLC's Matroska demuxer lost its way there, read on to the end of the
 /// file, and every reopen stopped at the same second — « Lecture impossible »
 /// on a healthy network). The verdict needs BOTH:
-/// - the same-place give-up, which already proves the transport answered (each
-///   reopen was confirmed open) and that the failure is tied to a place;
+/// - the same-place give-up: three failures in a row at one place, the reopens
+///   between them confirmed open — tied to a place, the transport answering
+///   (and the failed attempt's own `mediaConfirmedOpen` is checked again);
 /// - a container-damage marker (`VLCEngineLog.containerDamageMarker`) in the
 ///   failed attempt, within `markerWindow` of the failure.
 /// Either alone is something else: a truncated file stops at the same place
@@ -366,19 +368,24 @@ enum DamagedFilePolicy {
     ///     failed attempt, or nil when there was none.
     ///   - positionMs: where it failed (`failurePositionMs`).
     ///   - lengthMs: the media's length, 0 when unknown.
+    ///   - inGroup: the player is in a Watch Together group. The message
+    ///     stands, « Reprendre plus loin » does not: a solo jump desynchronises
+    ///     the group — the invariant of `userEngineSeek` (a seek in a group is
+    ///     a request to the server) and `handleStrandedSeek` (no solo rebuild).
     static func verdict(
         reason: PlaybackGiveUpReason,
         transportAnswered: Bool,
         secondsSinceDamageMarker: TimeInterval?,
         positionMs: Int64,
-        lengthMs: Int64
+        lengthMs: Int64,
+        inGroup: Bool = false
     ) -> PlaybackFailureVerdict {
         guard reason == .samePlace, transportAnswered,
               let age = secondsSinceDamageMarker, age >= 0, age <= markerWindow
         else { return .generic }
         return .damagedFile(
             positionMs: max(0, positionMs),
-            resumeFromMs: resumeFurtherMs(failureMs: positionMs, lengthMs: lengthMs)
+            resumeFromMs: inGroup ? nil : resumeFurtherMs(failureMs: positionMs, lengthMs: lengthMs)
         )
     }
 

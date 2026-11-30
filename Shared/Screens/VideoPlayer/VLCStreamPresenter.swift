@@ -2642,22 +2642,6 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             super.pressesBegan(presses, with: event)
             return
         }
-        // The error alert (« Lecture impossible », « Fichier endommagé »): its
-        // arrows and Enter bubbled here too — measured on the tvOS simulator
-        // 2026-11-30, they woke the HUD behind it and never moved its focus, so
-        // its buttons could not be reached. They are the alert's now. Menu is
-        // « Fermer »: the alert has no cancel action, so Menu reached the peel,
-        // whose `dismiss` took down only the alert and left a dead player.
-        if let alert = errorAlert {
-            guard presses.contains(where: { $0.type == .menu || $0.key?.keyCode == .keyboardEscape }) else {
-                super.pressesBegan(presses, with: event)
-                return
-            }
-            lastMenuHandledAt = Date() // the recognizer must not peel as well
-            errorAlert = nil
-            alert.dismiss(animated: true) { [weak self] in self?.closePlayer(.system) }
-            return
-        }
         // Menu (or keyboard Escape on the simulator) → peel one layer. Handled
         // HERE too (not only via the recognizer): when the HUD is hidden no
         // control is focused, so `pressesBegan` is the path that fires. Routing
@@ -6113,6 +6097,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             logger.error("VLC error for \(self.itemId, privacy: .public) — failure \(self.retryLoop.retries, privacy: .public) at the same place, no more retries")
             decision = .giveUp(releaseStickyProxy: usingProxy)
             giveUpReason = .samePlace
+            // Spent, as a failed retry leaves it: a late signal of this same
+            // failure (the trailing `.stopped` of an `.error`) is then `.ignore`
+            // instead of a second give-up, and a failed « Reprendre plus loin »
+            // negotiation ends on the alert instead of a retry of the released
+            // session. `reResolveAndResume` renews it when its open succeeds.
+            didRetry = true
         }
         let releaseStickyProxy: Bool
         switch decision {
@@ -6286,9 +6276,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 // Bold on iOS, the focused button on tvOS.
                 alert.preferredAction = resume
             }
-            // `.default`, like the generic alert's: the tvOS Menu button is
-            // handled as « Fermer » by `pressesBegan`, for both alerts alike.
-            alert.addAction(UIAlertAction(title: loc.localized("playback.error.close"), style: .default) { [weak self] _ in
+            // `.cancel`: the tvOS Menu button answers the alert with it.
+            alert.addAction(UIAlertAction(title: loc.localized("playback.error.close"), style: .cancel) { [weak self] _ in
                 self?.closePlayer(.system)
             })
         }
@@ -6308,7 +6297,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             transportAnswered: mediaConfirmedOpen,
             secondsSinceDamageMarker: markerAge,
             positionMs: Int64(lastKnownPositionMs),
-            lengthMs: Int64(lengthMs)
+            lengthMs: Int64(lengthMs),
+            inGroup: syncPlay.isInGroup
         )
         if case .damagedFile(let positionMs, let resumeFromMs) = verdict {
             logger.error("""
@@ -6317,7 +6307,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 (\(positionMs, privacy: .public) ms) — markers \
                 \((seen?.markers ?? []).joined(separator: ","), privacy: .public) \
                 last \(markerAge ?? -1, format: .fixed(precision: 1), privacy: .public)s before the failure, \
-                resume further \(resumeFromMs.map { String($0 / 1000) + "s" } ?? "not offered", privacy: .public)
+                resume further \(resumeFromMs.map { String($0 / 1000) + "s" } ?? "not offered", privacy: .public) \
+                (length \(self.lengthMs, privacy: .public) ms, group \(self.syncPlay.isInGroup, privacy: .public))
                 """)
         }
         return verdict
@@ -6334,6 +6325,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // to dismiss — a second `dismiss` would take the player down with it.
         errorAlert = nil
         retryLoop = RetryLoopGuard()
+        // Every fallback of this open (a failed negotiation, an open watchdog
+        // before the resume seek) reads this as where to reopen: past the
+        // damage, never back into it.
+        lastKnownPositionMs = Int32(clamping: fromMs)
         logger.notice("VLC damaged file: resuming \(self.itemId, privacy: .public) past the damage @ \(fromMs / 1000, privacy: .public)s")
         setLoading(true)
         guard reResolveAndResume(from: Int32(clamping: fromMs), surfacingFailure: true) else {

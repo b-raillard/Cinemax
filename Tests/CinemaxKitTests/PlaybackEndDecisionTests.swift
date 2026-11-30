@@ -715,3 +715,48 @@ struct DamagedFilePolicyTests {
         #expect(verdict(positionMs: 181_000) == .damagedFile(positionMs: 181_000, resumeFromMs: 211_000))
     }
 }
+
+/// Review round 1 of « Fichier endommagé »: Watch Together, and the fallbacks
+/// of « Reprendre plus loin » / a late signal after the same-place give-up.
+@Suite("Échec de lecture — fichier endommagé, groupe et replis")
+struct DamagedFileFallbackTests {
+
+    @Test("in a Watch Together group the message stands, without « Reprendre plus loin »")
+    func noSoloJumpInAGroup() {
+        let verdict = DamagedFilePolicy.verdict(
+            reason: .samePlace, transportAnswered: true, secondsSinceDamageMarker: 1.1,
+            positionMs: 149_636, lengthMs: 300_124, inGroup: true
+        )
+        #expect(verdict == .damagedFile(positionMs: 149_636, resumeFromMs: nil))
+    }
+
+    @Test("a fallback after « Reprendre plus loin » reopens past the damage, not in it")
+    func fallbackReopensPastTheDamage() throws {
+        // `resumePastDamage` writes the jump target into `lastKnownPositionMs`:
+        // an open watchdog before the resume seek has no stop position and no
+        // settling target, so that is where it fails — and where a retry or a
+        // route rebuild reopens.
+        let target = try #require(DamagedFilePolicy.resumeFurtherMs(failureMs: 149_636, lengthMs: 300_124))
+        let failedAt = PlaybackRetryPolicy.failurePositionMs(
+            stopPositionMs: nil, settlingTargetMs: nil, lastKnownMs: Int32(target)
+        )
+        #expect(failedAt == 179_636)
+        #expect(PlaybackRetryPolicy.resumeSeconds(lastKnownPositionMs: failedAt) == 179.636)
+        #expect(PlaybackRetryPolicy.rebuildFromMs(lastKnownPositionMs: failedAt, startTime: nil) == 179_636)
+    }
+
+    @Test("with `didRetry` spent at the same-place give-up, a failed negotiation gives up and a late signal is ignored")
+    func spentRetryAfterTheGiveUp() {
+        // « Reprendre plus loin »'s negotiation fails: the alert is gone, no
+        // retry is pending — « Lecture impossible », not a retry of the
+        // released session.
+        #expect(PlaybackRetryPolicy.decide(
+            didRetry: true, errorAlertShowing: false, retryPending: false, usingProxy: false
+        ) == .giveUp(releaseStickyProxy: false))
+        // The trailing `.stopped` of an `.error` give-up, alert on screen:
+        // nothing — no second release, upload or alert.
+        #expect(PlaybackRetryPolicy.decide(
+            didRetry: true, errorAlertShowing: true, retryPending: false, usingProxy: true
+        ) == .ignore)
+    }
+}
