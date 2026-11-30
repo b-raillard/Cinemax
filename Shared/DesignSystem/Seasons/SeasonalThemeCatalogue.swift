@@ -2,6 +2,10 @@ import Foundation
 
 /// Every season the app knows. DATA, not code — like `WhatsNewCatalogue`.
 enum SeasonalThemeCatalogue {
+    /// TMDb's Horror genre in the three metadata languages the app ships in —
+    /// Halloween's genre, and what « Films de Noël » leaves out.
+    static let horrorGenres = ["Horror", "Horreur", "Épouvante-horreur", "Épouvante"]
+
     /// « Nuit d'Halloween » — the design canvas « Cinemax — Logo & Halloween ».
     /// Derived tokens (not on the canvas) are marked; their contrast is locked
     /// by `SeasonalThemePolicyTests`.
@@ -35,7 +39,7 @@ enum SeasonalThemeCatalogue {
         ambiance: [.bats, .pumpkins, .focusGlow],
         row: SeasonRow(
             titleKey: "season.halloween.row",
-            genreCandidates: ["Horror", "Horreur", "Épouvante-horreur", "Épouvante"],
+            genreCandidates: horrorGenres,
             tagCandidates: ["halloween", "haunted house", "vampire", "zombie", "gothic"]
         ),
         backdrop: .nightSky
@@ -101,17 +105,29 @@ enum SeasonalThemeCatalogue {
             uppercase: true, tracking: 0.08, sizeScale: 1.2
         ),
         ambiance: [.snow, .focusGlow],
-        // « Noël en famille »: TMDb has no Christmas genre, so the row is the
-        // keyword `christmas` (read on TMDb for 34 titles, 2026-11-20: 21 of
-        // the 22 expected ones; `holiday` brings in Thanksgiving and Coco,
-        // `christmas party` Eyes Wide Shut) narrowed to the family genres —
-        // which also keeps Batman Returns and Terrifier out. Genre names in
-        // the three metadata languages the app ships in.
+        // « Films de Noël » (owner, 2026-11-30 — was « Noël en famille »,
+        // which kept Violent Night out): TMDb has no Christmas genre, so the
+        // row is the keyword `christmas` (read on TMDb for 34 titles,
+        // 2026-11-20: 21 of the 22 expected ones), read on the device, since
+        // TMDb also hands it to the 7 Harry Potter films and Iron Man 3 (the
+        // NAS, 2026-11-30). Kept: no horror (Silent Night, Deadly Night,
+        // Krampus, Gremlins) AND one more sign — a family genre, another
+        // Christmas tag (`saving christmas`, `christmas tree`, `holiday`,
+        // `santa claus` — Violent Night, Hawkeye), or Christmas in the title
+        // (« Un Noël à Ashford »). 7 of the NAS's 16 hits, the right 7.
+        // `holiday` alone, without `christmas`, brings in Thanksgiving and
+        // Coco, and `santa claus` alone Taxi 3; Die Hard carries
+        // `christmas party` but not `christmas` — the keyword stays required.
         row: SeasonRow(
             titleKey: "season.christmas.row",
-            genreCandidates: ["Family", "Familial", "Familie", "Animation", "Kids", "Enfants", "Kinder"],
-            tagCandidates: ["christmas"],
-            requiresBoth: true
+            genreCandidates: [],
+            filter: SeasonRowFilter(
+                keyword: "christmas",
+                excludedGenres: horrorGenres,
+                signGenres: ["Family", "Familial", "Familie", "Animation", "Kids", "Enfants", "Kinder"],
+                signTagFragments: ["christmas", "holiday", "santa", "xmas"],
+                titleWords: ["noel", "christmas", "xmas", "weihnacht"]
+            )
         ),
         backdrop: .winterSky,
         decor: .frost,

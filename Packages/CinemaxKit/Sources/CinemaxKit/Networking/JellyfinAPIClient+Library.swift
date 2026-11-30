@@ -125,12 +125,12 @@ extension JellyfinAPIClient {
     }
 
     public func getTaggedItems(
-        userId: String, tags: [String], genres: [String]?, includeItemTypes: [BaseItemKind], limit: Int
+        userId: String, tags: [String], includeItemTypes: [BaseItemKind], limit: Int, fieldSet: ItemFieldSet
     ) async throws -> [BaseItemDto] {
         try await queryItems(
             userId: userId, includeItemTypes: includeItemTypes,
-            sortBy: [.dateCreated], sortOrder: [.descending], genres: genres, tags: tags,
-            limit: limit, enableTotalRecordCount: false, fieldSet: .card
+            sortBy: [.dateCreated], sortOrder: [.descending], tags: tags,
+            limit: limit, enableTotalRecordCount: false, fieldSet: fieldSet
         ).items
     }
 
@@ -225,6 +225,7 @@ extension JellyfinAPIClient {
             case .detail: params.fields = [.overview, .genres, .childCount]
             case .card: params.fields = [.childCount]
             case .cardWithProviderIds: params.fields = [.childCount, .providerIDs]
+            case .cardWithMatchFields: params.fields = [.childCount, .tags, .genres, .originalTitle]
             }
             params.enableUserData = true
             params.enableImageTypes = [.primary, .backdrop, .thumb]

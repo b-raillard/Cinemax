@@ -197,10 +197,14 @@ public protocol AuthAPI: Sendable {
 /// `.cardWithProviderIds` is `.card` plus `ProviderIds` (the TMDb id): asked
 /// only where a Seerr section must tell the owned cards from the missing ones
 /// (a fiche's collection rows), and only while that section may show.
+/// `.cardWithMatchFields` is `.card` plus `Tags`, `Genres` and `OriginalTitle`:
+/// what a season row's filter reads on the device (« Films de Noël »,
+/// `SeasonRowFilter`), asked only by that row's one keyword query.
 public enum ItemFieldSet: Sendable, Equatable {
     case detail
     case card
     case cardWithProviderIds
+    case cardWithMatchFields
 }
 
 /// What one `searchItems` pass asks for beyond the items themselves.
@@ -260,11 +264,11 @@ public protocol LibraryAPI: Sendable {
     ) async throws -> (items: [BaseItemDto], totalCount: Int)
     /// Newest-first items carrying ANY of `tags` — Jellyfin imports TMDb's
     /// keywords as tags (« halloween », « vampire »). Same filters as
-    /// `getItems` (parental rating included), card fields, no count.
-    /// `genres` narrows it: the server ANDs `tags` with `genres` (any ONE of
-    /// them) — « Noël en famille » is `christmas` AND Family / Animation.
+    /// `getItems` (parental rating included), no count. `fieldSet` is `.card`,
+    /// or `.cardWithMatchFields` for a row that sorts the hits on the device
+    /// (« Films de Noël »). Uncached, like `getItems`.
     func getTaggedItems(
-        userId: String, tags: [String], genres: [String]?, includeItemTypes: [BaseItemKind], limit: Int
+        userId: String, tags: [String], includeItemTypes: [BaseItemKind], limit: Int, fieldSet: ItemFieldSet
     ) async throws -> [BaseItemDto]
     func getGenres(userId: String, parentId: String?, includeItemTypes: [BaseItemKind]?) async throws -> [String]
     func getUserViews(userId: String) async throws -> [BaseItemDto]

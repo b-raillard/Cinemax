@@ -1,4 +1,5 @@
 import Testing
+import Foundation
 @testable import Cinemax
 
 /// `LogScrubber.scrubbed` (formerly `VLCEngineLog.scrubbed`) is the guard
@@ -193,5 +194,43 @@ struct VLCEngineLogEndOfStreamTests {
         #expect(!VLCEngineLog.isInputEndOfStream(message: "end of stream reached"))
         #expect(!VLCEngineLog.isInputEndOfStream(message: "unexpected end of stream"))
         #expect(!VLCEngineLog.isInputEndOfStream(message: "using 16777216 bytes buffer"))
+    }
+}
+
+/// Les lignes du démuxeur Matroska qui disent « conteneur abîmé ici » — telles
+/// que libVLC les a écrites sur l'Apple TV (Wakfu, 2026-11-30) et au banc
+/// (« Abime »). Lues par `DamagedFilePolicy` via `ContainerDamageLog`.
+@Suite("VLCEngineLog — conteneur endommagé")
+struct VLCEngineLogContainerDamageTests {
+
+    @Test("les trois lignes mesurées sont reconnues")
+    func measuredLines() {
+        #expect(VLCEngineLog.containerDamageMarker("Dummy Element at unexpected position... corrupted file?") == "unexpected-element")
+        #expect(VLCEngineLog.containerDamageMarker(
+            "Dummy element too large or misplaced at 115087197... skipping to next upper element"
+        ) == "misplaced-element")
+        #expect(VLCEngineLog.containerDamageMarker("This element is outside its known parent... upping level") == "outside-parent")
+    }
+
+    @Test("un élément inconnu seul, la fin de flux ou un défaut réseau ne comptent pas")
+    func otherLinesIgnored() {
+        #expect(VLCEngineLog.containerDamageMarker("Dummy element found 255072659... skipping it") == nil)
+        #expect(VLCEngineLog.containerDamageMarker("end of stream") == nil)
+        #expect(VLCEngineLog.containerDamageMarker("cannot get block EOF?") == nil)
+        #expect(VLCEngineLog.containerDamageMarker("peer stream 9 error: Cancellation (0x8)") == nil)
+    }
+
+    @Test("seuls les marqueurs vus depuis le début de la tentative sont rendus")
+    func seenSinceAttemptStart() {
+        let log = ContainerDamageLog()
+        let start = Date(timeIntervalSince1970: 1_000)
+        #expect(log.seen(since: start) == nil)
+        log.record("outside-parent", at: start.addingTimeInterval(-5)) // an earlier attempt
+        #expect(log.seen(since: start) == nil)
+        log.record("misplaced-element", at: start.addingTimeInterval(2))
+        log.record("outside-parent", at: start.addingTimeInterval(3))
+        #expect(log.seen(since: start) == .init(
+            markers: ["misplaced-element", "outside-parent"], lastAt: start.addingTimeInterval(3)
+        ))
     }
 }
