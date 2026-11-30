@@ -119,15 +119,20 @@ enum SubtitleHoldPolicy {
         /// How many subtitle tracks libVLC lists.
         var listed: Int
         /// False while the list may still be another media's (a transcode
-        /// before its files are added — `LateSubtitles`).
+        /// whose list does not count as many tracks as files given to this
+        /// media — `LateSubtitles`).
         var listIsCurrent = true
         /// The wanted track is still to come in
         /// (`pendingRememberedSubtitleOrdinal`), whose own path selects it.
         var awaitingTrack = false
+        /// The media is confirmed open (`mediaConfirmedOpen`). Before the input
+        /// starts a selection is only queued, and libVLC's own pick has not
+        /// happened yet: a correction there is spent for nothing.
+        var isOpen = true
     }
 
     static func action(held: TrackPreferencePolicy.SubtitleChoice?, engine: Engine, corrections: Int) -> Action {
-        guard let held, engine.listIsCurrent, !engine.awaitingTrack, corrections < maxCorrections else {
+        guard let held, engine.isOpen, engine.listIsCurrent, !engine.awaitingTrack, corrections < maxCorrections else {
             return .none
         }
         switch held {
@@ -137,6 +142,31 @@ enum SubtitleHoldPolicy {
             guard wanted < engine.listed, engine.selected != wanted else { return .none }
             return .select(wanted)
         }
+    }
+
+    /// The subtitle ordinal a rebuild carries over (`trackRestore`, nil = off):
+    /// the HELD decision, not what the engine shows. A wanted track still on
+    /// its way (a transcode's file being extracted, a direct-play external
+    /// file) shows nothing selected yet, and after a stop the engine has
+    /// cleared its selection anyway — reading the engine turned both into
+    /// « off », which the hold then kept. The engine only when nothing is held.
+    static func keptOrdinal(held: TrackPreferencePolicy.SubtitleChoice?, engineSelected: Int?) -> Int? {
+        switch held {
+        case .ordinal(let ordinal): ordinal
+        case .off: nil
+        case nil: engineSelected
+        }
+    }
+
+    /// What an error retry restores of the subtitle instead of re-running the
+    /// cascade: only a viewer's pick on a transcode. There the cascade reads
+    /// no memory (the server's pick comes back) and a pick is not remembered,
+    /// so the retry would otherwise undo it. nil = let the cascade decide.
+    static func retryRestore(
+        held: TrackPreferencePolicy.SubtitleChoice?, heldIsPick: Bool, isTranscode: Bool
+    ) -> TrackPreferencePolicy.SubtitleChoice? {
+        guard isTranscode, heldIsPick else { return nil }
+        return held
     }
 }
 

@@ -186,5 +186,32 @@ struct TrackPreferenceTests {
         #expect(hold(.off, shown(0), corrections: SubtitleHoldPolicy.maxCorrections - 1) == .unselect)
         #expect(hold(.off, shown(0), corrections: SubtitleHoldPolicy.maxCorrections) == .none)
     }
+
+    @Test("nothing is corrected before the media is open: the correction would be spent for nothing")
+    func noCorrectionBeforeOpen() {
+        #expect(hold(.off, .init(selected: 0, listed: 3, isOpen: false)) == .none)
+        #expect(hold(.ordinal(1), .init(selected: nil, listed: 3, isOpen: false)) == .none)
+        #expect(hold(.ordinal(1), .init(selected: nil, listed: 3, isOpen: true)) == .select(1))
+    }
+
+    @Test("a rebuild carries the HELD subtitle, not the engine's, which shows none while the file is on its way")
+    func rebuildKeepsTheHeldSubtitle() {
+        // A transcode's wanted file not landed yet: nothing selected, the decision is still [1].
+        #expect(SubtitleHoldPolicy.keptOrdinal(held: .ordinal(1), engineSelected: nil) == 1)
+        #expect(SubtitleHoldPolicy.keptOrdinal(held: .ordinal(1), engineSelected: 0) == 1)
+        #expect(SubtitleHoldPolicy.keptOrdinal(held: .off, engineSelected: 0) == nil)
+        // Nothing held (the opening never decided): what the engine shows.
+        #expect(SubtitleHoldPolicy.keptOrdinal(held: nil, engineSelected: 2) == 2)
+        #expect(SubtitleHoldPolicy.keptOrdinal(held: nil, engineSelected: nil) == nil)
+    }
+
+    @Test("a viewer's pick survives a transcode's error retry; anything else lets the cascade decide")
+    func transcodeRetryKeepsThePick() {
+        #expect(SubtitleHoldPolicy.retryRestore(held: .off, heldIsPick: true, isTranscode: true) == .off)
+        #expect(SubtitleHoldPolicy.retryRestore(held: .ordinal(1), heldIsPick: true, isTranscode: true) == .ordinal(1))
+        // The server's pick (not the viewer's), or a direct stream whose memory brings the pick back.
+        #expect(SubtitleHoldPolicy.retryRestore(held: .ordinal(0), heldIsPick: false, isTranscode: true) == nil)
+        #expect(SubtitleHoldPolicy.retryRestore(held: .off, heldIsPick: true, isTranscode: false) == nil)
+    }
 }
 

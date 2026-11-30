@@ -289,6 +289,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// libVLC selects otherwise (`SubtitleHoldPolicy`, `holdSubtitleDecision`):
     /// set by the opening, replaced by the viewer's pick, nil from each open.
     private var heldSubtitle: TrackPreferencePolicy.SubtitleChoice?
+    /// The held decision is the viewer's pick (kept across a transcode's
+    /// error retry and a rebuild — `SubtitleHoldPolicy.retryRestore`).
+    private var heldSubtitleIsPick = false
     private var subtitleCorrections = 0
     private var subtitleHoldCheck: Task<Void, Never>?
     /// A transcode's text subtitles, downloaded in the background and added to
@@ -4124,6 +4127,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         } else {
             heldSubtitle = .off
         }
+        heldSubtitleIsPick = heldSubtitle != nil
         // Remembered even when unchanged, like the audio: a confirmation.
         if let track {
             if let ordinal = player.subtitleTracks.firstIndex(of: track), ordinal < vlcSubtitleTracks.count {
@@ -4399,6 +4403,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         logAudioTrackChoice(applied: decision.audio, reason: isTranscode ? "transcodage — choix du serveur" : decision.audioReason.rawValue)
 
         heldSubtitle = decision.subtitle
+        heldSubtitleIsPick = false
         switch decision.subtitle {
         case .off:
             player.selectedSubtitleTrack = nil
@@ -4584,7 +4589,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 selected: selected,
                 listed: tracks.count,
                 listIsCurrent: info.playMethod != .transcode || tracks.count == lateSubtitlesAdded,
-                awaitingTrack: pendingRememberedSubtitleOrdinal != nil
+                awaitingTrack: pendingRememberedSubtitleOrdinal != nil,
+                isOpen: mediaConfirmedOpen
             ),
             corrections: subtitleCorrections
         )
@@ -4602,6 +4608,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         subtitleCorrections += 1
         let engineChoice = selected.map { "[\($0)] \(tracks[$0].language ?? "?")" } ?? "aucun"
         logger.notice("CINEMAX-SUBS ▸ le lecteur avait pris \(engineChoice, privacy: .public), réaffirmé : \(wanted, privacy: .public)")
+        if subtitleCorrections == SubtitleHoldPolicy.maxCorrections {
+            logger.notice("CINEMAX-SUBS ▸ \(SubtitleHoldPolicy.maxCorrections, privacy: .public) réaffirmations sur ce média : plus aucune jusqu'au prochain choix")
+        }
     }
 
     /// The title a pick is remembered for: the SERIES of an episode (every
@@ -4728,6 +4737,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         trackRestore = nil
         pendingRememberedSubtitleOrdinal = nil
         heldSubtitle = nil
+        heldSubtitleIsPick = false
         subtitleCorrections = 0
         seeks.cancelPending()
         beginOpenLoading()
@@ -4874,7 +4884,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Releases the spinner gate — see `clearLoadingIfOpen()`. The engine
         // state that follows (`.playing` / a time tick) does the actual hiding.
         mediaConfirmedOpen = true
-        if !wasOpen { attachLateSubtitles() }
+        if !wasOpen {
+            attachLateSubtitles()
+            // The held subtitle decision is checked only once the media is open.
+            scheduleSubtitleHold()
+        }
         // A demuxer provably exists now, so the chapter-strip garnish can have
         // the network.
         if let startThumbnails = pendingChapterThumbnails {
@@ -5287,6 +5301,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.trackRestore = nil
             self.pendingRememberedSubtitleOrdinal = nil
             self.heldSubtitle = nil
+            self.heldSubtitleIsPick = false
             self.subtitleCorrections = 0
             self.mediaLengthMs = 0
             // Per-file state: the countdown card baked in the old "next" title,
@@ -6157,9 +6172,20 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 // account's language comes back (seen on the bench: English kept
                 // across every retry of a cut file, where libVLC took French).
                 self.didApplyServerTrackDefaults = false
+                // On a transcode the cascade reads no memory: a viewer's pick
+                // is restored as such instead of the server's pick coming back.
+                let keptPick = SubtitleHoldPolicy.retryRestore(
+                    held: self.heldSubtitle, heldIsPick: self.heldSubtitleIsPick,
+                    isTranscode: self.info.playMethod == .transcode
+                )
                 self.pendingRememberedSubtitleOrdinal = nil
                 self.heldSubtitle = nil
+                self.heldSubtitleIsPick = false
                 self.subtitleCorrections = 0
+                if let keptPick {
+                    self.trackRestore = (audio: nil, subtitle: SubtitleHoldPolicy.keptOrdinal(held: keptPick, engineSelected: nil))
+                    self.heldSubtitleIsPick = true
+                }
                 self.recordPlaybackDiagnostics()
                 // A drop AFTER playback began (HTTP/2 RST on a proxied
                 // server, transient blip): resume where it dropped instead
@@ -6390,8 +6416,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let keptSourceId = info.mediaSourceId
         let keptTracks: (audio: Int?, subtitle: Int?)? = didApplyServerTrackDefaults && !player.audioTracks.isEmpty
             ? (audio: player.selectedAudioTrack.flatMap { player.audioTracks.firstIndex(of: $0) },
-               subtitle: player.selectedSubtitleTrack.flatMap { player.subtitleTracks.firstIndex(of: $0) })
+               subtitle: SubtitleHoldPolicy.keptOrdinal(
+                   held: heldSubtitle,
+                   engineSelected: player.selectedSubtitleTrack.flatMap { player.subtitleTracks.firstIndex(of: $0) }
+               ))
             : nil
+        let keptSubtitleIsPick = heldSubtitleIsPick
         logger.notice("VLC wake re-resolve for \(resumeItemId, privacy: .public) @ \(Int(resumeSeconds))s")
         let negotiationStart = Date()
         Task { [weak self] in
@@ -6495,10 +6525,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.didApplyServerTrackDefaults = false
             self.pendingRememberedSubtitleOrdinal = nil
             self.heldSubtitle = nil
+            self.heldSubtitleIsPick = false
             self.subtitleCorrections = 0
             // Only when the server kept the source: another version's ordinals
             // would name different tracks.
             self.trackRestore = (fresh.mediaSourceId == keptSourceId) ? keptTracks : nil
+            self.heldSubtitleIsPick = keptSubtitleIsPick && self.trackRestore != nil
             self.mediaLengthMs = 0
             self.recoverFromErrorIfNeeded()                 // drop any stale error alert
             let (url, viaProxy) = self.streamOpenURL(
