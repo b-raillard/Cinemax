@@ -16,6 +16,8 @@ import CinemaxKit
 /// 48001/48000 so `scaletempo` regroups its 40-frame blocks
 /// (`TrueHDTempoPolicy`) — and the owner made it an ordinary track again,
 /// eligible as the default through the language cascade (`TrackDefaultsPolicy`).
+/// With the account not yet loaded the cascade keeps the server's pick, which
+/// can now be a TrueHD track where this policy used to replace it.
 /// The mechanism stays, empty, for a codec that would ever again be known to
 /// play silent.
 ///
@@ -30,6 +32,8 @@ enum AudioTrackPolicy {
     /// Deliberately **not** a general "codecs we dislike" list: only a codec
     /// that cannot produce sound belongs here. DTS-HD, EAC3 and AC3 decode fine
     /// and must never be added.
+    /// With the set empty, `isAudible` is always true and the replacement code
+    /// below never runs (kept, untested — delete it next time this file moves).
     static let silentCodecs: Set<String> = []
 
     /// A track we have no reason to believe is silent. An unknown or absent

@@ -504,8 +504,9 @@ final class TVOptionPanel: UIView {
         if let symbol = option.badgeSymbol {
             // Trailing, NOT the leading image slot: that slot is the selection
             // mark, and a badged option can be the one currently selected.
-            // Decorative — the row's accessibility label already carries the
-            // suffix text that says the same thing.
+            // Decorative: whoever adds a badge must also put its meaning in the
+            // option's title, which is the row's accessibility label (the
+            // TrueHD tag did; no option carries a badge since 2026-11-30).
             let badge = UIImageView(image: UIImage(
                 systemName: symbol,
                 withConfiguration: UIImage.SymbolConfiguration(textStyle: .body)

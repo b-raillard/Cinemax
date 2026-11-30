@@ -17,7 +17,11 @@ import Foundation
 /// (`lroundf(48000 × rate)`), so the smallest rate that engages it is just above
 /// 1 + 0.5/48000; `48001/48000` is used because scaletempo's scale then equals
 /// the clock rate exactly. The owner heard the TrueHD Atmos 7.1 track on his
-/// Apple TV at this rate and judged it fine (2026-11-30, D1).
+/// Apple TV and his iPhone at this rate and judged it fine (2026-11-30, D1) —
+/// with the rate set by a `:rate=1.0000208` media option on probe builds. The
+/// rate set through `VLCStreamPresenter.applyEngineRate`'s API call is
+/// equivalent at engine level (simulator harness, report §16.4) but had not
+/// been heard yet when this was written.
 ///
 /// **What it costs** (measured on the simulators, scaletempo's default 14 ms
 /// overlap search): on music-like content 74 % of 50 ms windows stay bit-exact,
@@ -70,5 +74,48 @@ enum TrueHDTempoPolicy {
     /// the old 0.01 threshold, which could not see a 2·10⁻⁵ step.
     static func needsApply(current: Float, target: Float) -> Bool {
         abs(current - target) > tolerance
+    }
+
+    // MARK: Which track decides
+
+    /// How long a selection the app just asked for may stand in for SwiftVLC's
+    /// cached one. The cache refreshes on its own task, so right after a
+    /// selection it can still name the OLD track — and a tick reading it would
+    /// drop a TrueHD track back to exactly 1.0 (mute). But a selection can also
+    /// never land (SwiftVLC's `selectTrack` does nothing for an id the engine
+    /// does not know — a stale track list on a rebuild): the request must then
+    /// stop deciding, or a TrueHD track really playing would stay at 1.0 for
+    /// the rest of the media. After this, the engine's selection wins.
+    static let requestLifetime: TimeInterval = 2
+
+    enum RequestState: Equatable {
+        /// No request: the engine's selection decides.
+        case none
+        /// Asked for, not reported yet, still within its lifetime: it decides.
+        case pending
+        /// The engine reports the requested track: forget the request.
+        case landed
+        /// Never reported within its lifetime: forget it, the engine decides.
+        case expired
+    }
+
+    static func requestState(requestedId: String?, deadline: Date?, selectedId: String?, now: Date) -> RequestState {
+        guard let requestedId else { return .none }
+        if selectedId == requestedId { return .landed }
+        guard let deadline, now < deadline else { return .expired }
+        return .pending
+    }
+
+    /// The names the deciding track is known under: libVLC's fourcc, plus
+    /// Jellyfin's codec for the same ordinal-within-type — EXCEPT on a
+    /// transcode, where libVLC sees the server's one re-encoded track and its
+    /// ordinal 0 would map onto the FILE's first track (possibly TrueHD).
+    /// `ordinal` is the track's index in libVLC's audio list, `nil` when unknown.
+    static func codecs(vlcCodec: String?, ordinal: Int?, jellyfinCodecs: [String?], isTranscode: Bool) -> [String?] {
+        var names: [String?] = [vlcCodec]
+        if !isTranscode, let ordinal, jellyfinCodecs.indices.contains(ordinal) {
+            names.append(jellyfinCodecs[ordinal])
+        }
+        return names
     }
 }

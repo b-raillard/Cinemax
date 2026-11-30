@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import CinemaxKit
 @testable import Cinemax
@@ -186,5 +187,56 @@ struct TrueHDTempoPolicyTests {
         #expect(!TrueHDTempoPolicy.needsApply(current: 1.0000207, target: epsilon))
         #expect(!TrueHDTempoPolicy.needsApply(current: 1.25, target: 1.25))
         #expect(TrueHDTempoPolicy.needsApply(current: 2.0, target: epsilon))
+    }
+    // MARK: Which track decides (review round 1: I1, M3)
+
+    private let t0 = Date(timeIntervalSinceReferenceDate: 1_000)
+
+    @Test("a request still waiting for the engine decides within its lifetime")
+    func requestPendingWithinLifetime() {
+        let deadline = t0.addingTimeInterval(TrueHDTempoPolicy.requestLifetime)
+        #expect(TrueHDTempoPolicy.requestState(requestedId: "audio/3", deadline: deadline, selectedId: "audio/2",
+                                               now: t0.addingTimeInterval(1)) == .pending)
+        #expect(TrueHDTempoPolicy.requestState(requestedId: "audio/3", deadline: deadline, selectedId: nil,
+                                               now: t0) == .pending)
+    }
+
+    @Test("a request that never lands expires: the engine's real track decides again")
+    func requestExpires() {
+        let deadline = t0.addingTimeInterval(TrueHDTempoPolicy.requestLifetime)
+        #expect(TrueHDTempoPolicy.requestState(requestedId: "audio/3", deadline: deadline, selectedId: "audio/4",
+                                               now: deadline) == .expired)
+        #expect(TrueHDTempoPolicy.requestState(requestedId: "audio/3", deadline: nil, selectedId: "audio/4",
+                                               now: t0) == .expired)
+        #expect(TrueHDTempoPolicy.requestLifetime <= 2)
+    }
+
+    @Test("a request the engine reports has landed, even late; no request is none")
+    func requestLands() {
+        let deadline = t0.addingTimeInterval(TrueHDTempoPolicy.requestLifetime)
+        #expect(TrueHDTempoPolicy.requestState(requestedId: "audio/3", deadline: deadline, selectedId: "audio/3",
+                                               now: t0) == .landed)
+        #expect(TrueHDTempoPolicy.requestState(requestedId: "audio/3", deadline: deadline, selectedId: "audio/3",
+                                               now: deadline.addingTimeInterval(60)) == .landed)
+        #expect(TrueHDTempoPolicy.requestState(requestedId: nil, deadline: nil, selectedId: "audio/3", now: t0) == .none)
+    }
+
+    @Test("the deciding names: libVLC's fourcc plus Jellyfin's codec for the same ordinal")
+    func codecsUnion() {
+        let jellyfin: [String?] = ["dts", "truehd", "ac3"]
+        #expect(TrueHDTempoPolicy.codecs(vlcCodec: "mlpa", ordinal: 1, jellyfinCodecs: jellyfin, isTranscode: false) == ["mlpa", "truehd"])
+        #expect(TrueHDTempoPolicy.codecs(vlcCodec: "dts ", ordinal: 0, jellyfinCodecs: jellyfin, isTranscode: false) == ["dts ", "dts"])
+        // Unknown or out-of-range ordinal: the fourcc alone.
+        #expect(TrueHDTempoPolicy.codecs(vlcCodec: "mlpa", ordinal: nil, jellyfinCodecs: jellyfin, isTranscode: false) == ["mlpa"])
+        #expect(TrueHDTempoPolicy.codecs(vlcCodec: "a52 ", ordinal: 7, jellyfinCodecs: jellyfin, isTranscode: false) == ["a52 "])
+        #expect(TrueHDTempoPolicy.codecs(vlcCodec: nil, ordinal: 0, jellyfinCodecs: [], isTranscode: false) == [nil])
+    }
+
+    @Test("on a transcode Jellyfin's list is the FILE's: never consulted, so no ε on the server's AAC")
+    func codecsSkipJellyfinOnTranscode() {
+        let fileTracks: [String?] = ["truehd", "dts"]
+        let names = TrueHDTempoPolicy.codecs(vlcCodec: "mp4a", ordinal: 0, jellyfinCodecs: fileTracks, isTranscode: true)
+        #expect(names == ["mp4a"])
+        #expect(TrueHDTempoPolicy.engineRate(audioCodecs: names, userRate: 1.0, isLive: false) == 1.0)
     }
 }

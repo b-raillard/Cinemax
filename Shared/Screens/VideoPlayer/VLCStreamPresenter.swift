@@ -401,6 +401,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// The audio track the app last asked the engine for, until the engine's
     /// (cached) selection reports it — see `applyEngineRate`.
     private var requestedAudioTrackId: String?
+    private var requestedAudioTrackDeadline: Date?
+    /// The last engine rate `applyEngineRate` logged, so a re-set of the same
+    /// target (libVLC's read-back lags) does not log again. Reset per media.
+    private var lastEngineRateTarget: Float?
     private static let speedOptions: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
 
     // Audio/subtitle delay in ms (positive = track plays later). Reset on
@@ -1153,9 +1157,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                     self.applyServerTrackDefaultsIfNeeded()
                     // Every selection path ends here — cascade default,
                     // remembered pick, wake / rebuild restore, retry, next
-                    // episode, « Reprendre plus loin » — and at open this
-                    // runs before the decoders leave their buffering wait, so
-                    // a TrueHD track never reaches the output unregrouped.
+                    // episode, « Reprendre plus loin ». At open the rate is
+                    // normally in place before any block is played (simulator
+                    // harness, report §16.3); a nil or stale first selection is
+                    // corrected by the next event or the 1 s tick.
                     self.applyEngineRate(reason: "pistes")
                     self.applyPendingRememberedSubtitleIfListed()
                     self.scheduleSubtitleHold()
@@ -4199,27 +4204,37 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #if os(iOS)
         guard !isHoldBoosting else { return }
         #endif
-        // A track the app just asked for wins over SwiftVLC's cached selection
-        // until the engine reports it: the cache refreshes on its own task, and
-        // a tick reading the OLD track in that window would drop a TrueHD
-        // track back to exactly 1.0 (40-frame blocks, mute) for a second.
-        if requestedAudioTrackId != nil, player.selectedAudioTrack?.id == requestedAudioTrackId {
+        // A track the app just asked for decides until the engine reports it,
+        // for at most `TrueHDTempoPolicy.requestLifetime` (see there: a request
+        // that never lands must not keep a TrueHD track at 1.0, i.e. mute).
+        switch TrueHDTempoPolicy.requestState(
+            requestedId: requestedAudioTrackId, deadline: requestedAudioTrackDeadline,
+            selectedId: player.selectedAudioTrack?.id, now: Date()
+        ) {
+        case .landed, .expired:
             requestedAudioTrackId = nil
+            requestedAudioTrackDeadline = nil
+        case .none, .pending:
+            break
         }
         let requested = requestedAudioTrackId.flatMap { id in player.audioTracks.first { $0.id == id } }
         let track = selected ?? requested ?? player.selectedAudioTrack
-        var codecs: [String?] = [track?.codecString]
-        // Jellyfin's codec only when libVLC's tracks ARE the file's: on a
-        // transcode libVLC sees the server's one re-encoded track, and its
-        // ordinal 0 would map onto the FILE's first track (possibly TrueHD).
-        if info.playMethod != .transcode, let track, let ordinal = player.audioTracks.firstIndex(of: track),
-           ordinal < info.audioTracks.count {
-            codecs.append(info.audioTracks[ordinal].codec)
-        }
+        let codecs = TrueHDTempoPolicy.codecs(
+            vlcCodec: track?.codecString,
+            ordinal: track.flatMap { player.audioTracks.firstIndex(of: $0) },
+            jellyfinCodecs: info.audioTracks.map(\.codec),
+            isTranscode: info.playMethod == .transcode
+        )
         // No live playback on this branch: a live input would pass `true`.
         let target = TrueHDTempoPolicy.engineRate(audioCodecs: codecs, userRate: playbackRate, isLive: false)
         guard TrueHDTempoPolicy.needsApply(current: player.rate, target: target) else { return }
+        // libVLC's `set_rate` always succeeds and `player.rate` follows only
+        // once the input thread has taken the change, so the same target can
+        // be set more than once (a slow open, two calls in one turn): logged
+        // only when the TARGET changes.
         try? player.setPlaybackRate(PlaybackRate(target))
+        guard target != lastEngineRateTarget else { return }
+        lastEngineRateTarget = target
         logger.notice("CINEMAX-RATE ▸ moteur \(target, privacy: .public) (vitesse \(self.playbackRate, privacy: .public), piste \(codecs.compactMap { $0 }.joined(separator: "/"), privacy: .public), \(reason, privacy: .public))")
     }
 
@@ -4228,6 +4243,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// 40-frame blocks), then the selection. Callers keep their own re-anchor.
     private func selectEngineAudio(_ track: Track, reason: String) {
         requestedAudioTrackId = track.id
+        requestedAudioTrackDeadline = Date().addingTimeInterval(TrueHDTempoPolicy.requestLifetime)
         applyEngineRate(selected: track, reason: reason)
         player.selectedAudioTrack = track
     }
@@ -4682,7 +4698,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             let track = info.audioTracks[applied]
             appliedDescription = "[\(applied)] \(track.codec ?? "?")/\(track.language ?? "?")"
             appliedDescription += " (\(reason))"
-            if TrueHDTempoPolicy.isTrueHD(track.codec) { appliedDescription += " — TrueHD, tempo 48001/48000" }
+            // Not on a transcode: there the ordinal names the FILE's track while
+            // libVLC plays the server's re-encoded one. `CINEMAX-RATE` is the
+            // witness of what the engine really does.
+            if info.playMethod != .transcode, TrueHDTempoPolicy.isTrueHD(track.codec) {
+                appliedDescription += " — TrueHD, tempo 48001/48000"
+            }
         }
         let summary = "défaut serveur=" + String(describing: serverDefault)
             + " appliqué=" + appliedDescription
@@ -4777,6 +4798,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         hasValidTime = false
         didApplyServerTrackDefaults = false
         requestedAudioTrackId = nil // a fresh media: its track ids are its own
+        requestedAudioTrackDeadline = nil
+        lastEngineRateTarget = nil
         trackRestore = nil
         pendingRememberedSubtitleOrdinal = nil
         heldSubtitle = nil
@@ -5340,6 +5363,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.didReportEnd = false
             self.didApplyServerTrackDefaults = false
             self.requestedAudioTrackId = nil // a fresh media: its track ids are its own
+            self.requestedAudioTrackDeadline = nil
+            self.lastEngineRateTarget = nil
             // Another episode: the server's defaults, unless the viewer picked
             // tracks by hand earlier in the series (`TrackPreference`).
             self.trackRestore = nil
@@ -6214,13 +6239,15 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 }
                 media.addOption(":network-caching=8000")
                 self.attachExternalSubtitles(to: media)
-                // A fresh media opens on libVLC's own track defaults (possibly
-                // a silent TrueHD): let `applyServerTrackDefaultsIfNeeded` decide
+                // A fresh media opens on libVLC's own track defaults (not the
+                // remembered pick): let `applyServerTrackDefaultsIfNeeded` decide
                 // again on it — the cascade, so a remembered pick or the
                 // account's language comes back (seen on the bench: English kept
                 // across every retry of a cut file, where libVLC took French).
                 self.didApplyServerTrackDefaults = false
                 self.requestedAudioTrackId = nil // a fresh media: its track ids are its own
+                self.requestedAudioTrackDeadline = nil
+                self.lastEngineRateTarget = nil
                 // On a transcode the cascade reads no memory: a viewer's pick
                 // is restored as such instead of the server's pick coming back.
                 let keptPick = SubtitleHoldPolicy.retryRestore(
@@ -6656,6 +6683,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.didReportEnd = false
             self.didApplyServerTrackDefaults = false
             self.requestedAudioTrackId = nil // a fresh media: its track ids are its own
+            self.requestedAudioTrackDeadline = nil
+            self.lastEngineRateTarget = nil
             self.pendingRememberedSubtitleOrdinal = nil
             self.heldSubtitle = nil
             self.heldSubtitleIsPick = false
