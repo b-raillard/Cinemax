@@ -2642,6 +2642,22 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             super.pressesBegan(presses, with: event)
             return
         }
+        // The error alert (« Lecture impossible », « Fichier endommagé »): its
+        // arrows and Enter bubbled here too — measured on the tvOS simulator
+        // 2026-11-30, they woke the HUD behind it and never moved its focus, so
+        // its buttons could not be reached. They are the alert's now. Menu is
+        // « Fermer »: the alert has no cancel action, so Menu reached the peel,
+        // whose `dismiss` took down only the alert and left a dead player.
+        if let alert = errorAlert {
+            guard presses.contains(where: { $0.type == .menu || $0.key?.keyCode == .keyboardEscape }) else {
+                super.pressesBegan(presses, with: event)
+                return
+            }
+            lastMenuHandledAt = Date() // the recognizer must not peel as well
+            errorAlert = nil
+            alert.dismiss(animated: true) { [weak self] in self?.closePlayer(.system) }
+            return
+        }
         // Menu (or keyboard Escape on the simulator) → peel one layer. Handled
         // HERE too (not only via the recognizer): when the HUD is hidden no
         // control is focused, so `pressesBegan` is the path that fires. Routing
@@ -6089,12 +6105,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             ),
             recoveryExhausted: recoveryExhausted
         )
+        var giveUpReason: PlaybackGiveUpReason = recoveryExhausted ? .recoveryExhausted : .retryFailed
         // A failure that keeps coming back at the same place (a truncated
         // file) would be retried for ever: every reopen renews `didRetry`.
         if case .retry = decision,
            retryLoop.isSpent(at: Int64(lastKnownPositionMs), paused: pauseIntended) {
             logger.error("VLC error for \(self.itemId, privacy: .public) — failure \(self.retryLoop.retries, privacy: .public) at the same place, no more retries")
             decision = .giveUp(releaseStickyProxy: usingProxy)
+            giveUpReason = .samePlace
         }
         let releaseStickyProxy: Bool
         switch decision {
@@ -6216,6 +6234,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             releaseStickyProxy = release
         }
         logger.error("VLC error for \(self.itemId, privacy: .public) at \(self.elapsedSincePlay(), privacy: .public) — giving up")
+        // Read before anything below moves them: the failed attempt's open
+        // state, length and start (`DamagedFilePolicy`).
+        let verdict = damagedFileVerdict(reason: giveUpReason)
         // The last attempt failed THROUGH the proxy: don't leave every future
         // playback pinned to it (see `noteProxiedPlaybackFailed`).
         if releaseStickyProxy { StreamTransportPolicy.shared.noteProxiedPlaybackFailed() }
@@ -6234,16 +6255,91 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // (session-sticky, cleared only by a server switch) is the amplifier.
         DiagnosticsUploader.send(reason: "playback-failed", engine: "vlc")
         setLoading(false) // the error dialog now owns the screen
-        let alert = UIAlertController(
-            title: loc.localized("playback.error.title"),
-            message: loc.localized("playback.error.generic"),
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: loc.localized("playback.error.close"), style: .default) { [weak self] _ in
-            self?.closePlayer(.system)
-        })
+        let alert: UIAlertController
+        switch verdict {
+        case .generic:
+            alert = UIAlertController(
+                title: loc.localized("playback.error.title"),
+                message: loc.localized("playback.error.generic"),
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: loc.localized("playback.error.close"), style: .default) { [weak self] _ in
+                self?.closePlayer(.system)
+            })
+        case .damagedFile(let positionMs, let resumeFromMs):
+            // The player's own clock format (« 4:50 »): no helper says
+            // « 4 min 50 » in the three languages.
+            alert = UIAlertController(
+                title: loc.localized("playback.error.damaged.title"),
+                message: loc.localized(
+                    "playback.error.damaged.message", PlayerTimeFormat.ms(Int32(clamping: positionMs))
+                ),
+                preferredStyle: .alert
+            )
+            if let resumeFromMs {
+                let resume = UIAlertAction(
+                    title: loc.localized("playback.error.damaged.resume"), style: .default
+                ) { [weak self] _ in
+                    self?.resumePastDamage(fromMs: resumeFromMs)
+                }
+                alert.addAction(resume)
+                // Bold on iOS, the focused button on tvOS.
+                alert.preferredAction = resume
+            }
+            // `.default`, like the generic alert's: the tvOS Menu button is
+            // handled as « Fermer » by `pressesBegan`, for both alerts alike.
+            alert.addAction(UIAlertAction(title: loc.localized("playback.error.close"), style: .default) { [weak self] _ in
+                self?.closePlayer(.system)
+            })
+        }
         present(alert, animated: true)
         errorAlert = alert
+    }
+
+    /// `DamagedFilePolicy`'s inputs, read from the attempt that just failed:
+    /// its open state, the markers libVLC logged since its `play()`, where it
+    /// failed and the media's length. Logs the verdict when it is a damaged
+    /// file — position and marker labels only (constants, nothing to scrub).
+    private func damagedFileVerdict(reason: PlaybackGiveUpReason) -> PlaybackFailureVerdict {
+        let seen = ContainerDamageLog.shared.seen(since: lastPlayStart ?? firstPlayStart)
+        let markerAge = seen.map { Date().timeIntervalSince($0.lastAt) }
+        let verdict = DamagedFilePolicy.verdict(
+            reason: reason,
+            transportAnswered: mediaConfirmedOpen,
+            secondsSinceDamageMarker: markerAge,
+            positionMs: Int64(lastKnownPositionMs),
+            lengthMs: Int64(lengthMs)
+        )
+        if case .damagedFile(let positionMs, let resumeFromMs) = verdict {
+            logger.error("""
+                VLC damaged file for \(self.itemId, privacy: .public) at \
+                \(PlayerTimeFormat.ms(Int32(clamping: positionMs)), privacy: .public) \
+                (\(positionMs, privacy: .public) ms) — markers \
+                \((seen?.markers ?? []).joined(separator: ","), privacy: .public) \
+                last \(markerAge ?? -1, format: .fixed(precision: 1), privacy: .public)s before the failure, \
+                resume further \(resumeFromMs.map { String($0 / 1000) + "s" } ?? "not offered", privacy: .public)
+                """)
+        }
+        return verdict
+    }
+
+    /// « Reprendre plus loin »: re-negotiates (the give-up released the server
+    /// session) and reopens `fromMs` — the failure + 30 s — through the wake
+    /// path, which keeps the version, renews `didRetry`, restarts the progress
+    /// reports, and lets the open's track cascade and subtitle hold decide
+    /// again. A new place: its own retry budget. Another failure there with the
+    /// same signature shows the same alert with the new position.
+    private func resumePastDamage(fromMs: Int64) {
+        // The alert dismissed itself: nothing for `recoverFromErrorIfNeeded`
+        // to dismiss — a second `dismiss` would take the player down with it.
+        errorAlert = nil
+        retryLoop = RetryLoopGuard()
+        logger.notice("VLC damaged file: resuming \(self.itemId, privacy: .public) past the damage @ \(fromMs / 1000, privacy: .public)s")
+        setLoading(true)
+        guard reResolveAndResume(from: Int32(clamping: fromMs), surfacingFailure: true) else {
+            closePlayer(.system)
+            return
+        }
     }
 
     /// The PlaybackInfo negotiation succeeded but no playback will ever happen,

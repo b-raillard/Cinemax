@@ -139,6 +139,9 @@
 "playback.error.network" = "La connexion au serveur a été perdue. Vérifiez votre réseau et réessayez.";
 "playback.error.transcode" = "Le serveur n'a pas pu transcoder ce fichier. Vérifiez les réglages de transcodage.";
 "playback.error.close" = "Fermer";
+"playback.error.damaged.title" = "Fichier endommagé";
+"playback.error.damaged.message" = "Ce fichier semble abîmé vers %@ : la lecture s'arrête toujours à cet endroit. Essayez de reprendre un peu plus loin, ou remplacez le fichier sur le serveur.";
+"playback.error.damaged.resume" = "Reprendre plus loin";
 "player.episodeNav.failed" = "Épisode indisponible";
 "player.episodeNav.failed.message" = "Impossible de charger cet épisode. Vérifiez votre connexion et réessayez.";
 

@@ -139,6 +139,9 @@
 "playback.error.network" = "Die Verbindung zum Server wurde unterbrochen. Prüfe dein Netzwerk und versuche es erneut.";
 "playback.error.transcode" = "Der Server konnte diese Datei nicht transkodieren. Prüfe die Transkodierungseinstellungen.";
 "playback.error.close" = "Schließen";
+"playback.error.damaged.title" = "Datei beschädigt";
+"playback.error.damaged.message" = "Diese Datei scheint bei %@ beschädigt zu sein: Die Wiedergabe bricht immer an dieser Stelle ab. Setze sie etwas weiter hinten fort oder ersetze die Datei auf dem Server.";
+"playback.error.damaged.resume" = "Weiter hinten fortsetzen";
 "player.episodeNav.failed" = "Folge nicht verfügbar";
 "player.episodeNav.failed.message" = "Diese Folge konnte nicht geladen werden. Prüfe deine Verbindung und versuche es erneut.";
 

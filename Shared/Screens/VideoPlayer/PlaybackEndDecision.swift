@@ -308,6 +308,89 @@ struct RetryLoopGuard: Equatable {
     }
 }
 
+// MARK: - A damaged file
+
+/// Why `handlePlaybackError` gave up — the input `DamagedFilePolicy` needs.
+enum PlaybackGiveUpReason: Equatable {
+    /// The one retry of an open failed too (or a retry was impossible).
+    case retryFailed
+    /// `RetryLoopGuard` spent: the third failure at the same place. Reached
+    /// only from a `.retry` decision, i.e. after the previous reopen was
+    /// CONFIRMED open (`noteMediaOpened` renewed `didRetry`).
+    case samePlace
+    /// A rebuild net (frozen picture, cut feed, stranded seek) found the
+    /// shared budget spent.
+    case recoveryExhausted
+}
+
+/// Which alert a give-up shows.
+enum PlaybackFailureVerdict: Equatable {
+    /// « Lecture impossible », unchanged.
+    case generic
+    /// « Fichier endommagé » at `positionMs`, with « Reprendre plus loin »
+    /// reopening at `resumeFromMs` — nil when that would be past the end, and
+    /// then the button is not offered.
+    case damagedFile(positionMs: Int64, resumeFromMs: Int64?)
+}
+
+/// Whether a give-up is a DAMAGED FILE rather than a generic failure (owner's
+/// Apple TV 2026-11-30, Wakfu S1E5: a direct-stream MKV damaged near 4 min 50,
+/// libVLC's Matroska demuxer lost its way there, read on to the end of the
+/// file, and every reopen stopped at the same second — « Lecture impossible »
+/// on a healthy network). The verdict needs BOTH:
+/// - the same-place give-up, which already proves the transport answered (each
+///   reopen was confirmed open) and that the failure is tied to a place;
+/// - a container-damage marker (`VLCEngineLog.containerDamageMarker`) in the
+///   failed attempt, within `markerWindow` of the failure.
+/// Either alone is something else: a truncated file stops at the same place
+/// with no marker; a damaged cluster libVLC resyncs past logs markers and plays
+/// on. Pure; locked by `DamagedFilePolicyTests`.
+enum DamagedFilePolicy {
+    /// How long before the failure a marker still explains it. Measured on the
+    /// bench (« Abime »): 8.5 s between the marker and the stop on a first pass
+    /// — the 8 s `:network-caching` buffer playing out — and 1.0–1.1 s on each
+    /// reopen. 30 s covers the buffer with room, and the presenter also only
+    /// counts markers seen since the failed attempt's own `play()`.
+    static let markerWindow: TimeInterval = 30
+    /// « Reprendre plus loin » reopens this far past the failure.
+    static let resumeSkipMs: Int64 = 30_000
+    /// The resume seek is clamped to `length − 5 s` (`onEngineTimeChanged`): a
+    /// target past that would not land further on.
+    static let endMarginMs: Int64 = 5_000
+
+    /// - Parameters:
+    ///   - transportAnswered: the failed attempt was confirmed open
+    ///     (`mediaConfirmedOpen`) — a stream that never opened is a transport
+    ///     failure whatever libVLC logged.
+    ///   - secondsSinceDamageMarker: age of the latest marker seen during the
+    ///     failed attempt, or nil when there was none.
+    ///   - positionMs: where it failed (`failurePositionMs`).
+    ///   - lengthMs: the media's length, 0 when unknown.
+    static func verdict(
+        reason: PlaybackGiveUpReason,
+        transportAnswered: Bool,
+        secondsSinceDamageMarker: TimeInterval?,
+        positionMs: Int64,
+        lengthMs: Int64
+    ) -> PlaybackFailureVerdict {
+        guard reason == .samePlace, transportAnswered,
+              let age = secondsSinceDamageMarker, age >= 0, age <= markerWindow
+        else { return .generic }
+        return .damagedFile(
+            positionMs: max(0, positionMs),
+            resumeFromMs: resumeFurtherMs(failureMs: positionMs, lengthMs: lengthMs)
+        )
+    }
+
+    /// Where « Reprendre plus loin » reopens, in ms, or nil when that is past
+    /// the end (or the length is unknown): the button is then not offered.
+    static func resumeFurtherMs(failureMs: Int64, lengthMs: Int64) -> Int64? {
+        guard lengthMs > 0 else { return nil }
+        let target = max(0, failureMs) + resumeSkipMs
+        return target < lengthMs - endMarginMs ? target : nil
+    }
+}
+
 // MARK: - Rebuild in progress
 
 /// The one rebuild that re-negotiates a fresh PlaybackInfo for the current
