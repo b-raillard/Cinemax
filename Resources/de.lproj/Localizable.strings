@@ -919,10 +919,6 @@
 "player.speed" = "Geschwindigkeit";
 "player.tabletop.speed" = "Tempo";
 "player.audioDelay" = "Audioverzögerung";
-"player.audio.silentSuffix" = "(auf Apple-Geräten stumm)";
-"player.audio.silent.title" = "Auf Apple-Geräten stumm";
-"player.audio.silent.suggestion" = "Apple bietet keine Dolby-TrueHD-Ausgabe, daher bleibt diese Tonspur stumm. Versuche „%@“.";
-"player.audio.silent.noAlternative" = "Apple bietet keine Dolby-TrueHD-Ausgabe, daher bleibt diese Tonspur stumm.";
 "player.subtitleDelay" = "Untertitelverzögerung";
 "player.delay.reset" = "Zurücksetzen (0 ms)";
 "player.stats" = "Statistiken";

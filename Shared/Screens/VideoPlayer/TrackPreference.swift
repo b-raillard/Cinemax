@@ -42,16 +42,15 @@ enum TrackPreferencePolicy {
         return .track(language: track.language, isForced: track.isForced, label: track.label)
     }
 
-    /// Only an AUDIBLE track ever matches (`AudioTrackPolicy`): a TrueHD track
-    /// picked by hand plays silent on Apple, and remembering it must not open
-    /// every following episode silent — the same language in an audible codec
-    /// is taken instead, else the server's default. Among the candidates of
-    /// the same language, the same label wins, then the same codec.
+    /// Any track can match, TrueHD included: a TrueHD pick plays since
+    /// 2026-11-30 (`TrueHDTempoPolicy`), so it is remembered like any other —
+    /// until then only an audible codec matched, so a TrueHD pick could not
+    /// open the next episode silent. Among the candidates of the same
+    /// language, the same label wins, then the same codec.
     static func audioOrdinal(for wanted: TrackPreference.Audio, in tracks: [MediaTrackInfo]) -> Int? {
         let language = LanguageKey.of(wanted.language)
         let candidates = tracks.indices.filter { index in
             let track = tracks[index]
-            guard AudioTrackPolicy.isAudible(track) else { return false }
             if let language { return LanguageKey.of(track.language) == language }
             return track.label == wanted.label
         }

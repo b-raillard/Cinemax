@@ -2,11 +2,10 @@ import Testing
 import CinemaxKit
 @testable import Cinemax
 
-/// A file whose default audio track is Dolby TrueHD opens **silent** on the VLC
-/// engine — Apple exposes no TrueHD passthrough and libVLC's S/PDIF
-/// encapsulator covers only A/52 and DTS. Applying the server's default
-/// verbatim therefore meant picking the one unplayable track on a source that
-/// carried a working one, with no error anywhere to explain the silence.
+/// A file whose default audio track was Dolby TrueHD opened **silent** on the
+/// VLC engine (2026-08-31), so the default steers away from TrueHD when another
+/// track exists. TrueHD plays since 2026-11-30 (`TrueHDTempoPolicy`); whether it
+/// may be the default again is the owner's separate decision.
 @Suite("AudioTrackPolicy.defaultOrdinal")
 struct AudioTrackPolicyTests {
 
@@ -107,81 +106,85 @@ struct AudioTrackPolicyTests {
     }
 }
 
-/// A TrueHD track picked BY HAND is still silent — Apple exposes no TrueHD
-/// route — so both pickers tag it and the player explains the choice with the
-/// audible alternative. The pick is never refused: sources can be mis-tagged.
-@Suite("AudioTrackPolicy.manualPickVerdict")
-struct AudioTrackManualPickTests {
+/// TrueHD / MLP is played at 48001/48000 so libVLC's `scaletempo` regroups its
+/// 40-frame blocks — `avsamplebuffer` renders them silent otherwise (measured
+/// on the owner's devices, 2026-11-30). Only a TrueHD track, only at the user's
+/// speed of exactly 1×, never live; every other case plays at the user's rate.
+/// (This suite replaces the former « manual pick verdict » one: a hand-picked
+/// TrueHD track is no longer tagged or explained — it plays.)
+@Suite("TrueHDTempoPolicy")
+struct TrueHDTempoPolicyTests {
 
-    private func track(_ id: Int, codec: String? = "ac3", language: String? = "eng") -> MediaTrackInfo {
-        MediaTrackInfo(id: id, label: "Track \(id)", isDefault: false, isForced: false, codec: codec, language: language)
-    }
+    private let epsilon = TrueHDTempoPolicy.regroupingRate
 
-    @Test("an audible pick needs no explanation")
-    func audiblePickIsSilentlyAccepted() {
-        let tracks = [track(1, codec: "dts", language: "fre"), track(2, codec: "truehd", language: "eng")]
-        #expect(AudioTrackPolicy.manualPickVerdict(ordinal: 0, tracks: tracks) == .audible)
-        #expect(!AudioTrackPolicy.isSilent(ordinal: 0, in: tracks))
-    }
-
-    /// The acceptance case: « Hunger Games : La Révolte - partie 2 ».
-    @Test("English TrueHD points at the French DTS-HD, the only audible track")
-    func measuredCaseSuggestsTheAudibleTrack() {
-        let tracks = [track(1, codec: "dts", language: "fre"), track(2, codec: "truehd", language: "eng")]
-        #expect(AudioTrackPolicy.isSilent(ordinal: 1, in: tracks))
-        #expect(AudioTrackPolicy.manualPickVerdict(ordinal: 1, tracks: tracks) == .silent(suggestedOrdinal: 0))
-    }
-
-    @Test("the suggestion keeps the language when an audible track shares it")
-    func suggestionKeepsTheLanguage() {
-        let tracks = [
-            track(1, codec: "ac3", language: "fre"),
-            track(2, codec: "truehd", language: "eng"),
-            track(3, codec: "eac3", language: "eng"),
-        ]
-        #expect(AudioTrackPolicy.manualPickVerdict(ordinal: 1, tracks: tracks) == .silent(suggestedOrdinal: 2))
-    }
-
-    @Test("mlp is flagged too, whatever its case or padding")
-    func mlpIsFlagged() {
-        let tracks = [track(1, codec: " MLP ", language: "eng"), track(2, codec: "eac3", language: "eng")]
-        #expect(AudioTrackPolicy.manualPickVerdict(ordinal: 0, tracks: tracks) == .silent(suggestedOrdinal: 1))
-    }
-
-    @Test("a source with no audible track flags the pick without a suggestion")
-    func allSilentHasNoSuggestion() {
-        let tracks = [track(1, codec: "truehd", language: "eng"), track(2, codec: "mlp", language: "fre")]
-        #expect(AudioTrackPolicy.manualPickVerdict(ordinal: 0, tracks: tracks) == .silent(suggestedOrdinal: nil))
-    }
-
-    @Test("a track the server did not describe is never flagged")
-    func undescribedOrdinalIsNotSilent() {
-        let tracks = [track(1, codec: "truehd")]
-        #expect(!AudioTrackPolicy.isSilent(ordinal: 3, in: tracks))
-        #expect(!AudioTrackPolicy.isSilent(ordinal: -1, in: tracks))
-        #expect(AudioTrackPolicy.manualPickVerdict(ordinal: 3, tracks: tracks) == .audible)
-    }
-
-    @Test("DTS-HD, EAC3 and AC3 picks are never flagged")
-    func decodableCodecsAreNeverFlagged() {
-        for codec in ["dts", "dtshd", "eac3", "ac3", "aac", "flac", nil] {
-            let tracks = [track(1, codec: codec)]
-            #expect(AudioTrackPolicy.manualPickVerdict(ordinal: 0, tracks: tracks) == .audible,
-                    "\(codec ?? "nil") must not be tagged silent")
+    @Test("an audible codec plays at the user's rate")
+    func otherCodecsKeepTheUserRate() {
+        for codec in ["dts", "dts ", "a52 ", "ac3", "eac3", "aac", "mp4a", "flac"] {
+            #expect(TrueHDTempoPolicy.engineRate(audioCodec: codec, userRate: 1.0, isLive: false) == 1.0, "\(codec)")
         }
     }
 
-    @Test("the manual suggestion and the automatic default name the same track")
-    func suggestionMatchesTheAutomaticDefault() {
-        let fixtures: [[MediaTrackInfo]] = [
-            [track(1, codec: "dts", language: "fre"), track(2, codec: "truehd", language: "eng")],
-            [track(1, codec: "ac3", language: "fre"), track(2, codec: "truehd", language: "eng"), track(3, codec: "ac3", language: "eng")],
-            [track(1, codec: "truehd", language: "eng"), track(2, codec: "aac", language: "ger"), track(3, codec: "ac3", language: "fre")],
-        ]
-        for tracks in fixtures {
-            let silentOrdinal = tracks.firstIndex { !AudioTrackPolicy.isAudible($0) }!
-            let automatic = AudioTrackPolicy.defaultOrdinal(tracks: tracks, serverDefaultId: tracks[silentOrdinal].id)
-            #expect(AudioTrackPolicy.manualPickVerdict(ordinal: silentOrdinal, tracks: tracks) == .silent(suggestedOrdinal: automatic))
+    /// The acceptance case: the owner's « VO TrueHD Atmos 7.1 », heard at this
+    /// rate on his Apple TV (2026-11-30).
+    @Test("a TrueHD track at 1× runs the engine at 48001/48000")
+    func trueHDAtOneRunsTheRegroupingRate() {
+        #expect(TrueHDTempoPolicy.engineRate(audioCodec: "truehd", userRate: 1.0, isLive: false) == epsilon)
+        #expect(TrueHDTempoPolicy.engineRate(audioCodec: "mlpa", userRate: 1.0, isLive: false) == epsilon)
+    }
+
+    @Test("48001/48000 is the smallest whole-Hz step libVLC turns into a scaletempo scale")
+    func regroupingRateIsTheSmallestEngagingStep() {
+        // libVLC: rate_filter.i_rate = lroundf(nominal × rate). 1.0 must stay 48000,
+        // the regrouping rate must give 48001, i.e. engage scaletempo.
+        #expect(Int((48000 * epsilon).rounded()) == 48001)
+        #expect(Int((48000 * Float(1.00001)).rounded()) == 48000)
+        #expect(epsilon > 1 + 0.5 / 48000)
+        #expect(epsilon < 1.0001)
+    }
+
+    @Test("every name TrueHD is reported under, whatever its case or padding")
+    func everyTrueHDNameIsRecognised() {
+        for codec in ["truehd", "TrueHD", " MLP ", "mlp ", "mlpa", "trhd"] {
+            #expect(TrueHDTempoPolicy.isTrueHD(codec), "\(codec)")
         }
+        #expect(TrueHDTempoPolicy.engineRate(audioCodec: " MLP ", userRate: 1.0, isLive: false) == epsilon)
+    }
+
+    @Test("any other speed is the user's own — scaletempo already regroups there")
+    func otherSpeedsAreTheUsersOwn() {
+        for rate: Float in [0.5, 0.75, 1.25, 1.5, 2.0] {
+            #expect(TrueHDTempoPolicy.engineRate(audioCodec: "truehd", userRate: rate, isLive: false) == rate)
+        }
+    }
+
+    @Test("an unknown or absent codec plays at the user's rate")
+    func unknownCodecKeepsTheUserRate() {
+        for codec in [nil, "", "  ", "some-future-codec"] {
+            #expect(!TrueHDTempoPolicy.isTrueHD(codec))
+            #expect(TrueHDTempoPolicy.engineRate(audioCodec: codec, userRate: 1.0, isLive: false) == 1.0)
+        }
+    }
+
+    @Test("a live stream never gets the regrouping rate")
+    func liveNeverRegroups() {
+        #expect(TrueHDTempoPolicy.engineRate(audioCodec: "truehd", userRate: 1.0, isLive: true) == 1.0)
+        #expect(TrueHDTempoPolicy.engineRate(audioCodec: "truehd", userRate: 1.25, isLive: true) == 1.25)
+    }
+
+    @Test("either name of the selected track is enough: libVLC's fourcc or Jellyfin's codec")
+    func eitherTrackNameIsEnough() {
+        #expect(TrueHDTempoPolicy.engineRate(audioCodecs: ["mlpa", nil], userRate: 1.0, isLive: false) == epsilon)
+        #expect(TrueHDTempoPolicy.engineRate(audioCodecs: [nil, "truehd"], userRate: 1.0, isLive: false) == epsilon)
+        #expect(TrueHDTempoPolicy.engineRate(audioCodecs: ["dts ", "dts"], userRate: 1.0, isLive: false) == 1.0)
+        #expect(TrueHDTempoPolicy.engineRate(audioCodecs: [], userRate: 1.0, isLive: false) == 1.0)
+    }
+
+    @Test("the funnel re-applies only past 1e-6: it sees the TrueHD step, ignores Float read-back noise")
+    func needsApplySeesTheStep() {
+        #expect(TrueHDTempoPolicy.needsApply(current: 1.0, target: epsilon))
+        #expect(TrueHDTempoPolicy.needsApply(current: epsilon, target: 1.0))
+        #expect(!TrueHDTempoPolicy.needsApply(current: 1.0000207, target: epsilon))
+        #expect(!TrueHDTempoPolicy.needsApply(current: 1.25, target: 1.25))
+        #expect(TrueHDTempoPolicy.needsApply(current: 2.0, target: epsilon))
     }
 }

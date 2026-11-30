@@ -362,7 +362,8 @@ final class TVOptionPanel: UIView {
         let title: String
         let isSelected: Bool
         /// SF Symbol drawn at the row's TRAILING edge — a property of the option
-        /// itself (the TrueHD « muet sur Apple » tag), independent of selection.
+        /// itself, independent of selection. (Its one user, the TrueHD « muet
+        /// sur Apple » tag, went away on 2026-11-30: TrueHD now plays.)
         var badgeSymbol: String? = nil
         let action: () -> Void
     }
@@ -502,7 +503,7 @@ final class TVOptionPanel: UIView {
         button.configuration = cfg
         if let symbol = option.badgeSymbol {
             // Trailing, NOT the leading image slot: that slot is the selection
-            // mark, and a silent track can be the one currently selected.
+            // mark, and a badged option can be the one currently selected.
             // Decorative — the row's accessibility label already carries the
             // suffix text that says the same thing.
             let badge = UIImageView(image: UIImage(

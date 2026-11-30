@@ -34,10 +34,12 @@ enum LanguageKey {
 ///
 /// **Audio** — 1 the choice remembered for this title; 2 the account's audio
 /// language (Profile); 3 the app's language; 4 the file's default track; 5 the
-/// first audible track. Only AUDIBLE tracks ever match (`AudioTrackPolicy`:
-/// TrueHD plays silent on Apple), a default that is silent gives way to an
-/// audible one of its language, and a source with nothing audible keeps the
-/// server's pick. Among several tracks of the language, the default-flagged one.
+/// first audible track. Steps 2–5 skip TrueHD / MLP (`AudioTrackPolicy`: not
+/// chosen as a DEFAULT while another track exists — it used to play silent; it
+/// plays since 2026-11-30 through `TrueHDTempoPolicy`), a TrueHD default gives
+/// way to another track of its language, and a source with nothing else keeps
+/// the server's pick. Step 1 (a remembered hand pick) matches TrueHD like any
+/// other track. Among several tracks of the language, the default-flagged one.
 ///
 /// **Subtitles** — 1 the remembered choice; 2 the account's subtitle language
 /// and mode, when either is set (mode « par défaut » with no language is « no
