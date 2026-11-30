@@ -661,14 +661,14 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
 
     func getTaggedItems(
-        userId: String, tags: [String], genres: [String]?, includeItemTypes: [BaseItemKind], limit: Int
+        userId: String, tags: [String], includeItemTypes: [BaseItemKind], limit: Int, fieldSet: ItemFieldSet
     ) async throws -> [BaseItemDto] {
         recordLock.withLock {
             getItemsQueries.append((
                 includeItemTypes: includeItemTypes, sortBy: [.dateCreated],
                 sortOrder: [.descending], isFavorite: nil, limit: limit,
-                enableTotalRecordCount: false, genres: genres,
-                tags: tags, filters: nil, fieldSet: .card
+                enableTotalRecordCount: false, genres: nil,
+                tags: tags, filters: nil, fieldSet: fieldSet
             ))
         }
         if shouldThrow { throw stubbedError }

@@ -72,26 +72,45 @@ enum SeasonalOffer {
 }
 
 enum SeasonRowMatcher {
+    /// Case and accents folded — « Épouvante » = « epouvante », « Noël » = « noel ».
+    static func fold(_ s: String) -> String {
+        s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
+
     /// The server's spelling of the first candidate it carries, or `nil`.
     static func match(candidates: [String], in serverGenres: [String]) -> String? {
-        func fold(_ s: String) -> String {
-            s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-        }
         for candidate in candidates {
             let key = fold(candidate)
             if let hit = serverGenres.first(where: { fold($0) == key }) { return hit }
         }
         return nil
     }
+}
 
-    /// The server's spelling of EVERY candidate it carries, in the server's
-    /// order — what a `requiresBoth` row narrows its keyword with.
-    static func matches(candidates: [String], in serverGenres: [String]) -> [String] {
-        func fold(_ s: String) -> String {
-            s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+extension SeasonRowFilter {
+    /// Whether one of the keyword's hits belongs in the row — see the type.
+    func keeps(name: String?, originalTitle: String?, genres: [String], tags: [String]) -> Bool {
+        let fold = SeasonRowMatcher.fold
+        let key = fold(keyword)
+        let foldedTags = tags.map(fold)
+        guard foldedTags.contains(key) else { return false }
+        let foldedGenres = Set(genres.map(fold))
+        guard foldedGenres.isDisjoint(with: excludedGenres.map(fold)) else { return false }
+        if !foldedGenres.isDisjoint(with: signGenres.map(fold)) { return true }
+        let fragments = signTagFragments.map(fold)
+        if foldedTags.contains(where: { tag in tag != key && fragments.contains { tag.contains($0) } }) {
+            return true
         }
-        let keys = Set(candidates.map(fold))
-        return serverGenres.filter { keys.contains(fold($0)) }
+        let words = titleWords.map(fold)
+        return [name, originalTitle].compactMap { $0.map(fold) }
+            .contains { title in words.contains { title.contains($0) } }
+    }
+
+    /// The hits kept, in the server's order (newest first).
+    func kept(_ items: [BaseItemDto]) -> [BaseItemDto] {
+        items.filter {
+            keeps(name: $0.name, originalTitle: $0.originalTitle, genres: $0.genres ?? [], tags: $0.tags ?? [])
+        }
     }
 }
 
