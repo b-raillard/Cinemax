@@ -289,13 +289,13 @@ struct DeviceProfileTests {
         }
     }
 
-    @Test("a channel's transcode profile asks for 1 s segments and a 3-segment start, the rest unchanged")
+    @Test("a channel's transcode profile asks for 1 s segments and a 4-segment start, the rest unchanged")
     func vlcLiveTranscodeSegments() throws {
         let live = try #require(JellyfinAPIClient.buildVLCTranscodeProfile(liveSegments: true).transcodingProfiles?.first)
         #expect(live.segmentLength == PlaybackNegotiationPolicy.liveSegmentLengthSeconds)
         #expect(live.minSegments == PlaybackNegotiationPolicy.liveMinSegments)
         #expect(live.segmentLength == 1)
-        #expect(live.minSegments == 3)
+        #expect(live.minSegments == 4)
         // Same codecs, container and protocol as the regular transcode.
         let regular = try #require(JellyfinAPIClient.buildVLCTranscodeProfile().transcodingProfiles?.first)
         #expect(regular.segmentLength == nil)

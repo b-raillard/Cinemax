@@ -1809,6 +1809,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // while the picture is still running. Costs proportionally more
         // initial buffering; matches the retry path's network-caching.
         media.addOption(":network-caching=8000")
+        // A fresh open of a channel starts at its session's first segment,
+        // or libVLC skips the margin the 4-segment start was waited for
+        // (`LivePlaybackPolicy.freshOpenStartSeconds`). A restart has set
+        // `liveRestartTargetMs` before it gets here and adds its own.
+        if let start = LivePlaybackPolicy.freshOpenStartSeconds(isLive: isLive, isRestart: liveRestartTargetMs != nil) {
+            media.addOption(":start-time=\(start)")
+        }
         attachExternalSubtitles(to: media)
         return media
     }
@@ -5720,7 +5727,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// produces a length or a valid time, or on teardown / error / end.
     private func scheduleOpenWatchdog() {
         openWatchdog?.invalidate()
-        let timeout = didRetry ? Self.retryOpenTimeout : Self.firstOpenTimeout
+        // A channel waits for four encoded segments before its first picture
+        // (`LivePlaybackPolicy.liveFirstOpenTimeout`).
+        let timeout = didRetry
+            ? Self.retryOpenTimeout
+            : LivePlaybackPolicy.firstOpenTimeout(isLive: isLive, regular: Self.firstOpenTimeout)
         let t = Timer(timeInterval: timeout, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.isTearingDown, !self.hasValidTime, self.lengthMs <= 0 else { return }

@@ -19,11 +19,14 @@ struct PlaybackNegotiationPolicyTests {
     /// Measured on the bench (10.11, ten inbound zaps): with the default 4 s
     /// segments libVLC waited ~4 s for the playlist's next reload; 1 s
     /// segments alone rebuffered every minute; 1 s + a 3-segment start played
-    /// clean. The values are the policy's, so the profile and the doc agree.
-    @Test("a channel asks for 1 s HLS segments and a 3-segment start; nothing else does")
+    /// clean, but froze at late segment boundaries on a jittery channel; a
+    /// 4-segment start (with the player's first-open start time) buys one
+    /// more segment of lead (30/11). The values are the policy's, so the
+    /// profile and the doc agree.
+    @Test("a channel asks for 1 s HLS segments and a 4-segment start; nothing else does")
     func channelAsksForLiveSegments() {
         #expect(PlaybackNegotiationPolicy.liveSegmentLengthSeconds == 1)
-        #expect(PlaybackNegotiationPolicy.liveMinSegments == 3)
+        #expect(PlaybackNegotiationPolicy.liveMinSegments == 4)
         for engine in [VideoPlaybackEngine.vlc, .native] {
             #expect(PlaybackNegotiationPolicy.plan(itemKind: .tvChannel, engine: engine, seekHeavyContainer: false, forceTranscode: false).usesLiveSegments)
         }

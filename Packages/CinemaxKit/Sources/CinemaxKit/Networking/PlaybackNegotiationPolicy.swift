@@ -18,13 +18,19 @@ public enum PlaybackNegotiationPolicy {
     /// 6.9 s zap. With 1 s segments that wait is ~1 s.
     public static let liveSegmentLengthSeconds = 1
     /// Segments the server must have encoded before it answers a CHANNEL's
-    /// playlist. With 1 s segments and the regular 1, the player sits one
+    /// playlist. With 1 s segments and the regular 1, the player sat one
     /// segment from the live edge and rebuffered ~2 s every minute; with 3 it
-    /// no longer rebuffers. The occasional short dips of a long bench soak are
-    /// the bench's: the 4 s-segment build shows as many (A/B, 4 × 240 s).
-    /// Cost: a channel's FIRST open waits for three segments (~3.0 s on the bench, against ~1.1 s with a
-    /// 1-segment start — and ~5.9 s with the default 4 s segments).
-    public static let liveMinSegments = 3
+    /// no longer rebuffered, but libVLC played with 3 segments of lead and
+    /// froze ~0.45 s at every late segment boundary for the first minute or so
+    /// of a jittery channel (bench 30/11: « Alerte à Malibu », 10 and 13
+    /// freezes in 120 s). 4 buys one more segment of lead ONLY together with
+    /// the player's first-open `:start-time` (`LivePlaybackPolicy.freshOpenStartSeconds`):
+    /// libVLC's live start otherwise skips the extra segment (it starts up to
+    /// two segments into the playlist), and 4 alone was pure delay.
+    /// Cost (owner, 30/11): every open and zap waits for one more segment —
+    /// +2 s on a 2 s-GOP channel (2.4 → 4.4 s), +4–5 s on a 5 s one.
+    /// (The server's segment is the source GOP when it copies the video.)
+    public static let liveMinSegments = 4
 
     public struct Plan: Equatable, Sendable {
         public let forcesTranscode: Bool

@@ -309,6 +309,31 @@ struct LivePlaybackPolicyTests {
         #expect(LivePlaybackPolicy.failureAction(didRenegotiate: true, reopenInFlight: false, alertShowing: true) == .ignore)
     }
 
+    /// libVLC's live start skips up to two segments from the playlist's
+    /// start: only an explicit start time turns the 4-segment wait into lead
+    /// (bench 30/11). A restart brings its own start time; a film none.
+    @Test("A fresh open of a channel starts at its session's first second; a restart and a film get no such start")
+    func freshOpenStart() {
+        #expect(LivePlaybackPolicy.freshOpenStartSeconds(isLive: true, isRestart: false) == 1)
+        #expect(LivePlaybackPolicy.freshOpenStartSeconds(isLive: true, isRestart: true) == nil)
+        #expect(LivePlaybackPolicy.freshOpenStartSeconds(isLive: false, isRestart: false) == nil)
+        #expect(LivePlaybackPolicy.freshOpenStartSeconds(isLive: false, isRestart: true) == nil)
+        // Never 0: `:start-time=0` is « no start time » to libVLC.
+        #expect(LivePlaybackPolicy.freshOpenStartSeconds(isLive: true, isRestart: false) == Double(LiveTimeline.windowStartMs) / 1000)
+    }
+
+    /// Four 5 s segments took up to 13.4 s to a first picture on a real
+    /// channel (bench 30/11); the regular 15 s leash would fire on a slow one,
+    /// and its re-negotiation restarts the whole wait.
+    @Test("A channel's first open gets a longer leash than a film's; a film's is unchanged")
+    func liveFirstOpenTimeout() {
+        #expect(LivePlaybackPolicy.firstOpenTimeout(isLive: true, regular: 15) == 25)
+        #expect(LivePlaybackPolicy.firstOpenTimeout(isLive: false, regular: 15) == 15)
+        // Never shorter than the regular leash.
+        #expect(LivePlaybackPolicy.firstOpenTimeout(isLive: true, regular: 40) == 40)
+        #expect(LivePlaybackPolicy.liveFirstOpenTimeout >= 4 * 5)
+    }
+
     @Test("Programme progress is nil outside its window or without a guide")
     func programProgress() {
         let start = Date(timeIntervalSince1970: 1_000_000)

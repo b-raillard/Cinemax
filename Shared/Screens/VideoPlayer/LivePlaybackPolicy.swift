@@ -90,6 +90,40 @@ enum LivePlaybackPolicy {
         return didRenegotiate ? .giveUp : .renegotiate
     }
 
+    /// Where a FRESH open of a channel starts (`:start-time`, seconds): the
+    /// first segment of its session — the open, a zap, every re-open. libVLC's
+    /// own live start never buffers the last listed segment and skips up to
+    /// two from the playlist's start (`BufferingLogic.cpp`,
+    /// `getLiveStartSegmentNumber`), so with a 4-segment start it played with
+    /// 3 segments of lead, as with 3: the extra segment was pure delay. Asked
+    /// to start at the session's first second, it plays with all four
+    /// (bench 30/11: lead at the first tick 7.1 s against 5.5 s on 2 s
+    /// segments, 19.4–19.9 s against 14.6 s on 5 s). 1 s, not 0: `:start-time=0`
+    /// is « no start time » to libVLC (`LiveTimeline.windowStartMs`). `nil`
+    /// for anything else — a film, and a timeshift restart, which sets its
+    /// own start time (`restartLive`).
+    static func freshOpenStartSeconds(isLive: Bool, isRestart: Bool) -> Double? {
+        guard isLive, !isRestart else { return nil }
+        return Double(LiveTimeline.windowStartMs) / 1000
+    }
+
+    /// The open watchdog's first leash for a CHANNEL. A channel's first
+    /// picture waits for `PlaybackNegotiationPolicy.liveMinSegments` encoded
+    /// segments, each one source GOP long: measured with 4 on the bench
+    /// (30/11), 4.3–5.1 s on 2 s segments, 10.3–11.0 s on 5 s ones and
+    /// 12.0–13.4 s on « Alerte à Malibu » (5 s, a real upstream) — while the
+    /// slowest Malibu open with 3 segments already took 13.8 s, i.e. ~19–20 s
+    /// with one more (its slowest clean segment interval was 6.5 s). The
+    /// regular 15 s would fire on such an open, and the re-negotiation it
+    /// triggers restarts the whole wait (5 / 5 at 5 segments: never opened).
+    /// 25 s keeps ~5 s above that worst case. Films keep their 15 s; the
+    /// second attempt keeps its 30 s.
+    static let liveFirstOpenTimeout: TimeInterval = 25
+
+    static func firstOpenTimeout(isLive: Bool, regular: TimeInterval) -> TimeInterval {
+        isLive ? max(regular, liveFirstOpenTimeout) : regular
+    }
+
     /// 0…1, or nil without a guide or outside the programme's window (a stale
     /// guide must show no bar rather than a full or negative one).
     static func programProgress(start: Date?, end: Date?, now: Date) -> Double? {

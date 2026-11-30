@@ -945,9 +945,9 @@ extension JellyfinAPIClient {
     }
 
     /// The channel's transcode: `_vlcTranscodingProfiles` with short segments
-    /// and a 3-segment start. Jellyfin 10.11 carries both into the
-    /// `TranscodingUrl` (`SegmentLength=1`, `MinSegments=3` — checked on the
-    /// bench), so nothing edits the URL afterwards.
+    /// and a 4-segment start. Jellyfin 10.11 carries both into the
+    /// `TranscodingUrl` (`SegmentLength=1`, `MinSegments=4` — checked on the
+    /// bench, 30/11), so nothing edits the URL afterwards.
     fileprivate static let _vlcLiveTranscodingProfiles: [TranscodingProfile] = _vlcTranscodingProfiles.map { profile in
         var live = profile
         live.segmentLength = PlaybackNegotiationPolicy.liveSegmentLengthSeconds
