@@ -90,36 +90,45 @@ struct MainTabView: View {
         settingsNav.selectedInterfaceSub == .menu
     }
 
-    /// Which tab "back" falls through to. Normally Accueil; a custom menu can
-    /// drop it, and then the first tab plays that role — the user still needs
-    /// one screen the Menu button converges on before it gives up and suspends
-    /// the app.
-    private var tvHomeTabID: String? {
-        displayedTabs.first(where: { $0.id == MenuEntry.homeID })?.id ?? displayedTabs.first?.id
-    }
-
     /// The single Menu-button decision for the whole tvOS tab layout, in the
-    /// order the user described it:
+    /// owner's order (2026-12-01, every tab alike, Accueil included):
     ///
     /// 1. something stacked in this tab (a pushed screen, a Settings sub-page)
-    ///    → go back one level, wherever focus happens to sit. This is the fix
-    ///    for the reported bug: with focus escaped onto the tab bar, tvOS's
-    ///    default was to QUIT;
-    /// 2. a main page that isn't Accueil → go to Accueil;
-    /// 3. Accueil itself → **nil**, which hands the press back to the system
-    ///    and suspends the app. `nil` is the only way to express that:
-    ///    `UIApplication.suspend()` is private, and any non-nil handler
-    ///    consumes the press.
+    ///    → go back one level, wherever focus happens to sit — with focus
+    ///    escaped onto the tab bar, tvOS's default would QUIT;
+    /// 2. the page has a sub-menu row (`.tvSubMenu`) and focus is in neither
+    ///    the row nor the bar → focus the row;
+    /// 3. otherwise **nil**, which hands the press to the system: from the
+    ///    content it moves focus into the tab bar on the CURRENT tab, from the
+    ///    bar it suspends the app (measured 2026-12-01). Any non-nil handler
+    ///    consumes the press, so nil is the only way to get either.
+    ///
+    /// Computed at render time from observed state — `tvBack` (back entries,
+    /// the sub-menu and its focus flag) and `topBarHasFocus` — so the handler
+    /// is already the right one when the press arrives. Menu never switches
+    /// tab.
     private var tvExitCommand: (() -> Void)? {
         let tab = selectedTabID
         switch TVBackPolicy.decide(
-            tabID: tab,
             hasBack: tvBack.canGoBack(in: tab),
-            homeTabID: tvHomeTabID
+            hasSubMenu: tvBack.hasSubMenu(in: tab),
+            subMenuHasFocus: tvBack.subMenuHasFocus(in: tab),
+            // From the bar, Menu suspends (owner's order). `topBarHasFocus`
+            // follows `UIFocusSystem.didUpdateNotification`, recognising the
+            // bar by STRUCTURE (`TVTopBarFocus`) — the reading the account
+            // avatar has relied on since 2026-10. A wrong reading degrades,
+            // never traps: stale TRUE in the content → `nil`, the system
+            // takes focus to the bar (the row is skipped once); stale FALSE
+            // in the bar → focus goes to the row, the next Menu from the row
+            // is `nil` again and the system puts focus back in the bar — one
+            // extra round trip through the row. Every non-nil handler MOVES
+            // focus, so no Menu press is ever dead, and the TV button leaves
+            // the app whatever this says.
+            barHasFocus: topBarHasFocus
         ) {
         case .goBack: return { tvBack.goBack(in: tab) }
-        case .switchTab(let target): return { selectedTabID = target }
-        case .suspend: return nil
+        case .focusSubMenu: return { tvBack.focusSubMenu(in: tab) }
+        case .system: return nil
         }
     }
     #endif

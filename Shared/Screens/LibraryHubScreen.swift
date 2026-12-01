@@ -7,7 +7,8 @@ import JellyfinAPI
 ///
 /// A plain view, the root of the tab's own `NavigationStack` (`MainTabView`):
 /// no stack of its own, and never `.tvPushedScreen()` — the rubrique shown is
-/// a tab root, so the tvOS Menu button goes to Accueil from it. It mounts ONE
+/// a tab root, not a navigation level, so the tvOS Menu button never closes
+/// it (it goes to the sub-menu row, then to the tab bar). It mounts ONE
 /// rubrique, the one `LibraryHubPolicy.opened` picks from the account's
 /// remembered rubrique (Films when none), reusing the existing screens on the
 /// view models `LibraryHubCoordinator` keeps — a switch back to a rubrique

@@ -7,6 +7,10 @@ import Observation
 // where the user stands, and SwiftUI gives exactly one lever to express that: a
 // single `.onExitCommand` on the `TabView`. Everything here feeds that lever.
 //
+// The order (owner, 2026-12-01 — the same on EVERY tab, Accueil included):
+// something stacked closes first; else the page's sub-menu row takes focus;
+// else the system. Menu never switches to the Accueil tab.
+//
 // Four properties of `.onExitCommand`, all measured on an Apple TV 4K simulator
 // (tvOS 26.2) on 2026-08-31 with a purpose-built probe app, because none of
 // them are derivable from the documentation:
@@ -23,9 +27,14 @@ import Observation
 //     itself never runs while the `TabView` carries one — which is why the two
 //     handlers that used to drive the tvOS Settings sub-navigation had to move
 //     onto this coordinator instead of staying where they were.
-//  4. Passing `nil` restores the system default, i.e. suspends the app. That is
-//     the only way to express "réduire l'app": `UIApplication.suspend()` is
-//     private, and any non-nil handler consumes the press.
+//  4. Passing `nil` restores the system default. From a tab's CONTENT the
+//     system moves focus into the tab bar, on the CURRENT tab (the page
+//     scrolls back to its top); from the BAR it suspends the app (both
+//     measured 2026-12-01, tvOS 27 simulator, with a UI-test driver pressing
+//     the real Menu button). That is the only way to express either:
+//     `UIApplication.suspend()` is private, UIKit focus requests aimed at the
+//     bar (`requestFocusUpdate(to:)`, `setNeedsFocusUpdate`) move nothing
+//     (measured the same day), and any non-nil handler consumes the press.
 //
 // A presented modal (`fullScreenCover`) is NOT affected: it is its own
 // presentation context and the `TabView`'s handler does not see its Menu
@@ -39,29 +48,32 @@ import Observation
 // MARK: - Decision
 
 /// What the Menu button does, given where the user stands. Pure, so the rule
-/// the user described is locked by tests rather than by the one call site.
+/// the owner described is locked by tests rather than by the one call site.
 enum TVBackDecision: Equatable {
     /// Something is stacked in this tab — go back one level.
     case goBack
-    /// A main page that isn't the fallback one — go to that tab.
-    case switchTab(String)
-    /// Nothing left to undo — hand the press back to the system, which
-    /// suspends the app.
-    case suspend
+    /// The page has a sub-menu row (the « Bibliothèque » rubrique pills) and
+    /// focus is not in it — move focus there.
+    case focusSubMenu
+    /// Nothing for the app to do — install no handler, so the system takes
+    /// the press: from the content it focuses the CURRENT tab in the bar,
+    /// from the bar it suspends the app.
+    case system
 }
 
 enum TVBackPolicy {
-    /// Order matters and is the user's own wording: back first, wherever focus
-    /// happens to sit; then "a main page other than Accueil sends you to
-    /// Accueil"; then "on Accueil, minimise".
+    /// Order matters and is the owner's own wording (2026-12-01): something
+    /// stacked closes first, wherever focus happens to sit; then, from the
+    /// page's CONTENT, its sub-menu row takes focus; then the system (content
+    /// → bar on the current tab, bar → suspend). No tab is an input: Menu
+    /// never switches tab.
     ///
-    /// `homeTabID` is nil only when there are no tabs at all — unreachable in
-    /// practice (`resolvedTabs` never resolves empty) but it must not decide to
-    /// switch to a tab that doesn't exist.
-    static func decide(tabID: String, hasBack: Bool, homeTabID: String?) -> TVBackDecision {
+    /// `barHasFocus` is what keeps « bar → suspend » true on a page with a
+    /// sub-menu: without it, Menu from the bar would drop back into the row.
+    static func decide(hasBack: Bool, hasSubMenu: Bool, subMenuHasFocus: Bool, barHasFocus: Bool) -> TVBackDecision {
         if hasBack { return .goBack }
-        guard let homeTabID, homeTabID != tabID else { return .suspend }
-        return .switchTab(homeTabID)
+        if hasSubMenu, !subMenuHasFocus, !barHasFocus { return .focusSubMenu }
+        return .system
     }
 }
 
@@ -83,6 +95,10 @@ enum TVBackPolicy {
 ///   itself with no bookkeeping on the tab switch;
 /// - therefore `canGoBack(in:)` describes the CURRENT tab only, which is what
 ///   stops "Menu on the Films tab" from popping something on Accueil.
+///
+/// It also knows, per tab, the page's SUB-MENU row (`.tvSubMenu`): whether
+/// focus is in it, and how to put focus there. That is not a back level — a
+/// rubrique change is not navigation — so it never counts in `canGoBack`.
 @MainActor
 @Observable
 final class TVBackCoordinator {
@@ -92,6 +108,20 @@ final class TVBackCoordinator {
     /// to a lost one.
     private var order: [String: [UUID]] = [:]
     private var actions: [UUID: () -> Void] = [:]
+
+    private struct SubMenu {
+        /// The registering row's token: only it may unregister the entry.
+        let id: UUID
+        let hasFocus: () -> Bool
+        let focus: () -> Void
+    }
+
+    /// One sub-menu row per tab, the newest registration winning. OBSERVED on
+    /// purpose: `MainTabView` decides at render time whether its Menu handler
+    /// is `nil`, and the row's focus flag reaches it only through this storage
+    /// — `.tvSubMenu` re-registers (replacing the entry) on every change of
+    /// that flag.
+    private var subMenus: [String: SubMenu] = [:]
 
     /// True when this tab has something to go back to — a pushed screen, or a
     /// sub-page state that registered its own action.
@@ -127,9 +157,47 @@ final class TVBackCoordinator {
     /// down wholesale, say): a stale entry would make Menu silently do nothing
     /// on that tab root, which is precisely the class of dead input this whole
     /// feature exists to remove.
+    ///
+    /// It does NOT touch the tab's sub-menu row: a row INSIDE the root appears
+    /// BEFORE the root (measured 2026-12-01 — `registerSubMenu`, then this, in
+    /// the same millisecond), so clearing it here wiped it on every appear. A
+    /// row only leaves through its own `onDisappear` (`unregisterSubMenu`).
     func clear(tabID: String) {
         guard let ids = order.removeValue(forKey: tabID) else { return }
         for id in ids { actions[id] = nil }
+    }
+
+    // MARK: Sub-menu row
+
+    /// Registers (or replaces) this tab's sub-menu row; the newest
+    /// registration wins. Same empty-id guard as `register`: a row outside a
+    /// tab's own stack is out of the handler's reach.
+    func registerSubMenu(
+        _ id: UUID, tabID: String, hasFocus: @escaping () -> Bool, focus: @escaping () -> Void
+    ) {
+        guard !tabID.isEmpty else { return }
+        subMenus[tabID] = SubMenu(id: id, hasFocus: hasFocus, focus: focus)
+    }
+
+    /// Removes the entry only while `id` is still the live one: a remounted
+    /// row registers before the old one's `onDisappear` fires (the same
+    /// overlap as a push), and the old row must not take the new one down.
+    func unregisterSubMenu(_ id: UUID, tabID: String) {
+        guard subMenus[tabID]?.id == id else { return }
+        subMenus.removeValue(forKey: tabID)
+    }
+
+    func hasSubMenu(in tabID: String) -> Bool {
+        subMenus[tabID] != nil
+    }
+
+    func subMenuHasFocus(in tabID: String) -> Bool {
+        subMenus[tabID]?.hasFocus() ?? false
+    }
+
+    /// Puts focus on this tab's sub-menu row. Nothing registered: nothing.
+    func focusSubMenu(in tabID: String) {
+        subMenus[tabID]?.focus()
     }
 }
 
@@ -181,6 +249,30 @@ private struct TVPushedScreenModifier: ViewModifier {
     }
 }
 
+private struct TVSubMenuModifier: ViewModifier {
+    let hasFocus: Bool
+    let focus: () -> Void
+
+    @Environment(TVBackCoordinator.self) private var coordinator: TVBackCoordinator?
+    @Environment(\.tvTabID) private var tabID
+    /// This row's token (see `unregisterSubMenu`).
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { register(hasFocus) }
+            .onDisappear { coordinator?.unregisterSubMenu(id, tabID: tabID) }
+            // Every change REPLACES the entry, with the current focus closure
+            // too (it captures the open rubrique): that write is what tells
+            // `MainTabView` to recompute whether its handler is `nil`.
+            .onChange(of: hasFocus) { _, new in register(new) }
+    }
+
+    private func register(_ flag: Bool) {
+        coordinator?.registerSubMenu(id, tabID: tabID, hasFocus: { flag }, focus: focus)
+    }
+}
+
 private struct TVTabRootModifier: ViewModifier {
     let tabID: String
     @Environment(TVBackCoordinator.self) private var coordinator: TVBackCoordinator?
@@ -194,8 +286,8 @@ private struct TVTabRootModifier: ViewModifier {
 
 extension View {
     /// Marks a screen that is PUSHED onto a tab's `NavigationStack`, so the
-    /// tab-level Menu handler pops it instead of quitting the app or jumping to
-    /// Accueil. Needed because that handler swallows the stack's own pop (see
+    /// tab-level Menu handler pops it instead of handing the press to the
+    /// system. Needed because that handler swallows the stack's own pop (see
     /// the file header).
     ///
     /// Apply it to screens that are only ever pushed (`MediaDetailScreen`,
@@ -216,6 +308,22 @@ extension View {
     func tvBackAction(_ action: @escaping () -> Void) -> some View {
         #if os(tvOS)
         modifier(TVBackActionModifier(action: action))
+        #else
+        self
+        #endif
+    }
+
+    /// Marks the page's SUB-MENU row (the « Bibliothèque » rubrique pills):
+    /// Menu from the page's content puts focus there (`focus`), and from the
+    /// row itself the system takes over (focus into the tab bar, on this
+    /// tab). Registers against the enclosing tab (`\.tvTabID`) on appear,
+    /// unregisters on disappear, and re-registers on every change of
+    /// `hasFocus` — pass whether focus is in the row right now, e.g.
+    /// `.tvSubMenu(hasFocus: focus != nil) { focus = openRubrique }`.
+    /// No-op on iOS.
+    func tvSubMenu(hasFocus: Bool, focus: @escaping () -> Void) -> some View {
+        #if os(tvOS)
+        modifier(TVSubMenuModifier(hasFocus: hasFocus, focus: focus))
         #else
         self
         #endif
