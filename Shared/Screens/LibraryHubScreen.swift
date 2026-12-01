@@ -215,11 +215,9 @@ private struct LibraryHubPillRow: View {
             trailingControls
                 .focused($trailingHasFocus)
                 .frame(height: 0)
-                // Offered all the width the pills and the spacer leave: the
-                // stack otherwise shares what is left between its flexible
-                // children, and the count would be dropped with room to
-                // spare (reasoned from the layout, not measured).
-                .layoutPriority(1)
+                // No layout priority needed: measured without one
+                // (2026-12-01), the count stays at 100 % in French and the
+                // frames at 130 % in German are unchanged.
         }
         .padding(.vertical, CinemaSpacing.spacing3)
         .padding(.horizontal, CinemaTVLayout.pagePadding)

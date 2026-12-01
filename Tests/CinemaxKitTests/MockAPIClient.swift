@@ -652,6 +652,9 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     /// asked for and not just how it was paginated. Kept separate from
     /// `getItemsCalls` so existing pagination assertions stay untouched.
     private(set) var getItemsQueries: [(
+        /// The `parentId` asked for — nil for a query over the whole user
+        /// (Home's rails, the hub's Collections rubrique).
+        parentId: String?,
         includeItemTypes: [BaseItemKind]?,
         sortBy: [ItemSortBy]?,
         sortOrder: [JellyfinAPI.SortOrder]?,
@@ -726,6 +729,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
             lastNameAnchor = nameStartsWithOrGreater
             getItemsCalls.append((startIndex: startIndex, limit: limit))
             getItemsQueries.append((
+                parentId: parentId,
                 includeItemTypes: includeItemTypes, sortBy: sortBy,
                 sortOrder: sortOrder, isFavorite: isFavorite, limit: limit,
                 enableTotalRecordCount: enableTotalRecordCount, genres: genres,
@@ -755,6 +759,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     ) async throws -> [BaseItemDto] {
         recordLock.withLock {
             getItemsQueries.append((
+                parentId: nil,
                 includeItemTypes: includeItemTypes, sortBy: [.dateCreated],
                 sortOrder: [.descending], isFavorite: nil, limit: limit,
                 enableTotalRecordCount: false, genres: genres,

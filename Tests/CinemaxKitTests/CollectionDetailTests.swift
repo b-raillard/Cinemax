@@ -170,6 +170,8 @@ struct LibraryHubCollectionsTests {
         }
         #expect(folders.count == 2)
         let query = try #require(api.getItemsQueries.last)
+        // Every collection of the user, wherever it lives: no parent.
+        #expect(query.parentId == nil)
         #expect(query.includeItemTypes == [.boxSet])
         #expect(query.limit == nil)
         #expect(query.sortBy == [.sortName])

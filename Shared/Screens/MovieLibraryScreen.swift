@@ -1033,6 +1033,10 @@ struct LibraryTVSortFilterControls: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(LocalizationManager.self) private var loc
 
+    /// Whether `ViewThatFits` drew the count — read from the width it
+    /// reports (0 when it picked the empty branch).
+    @State private var countIsDrawn = true
+
     var body: some View {
         // Spacing 0, the gaps carried by the children: a dropped count then
         // leaves no gap behind it (a stack spacing would still be paid for
@@ -1046,10 +1050,24 @@ struct LibraryTVSortFilterControls: View {
                 // `ViewThatFits`, so the buttons keep their identity (and
                 // focus) when it comes or goes.
                 ViewThatFits(in: .horizontal) {
-                    LibraryTVItemCount(viewModel: viewModel)
-                        .padding(.trailing, CinemaSpacing.spacing4)
+                    // `ViewThatFits` keeps its unchosen child in the
+                    // accessibility tree: the dropped count was still a
+                    // hittable « 825 titres » nobody could see (130 %,
+                    // 2026-12-01), and `.accessibilityHidden` on it did not
+                    // take it out. So the child is sized by a `.hidden()`
+                    // copy (never an element), and the real count is there
+                    // only while `ViewThatFits` draws it — the same frame, so
+                    // nothing moves.
+                    ZStack {
+                        LibraryTVItemCount(viewModel: viewModel).hidden()
+                        if countIsDrawn {
+                            LibraryTVItemCount(viewModel: viewModel)
+                        }
+                    }
+                    .padding(.trailing, CinemaSpacing.spacing4)
                     Color.clear.frame(width: 0, height: 0)
                 }
+                .onGeometryChange(for: Bool.self) { $0.size.width > 0 } action: { countIsDrawn = $0 }
             }
             sortButton
                 .fixedSize()
