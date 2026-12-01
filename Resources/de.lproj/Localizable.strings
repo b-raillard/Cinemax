@@ -114,6 +114,7 @@
 "library.itemCount.one" = "%d Element";
 "library.collections" = "Sammlungen";
 "library.playlists" = "Playlists";
+"library.hub.menu" = "Wähle einen Bereich";
 "library.collections.empty" = "Noch keine Sammlungen";
 "library.playlists.empty" = "Noch keine Playlists";
 "empty.home.title" = "Deine Mediathek ist leer";

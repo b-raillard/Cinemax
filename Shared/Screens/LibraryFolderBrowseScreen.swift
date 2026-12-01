@@ -31,7 +31,8 @@ struct LibraryFolderBrowseScreen: View {
     let isPlaylist: Bool
     /// A rubrique of the « Bibliothèque » hub: its view model is kept by the
     /// hub (`LibraryHubCoordinator`), so an attach loads only when the model
-    /// is stale (`loadIfNeeded`) instead of on every attach.
+    /// is stale (`loadIfNeeded`) instead of on every attach; iOS draws the
+    /// title inline, where the hub's rubrique menu hangs.
     let inHub: Bool
 
     @Environment(AppState.self) private var appState
@@ -66,7 +67,9 @@ struct LibraryFolderBrowseScreen: View {
         content
             .navigationTitle(title)
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.large)
+            // Inline in the hub: the rubrique menu hangs from the title
+            // (`LibraryHubScreen`'s `toolbarTitleMenu`), the same bar as Films.
+            .navigationBarTitleDisplayMode(inHub ? .inline : .large)
             .toolbar {
                 if isPlaylist {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -307,10 +310,15 @@ final class FolderBrowseViewModel {
 
     /// Loads only when nothing loaded yet, the last load failed, or the model
     /// was marked stale — the « Bibliothèque » hub's attach, where the model
-    /// outlives its screen (`LibraryHubCoordinator`).
+    /// outlives its screen (`LibraryHubCoordinator`). The read is the MODEL's,
+    /// not the attach's: an unstructured task the attach's cancellation does
+    /// not reach. A pick from the iPad sidebar's menu cancelled the page's
+    /// `.task` ~50 ms after it started, with no second attach — the read
+    /// died with it and the page sat on « Une erreur est survenue »
+    /// (simulator, 2026-12-01).
     func loadIfNeeded(source: LibraryFolderBrowseScreen.Source, using appState: AppState) async {
         guard isStale else { return }
-        await load(source: source, using: appState)
+        await Task { await self.load(source: source, using: appState) }.value
     }
 
     /// What it shows may be out of date — the next `loadIfNeeded` refetches.
@@ -350,8 +358,12 @@ final class FolderBrowseViewModel {
             state = folders.isEmpty ? .empty : .loaded(folders)
         } catch {
             guard generation == loadGeneration else { return }
-            state = .failed
             isStale = true // the next attach retries
+            // A read cut short because its page left is not a failure: the
+            // error state with « Réessayer » stayed on screen after a pick
+            // from the iPad sidebar's menu (2026-12-01). The next attach loads.
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+            state = .failed
         }
     }
 }

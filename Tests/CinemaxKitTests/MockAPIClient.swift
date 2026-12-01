@@ -822,8 +822,15 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
 
     private(set) var getPlaylistsCallCount = 0
+    /// Holds `getPlaylists` open until opened; a caller cancelled meanwhile
+    /// then throws, as a cancelled `URLSession` read does.
+    var playlistsGate: TestLatch?
     func getPlaylists(userId: String) async throws -> [BaseItemDto] {
         recordLock.withLock { getPlaylistsCallCount += 1 }
+        if let playlistsGate {
+            await playlistsGate.wait()
+            try Task.checkCancellation()
+        }
         if shouldThrow { throw stubbedError }
         return stubbedPlaylists
     }

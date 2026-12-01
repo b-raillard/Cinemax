@@ -491,26 +491,22 @@ struct MainTabView: View {
     /// snap to Search after a drag-reorder.
     @ViewBuilder
     private func iOSTabLayout(tabs: [ResolvedTab]) -> some View {
-        TabView(selection: $selectedTabID) {
+        TabView(selection: tabSelection(hubTabID: tabs.first { $0.destination == .libraryHub }?.id)) {
             ForEach(tabs) { tab in
-                Tab(value: tab.id) {
-                    NavigationStack {
-                        destinationView(for: tab)
-                            // Who is watching, on EVERY tab root, leading: the
-                            // avatar opens the profile switcher (multi-account),
-                            // or the account change without the Pro. On the root
-                            // only — a pushed page's leading slot is its back
-                            // button, and the player hides the bar anyway.
-                            .toolbar { AccountAvatarToolbarItem() }
-                    }
-                } label: {
-                    Label(tab.displayTitle(loc), systemImage: tab.icon)
-                        // The tab bar sets no font of its own, so it is
-                        // the one surface that really collapses at the
-                        // largest sizes — see `CinemaDynamicType`.
-                        .layoutBoundDynamicType()
+                if tab.destination == .libraryHub {
+                    // The iPad sidebar row's long-press menu of rubriques (a
+                    // long press does nothing in a bar). The ONLY modifier a
+                    // `Tab` carries here: a `.popover` on a `Tab` — on every
+                    // one, or on this one alone — made UIKit assert
+                    // « UIViewController cannot be shared between multiple
+                    // UITab » on any live change of the tab set (simulator,
+                    // 2026-12-01). The second tap's chooser is presented by
+                    // the page instead (`LibraryHubScreen`).
+                    standardTab(tab)
+                        .contextMenu { hubContextMenu(tabID: tab.id) }
+                } else {
+                    standardTab(tab)
                 }
-                .badge(badge(for: tab))
             }
         }
         .background(TabBarBadgeTint(color: UIColor(themeManager.accentContainer),
@@ -522,6 +518,63 @@ struct MainTabView: View {
         // The selected tab left the bar (« TV » when Live TV goes away):
         // back to Accueil, else the first tab — never a selection naming no tab.
         .onChange(of: tabs) { _, new in repairSelection(in: new) }
+    }
+
+    /// One tab of the bar: its own `NavigationStack` around the destination.
+    private func standardTab(_ tab: ResolvedTab) -> some TabContent<String> {
+        Tab(value: tab.id) {
+            NavigationStack {
+                destinationView(for: tab)
+                    // Who is watching, on EVERY tab root, leading: the
+                    // avatar opens the profile switcher (multi-account),
+                    // or the account change without the Pro. On the root
+                    // only — a pushed page's leading slot is its back
+                    // button, and the player hides the bar anyway.
+                    .toolbar { AccountAvatarToolbarItem() }
+            }
+        } label: {
+            Label(tab.displayTitle(loc), systemImage: tab.icon)
+                // The tab bar sets no font of its own, so it is
+                // the one surface that really collapses at the
+                // largest sizes — see `CinemaDynamicType`.
+                .layoutBoundDynamicType()
+        }
+        .badge(badge(for: tab))
+    }
+
+    /// The `TabView`'s selection. Its setter is where a second tap is seen —
+    /// SwiftUI calls it with the id ALREADY selected when that tab is tapped
+    /// again — and raises the hub's chooser when `retapShowsMenu` says so
+    /// (`isMenuPresented`; the page presents it, `LibraryHubScreen`).
+    /// Every other write (deep links, `repairSelection`) goes to
+    /// `selectedTabID` directly and never opens it.
+    private func tabSelection(hubTabID: String?) -> Binding<String> {
+        Binding(
+            get: { selectedTabID },
+            set: { new in
+                if let hubTabID, LibraryHubPolicy.retapShowsMenu(
+                    previous: selectedTabID, new: new, hubTabID: hubTabID,
+                    hubRootVisible: libraryHub.isRootVisible
+                ) {
+                    libraryHub.isMenuPresented = true
+                }
+                selectedTabID = new
+            }
+        )
+    }
+
+    /// The iPad sidebar row's long-press menu: picking a rubrique opens it
+    /// AND selects the tab.
+    @ViewBuilder
+    private func hubContextMenu(tabID: String) -> some View {
+        ForEach(LibraryRubrique.offered) { rubrique in
+            Button {
+                libraryHub.select(rubrique, in: menuConfig)
+                selectedTabID = tabID
+            } label: {
+                Label(loc.localized(rubrique.titleKey), systemImage: rubrique.icon)
+            }
+        }
     }
     #endif
 

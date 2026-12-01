@@ -114,6 +114,7 @@
 "library.itemCount.one" = "%d item";
 "library.collections" = "Collections";
 "library.playlists" = "Playlists";
+"library.hub.menu" = "Choose a section";
 "library.collections.empty" = "No collections here yet";
 "library.playlists.empty" = "No playlists here yet";
 "empty.home.title" = "Your library is empty";

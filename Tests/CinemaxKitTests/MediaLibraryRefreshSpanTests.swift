@@ -322,6 +322,58 @@ struct LibraryHubKeptModelsTests {
         #expect(api.getPlaylistsCallCount == 4)
     }
 
+    @Test("a kept folder model's read outlives the attach that started it")
+    func folderLoadSurvivesCancelledAttach() async {
+        // A pick from the iPad sidebar's menu cancelled the page's `.task`
+        // while its read was out, and nothing attached again: the page sat on
+        // « Une erreur est survenue » (iPad, 2026-12-01).
+        let api = MockAPIClient()
+        api.stubbedPlaylists = [BaseItemDto(id: "pl1", name: "Soirée", type: .playlist)]
+        let gate = TestLatch()
+        api.playlistsGate = gate
+        let appState = AppState(apiClient: api, keychain: MockKeychain())
+        appState.currentUserId = "u1"
+        let playlists = LibraryHubCoordinator().folderModel(for: .playlists, profileId: "p1")
+
+        let attach = Task { await playlists.loadIfNeeded(source: .playlists, using: appState) }
+        #expect(await eventually { api.getPlaylistsCallCount == 1 })
+        attach.cancel()
+        // A second attach meanwhile starts no parallel read.
+        let second = Task { await playlists.loadIfNeeded(source: .playlists, using: appState) }
+        gate.open()
+        await attach.value
+        await second.value
+
+        #expect(api.getPlaylistsCallCount == 1)
+        guard case .loaded(let folders) = playlists.state else {
+            Issue.record("expected the playlists, got \(playlists.state)")
+            return
+        }
+        #expect(folders.map(\.id) == ["pl1"])
+    }
+
+    @Test("a folder read cancelled outside the hub leaves no error behind; the next load reads again")
+    func folderLoadCancelledIsNoError() async {
+        let api = MockAPIClient()
+        api.stubbedPlaylists = [BaseItemDto(id: "pl1", name: "Soirée", type: .playlist)]
+        let gate = TestLatch()
+        api.playlistsGate = gate
+        let appState = AppState(apiClient: api, keychain: MockKeychain())
+        appState.currentUserId = "u1"
+        let playlists = FolderBrowseViewModel()
+
+        let first = Task { await playlists.load(source: .playlists, using: appState) }
+        #expect(await eventually { api.getPlaylistsCallCount == 1 })
+        first.cancel()
+        gate.open()
+        await first.value
+        if case .failed = playlists.state { Issue.record("a cancelled read showed the error state") }
+
+        await playlists.loadIfNeeded(source: .playlists, using: appState)
+        #expect(api.getPlaylistsCallCount == 2)
+        if case .loaded = playlists.state {} else { Issue.record("expected the playlists, got \(playlists.state)") }
+    }
+
     @Test("the hub tab is in the bar only while a resolved tab routes to the hub")
     func hubTabPresenceInBar() {
         #expect(LibraryHubPolicy.isInBar([.home, .libraryHub, .search, .settings]))
