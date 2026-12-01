@@ -46,6 +46,11 @@ enum CinemaTVFocus {
     static let strokeWidth: CGFloat = 2
     static let strokeOpacity: Double = 1
     static let rowBrightness: Double = 0.06
+    /// Gap between a FILLED chip and its focus ring, drawn outside it
+    /// (`TVFilterChipButtonStyle(ringOutside: true)`) — PROVISIONAL, pending
+    /// the owner's choice (2026-12-01): an accent ring drawn inside an
+    /// `accentContainer` fill vanished into it.
+    static let filledChipRingGap: CGFloat = 4
 
     // MARK: Shared
 
@@ -85,6 +90,13 @@ struct CinemaTVCardButtonStyle: ButtonStyle {
 
 struct TVFilterChipButtonStyle: ButtonStyle {
     let accent: Color
+    /// Draw the focus ring OUTSIDE the capsule, after a gap
+    /// (`CinemaTVFocus.filledChipRingGap`) — for a chip filled with
+    /// `accentContainer`, where the ring drawn on the edge vanished into the
+    /// fill. Same level: same width, opacity and brightness. Off by default:
+    /// every other chip renders exactly as before. PROVISIONAL (owner to
+    /// choose, 2026-12-01).
+    var ringOutside = false
     @Environment(\.isFocused) private var isFocused
     @Environment(\.motionEffectsEnabled) private var motionEnabled
 
@@ -98,6 +110,7 @@ struct TVFilterChipButtonStyle: ButtonStyle {
                         accent.opacity(isFocused ? CinemaTVFocus.strokeOpacity : 0),
                         lineWidth: CinemaTVFocus.strokeWidth
                     )
+                    .padding(ringOutside ? -(CinemaTVFocus.filledChipRingGap + CinemaTVFocus.strokeWidth) : 0)
             )
             .animation(motionEnabled ? .easeOut(duration: CinemaTVFocus.rowDuration) : nil, value: isFocused)
             .animation(motionEnabled ? .easeInOut(duration: CinemaTVFocus.pressDuration) : nil, value: configuration.isPressed)

@@ -166,12 +166,15 @@ struct LibraryFolderBrowseScreen: View {
     private func grid(_ folders: [BaseItemDto]) -> some View {
         ScrollView {
             #if os(tvOS)
-            // tvOS renders no navigation bar, so `.navigationTitle` above draws
-            // nothing at all — the page arrived untitled. Same in-scroll title
+            // The page's own title, in the scroll: as a library tab the page
+            // arrived untitled (the reason it was added — the navigation
+            // title did not show there). Same in-scroll title
             // `FavoritesScreen` carries. Playlists put their « Nouvelle
             // playlist » beside it (iOS has it in the toolbar), in its own
-            // focus section so an up-press from the grid reaches it. Not in
-            // the « Bibliothèque » hub: its pinned pill row takes this place.
+            // focus section so an up-press from the grid reaches it. In the
+            // « Bibliothèque » hub neither title is drawn: the pinned pill row
+            // takes this place, and tvOS DID draw the navigation title there,
+            // above the row (`titled(_:)`).
             if !inHub {
                 HStack(alignment: .center, spacing: CinemaSpacing.spacing4) {
                     Text(title)

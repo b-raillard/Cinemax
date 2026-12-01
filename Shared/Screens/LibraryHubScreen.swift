@@ -38,8 +38,16 @@ struct LibraryHubScreen: View {
         ZStack {
             SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
             VStack(spacing: 0) {
-                LibraryHubPillRow(open: open, profileId: profileId, generation: hub.generation)
+                LibraryHubPillRow(open: open, trailing: trailingModel(for: open, profileId: profileId))
                 page(open, profileId: profileId)
+                    // The page takes ALL the height under the row. Its
+                    // spinner, empty and error states are not greedy (and the
+                    // screen's own backdrop, the one greedy child, is the
+                    // hub's here): without this the `{row; page}` stack took
+                    // its intrinsic height and the ZStack centred it — the
+                    // row sat mid-screen (y 382–544 instead of 173) until a
+                    // ScrollView arrived (seen 2026-12-01).
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .mask(alignment: .top) {
                         Rectangle()
                             .padding(.horizontal, -Self.maskBleed)
@@ -74,6 +82,18 @@ struct LibraryHubScreen: View {
     /// How far the page's mask reaches past its sides and bottom — more than
     /// a focused card's growth and halo.
     private static let maskBleed: CGFloat = 400
+
+    /// The open rubrique's kept model the row's trailing controls act on,
+    /// resolved HERE, where `hub.generation` is read (the page's identity):
+    /// after `reset()` the row receives the NEW model as an input, so it
+    /// re-renders bound to the model the remounted page uses.
+    private func trailingModel(for open: LibraryRubrique, profileId: String?) -> LibraryHubTrailingModel {
+        switch LibraryHubPolicy.trailingControls(for: open) {
+        case .sortFilter: .sortFilter(hub.mediaModel(for: open, profileId: profileId))
+        case .newPlaylist: .newPlaylist(hub.folderModel(for: .playlists, profileId: profileId))
+        case .none: .none
+        }
+    }
     #endif
 
     /// The open rubrique's page, with its identity and the refresh routing.
@@ -135,8 +155,9 @@ struct LibraryHubScreen: View {
 /// « Filtres » for Films / Séries, « Nouvelle playlist » for Playlists.
 ///
 /// No background (the library top-bar RULE). Chip focus level
-/// (`TVFilterChipButtonStyle`); on the FILLED open pill the ring is drawn in
-/// `onAccentContainer`, the accent ring vanishing into an accent fill.
+/// (`TVFilterChipButtonStyle`); on the FILLED open pill the accent ring is
+/// drawn OUTSIDE the capsule, after a gap (`ringOutside`) — PROVISIONAL,
+/// pending the owner's choice.
 /// A pill changes the rubrique on click only, and focus stays on it: the row
 /// lives outside the page and keeps its identity across the change.
 ///
@@ -145,14 +166,13 @@ struct LibraryHubScreen: View {
 /// trailing controls) goes to the tab bar.
 private struct LibraryHubPillRow: View {
     let open: LibraryRubrique
-    let profileId: String?
-    /// The coordinator's generation — not read, but an INPUT: the row sits
-    /// outside the page's `.id`, and the kept models are not observed, so
-    /// after `reset()` (same rubrique, same account) nothing else would make
-    /// SwiftUI re-run this body, and the sort / « Filtres » / « Nouvelle
-    /// playlist » would stay bound to a model the remounted page no longer
-    /// uses — a button raising a flag nothing presents.
-    let generation: Int
+    /// The open rubrique's controls with their kept model, resolved by the
+    /// parent: the row sits outside the page's `.id` and the kept models are
+    /// not observed, so the model must be an INPUT — after `reset()` it is a
+    /// new instance and the row re-renders bound to it (otherwise sort /
+    /// « Filtres » / « Nouvelle playlist » would raise a flag nothing
+    /// presents).
+    let trailing: LibraryHubTrailingModel
 
     @Environment(MenuConfigStore.self) private var menuConfig
     @Environment(LibraryHubCoordinator.self) private var hub
@@ -183,7 +203,7 @@ private struct LibraryHubPillRow: View {
             // into the row's padding instead. (An `.overlay` did the same
             // for the height but left the sort / « Filtres » labels truncated
             // after a sort change made under the sheet.)
-            trailing
+            trailingControls
                 .focused($trailingHasFocus)
                 .frame(height: 0)
         }
@@ -219,7 +239,11 @@ private struct LibraryHubPillRow: View {
             .background(isOpen ? themeManager.accentContainer : CinemaColor.surfaceContainerHigh)
             .clipShape(Capsule())
         }
-        .buttonStyle(TVFilterChipButtonStyle(accent: isOpen ? themeManager.onAccentContainer : themeManager.accent))
+        // The filled open pill's ring sits OUTSIDE it, after a gap, in the
+        // accent every other pill's ring uses — one focus cue for all pills
+        // (PROVISIONAL, owner to choose: the `onAccentContainer` ring drawn
+        // on its edge did not read, recette 2026-12-01).
+        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent, ringOutside: isOpen))
         .focusEffectDisabled()
         .hoverEffectDisabled()
         .focused($focus, equals: rubrique)
@@ -227,17 +251,35 @@ private struct LibraryHubPillRow: View {
     }
 
     @ViewBuilder
-    private var trailing: some View {
-        switch LibraryHubPolicy.trailingControls(for: open) {
-        case .sortFilter:
-            LibraryTVSortFilterControls(viewModel: hub.mediaModel(for: open, profileId: profileId))
-        case .newPlaylist:
+    private var trailingControls: some View {
+        switch trailing {
+        case .sortFilter(let model):
+            LibraryTVSortFilterControls(viewModel: model)
+        case .newPlaylist(let model):
             CinemaButton(title: loc.localized("playlist.new.label"), style: .ghost, icon: "plus") {
-                hub.folderModel(for: .playlists, profileId: profileId).managementRequest = .create
+                model.managementRequest = .create
             }
             .frame(width: CinemaTVLayout.ctaWidth)
         case .none:
             EmptyView()
+        }
+    }
+}
+
+/// `LibraryHubPolicy.trailingControls(for:)` with the kept model it acts on.
+/// Equal when it is the same model INSTANCE — what tells SwiftUI the row's
+/// input changed after a `LibraryHubCoordinator.reset()`.
+private enum LibraryHubTrailingModel: Equatable {
+    case sortFilter(MediaLibraryViewModel)
+    case newPlaylist(FolderBrowseViewModel)
+    case none
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        switch (lhs, rhs) {
+        case let (.sortFilter(a), .sortFilter(b)): a === b
+        case let (.newPlaylist(a), .newPlaylist(b)): a === b
+        case (.none, .none): true
+        default: false
         }
     }
 }
