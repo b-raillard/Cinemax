@@ -10,6 +10,7 @@
 "tab.search" = "Suche";
 "tab.settings" = "Einstellungen";
 "tab.liveTV" = "Live-TV";
+"tab.library" = "Mediathek";
 
 // MARK: - Common Actions
 
@@ -112,6 +113,7 @@
 "library.itemCount" = "%d Elemente";
 "library.itemCount.one" = "%d Element";
 "library.collections" = "Sammlungen";
+"library.playlists" = "Playlists";
 "library.collections.empty" = "Noch keine Sammlungen";
 "library.playlists.empty" = "Noch keine Playlists";
 "empty.home.title" = "Deine Mediathek ist leer";
@@ -842,7 +844,11 @@
 "menu.kind.library" = "Nach Mediathek";
 "menu.entries.title" = "Tabs";
 "menu.entries.footer.contentType" = "Start, Suche und Einstellungen sind immer vorhanden. Filme und Serien können ein- oder ausgeblendet werden.";
+"menu.entries.footer.contentType.hub" = "Start, Suche und Einstellungen sind immer vorhanden. Mediathek kann ein- oder ausgeblendet werden.";
 "menu.entries.footer.library" = "Start, Suche und Einstellungen sind immer vorhanden. Wähle aus, welche Mediatheken als Tabs erscheinen.";
+"menu.libraryHub" = "Filme, Serien, Sammlungen und Playlists zusammenfassen";
+"menu.libraryHub.footer" = "Ein einziger Tab „Mediathek“ ersetzt Filme und Serien und öffnet auch deine Sammlungen und Playlists.";
+"menu.libraryHub.libraryMode" = "Das Menü nach Mediathek gibt schon jeder Mediathek einen eigenen Tab: Die Zusammenfassung gilt dort nicht.";
 "menu.entry.required" = "Erforderlich";
 "menu.entry.reorder.up" = "Nach oben";
 "menu.entry.reorder.down" = "Nach unten";

@@ -10,6 +10,7 @@
 "tab.search" = "Recherche";
 "tab.settings" = "Réglages";
 "tab.liveTV" = "TV";
+"tab.library" = "Bibliothèque";
 
 // MARK: - Common Actions
 
@@ -112,6 +113,7 @@
 "library.itemCount" = "%d éléments";
 "library.itemCount.one" = "%d élément";
 "library.collections" = "Collections";
+"library.playlists" = "Playlists";
 "library.collections.empty" = "Aucune collection pour le moment";
 "library.playlists.empty" = "Aucune playlist pour le moment";
 "empty.home.title" = "Votre bibliothèque est vide";
@@ -385,7 +387,11 @@
 "menu.kind.library" = "Par bibliothèque";
 "menu.entries.title" = "Onglets";
 "menu.entries.footer.contentType" = "Accueil, Recherche et Réglages sont toujours présents. Films et Séries peuvent être activés ou désactivés.";
+"menu.entries.footer.contentType.hub" = "Accueil, Recherche et Réglages sont toujours présents. Bibliothèque peut être activée ou désactivée.";
 "menu.entries.footer.library" = "Accueil, Recherche et Réglages sont toujours présents. Choisissez les bibliothèques à exposer comme onglets.";
+"menu.libraryHub" = "Regrouper Films, Séries, Collections et Playlists";
+"menu.libraryHub.footer" = "Un seul onglet « Bibliothèque » remplace Films et Séries, et donne aussi accès à vos collections et à vos playlists.";
+"menu.libraryHub.libraryMode" = "Le menu par bibliothèque donne déjà un onglet à chaque bibliothèque : le regroupement ne s'y applique pas.";
 "menu.entry.required" = "Requis";
 "menu.entry.reorder.up" = "Monter";
 "menu.entry.reorder.down" = "Descendre";

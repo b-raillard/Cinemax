@@ -6,6 +6,7 @@ This folder is flat, so its features cannot each have a `CLAUDE.md`. **Before ed
 |---|---|
 | `ServerSetupScreen`, `LoginScreen`, `PreAuthChrome`, `QuickConnect*`, `ServerHelpSheet`, `ServersScreen`, `OnboardingScreen` | `docs/rules/server-setup-and-multi-server.md` |
 | `MovieLibraryScreen.swift` (`MediaLibraryScreen`), `Library*`, `MediaCardContextMenu`, `CardActionPresenter` | `docs/rules/media-library.md` |
+| `LibraryHubScreen` (the « Bibliothèque » hub tab) | `docs/rules/media-library.md` (+ the hub RULE in `Shared/Navigation/CLAUDE.md`) |
 | `MediaDetailScreen`, `MediaDetail*`, `PersonDetailScreen` | `docs/rules/media-detail.md` |
 | `MediaDetailRemotePlay`, `RemoteControlListener` | `docs/rules/remote-control.md` |
 | `HomeScreen`, `FavoritesScreen`, `WatchedHistoryScreen`, `SeasonCollectionScreen`, `SeasonRequestsScreen` | `docs/rules/home.md` (+ the season request row RULE in `Shared/Seerr/CLAUDE.md`) (+ the Watch History bullet in `Settings/CLAUDE.md`) |

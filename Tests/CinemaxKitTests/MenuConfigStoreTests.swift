@@ -1597,6 +1597,12 @@ struct LibraryHubMenuTests {
             #expect(relaunched.contentTypeEntries.first { $0.id == id }?.enabled == true, "\(id) kept on")
         }
         #expect(relaunched.resolvedTabs.map(\.id) == ["home", "library", "livetv", "search", "settings"])
+
+        // Hub off from « hub on, then TV on » — reachable only with the hub
+        // on, and nothing locks switching the hub off from it: Films + Séries
+        // come back beside « TV », and the bar still holds its capacity.
+        store.setLibraryHub(false)
+        #expect(store.resolvedTabs.count <= 5)
     }
 
     @Test("switching the hub on / off never puts more tabs in the bar than its capacity")

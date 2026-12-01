@@ -14,6 +14,7 @@ extension MenuSettingsScreen {
         // `.buttonStyle(.borderless)`, which is the documented SwiftUI
         // escape hatch to stop the List cell from stealing the inner tap.
         List {
+            hubSection
             modeSection
             if store.mode == .custom {
                 kindSection
@@ -39,6 +40,60 @@ extension MenuSettingsScreen {
             if store.mode == .custom && store.customKind == .library && store.availableViews.isEmpty {
                 await store.refreshAvailableViews()
             }
+        }
+    }
+
+    // MARK: - Library hub section
+
+    /// The « Bibliothèque » hub switch (`MenuConfigStore.setLibraryHub`). The
+    /// whole row is the button, the indicator plain content (design-system
+    /// toggle rows). In `.custom + .library` the hub does not apply
+    /// (`libraryHubApplies`): the row is dimmed and disabled, and the footer
+    /// says why instead of describing the hub.
+    @ViewBuilder
+    private var hubSection: some View {
+        let applies = store.libraryHubApplies
+        let isOn = store.libraryHub
+        let label = loc.localized("menu.libraryHub")
+        Section {
+            Button {
+                store.setLibraryHub(!isOn)
+            } label: {
+                SettingsRowAdaptiveLayout {
+                    HStack(spacing: CinemaSpacing.spacing3) {
+                        iOSRowIcon(systemName: "books.vertical.fill", color: themeManager.accent)
+                        Text(label)
+                            .font(CinemaFont.dynamicLabel(.large))
+                            .foregroundStyle(CinemaColor.onSurface)
+                            // A Button label centres wrapped lines by default.
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } control: {
+                    CinemaToggleIndicator(isOn: isOn, accent: themeManager.accent, animated: motionEffects)
+                }
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            // `.borderless` keeps the Button reachable inside the List row,
+            // which is permanently in edit mode here.
+            .buttonStyle(.borderless)
+            .disabled(!applies)
+            // Explicit foreground styles do not dim on `.disabled`.
+            .opacity(applies ? 1 : 0.5)
+            .sensoryFeedback(.selection, trigger: isOn)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue(loc.localized(isOn ? "a11y.toggle.on" : "a11y.toggle.off"))
+            .accessibilityAddTraits(.isToggle)
+            .accessibilityAction {
+                guard applies else { return }
+                store.setLibraryHub(!isOn)
+            }
+        } footer: {
+            Text(loc.localized(applies ? "menu.libraryHub.footer" : "menu.libraryHub.libraryMode"))
+                .font(CinemaFont.dynamicLabel(.medium))
+                .foregroundStyle(CinemaColor.onSurfaceVariant)
         }
     }
 
@@ -154,7 +209,7 @@ extension MenuSettingsScreen {
         } footer: {
             Text(loc.localized(
                 store.customKind == .contentType
-                    ? "menu.entries.footer.contentType"
+                    ? (store.libraryHub ? "menu.entries.footer.contentType.hub" : "menu.entries.footer.contentType")
                     : "menu.entries.footer.library"
             ))
             .font(CinemaFont.dynamicLabel(.medium))

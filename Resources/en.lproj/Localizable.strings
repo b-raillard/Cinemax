@@ -10,6 +10,7 @@
 "tab.search" = "Search";
 "tab.settings" = "Settings";
 "tab.liveTV" = "Live TV";
+"tab.library" = "Library";
 
 // MARK: - Common Actions
 
@@ -112,6 +113,7 @@
 "library.itemCount" = "%d items";
 "library.itemCount.one" = "%d item";
 "library.collections" = "Collections";
+"library.playlists" = "Playlists";
 "library.collections.empty" = "No collections here yet";
 "library.playlists.empty" = "No playlists here yet";
 "empty.home.title" = "Your library is empty";
@@ -842,7 +844,11 @@
 "menu.kind.library" = "By library";
 "menu.entries.title" = "Tabs";
 "menu.entries.footer.contentType" = "Home, Search and Settings are always present. Movies and TV Shows can be toggled.";
+"menu.entries.footer.contentType.hub" = "Home, Search and Settings are always present. Library can be toggled.";
 "menu.entries.footer.library" = "Home, Search and Settings are always present. Pick which libraries appear as tabs.";
+"menu.libraryHub" = "Group Movies, TV Shows, Collections and Playlists";
+"menu.libraryHub.footer" = "A single “Library” tab replaces Movies and TV Shows, and also opens your collections and playlists.";
+"menu.libraryHub.libraryMode" = "The by-library menu already gives each library its own tab: grouping does not apply there.";
 "menu.entry.required" = "Required";
 "menu.entry.reorder.up" = "Move up";
 "menu.entry.reorder.down" = "Move down";

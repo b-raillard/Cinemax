@@ -292,6 +292,12 @@ struct MainTabView: View {
             // user sees what they're configuring.
             displayedTabs = menuConfig.resolvedTabs
         }
+        .onChange(of: menuConfig.libraryHub) { _, _ in
+            // The « Bibliothèque » hub swaps Films + Séries for one tab (and
+            // back) — structural like a kind change, so the bar follows live
+            // while the editor is open; the toggle's toast explains the jump.
+            displayedTabs = menuConfig.resolvedTabs
+        }
         .onChange(of: menuConfig.activeProfileId) { _, _ in
             // A server switch loads a whole different menu profile — as
             // structural as a mode / kind change, and never a fine-grained
@@ -549,8 +555,7 @@ struct MainTabView: View {
         case .liveTv:
             LiveTvScreen()
         case .libraryHub:
-            // placeholder until the hub screen lands (Task 2)
-            MediaLibraryScreen(itemType: .movie)
+            LibraryHubScreen()
         }
     }
 }

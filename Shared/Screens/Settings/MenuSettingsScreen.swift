@@ -42,6 +42,7 @@ struct MenuSettingsScreen: View {
         case MenuEntry.moviesID:   return loc.localized("tab.movies")
         case MenuEntry.seriesID:   return loc.localized("tab.tvShows")
         case MenuEntry.liveTvID:   return loc.localized("tab.liveTV")
+        case MenuEntry.libraryHubID: return loc.localized("tab.library")
         default:
             if let vid = entry.libraryViewID,
                let view = store.availableViews.first(where: { $0.id == vid }) {
@@ -60,6 +61,7 @@ struct MenuSettingsScreen: View {
         case MenuEntry.moviesID:   return "film"
         case MenuEntry.seriesID:   return "tv.fill"
         case MenuEntry.liveTvID:   return "antenna.radiowaves.left.and.right"
+        case MenuEntry.libraryHubID: return "books.vertical.fill"
         default:
             if let vid = entry.libraryViewID,
                let view = store.availableViews.first(where: { $0.id == vid }) {

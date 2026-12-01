@@ -10,6 +10,7 @@ extension MenuSettingsScreen {
         // the user reorder via dedicated buttons. Matches the pattern used
         // for action rows elsewhere in Settings.
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing5) {
+            hubRow
             modeRow
             if store.mode == .custom {
                 kindRow
@@ -29,6 +30,37 @@ extension MenuSettingsScreen {
     // see `SettingsScreen+tvOS.tvGlassToggle`). Two pills per section
     // are collapsed to one toggle: ON encodes the secondary value
     // (`.custom` for Mode, `.library` for Kind), OFF the default.
+
+    /// The « Bibliothèque » hub switch (`MenuConfigStore.setLibraryHub`). It
+    /// rebuilds the bar like Mode / Kind (`MainTabView` refreshes on
+    /// `libraryHub` even while this editor is open), hence the same toast.
+    /// In `.custom + .library` the hub does not apply (`libraryHubApplies`):
+    /// the row is dimmed and not focusable, its explanation line under it.
+    private var hubRow: some View {
+        let applies = store.libraryHubApplies
+        let isOn = store.libraryHub
+        return VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
+            tvMenuToggleRow(
+                id: "menu.libraryHub.toggle",
+                icon: "books.vertical.fill",
+                label: loc.localized("menu.libraryHub"),
+                isOn: isOn,
+                onToggle: {
+                    store.setLibraryHub(!isOn)
+                    toasts.success(loc.localized("menu.refresh.confirm"))
+                }
+            )
+            .disabled(!applies)
+            .opacity(applies ? 1 : 0.5)
+
+            if !applies {
+                Text(loc.localized("menu.libraryHub.libraryMode"))
+                    .font(.system(size: CinemaScale.pt(16), weight: .regular))
+                    .foregroundStyle(CinemaColor.onSurfaceVariant)
+                    .padding(.horizontal, CinemaSpacing.spacing4)
+            }
+        }
+    }
 
     private var modeRow: some View {
         let isCustom = store.mode == .custom
