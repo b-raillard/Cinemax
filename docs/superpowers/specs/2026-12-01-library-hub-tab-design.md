@@ -95,7 +95,13 @@ Un écran `LibraryHubScreen`, simple vue dans la pile de navigation de l'onglet 
 - Premier « bas » depuis la barre : la rubrique ouverte. La page ne change qu'au clic. Après un clic, le focus reste sur la pastille choisie.
 - **La ligne des pastilles reste affichée, à l'identique, pendant le chargement, l'erreur et l'état vide**, sinon le focus part dans la barre d'onglets (vu au prototype). Vaut aussi pour Collections et Playlists, qui n'ont aujourd'hui aucun élément focalisable hors de l'état chargé.
 - Conséquence acceptée du réglage de focus : « haut » depuis le héros revient sur la rubrique ouverte, plus sur le tri (quelques crans à droite de plus).
-- Bouton Menu : comme aujourd'hui, retour à l'Accueil depuis n'importe quelle rubrique **[proposition]** — changer de rubrique n'est pas un niveau de navigation.
+- **Ligne fixe** (décision du propriétaire, 01/12, sous condition) : la ligne des pastilles, du tri et de « Filtres » reste affichée en haut pendant tout le défilement ; la navigation dans la page se fait comme aujourd'hui.
+- **Bouton Menu** (décision du propriétaire, 01/12 — remplace la proposition 5, et vaut pour TOUS les onglets de l'Apple TV, Accueil compris) :
+  - fiche ou sous-page ouverte : Menu la ferme, comme aujourd'hui ;
+  - depuis le contenu d'une page à rubriques : le focus va sur la ligne des rubriques, sur la rubrique ouverte ;
+  - depuis la ligne des rubriques, ou depuis le contenu d'une page sans rubriques (Accueil, Recherche, TV, Réglages à la racine) : le focus monte dans la barre d'onglets, sur l'onglet en cours ;
+  - depuis la barre d'onglets : l'application se réduit.
+  Menu ne bascule donc plus jamais sur l'onglet Accueil (comportement actuel de `TVBackPolicy` : `.switchTab(home)` hors Accueil, `.suspend` sur l'Accueil). À PROUVER par un essai avant de construire : poser le focus sur l'onglet en cours dans la barre alors que l'application gère elle-même Menu (`.onExitCommand` unique dans `MainTabView`).
 
 ## 7. Réglages
 
@@ -109,6 +115,7 @@ Une nouvelle version (2.9.0 **[proposition]**, la 2.8.0 a déjà sa page) avec d
 2. **TV** — offre « Activer / Non merci » → « TV » entre dans le menu, y compris personnalisé. Nouveau cas `WhatsNewOffer.liveTvTab`. Refus : rien ne change.
 
 Cas particuliers :
+- **Serveur sans TV en direct** (décision du propriétaire, 01/12) : la page « TV » et la ligne « Afficher l'onglet TV » des Réglages ne sont proposées qu'aux **administrateurs**, seuls à pouvoir la configurer. Avec la TV sur le serveur, elles sont proposées à tous (hors profil à limite d'âge).
 - Sur iPhone et iPad, si la fusion est refusée et que la barre est pleine, la page « TV » ne peut rien activer : elle s'affiche sans bouton, avec une phrase renvoyant à Réglages → Menu principal **[proposition]**.
 - Sur Apple TV en menu par défaut, « TV » est déjà dans la barre quand le serveur la propose : la page s'affiche comme simple annonce.
 - Mode « par bibliothèque » : la page de fusion n'est pas montrée.

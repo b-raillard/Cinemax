@@ -10,12 +10,10 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-01-library-hub-tab-design.md` (validated 2026-12-01; points 1–7 of its § 11 are rulings). It is the authority; where it says « [proposition] », the owner validated it. Code state: branch `claude/library-hub-tab` on `0fc241cc` (code = `61568f2e`). Line numbers below are that state; locate by symbol once a task has moved them.
 
-## Open questions for the owner
+## Owner's answers (2026-12-01) — these override the task text below
 
-Each affected task is written so it can proceed on the reading in **bold**; the answer changes a layout or a visibility rule, not the model.
-
-1. **Apple TV: may the pill row stay pinned at the top while the page scrolls (it must sit outside the rubrique to keep focus)?** Built meanwhile: pinned; the content below it is clipped at its edge. Why: Task 5.
-2. **Is « TV » offered to an account whose server has no Live TV right now (Réglages rows, « Quoi de neuf »)?** Built meanwhile: no — only while available; a « TV » already asked for stays and keeps its row. Why: Task 7.
+1. **Apple TV pill row: pinned, with a new Menu-button rule for EVERY tvOS tab (Accueil included).** The row (pills, count, sort, « Filtres ») stays on screen while the page scrolls; navigation inside the page is unchanged. Menu button: a pushed screen / in-place sub-page closes first (unchanged); from the content of a page WITH rubriques → focus goes to the pill row, on the open rubrique; from the pill row, or from the content of a page WITHOUT rubriques → focus goes UP INTO THE TAB BAR on the current tab; from the tab bar → the app suspends. Menu never switches to the Accueil tab any more (today: `TVBackPolicy` `.switchTab(home)` off Accueil, `.suspend` on it). This REPLACES ruling 5. It is a NEW task, « Task 4b — tvOS Menu routing », inserted before Task 5 and gated on a spike proving that focus can be put on the current tab of the bar while the app owns `.onExitCommand` (a memory note says a `nil` handler suspends the app outright). Task 5 consumes its result.
+2. **« TV » offered without Live TV on the server: administrators only.** While the server has no Live TV, the « Quoi de neuf » TV offer and the « Afficher l'onglet TV » row are shown only to an administrator (`canManage`); with Live TV available they are shown to everyone (never to an age-capped profile). Applies to Tasks 7, 8, 11.
 
 ## Global Constraints
 
@@ -25,7 +23,7 @@ Each affected task is written so it can proceed on the reading in **bold**; the 
 - Bar capacity is the PLATFORM's (`MenuTabPolicy.capacity(isTV:)`: 6 tvOS, 5 iPhone + iPad, R6). No sixth tab on iPhone / iPad, ever; toggling the hub never crosses 5 ↔ 6 live (spec § 5).
 - Old profiles carry none of the new fields and must read as « hub off, TV not asked for » — no existing menu changes (spec § 5).
 - `@Observable` stores: no `didSet`; every input-changing mutator ends with `persistActiveProfile()` + `recomputeResolvedTabs()` (Navigation RULE).
-- tvOS Menu button: ONE owner (`MainTabView.onExitCommand`); a rubrique change is not a navigation level — Menu goes to Accueil from any rubrique (spec § 6, ruling 5). `LibraryFolderBrowseScreen` is a tab root inside the hub: never `.tvPushedScreen()` there.
+- tvOS Menu button: ONE owner (`MainTabView.onExitCommand`); a rubrique change is not a navigation level — Menu from the page content returns focus to the pill row, Menu from the pill row goes to Accueil (owner, 2026-12-01; see « Owner's answers »). `LibraryFolderBrowseScreen` is a tab root inside the hub: never `.tvPushedScreen()` there.
 - No nested `NavigationStack` (Settings RULE); no `LazyVStack` around a `LazyVGrid`/`LazyHStack` (root RULE); `navigationDestination` never inside a lazy container.
 - `AppNavigation.body` is at the type checker's limit: a new root link is a modifier, a handler body a method. A lot that touches `AppNavigation.swift` ends with a **Release** build of both schemes.
 - Strings: `loc.localized` only, FR / EN / DE parity (`python3 scripts/check-localization-parity.py`), French « vous », German « du »; every new key is in the table at the end. « Bibliothèque » keeps both meanings (ruling 6).
