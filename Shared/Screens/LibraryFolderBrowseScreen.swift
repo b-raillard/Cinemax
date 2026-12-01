@@ -316,8 +316,13 @@ final class FolderBrowseViewModel {
     /// `.task` ~50 ms after it started, with no second attach — the read
     /// died with it and the page sat on « Une erreur est survenue »
     /// (simulator, 2026-12-01).
+    ///
+    /// `isStale` is cleared HERE, before the task is spawned: `load` clears it
+    /// too, but only once its task runs, so two calls in the same turn would
+    /// both pass the guard and start two fetches.
     func loadIfNeeded(source: LibraryFolderBrowseScreen.Source, using appState: AppState) async {
         guard isStale else { return }
+        isStale = false
         await Task { await self.load(source: source, using: appState) }.value
     }
 

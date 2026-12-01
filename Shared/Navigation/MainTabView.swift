@@ -491,17 +491,15 @@ struct MainTabView: View {
     /// snap to Search after a drag-reorder.
     @ViewBuilder
     private func iOSTabLayout(tabs: [ResolvedTab]) -> some View {
-        TabView(selection: tabSelection(hubTabID: tabs.first { $0.destination == .libraryHub }?.id)) {
+        TabView(selection: $selectedTabID) {
             ForEach(tabs) { tab in
                 if tab.destination == .libraryHub {
                     // The iPad sidebar row's long-press menu of rubriques (a
-                    // long press does nothing in a bar). The ONLY modifier a
-                    // `Tab` carries here: a `.popover` on a `Tab` — on every
-                    // one, or on this one alone — made UIKit assert
-                    // « UIViewController cannot be shared between multiple
-                    // UITab » on any live change of the tab set (simulator,
-                    // 2026-12-01). The second tap's chooser is presented by
-                    // the page instead (`LibraryHubScreen`).
+                    // long press does nothing in a bar) — the ONLY modifier a
+                    // `Tab` carries. Never a presentation modifier on a `Tab`:
+                    // UIKit asserts « UIViewController cannot be shared
+                    // between multiple UITab » when the tab set is rebuilt
+                    // (Navigation RULE).
                     standardTab(tab)
                         .contextMenu { hubContextMenu(tabID: tab.id) }
                 } else {
@@ -542,36 +540,21 @@ struct MainTabView: View {
         .badge(badge(for: tab))
     }
 
-    /// The `TabView`'s selection. Its setter is where a second tap is seen —
-    /// SwiftUI calls it with the id ALREADY selected when that tab is tapped
-    /// again — and raises the hub's chooser when `retapShowsMenu` says so
-    /// (`isMenuPresented`; the page presents it, `LibraryHubScreen`).
-    /// Every other write (deep links, `repairSelection`) goes to
-    /// `selectedTabID` directly and never opens it.
-    private func tabSelection(hubTabID: String?) -> Binding<String> {
-        Binding(
-            get: { selectedTabID },
-            set: { new in
-                if let hubTabID, LibraryHubPolicy.retapShowsMenu(
-                    previous: selectedTabID, new: new, hubTabID: hubTabID,
-                    hubRootVisible: libraryHub.isRootVisible
-                ) {
-                    libraryHub.isMenuPresented = true
-                }
-                selectedTabID = new
-            }
-        )
-    }
-
     /// The iPad sidebar row's long-press menu: picking a rubrique opens it
-    /// AND selects the tab.
+    /// AND selects the tab. The open rubrique is checked, as in the title
+    /// menu — a `Toggle` is what a menu draws with its native checkmark; any
+    /// tap (on or off) picks its rubrique.
     @ViewBuilder
     private func hubContextMenu(tabID: String) -> some View {
+        let open = LibraryHubPolicy.opened(remembered: menuConfig.libraryHubRubrique)
         ForEach(LibraryRubrique.offered) { rubrique in
-            Button {
-                libraryHub.select(rubrique, in: menuConfig)
-                selectedTabID = tabID
-            } label: {
+            Toggle(isOn: Binding(
+                get: { rubrique == open },
+                set: { _ in
+                    libraryHub.select(rubrique, in: menuConfig)
+                    selectedTabID = tabID
+                }
+            )) {
                 Label(loc.localized(rubrique.titleKey), systemImage: rubrique.icon)
             }
         }

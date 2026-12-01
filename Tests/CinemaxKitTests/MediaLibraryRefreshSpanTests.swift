@@ -352,6 +352,25 @@ struct LibraryHubKeptModelsTests {
         #expect(folders.map(\.id) == ["pl1"])
     }
 
+    @Test("two attaches in the same turn start one folder read")
+    func folderLoadIfNeededTwiceInOneTurn() async {
+        let api = MockAPIClient()
+        api.stubbedPlaylists = [BaseItemDto(id: "pl1", name: "Soirée", type: .playlist)]
+        let gate = TestLatch()
+        api.playlistsGate = gate
+        let appState = AppState(apiClient: api, keychain: MockKeychain())
+        appState.currentUserId = "u1"
+        let playlists = LibraryHubCoordinator().folderModel(for: .playlists, profileId: "p1")
+
+        let first = Task { await playlists.loadIfNeeded(source: .playlists, using: appState) }
+        let second = Task { await playlists.loadIfNeeded(source: .playlists, using: appState) }
+        #expect(await eventually { api.getPlaylistsCallCount >= 1 })
+        gate.open()
+        await first.value
+        await second.value
+        #expect(api.getPlaylistsCallCount == 1)
+    }
+
     @Test("a folder read cancelled outside the hub leaves no error behind; the next load reads again")
     func folderLoadCancelledIsNoError() async {
         let api = MockAPIClient()

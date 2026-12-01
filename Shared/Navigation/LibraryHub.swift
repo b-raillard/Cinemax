@@ -58,18 +58,6 @@ enum LibraryHubPolicy {
     nonisolated static func isInBar(_ destinations: [ResolvedTab.Destination]) -> Bool {
         destinations.contains(.libraryHub)
     }
-
-    /// Whether a tap on a tab opens the rubrique popover (iOS). The
-    /// `TabView(selection:)` binding's setter receives the SAME id when the
-    /// selected tab is tapped again — that is the second tap. Only on the hub
-    /// tab, and only while its root is on screen: with a fiche pushed the
-    /// system pops to the root, and a menu on top would blur the gesture. A
-    /// first arrival (another id before) never opens it.
-    nonisolated static func retapShowsMenu(
-        previous: String, new: String, hubTabID: String, hubRootVisible: Bool
-    ) -> Bool {
-        previous == new && new == hubTabID && hubRootVisible
-    }
 }
 
 // MARK: - LibraryHubCoordinator
@@ -99,14 +87,6 @@ final class LibraryHubCoordinator {
     /// is remounted on the coordinator's new model instead of keeping the old
     /// one. Observed on purpose: that is what re-renders the hub.
     private(set) var generation = 0
-    /// The hub's root page is on screen in its tab (iOS): set by
-    /// `LibraryHubScreen`'s appear / disappear, false while a fiche is pushed
-    /// or another tab is selected. Read by the tab bar's selection setter
-    /// only (`LibraryHubPolicy.retapShowsMenu`), never by a body.
-    @ObservationIgnored var isRootVisible = false
-    /// The rubrique popover anchored to the « Bibliothèque » tab (iOS) is up.
-    /// Observed: it drives the `Tab`'s `.popover(isPresented:)`.
-    var isMenuPresented = false
     @ObservationIgnored private var profileId: String?
     @ObservationIgnored private var mediaModels: [LibraryRubrique: MediaLibraryViewModel] = [:]
     @ObservationIgnored private var folderModels: [LibraryRubrique: FolderBrowseViewModel] = [:]
@@ -154,21 +134,18 @@ final class LibraryHubCoordinator {
         folderModels[.playlists]?.markStale()
     }
 
-    /// A rubrique picked in the title menu, the popover or the iPad sidebar's
-    /// menu: remembered for the account, and the popover closes.
+    /// A rubrique picked in the title menu or the iPad sidebar row's menu:
+    /// remembered for the account, and the hub mounts it.
     func select(_ rubrique: LibraryRubrique, in menu: MenuConfigStore) {
         menu.setLibraryHubRubrique(rubrique)
-        isMenuPresented = false
     }
 
     /// Drops every kept model — the tab left the bar. Asked again, each
-    /// rubrique starts from a new model, with nothing pending. A popover
-    /// still up closes: its tab is gone.
+    /// rubrique starts from a new model, with nothing pending.
     func reset() {
         mediaModels = [:]
         folderModels = [:]
         generation &+= 1
-        if isMenuPresented { isMenuPresented = false }
     }
 
     private func adopt(_ profileId: String?) {

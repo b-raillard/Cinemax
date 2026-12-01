@@ -1686,34 +1686,12 @@ struct LibraryHubMenuTests {
             == ["film", "tv.fill", "rectangle.stack.fill", "music.note.list"])
     }
 
-    // MARK: Second tap (iOS)
-
-    @Test("the second tap opens the rubrique menu only on the hub tab already selected, its root on screen")
-    func retapPolicy() {
-        let hub = MenuEntry.libraryHubID
-        #expect(LibraryHubPolicy.retapShowsMenu(previous: hub, new: hub, hubTabID: hub, hubRootVisible: true))
-        // A fiche pushed: the system pops to the root, no menu on top of it.
-        #expect(!LibraryHubPolicy.retapShowsMenu(previous: hub, new: hub, hubTabID: hub, hubRootVisible: false))
-        // The first arrival never opens it.
-        #expect(!LibraryHubPolicy.retapShowsMenu(previous: MenuEntry.homeID, new: hub, hubTabID: hub, hubRootVisible: true))
-        #expect(!LibraryHubPolicy.retapShowsMenu(previous: hub, new: MenuEntry.homeID, hubTabID: hub, hubRootVisible: true))
-        // Another tab tapped again is not the hub.
-        #expect(!LibraryHubPolicy.retapShowsMenu(
-            previous: MenuEntry.searchID, new: MenuEntry.searchID, hubTabID: hub, hubRootVisible: true))
-    }
-
-    @Test("picking a rubrique remembers it and closes the popover; a reset closes it too")
-    func selectClosesMenu() {
+    @Test("a rubrique picked in the title menu or the sidebar menu is remembered and opened")
+    func selectWritesRubrique() {
         let store = makeStore()
         store.setLibraryHub(true)
-        let coordinator = LibraryHubCoordinator()
-        coordinator.isMenuPresented = true
-        coordinator.select(.series, in: store)
+        LibraryHubCoordinator().select(.series, in: store)
         #expect(store.libraryHubRubrique == .series)
-        #expect(coordinator.isMenuPresented == false)
-
-        coordinator.isMenuPresented = true
-        coordinator.reset()
-        #expect(coordinator.isMenuPresented == false)
+        #expect(LibraryHubPolicy.opened(remembered: store.libraryHubRubrique) == .series)
     }
 }
