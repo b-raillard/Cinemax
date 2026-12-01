@@ -1962,4 +1962,63 @@ struct LibraryHubMenuTests {
         #expect(!offers(mode: .custom, available: true), "custom: the editor row does it")
         #expect(!offers(capacity: 6, available: true, inBar: true, manager: true), "Apple TV: « TV » comes by itself")
     }
+
+    @Test("a never-seen account seeded from its server's profile does not inherit its « TV » request")
+    func aNewAccountDoesNotInheritTheTvRequest() {
+        let defaults = UserDefaults.isolatedForTesting()
+        let store = MenuConfigStore(capacity: 5, defaults: defaults)
+        // The server-keyed profile (written before multi-account, or while no
+        // account key exists) asked for « TV ».
+        store.activate(serverId: "s", knownServerIds: ["s"])
+        store.setLibraryHub(true)
+        store.setLiveTvInBar(true)
+        #expect(store.resolvedTabs.map(\.id) == Self.hubTabsWithTv)
+
+        store.activate(accountKey: "s|u2", serverId: "s", knownProfileIds: ["s", "s|u2"])
+        #expect(store.libraryHub, "the arrangement comes along")
+        #expect(!store.liveTvInBar, "the request is the first account's own act")
+        #expect(store.resolvedTabs.map(\.id) == Self.hubTabs)
+        #expect(persisted(defaults)["s|u2"]?.liveTvInBar == false)
+        #expect(persisted(defaults)["s"]?.liveTvInBar == true, "the server's profile is untouched")
+
+        // A ticked custom « TV » is the arrangement: it comes along, as before.
+        let custom = MenuConfigStore(capacity: 5, defaults: .isolatedForTesting())
+        custom.activate(serverId: "s", knownServerIds: ["s"])
+        custom.setMode(.custom)
+        custom.setLiveTvAvailable(true)
+        #expect(custom.toggle(MenuEntry.seriesID) == .disabled)
+        #expect(custom.toggle(MenuEntry.liveTvID) == .enabled)
+        custom.activate(accountKey: "s|u2", serverId: "s", knownProfileIds: ["s", "s|u2"])
+        #expect(custom.contentTypeEntries.first { $0.id == MenuEntry.liveTvID }?.enabled == true)
+    }
+
+    @Test("custom editor: without Live TV, the « TV » row is a manager's (owner 01/12); never a capped profile's")
+    func managerKeepsTheTvRowWithoutLiveTv() {
+        let entries = MenuTabPolicy.ensureLibraryHubEntry(
+            MenuTabPolicy.ensureLiveTvEntry(MenuConfigStore.defaultContentTypeEntries), hubOn: false)
+        func tvHidden(available: Bool, capped: Bool = false, manager: Bool) -> Bool {
+            MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .contentType, libraryHub: false, liveTvAvailable: available,
+                                         liveTvCapped: capped, liveTvCanManage: manager)
+                .contains(MenuEntry.liveTvID)
+        }
+        #expect(tvHidden(available: false, manager: false), "a non-manager without Live TV")
+        #expect(!tvHidden(available: false, manager: true), "a manager without Live TV keeps the row")
+        #expect(!tvHidden(available: true, manager: false))
+        #expect(tvHidden(available: true, capped: true, manager: true), "never a capped profile")
+        #expect(tvHidden(available: false, capped: true, manager: true))
+
+        let store = makeStore(capacity: 5)
+        store.setMode(.custom)
+        #expect(!store.editableEntries.contains { $0.id == MenuEntry.liveTvID })
+        store.setLiveTvCanManage(true)
+        #expect(store.editableEntries.contains { $0.id == MenuEntry.liveTvID }, "the manager can switch it on")
+        #expect(store.toggle(MenuEntry.seriesID) == .disabled)
+        #expect(store.toggle(MenuEntry.liveTvID) == .enabled)
+        #expect(store.resolvedTabs.map(\.id) == ["home", "movies", "livetv", "search", "settings"],
+                "asked for: it shows, its page holds the empty state")
+        #expect(store.toggle(MenuEntry.liveTvID) == .disabled)
+        #expect(store.editableEntries.contains { $0.id == MenuEntry.liveTvID }, "unticked, the manager keeps the row")
+        store.setLiveTvCanManage(false)
+        #expect(!store.editableEntries.contains { $0.id == MenuEntry.liveTvID })
+    }
 }

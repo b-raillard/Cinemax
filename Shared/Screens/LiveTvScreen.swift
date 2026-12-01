@@ -195,14 +195,17 @@ struct LiveTvScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // « Toutes les chaînes » — on tvOS it is the hero's third button
-            // (Conflict C6). No glass style: the toolbar draws its own.
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    destination = .allChannels
-                } label: {
-                    Image(systemName: "list.bullet")
+            // (Conflict C6). No glass style: the toolbar draws its own. Not
+            // on a server without Live TV: there is no channel to list.
+            if !store.showsAbsentState {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        destination = .allChannels
+                    } label: {
+                        Image(systemName: "list.bullet")
+                    }
+                    .accessibilityLabel(loc.localized("liveTv.allChannels"))
                 }
-                .accessibilityLabel(loc.localized("liveTv.allChannels"))
             }
         }
         #endif
@@ -261,7 +264,11 @@ struct LiveTvScreen: View {
     @ViewBuilder
     private var content: some View {
         let channels = LiveTvChannels.unique(store.channels)
-        if channels.isEmpty {
+        if store.showsAbsentState {
+            // The server said no and the user asked for the tab (spec § 9);
+            // never on an unknown, which keeps the two states below.
+            LiveTvAbsentState()
+        } else if channels.isEmpty {
             if firstReadDone {
                 // `LiveTvStore` keeps no error of its own (a failed read keeps
                 // the last list), so there is nothing to map through
@@ -555,6 +562,123 @@ struct LiveTvScreen: View {
         #else
         CinemaScale.pt(32)
         #endif
+    }
+}
+
+/// The « TV » tab a user ASKED for, on a server without Live TV (spec § 9,
+/// `LiveTvStore.showsAbsentState` — a definite no, never an unknown): what is
+/// missing, « Configurer » for a manager (→ Réglages → « TV en direct »,
+/// iPhone and iPad for now — `LiveTvSettingsVisibility.showsConfigure`) and
+/// « Retirer du menu » for everyone, confirmed by a dialog that says where to
+/// put the tab back; confirmed, the tab leaves the bar and the selection goes
+/// to Accueil (`MainTabView.repairSelection`). tvOS: the buttons are the
+/// state's focusables (Down from the bar lands on the first; Menu goes back to
+/// the bar — the tab has no sub-menu row).
+struct LiveTvAbsentState: View {
+    @Environment(AppState.self) private var appState
+    @Environment(LocalizationManager.self) private var loc
+    @Environment(MenuConfigStore.self) private var menuConfig
+    @Environment(SettingsNavCoordinator.self) private var settingsNav
+
+    @State private var confirmsRemoval = false
+
+    private var isTVOS: Bool {
+        #if os(tvOS)
+        true
+        #else
+        false
+        #endif
+    }
+
+    var body: some View {
+        Group {
+            #if os(iOS)
+            // The largest text sizes outgrow the screen: it scrolls, and is
+            // centred while it fits.
+            GeometryReader { proxy in
+                ScrollView {
+                    state.frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                }
+            }
+            #else
+            state.frame(maxWidth: .infinity, maxHeight: .infinity)
+            #endif
+        }
+    }
+
+    private var state: some View {
+        let canManage = menuConfig.liveTvCanManage
+        return VStack(spacing: CinemaSpacing.spacing3) {
+            Image(systemName: "antenna.radiowaves.left.and.right")
+                .font(.system(size: CinemaScale.pt(56), weight: .regular))
+                .foregroundStyle(CinemaColor.onSurfaceVariant.opacity(0.7))
+                .accessibilityHidden(true)
+
+            Text(loc.localized("liveTv.absent.title"))
+                .font(CinemaFont.dynamicHeadline(.small))
+                .foregroundStyle(CinemaColor.onSurface)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+
+            Text(loc.localized(canManage ? "liveTv.absent.subtitle.manager" : "liveTv.absent.subtitle"))
+                .font(CinemaFont.dynamicBody)
+                .foregroundStyle(CinemaColor.onSurfaceVariant)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(spacing: CinemaSpacing.spacing3) {
+                if LiveTvSettingsVisibility.showsConfigure(canManage: canManage, isTVOS: isTVOS) {
+                    CinemaButton(title: loc.localized("liveTv.absent.configure"), style: .accent) {
+                        LiveTvSettingsRoute.open(appState: appState, settingsNav: settingsNav)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                CinemaButton(title: loc.localized("liveTv.absent.remove"), style: .ghost) {
+                    confirmsRemoval = true
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                // On the button: iOS draws the dialog as a popover pointing
+                // at what opened it.
+                .confirmationDialog(loc.localized("liveTv.remove.title"), isPresented: $confirmsRemoval,
+                                    titleVisibility: .visible) {
+                    Button(loc.localized("liveTv.absent.remove"), role: .destructive) { remove() }
+                    Button(loc.localized("action.cancel"), role: .cancel) {}
+                } message: {
+                    Text(loc.localized("liveTv.remove.message", loc.localized("tab.settings"),
+                                       loc.localized("settings.interface"), loc.localized("settings.interface.menu")))
+                }
+            }
+            .frame(width: buttonWidth)
+            .padding(.top, CinemaSpacing.spacing2)
+            #if os(tvOS)
+            .focusSection()
+            #endif
+        }
+        .padding(.horizontal, CinemaSpacing.spacing6)
+        .padding(.vertical, CinemaSpacing.spacing10)
+    }
+
+    /// Wide enough for the longest label in one line (« Aus dem Menü
+    /// entfernen ») — a short label, never a truncated one.
+    private var buttonWidth: CGFloat {
+        #if os(tvOS)
+        CinemaTVLayout.ctaWidth * 2
+        #else
+        300
+        #endif
+    }
+
+    /// Undoes the request (`removeLiveTvFromMenu`); the bar drops the tab and
+    /// `MainTabView.repairSelection` lands on Accueil. tvOS: the bar is
+    /// frozen while Réglages' menu editor sub-page is open — reachable here
+    /// only by leaving Réglages THROUGH THE BAR with that page open — so it is
+    /// closed first, or « TV » would stay in the bar with no page behind it.
+    private func remove() {
+        #if os(tvOS)
+        if settingsNav.selectedInterfaceSub == .menu { settingsNav.selectedInterfaceSub = nil }
+        #endif
+        menuConfig.removeLiveTvFromMenu()
     }
 }
 

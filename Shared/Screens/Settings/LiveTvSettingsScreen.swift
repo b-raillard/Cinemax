@@ -33,6 +33,29 @@ enum LiveTvSettingsVisibility {
     nonisolated static func showsSourcesNote(canManage: Bool, isTVOS: Bool) -> Bool {
         canManage && isTVOS
     }
+
+    /// « Configurer » in the « TV » tab's empty state (no Live TV on the
+    /// server): a manager, where Réglages → « TV en direct » holds the sources
+    /// door — iPhone and iPad for now (lot 6 brings the sources to Apple TV).
+    nonisolated static func showsConfigure(canManage: Bool, isTVOS: Bool) -> Bool {
+        canManage && !isTVOS
+    }
+}
+
+/// « Configurer » → Réglages → « TV en direct » (the category, not straight to
+/// the sources), from anywhere: the Settings sub-pages are cleared, the
+/// category picked, then the tab selected — `SeerrArrivalWatcher.openRequests`'
+/// pattern (`SettingsNavCoordinator` is the hoisted sub-navigation).
+enum LiveTvSettingsRoute {
+    @MainActor
+    static func open(appState: AppState, settingsNav: SettingsNavCoordinator) {
+        settingsNav.selectedInterfaceSub = nil
+        settingsNav.showsAppIconPage = false
+        settingsNav.requestsUserId = nil
+        settingsNav.requestsPage = nil
+        settingsNav.selectedCategory = .liveTV
+        appState.pendingDeepLinkTabId = MenuEntry.settingsID
+    }
 }
 
 // MARK: - iOS page

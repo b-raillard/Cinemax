@@ -317,16 +317,20 @@ enum MenuTabPolicy {
     /// Séries while the hub is on, `library` while it is off (content-type list
     /// only — the hub never applies to a library list), and « TV » when the
     /// profile is capped (R4, whatever its flag) or when it is OFF while Live
-    /// TV is unavailable — an enabled « TV » is a request and stays, editor
-    /// row included (spec § 9), so after « Retirer du menu » on a server
-    /// without Live TV it is offered again only once the server has it. Every
-    /// count, cap, move and resolution of a custom list skips them.
+    /// TV is unavailable and the account cannot set it up — an enabled « TV »
+    /// is a request and stays, editor row included (spec § 9), and a manager
+    /// (`liveTvCanManage`, owner 01/12: without Live TV on the server « TV » is
+    /// proposed to administrators only) keeps the row to switch it on. So
+    /// after « Retirer du menu » on a server without Live TV a non-manager is
+    /// offered it again only once the server has it. Every count, cap, move
+    /// and resolution of a custom list skips them.
     nonisolated static func hiddenEntryIDs(
         in entries: [MenuEntry], kind: MenuConfigStore.CustomKind, libraryHub: Bool, liveTvAvailable: Bool,
-        liveTvCapped: Bool = false
+        liveTvCapped: Bool = false, liveTvCanManage: Bool = false
     ) -> Set<String> {
         let tvEnabled = entries.contains { $0.id == MenuEntry.liveTvID && $0.enabled }
-        var hidden: Set<String> = liveTvCapped || (!liveTvAvailable && !tvEnabled) ? [MenuEntry.liveTvID] : []
+        let tvHidden = liveTvCapped || (!liveTvAvailable && !tvEnabled && !liveTvCanManage)
+        var hidden: Set<String> = tvHidden ? [MenuEntry.liveTvID] : []
         if kind == .contentType {
             hidden.formUnion(libraryHub ? [MenuEntry.moviesID, MenuEntry.seriesID] : [MenuEntry.libraryHubID])
         }
@@ -447,11 +451,19 @@ final class MenuConfigStore {
     private(set) var liveTvAvailable = false
 
     /// Whether the active profile is age-capped (`LiveTvStore.status ==
-    /// .capped`, R4), mirrored by the root through `setLiveTvCapped`. An input
-    /// like `liveTvAvailable`: never persisted, never written into an entry —
-    /// a capped profile never sees « TV », even one it asked for, and gets its
-    /// request back once uncapped.
+    /// .capped`, R4), mirrored by the root through `setLiveTvCapped`
+    /// (`LiveTvMenuLink.connect`). An input like `liveTvAvailable`: never
+    /// persisted, never written into an entry — a capped profile never sees
+    /// « TV », even one it asked for, and gets its request back once uncapped.
     private(set) var liveTvCapped = false
+
+    /// Whether the signed-in account can set Live TV up
+    /// (`LiveTvSettingsVisibility.canManage`: administrator AND Live TV
+    /// management), fed by the root through `setLiveTvCanManage`
+    /// (`LiveTvMenuLink.syncCanManage`). An input: never persisted. Keeps the
+    /// custom editor's « TV » row for a manager on a server without Live TV
+    /// (`MenuTabPolicy.hiddenEntryIDs`); the default bar's row reads it too.
+    private(set) var liveTvCanManage = false
 
     /// « TV » asked for in the DEFAULT bar (`MenuProfile.liveTvInBar`, per
     /// account; 5-slot bars with the hub only — `MenuTabPolicy.defaultIDs`).
@@ -624,11 +636,21 @@ final class MenuConfigStore {
     }
 
     /// The active profile became age-capped or stopped being (`LiveTvStore`'s
-    /// `onStatusChanged`: `.capped`). Recomputes the bar; persists nothing and
+    /// `onStatusChanged`: `.capped`, wired by `LiveTvMenuLink.connect` in
+    /// `AppNavigation.bootstrap()`). Recomputes the bar; persists nothing and
     /// mutates no stored entry — the request survives the cap.
     func setLiveTvCapped(_ capped: Bool) {
         guard liveTvCapped != capped else { return }
         liveTvCapped = capped
+        recomputeResolvedTabs()
+    }
+
+    /// The signed-in account became a Live TV manager or stopped being one
+    /// (`LiveTvMenuLink.syncCanManage`). Recomputes; persists nothing and
+    /// mutates no stored entry.
+    func setLiveTvCanManage(_ canManage: Bool) {
+        guard liveTvCanManage != canManage else { return }
+        liveTvCanManage = canManage
         recomputeResolvedTabs()
     }
 
@@ -688,8 +710,8 @@ final class MenuConfigStore {
 
     /// The active list as the editor shows it: without its hidden entries
     /// (`MenuTabPolicy.hiddenEntryIDs` — « TV » when capped, or off while Live
-    /// TV is unavailable; Films and Séries under the hub, `library` without it). `move` / `moveBy`
-    /// take positions in THIS list.
+    /// TV is unavailable to a non-manager; Films and Séries under the hub,
+    /// `library` without it). `move` / `moveBy` take positions in THIS list.
     var editableEntries: [MenuEntry] {
         let entries = customKind == .contentType ? contentTypeEntries : libraryEntries
         let hidden = hiddenIDs(in: entries, kind: customKind)
@@ -699,7 +721,8 @@ final class MenuConfigStore {
     /// The entries of a `kind` list the user cannot see right now.
     private func hiddenIDs(in entries: [MenuEntry], kind: CustomKind) -> Set<String> {
         MenuTabPolicy.hiddenEntryIDs(in: entries, kind: kind, libraryHub: libraryHub,
-                                     liveTvAvailable: liveTvAvailable, liveTvCapped: liveTvCapped)
+                                     liveTvAvailable: liveTvAvailable, liveTvCapped: liveTvCapped,
+                                     liveTvCanManage: liveTvCanManage)
     }
 
     func attach(apiClient: any LibraryAPI, userId: String?) {
@@ -758,8 +781,12 @@ final class MenuConfigStore {
         let profile: MenuProfile
         if let stored = profiles[profileId] {
             profile = stored
-        } else if profileId != serverId, let serverProfile = profiles[serverId] {
-            // First activation of this account: start from its server's menu.
+        } else if profileId != serverId, var serverProfile = profiles[serverId] {
+            // First activation of this account: start from its server's menu
+            // — its arrangement, never its « TV » request: `liveTvInBar` is
+            // the account's own act (a ticked custom entry is the arrangement
+            // and comes along, as before).
+            serverProfile.liveTvInBar = false
             profile = serverProfile
             profiles[profileId] = serverProfile
             dirty = true

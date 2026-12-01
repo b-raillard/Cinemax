@@ -175,6 +175,13 @@
 "liveTv.schedule" = "Programme de la chaîne";
 "liveTv.schedule.short" = "Programme";
 "liveTv.allChannels" = "Toutes les chaînes";
+"liveTv.absent.title" = "Pas de TV en direct sur ce serveur";
+"liveTv.absent.subtitle" = "Ce serveur ne propose pas de chaînes pour le moment.";
+"liveTv.absent.subtitle.manager" = "Ajoutez une liste de chaînes pour proposer la TV en direct.";
+"liveTv.absent.configure" = "Configurer";
+"liveTv.absent.remove" = "Retirer du menu";
+"liveTv.remove.title" = "Retirer l'onglet TV ?";
+"liveTv.remove.message" = "Quand ce serveur proposera la TV en direct, vous pourrez le remettre dans %1$@ → %2$@ → %3$@.";
 "liveTv.yourChannels" = "Vos chaînes";
 "liveTv.onNow" = "En ce moment";
 "liveTv.category.movies" = "Films en ce moment";
@@ -394,6 +401,8 @@
 "menu.libraryHub" = "Regrouper Films, Séries, Collections et Playlists";
 "menu.libraryHub.footer" = "Un seul onglet « Bibliothèque » remplace Films et Séries, et donne aussi accès à vos collections et à vos playlists.";
 "menu.libraryHub.libraryMode" = "Le menu par bibliothèque donne déjà un onglet à chaque bibliothèque : le regroupement ne s'y applique pas.";
+"menu.liveTvInBar" = "Afficher l'onglet TV";
+"menu.liveTvInBar.footer" = "L'onglet TV prend la place libérée par le regroupement.";
 "menu.entry.required" = "Requis";
 "menu.entry.reorder.up" = "Monter";
 "menu.entry.reorder.down" = "Descendre";

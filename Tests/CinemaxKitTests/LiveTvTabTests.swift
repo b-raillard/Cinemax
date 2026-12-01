@@ -1089,6 +1089,16 @@ struct LiveTvSettingsVisibilityTests {
         #expect(!LiveTvSettingsVisibility.canManage(policy(admin: nil, manage: nil)))
         #expect(!LiveTvSettingsVisibility.canManage(nil))
     }
+
+    /// « Configurer » in the « TV » tab's empty state: a manager on iPhone /
+    /// iPad (Réglages → « TV en direct » holds the sources door there); not on
+    /// Apple TV until lot 6 brings the sources there; never a non-manager.
+    @Test func configureOnlyForAManagerOnIPhoneAndIPad() {
+        #expect(LiveTvSettingsVisibility.showsConfigure(canManage: true, isTVOS: false))
+        #expect(!LiveTvSettingsVisibility.showsConfigure(canManage: true, isTVOS: true))
+        #expect(!LiveTvSettingsVisibility.showsConfigure(canManage: false, isTVOS: false))
+        #expect(!LiveTvSettingsVisibility.showsConfigure(canManage: false, isTVOS: true))
+    }
 }
 
 #if os(iOS)
@@ -1387,5 +1397,226 @@ struct LiveTvStatusTests {
         await store.refresh(using: app)
         #expect(store.status == .unknown)
         #expect(recorder.statuses == [.available, .unknown])
+    }
+
+    // MARK: Task 8 — the root wiring (`LiveTvMenuLink`), the cap known at once
+
+    private static let hubTabs = ["home", "library", "search", "settings"]
+    private static let hubTabsWithTv = ["home", "library", "livetv", "search", "settings"]
+
+    /// An iPhone menu, default mode, hub on, « TV » asked for — the bar that
+    /// shows a requested « TV » without Live TV.
+    @MainActor
+    private func requestingMenu() -> MenuConfigStore {
+        let menu = MenuConfigStore(capacity: 5, defaults: .isolatedForTesting())
+        menu.activate(serverId: "s", knownServerIds: ["s"])
+        menu.setLibraryHub(true)
+        menu.setLiveTvInBar(true)
+        return menu
+    }
+
+    /// Every status the store emits, with the bar right after it (the menu's
+    /// link runs first): what any render could have seen.
+    @MainActor
+    private final class BarRecorder {
+        var steps: [(status: LiveTvStatus, tabs: [String])] = []
+    }
+
+    @MainActor
+    private func recordBar(_ store: LiveTvStore, _ menu: MenuConfigStore) -> BarRecorder {
+        let recorder = BarRecorder()
+        let link = store.onStatusChanged
+        store.onStatusChanged = { status in
+            link(status)
+            recorder.steps.append((status, menu.resolvedTabs.map(\.id)))
+        }
+        return recorder
+    }
+
+    @MainActor @Test func aCappedStatusHidesARequestedTvAndUncappingBringsItBack() async {
+        let (app, api) = signedInApp()
+        api.stubbedLiveChannels = []                         // the server has no channel: requested « TV » stays
+        // Default bar with the hub.
+        let menu = requestingMenu()
+        // Custom content-type menu with « TV » ticked.
+        let custom = MenuConfigStore(capacity: 5, defaults: .isolatedForTesting())
+        custom.activate(serverId: "s", knownServerIds: ["s"])
+        custom.setMode(.custom)
+        custom.setLiveTvAvailable(true)
+        #expect(custom.toggle(MenuEntry.seriesID) == .disabled)
+        #expect(custom.toggle(MenuEntry.liveTvID) == .enabled)
+
+        let store = LiveTvStore()
+        LiveTvMenuLink.connect(store, to: menu)
+        await store.refresh(using: app)
+        #expect(store.status == .absent)
+        #expect(menu.resolvedTabs.map(\.id) == Self.hubTabsWithTv)
+        let other = LiveTvStore()
+        LiveTvMenuLink.connect(other, to: custom)
+        await other.refresh(using: app)
+        #expect(custom.resolvedTabs.map(\.id) == ["home", "movies", "livetv", "search", "settings"])
+
+        app.settingsDefaults.set(12, forKey: SettingsKey.privacyMaxContentAge)
+        await store.refresh(using: app)
+        await other.refresh(using: app)
+        #expect(store.status == .capped)
+        #expect(menu.liveTvCapped && custom.liveTvCapped)
+        #expect(menu.resolvedTabs.map(\.id) == Self.hubTabs, "default bar: a capped profile never sees « TV »")
+        #expect(custom.resolvedTabs.map(\.id) == ["home", "movies", "search", "settings"], "custom menu too")
+        #expect(menu.liveTvInBar, "the request survives the cap")
+
+        app.settingsDefaults.set(0, forKey: SettingsKey.privacyMaxContentAge)
+        await store.refresh(using: app)
+        await other.refresh(using: app)
+        #expect(!menu.liveTvCapped && !custom.liveTvCapped)
+        #expect(menu.resolvedTabs.map(\.id) == Self.hubTabsWithTv, "uncapped: the request is back")
+        #expect(custom.resolvedTabs.map(\.id) == ["home", "movies", "livetv", "search", "settings"])
+    }
+
+    /// The root's switch path: `reset(using:)` then a refresh in its own task.
+    /// A capped account's « TV » is never in the bar between the two — the
+    /// status goes straight to `.capped`, never through `.unknown` — WHEN the
+    /// cap is known locally. At a real switch only the device cap is: the new
+    /// user's record (the server cap) is read after the reset, so the legs
+    /// below that pre-load it model the state once `refreshCurrentUser` has
+    /// answered, not the switch itself (`anUnreadPolicyIsNoServerCap`).
+    @MainActor @Test func afterAResetACappedProfilesTabNeverAppears() async {
+        // Device cap, then a server cap whose policy is known: both local.
+        for serverCapped in [false, true] {
+            let (app, api) = signedInApp(policy: livePolicy(maxRating: serverCapped ? 12 : nil))
+            if !serverCapped { app.settingsDefaults.set(12, forKey: SettingsKey.privacyMaxContentAge) }
+            api.stubbedLiveChannels = [liveChannel("c1")]
+            let menu = requestingMenu()
+            let store = LiveTvStore()
+            LiveTvMenuLink.connect(store, to: menu)
+            let recorder = recordBar(store, menu)
+
+            // Launch: the seed right after `restoreSession`, before any answer.
+            store.applyKnownCap(using: app)
+            #expect(store.status == .capped)
+            #expect(menu.resolvedTabs.map(\.id) == Self.hubTabs)
+
+            store.reset(using: app)                          // account / user observer
+            #expect(store.status == .capped)
+            #expect(menu.resolvedTabs.map(\.id) == Self.hubTabs)
+            await store.refresh(using: app)                  // the next answer
+            #expect(store.status == .capped)
+            #expect(api.liveChannelsCallCount == 0, "a capped profile asks nothing")
+            #expect(recorder.steps.map(\.status) == [.capped], "never through .unknown")
+            #expect(recorder.steps.allSatisfy { !$0.tabs.contains(MenuEntry.liveTvID) })
+        }
+
+        // From an uncapped account with Live TV to a capped one: the bar never
+        // shows « TV » once the switch has started.
+        let (app, api) = signedInApp()
+        api.stubbedLiveChannels = [liveChannel("c1")]
+        let menu = requestingMenu()
+        let store = LiveTvStore()
+        LiveTvMenuLink.connect(store, to: menu)
+        await store.refresh(using: app)
+        #expect(menu.resolvedTabs.map(\.id) == Self.hubTabsWithTv)
+        let recorder = recordBar(store, menu)
+        var capped = UserDto()
+        capped.id = "u2"
+        capped.policy = livePolicy(maxRating: 12)
+        app.currentUserId = "u2"
+        app.currentUser = capped
+        store.reset(using: app)
+        await store.refresh(using: app)
+        #expect(recorder.steps.map(\.status) == [.capped])
+        #expect(recorder.steps.allSatisfy { !$0.tabs.contains(MenuEntry.liveTvID) })
+        #expect(api.liveChannelsCallCount == 1, "only the first account's read")
+    }
+
+    /// The default chosen for a cap that is not known yet: the server's cap
+    /// arrives with the user record, so an unread policy is NO server cap —
+    /// the requested « TV » shows (no launch flash for every uncapped user);
+    /// the device cap still applies at once.
+    @MainActor @Test func anUnreadPolicyIsNoServerCap() async {
+        let (app, _) = signedInApp(policy: nil)
+        let menu = requestingMenu()
+        let store = LiveTvStore()
+        LiveTvMenuLink.connect(store, to: menu)
+        store.reset(using: app)
+        store.applyKnownCap(using: app)
+        #expect(store.status == .unknown)
+        #expect(menu.resolvedTabs.map(\.id) == Self.hubTabsWithTv)
+
+        app.settingsDefaults.set(12, forKey: SettingsKey.privacyMaxContentAge)
+        store.reset(using: app)
+        #expect(store.status == .capped)
+        #expect(menu.resolvedTabs.map(\.id) == Self.hubTabs)
+
+        // Signed out: never capped, whatever the device says.
+        app.currentUserId = nil
+        store.reset(using: app)
+        #expect(store.status == .unknown)
+    }
+
+    /// A cap set while a read that started uncapped is out: the cap wins,
+    /// the late answer is dropped.
+    @MainActor @Test func aKnownCapSupersedesARefreshInFlight() async {
+        let (app, api) = signedInApp()
+        api.stubbedLiveChannels = [liveChannel("c1")]
+        let store = LiveTvStore()
+        let gate = TestLatch()
+        api.onGetLiveTvChannels = { await gate.wait() }
+        let pending = Task { await store.refresh(using: app) }
+        #expect(await eventually { api.liveChannelsCallCount == 1 })
+        app.settingsDefaults.set(12, forKey: SettingsKey.privacyMaxContentAge)
+        store.applyKnownCap(using: app)
+        gate.open()
+        await pending.value
+        #expect(store.status == .capped)
+        #expect(store.channels.isEmpty)
+    }
+
+    /// The empty state never flips to the generic error on a flaky read: a
+    /// failed read after a definite no keeps it; a reset forgets it; an
+    /// unknown alone never shows it.
+    @MainActor @Test func theAbsentStateSurvivesAFailedRead() async {
+        let (app, api) = signedInApp()
+        let store = LiveTvStore()
+        api.liveChannelsError = MockError.genericFailure
+        await store.refresh(using: app)
+        #expect(store.status == .unknown)
+        #expect(!store.showsAbsentState, "an unknown is never « absent »")
+
+        api.liveChannelsError = nil
+        api.stubbedLiveChannels = []
+        await store.refresh(using: app)
+        #expect(store.status == .absent)
+        #expect(store.showsAbsentState)
+
+        api.liveChannelsError = MockError.genericFailure
+        await store.refresh(using: app)
+        #expect(store.status == .unknown, "the formula: only a confirmed yes survives a failed read")
+        #expect(store.lastKnownStatus == .absent)
+        #expect(store.showsAbsentState, "the page keeps its empty state")
+
+        api.liveChannelsError = nil
+        api.stubbedLiveChannels = [liveChannel("c1")]
+        await store.refresh(using: app)
+        #expect(!store.showsAbsentState)
+
+        api.stubbedLiveChannels = []
+        await store.refresh(using: app)
+        store.reset(using: app)
+        #expect(store.lastKnownStatus == .unknown)
+        #expect(!store.showsAbsentState, "another account knows nothing yet")
+    }
+
+    /// The manager input follows the signed-in user's record only.
+    @MainActor @Test func canManageFollowsTheSignedInUser() {
+        var policy = livePolicy()
+        policy.isAdministrator = true
+        policy.enableLiveTvManagement = true
+        let (app, _) = signedInApp(policy: policy)
+        let menu = MenuConfigStore(capacity: 5, defaults: .isolatedForTesting())
+        LiveTvMenuLink.syncCanManage(menu, appState: app)
+        #expect(menu.liveTvCanManage)
+        app.currentUserId = "u2"                              // the record is still u1's
+        LiveTvMenuLink.syncCanManage(menu, appState: app)
+        #expect(!menu.liveTvCanManage)
     }
 }

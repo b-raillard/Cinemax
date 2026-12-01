@@ -275,9 +275,17 @@ extension MenuSettingsScreen {
             } else {
                 let isFocused = focusedItem == .toggle(toggleKey)
                 Button {
+                    let neighbour = neighbourFocus(of: entry)
                     let result = store.toggle(entry.id)
                     if result == .refusedCapReached {
                         toasts.info(String(format: loc.localized("menu.maxReached"), store.enableLimit(for: entry.id)))
+                    }
+                    // The row can leave the list under the focus (« TV »
+                    // switched off by a non-manager on a server without Live
+                    // TV, `MenuTabPolicy.hiddenEntryIDs`): focus its
+                    // neighbour, never the top of the page.
+                    if let neighbour, !activeEntries.contains(where: { $0.id == entry.id }) {
+                        focusedItem = neighbour
                     }
                 } label: {
                     CinemaToggleIndicator(isOn: entry.enabled, accent: themeManager.accent, animated: motionEffects)
@@ -322,6 +330,21 @@ extension MenuSettingsScreen {
         )
         .accessibilityLabel(entryLabel(entry))
         .accessibilityIdentifier(key)
+    }
+
+    /// The first focusable of the row after `entry` (else before it) in the
+    /// visible list: its toggle, or — a mandatory row has none — its enabled
+    /// move button.
+    private func neighbourFocus(of entry: MenuEntry) -> SettingsFocus? {
+        let entries = activeEntries
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return nil }
+        let at = index + 1 < entries.count ? index + 1 : index - 1
+        guard entries.indices.contains(at) else { return nil }
+        let neighbour = entries[at]
+        // Its index once `entry` has left the list.
+        let newIndex = at > index ? at - 1 : at
+        if !neighbour.isMandatory { return .toggle("menu.toggle.\(neighbour.id)") }
+        return .toggle(newIndex > 0 ? "menu.up.\(neighbour.id)" : "menu.down.\(neighbour.id)")
     }
 
     @ViewBuilder

@@ -65,6 +65,16 @@ final class LiveTvStore {
     private(set) var status: LiveTvStatus = .unknown
     /// The tab's content exists: `status == .available`.
     var isAvailable: Bool { status == .available }
+    /// The last answer that was not `.unknown`, forgotten by `reset()` (a new
+    /// account knows nothing yet). Written only by `apply(status:)`.
+    private(set) var lastKnownStatus: LiveTvStatus = .unknown
+    /// The « TV » page shows its empty state (« Retirer du menu »): the server
+    /// said no — or a later read failed after that no (a failed read after
+    /// `.absent` is `.unknown` by the formula; a flaky foreground must not
+    /// flip the empty state to the generic error). Never on a plain unknown.
+    var showsAbsentState: Bool {
+        status == .absent || (status == .unknown && lastKnownStatus == .absent)
+    }
     private(set) var channels: [LiveChannel] = []
     private(set) var airing: [LiveProgramme] = []
     /// A guide answer exists (an empty one = the server has no guide).
@@ -77,11 +87,12 @@ final class LiveTvStore {
     let favourites: LiveFavouriteToggle
 
     /// Called on every real flip of `isAvailable` (never for an equal write).
-    /// Wired to the menu by the root (Task 3); a no-op until then.
+    /// Wired to the menu by the root (`LiveTvMenuLink.connect`).
     @ObservationIgnored var onAvailabilityChanged: @MainActor (Bool) -> Void = { _ in }
     /// Called on every real change of `status` (never for an equal write) —
     /// what the menu needs beyond availability: `.capped` hides a requested
-    /// « TV », `.absent` lets it stay with its empty state.
+    /// « TV », `.absent` lets it stay with its empty state. Wired to the
+    /// menu's cap input by the root (`LiveTvMenuLink.connect`).
     @ObservationIgnored var onStatusChanged: @MainActor (LiveTvStatus) -> Void = { _ in }
 
     /// This session has seen a definite yes and no definite no since. In
@@ -109,12 +120,9 @@ final class LiveTvStore {
             apply(status: .unknown)
             return
         }
-        let user = appState.currentUser
-        let policy = user?.id == userId ? user?.policy : nil
+        let policy = Self.currentPolicy(appState)
         let policyAllows = policy?.enableLiveTvAccess
-        let ageCapped = SeerrAccess.isAgeCapped(
-            deviceMaxAge: appState.settingsDefaults.integer(forKey: SettingsKey.privacyMaxContentAge),
-            policy: policy)
+        let ageCapped = Self.isAgeCapped(appState, policy: policy)
 
         var channelCount: Int?
         var fresh: [LiveChannel]?
@@ -166,14 +174,56 @@ final class LiveTvStore {
     }
 
     /// Sign-out / account switch: everything back to `.unknown`, the session's
-    /// confirmation forgotten, any answer in flight dropped.
-    func reset() {
+    /// confirmation forgotten, any answer in flight dropped. Given the app
+    /// state, the account now signed in is `.capped` AT ONCE when its cap is
+    /// known without the network (`knownCap`) — straight from `.capped` to
+    /// `.capped` for a capped account, never through `.unknown`, so a
+    /// requested « TV » never shows to a capped profile (R4) while the
+    /// follow-up `refresh` is on its way.
+    func reset(using appState: AppState? = nil) {
         generation &+= 1
         confirmedThisSession = false
-        apply(status: .unknown)
+        lastKnownStatus = .unknown
+        let capped = appState.map(Self.knownCap) ?? false
+        apply(status: capped ? .capped : .unknown)
+    }
+
+    /// The cap is a LOCAL fact (R4): the device cap is read from the app's
+    /// defaults, the server's `maxParentalRating` from the policy
+    /// `refreshCurrentUser` last read — no request. Applies `.capped` at once
+    /// when it says so, superseding a refresh in flight that started
+    /// uncapped; otherwise changes nothing (the next `refresh` decides).
+    /// Called by the root right after `restoreSession` and on a cap change.
+    func applyKnownCap(using appState: AppState) {
+        guard Self.knownCap(appState) else { return }
+        refreshPass &+= 1
+        apply(status: .capped)
+    }
+
+    /// Whether the signed-in account is capped by what is known without the
+    /// network. The server's cap is unknown until the user record is read
+    /// (`currentUser` is not stored — at launch it arrives with the first
+    /// `refreshCurrentUser`): an unread policy counts as NO server cap, the
+    /// device cap alone applies (`docs/rules/live-tv.md`, « who sees the tab »).
+    static func knownCap(_ appState: AppState) -> Bool {
+        guard let userId = appState.currentUserId, !userId.isEmpty else { return false }
+        return isAgeCapped(appState, policy: currentPolicy(appState))
+    }
+
+    /// The signed-in user's policy, as `refreshCurrentUser` last read it —
+    /// nil when the record is not read yet or belongs to the account left.
+    static func currentPolicy(_ appState: AppState) -> UserPolicy? {
+        let user = appState.currentUser
+        return user?.id != nil && user?.id == appState.currentUserId ? user?.policy : nil
     }
 
     // MARK: Private
+
+    private static func isAgeCapped(_ appState: AppState, policy: UserPolicy?) -> Bool {
+        SeerrAccess.isAgeCapped(
+            deviceMaxAge: appState.settingsDefaults.integer(forKey: SettingsKey.privacyMaxContentAge),
+            policy: policy)
+    }
 
     private func isCurrent(_ pass: (generation: Int, refresh: Int)) -> Bool {
         generation == pass.generation && refreshPass == pass.refresh
@@ -193,11 +243,38 @@ final class LiveTvStore {
             if !airing.isEmpty { airing = [] }
             if airingLoaded { airingLoaded = false }
         }
+        if newStatus != .unknown, lastKnownStatus != newStatus { lastKnownStatus = newStatus }
         guard status != newStatus else { return }
         let wasAvailable = isAvailable
         status = newStatus
         onStatusChanged(newStatus)
         if wasAvailable != available { onAvailabilityChanged(available) }
+    }
+}
+
+// MARK: - The menu's Live TV inputs
+
+/// How the root ties Live TV to the bar (`AppNavigation.bootstrap()` calls it;
+/// the tests call the same function). Both objects are process singletons:
+/// captured strongly.
+@MainActor
+enum LiveTvMenuLink {
+    /// The menu's two status inputs follow the store — availability (the
+    /// Apple TV default bar, the editor row) and the cap (R4: a requested
+    /// « TV » is hidden) — and are seeded at once: `bootstrap` can re-run
+    /// with the store already answered.
+    static func connect(_ liveTv: LiveTvStore, to menu: MenuConfigStore) {
+        liveTv.onAvailabilityChanged = { available in menu.setLiveTvAvailable(available) }
+        liveTv.onStatusChanged = { status in menu.setLiveTvCapped(status == .capped) }
+        menu.setLiveTvAvailable(liveTv.isAvailable)
+        menu.setLiveTvCapped(liveTv.status == .capped)
+    }
+
+    /// The menu's manager input: `LiveTvSettingsVisibility.canManage` of the
+    /// signed-in user's policy (nil — not read yet, another account's — is
+    /// no). Fed by the root wherever the user record or the account changes.
+    static func syncCanManage(_ menu: MenuConfigStore, appState: AppState) {
+        menu.setLiveTvCanManage(LiveTvSettingsVisibility.canManage(LiveTvStore.currentPolicy(appState)))
     }
 }
 

@@ -175,6 +175,13 @@
 "liveTv.schedule" = "Channel schedule";
 "liveTv.schedule.short" = "Schedule";
 "liveTv.allChannels" = "All channels";
+"liveTv.absent.title" = "No live TV on this server";
+"liveTv.absent.subtitle" = "This server offers no channels for now.";
+"liveTv.absent.subtitle.manager" = "Add a channel list to offer live TV.";
+"liveTv.absent.configure" = "Set up";
+"liveTv.absent.remove" = "Remove from menu";
+"liveTv.remove.title" = "Remove the Live TV tab?";
+"liveTv.remove.message" = "Once this server offers live TV, you can put it back in %1$@ → %2$@ → %3$@.";
 "liveTv.yourChannels" = "Your channels";
 "liveTv.onNow" = "On now";
 "liveTv.category.movies" = "Movies on now";
@@ -851,6 +858,8 @@
 "menu.libraryHub" = "Group Movies, TV Shows, Collections and Playlists";
 "menu.libraryHub.footer" = "A single “Library” tab replaces Movies and TV Shows, and also opens your collections and playlists.";
 "menu.libraryHub.libraryMode" = "The by-library menu already gives each library its own tab: grouping does not apply there.";
+"menu.liveTvInBar" = "Show the Live TV tab";
+"menu.liveTvInBar.footer" = "The Live TV tab takes the slot freed by grouping.";
 "menu.entry.required" = "Required";
 "menu.entry.reorder.up" = "Move up";
 "menu.entry.reorder.down" = "Move down";

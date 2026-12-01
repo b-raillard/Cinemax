@@ -175,6 +175,13 @@
 "liveTv.schedule" = "Senderprogramm";
 "liveTv.schedule.short" = "Programm";
 "liveTv.allChannels" = "Alle Sender";
+"liveTv.absent.title" = "Kein Live-TV auf diesem Server";
+"liveTv.absent.subtitle" = "Dieser Server bietet zurzeit keine Sender an.";
+"liveTv.absent.subtitle.manager" = "Füge eine Senderliste hinzu, um Live-TV anzubieten.";
+"liveTv.absent.configure" = "Einrichten";
+"liveTv.absent.remove" = "Aus dem Menü entfernen";
+"liveTv.remove.title" = "Tab „Live-TV“ entfernen?";
+"liveTv.remove.message" = "Sobald dieser Server Live-TV anbietet, kannst du ihn unter %1$@ → %2$@ → %3$@ wieder hinzufügen.";
 "liveTv.yourChannels" = "Deine Sender";
 "liveTv.onNow" = "Läuft gerade";
 "liveTv.category.movies" = "Filme gerade";
@@ -851,6 +858,8 @@
 "menu.libraryHub" = "Filme, Serien, Sammlungen und Playlists zusammenfassen";
 "menu.libraryHub.footer" = "Ein einziger Tab „Mediathek“ ersetzt Filme und Serien und öffnet auch deine Sammlungen und Playlists.";
 "menu.libraryHub.libraryMode" = "Das Menü nach Mediathek gibt schon jeder Mediathek einen eigenen Tab: Die Zusammenfassung gilt dort nicht.";
+"menu.liveTvInBar" = "Tab „Live-TV“ anzeigen";
+"menu.liveTvInBar.footer" = "Der Tab „Live-TV“ nimmt den Platz ein, den das Zusammenfassen frei macht.";
 "menu.entry.required" = "Erforderlich";
 "menu.entry.reorder.up" = "Nach oben";
 "menu.entry.reorder.down" = "Nach unten";

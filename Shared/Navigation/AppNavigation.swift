@@ -293,7 +293,10 @@ struct AppNavigation: View {
         // (`refreshCurrentUser`, directly or after a re-validation) —
         // unless the launch has not yet decided who is watching
         // (`arrivalGate`, released below).
-        appState.onCurrentUserRefreshed = { [seerr, liveTv, appState, toasts, loc, settingsNav] in
+        appState.onCurrentUserRefreshed = { [seerr, liveTv, menuConfig, appState, toasts, loc, settingsNav] in
+            // The freshly read policy says who manages Live TV (the menu
+            // editor's « TV » row), at once.
+            LiveTvMenuLink.syncCanManage(menuConfig, appState: appState)
             // Live TV re-reads the freshly read policy (`maxParentalRating`
             // included) and the channel list — in its own task, so a slow
             // Seerr never holds the tab back.
@@ -315,17 +318,16 @@ struct AppNavigation: View {
         // and Live TV (a cap hides it, R4; setting one hides it at once).
         appState.onAgeCapChanged = { [seerr, liveTv, appState] in
             Task { await seerr.reload(appState: appState) }
+            // A cap set here is known at once (no request): « TV » goes now.
+            liveTv.applyKnownCap(using: appState)
             Task { await liveTv.refresh(using: appState) }
         }
-        // « TV » in the bar follows Live TV's availability: the default bar
-        // of an Apple TV gains it, a custom menu offers its row
-        // (`MenuTabPolicy`). Both process singletons: captured strongly.
-        // Seeded at once — `bootstrap` can re-run with the store already
-        // answered.
-        liveTv.onAvailabilityChanged = { [menuConfig] available in
-            menuConfig.setLiveTvAvailable(available)
-        }
-        menuConfig.setLiveTvAvailable(liveTv.isAvailable)
+        // « TV » in the bar follows Live TV's status: availability (the
+        // default bar of an Apple TV gains it, a custom menu offers its row)
+        // and the cap (a requested « TV » is hidden from a capped profile,
+        // R4) — `MenuTabPolicy`. Seeded at once: `bootstrap` can re-run with
+        // the store already answered.
+        LiveTvMenuLink.connect(liveTv, to: menuConfig)
         // The account the app is on RIGHT NOW: between `applyActiveServer`
         // and the reset, the session serves nothing of the previous one.
         seerr.activeAccountKeyProvider = { [appState] in appState.activeAccountKey }
@@ -358,6 +360,12 @@ struct AppNavigation: View {
             Task { await serverRoute.evaluate(.addressChanged) }
         }
         await appState.restoreSession()
+        // The restored account's cap is known without the network (the
+        // device cap; the server's arrives with the user record): applied
+        // in this slice, before the bar first renders below, so a requested
+        // « TV » never shows to a capped profile (R4). Same slice: who manages.
+        liveTv.applyKnownCap(using: appState)
+        LiveTvMenuLink.syncCanManage(menuConfig, appState: appState)
         // An install that already knows a server is not a first run whatever
         // the flag says — it upgraded from a version without onboarding.
         // Latching here is what keeps that user out for good: without it,
@@ -660,7 +668,10 @@ struct AppNavigation: View {
         // confirmation forgotten, any answer in flight dropped — then asked
         // again for the account now on (this also repairs a reset that lands
         // after the `onCurrentUserRefreshed` refresh of the same switch).
-        liveTv.reset()
+        // The new account's cap and manager right apply in this same turn
+        // (`reset(using:)`): no render sees a capped profile's « TV ».
+        liveTv.reset(using: appState)
+        LiveTvMenuLink.syncCanManage(menuConfig, appState: appState)
         if newKey != nil {
             Task { [liveTv, appState] in await liveTv.refresh(using: appState) }
         }
@@ -709,7 +720,8 @@ struct AppNavigation: View {
         // whoever is signed in now; on the healthy path this repeats the
         // account handler's pair — the generation drops its answer.
         if oldId != newId {
-            liveTv.reset()
+            liveTv.reset(using: appState)
+            LiveTvMenuLink.syncCanManage(menuConfig, appState: appState)
             if newId != nil {
                 Task { [liveTv, appState] in await liveTv.refresh(using: appState) }
             }

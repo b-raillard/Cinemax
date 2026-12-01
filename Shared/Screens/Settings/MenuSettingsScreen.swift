@@ -76,10 +76,11 @@ struct MenuSettingsScreen: View {
         }
     }
 
-    /// Active list driven by `customKind`, as the editor shows it: the « TV »
-    /// row only while the account has Live TV (`MenuConfigStore.liveTvAvailable`,
-    /// mirrored from `LiveTvStore.isAvailable`). Reorders take positions in
-    /// THIS list — the store maps them around the hidden entry.
+    /// Active list driven by `customKind`, as the editor shows it
+    /// (`MenuConfigStore.editableEntries`): the « TV » row while the account
+    /// has Live TV, while « TV » is switched on (a request stays, spec § 9), or
+    /// for a manager (`liveTvCanManage`) — never for a capped profile. Reorders
+    /// take positions in THIS list — the store maps them around a hidden entry.
     var activeEntries: [MenuEntry] {
         store.editableEntries
     }

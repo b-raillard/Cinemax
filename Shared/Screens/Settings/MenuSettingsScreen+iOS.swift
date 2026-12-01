@@ -90,11 +90,67 @@ extension MenuSettingsScreen {
                 guard applies else { return }
                 store.setLibraryHub(!isOn)
             }
+
+            if offersLiveTvInBar {
+                liveTvInBarRow
+            }
         } footer: {
-            Text(loc.localized(applies ? "menu.libraryHub.footer" : "menu.libraryHub.libraryMode"))
-                .font(CinemaFont.dynamicLabel(.medium))
-                .foregroundStyle(CinemaColor.onSurfaceVariant)
+            VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
+                Text(loc.localized(applies ? "menu.libraryHub.footer" : "menu.libraryHub.libraryMode"))
+                if offersLiveTvInBar {
+                    Text(loc.localized("menu.liveTvInBar.footer"))
+                }
+            }
+            .font(CinemaFont.dynamicLabel(.medium))
+            .foregroundStyle(CinemaColor.onSurfaceVariant)
         }
+    }
+
+    /// « Afficher l'onglet TV » (`MenuTabPolicy.offersLiveTvInBar`): the
+    /// default bar of an iPhone / iPad, the hub on (it frees the slot), never
+    /// a capped profile; while Live TV is available, while « TV » is already
+    /// asked for (to take it back out), or to a manager without it (owner,
+    /// 01/12). Availability is the store's: a confirmed yes survives a failed
+    /// read, so the row never leaves on a flaky foreground; while it is not
+    /// known yet (launch, an account change) a non-manager's row waits for
+    /// the answer.
+    private var offersLiveTvInBar: Bool {
+        MenuTabPolicy.offersLiveTvInBar(
+            capacity: store.capacity, mode: store.mode, libraryHub: store.libraryHub,
+            available: store.liveTvAvailable, capped: store.liveTvCapped,
+            inBar: store.liveTvInBar, canManage: store.liveTvCanManage)
+    }
+
+    /// The row itself (`MenuConfigStore.setLiveTvInBar`), in the hub row's
+    /// shape: the whole row is the button, the indicator plain content.
+    private var liveTvInBarRow: some View {
+        let isOn = store.liveTvInBar
+        let label = loc.localized("menu.liveTvInBar")
+        return Button {
+            store.setLiveTvInBar(!isOn)
+        } label: {
+            SettingsRowAdaptiveLayout {
+                HStack(spacing: CinemaSpacing.spacing3) {
+                    iOSRowIcon(systemName: "antenna.radiowaves.left.and.right", color: themeManager.accent)
+                    Text(label)
+                        .font(CinemaFont.dynamicLabel(.large))
+                        .foregroundStyle(CinemaColor.onSurface)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } control: {
+                CinemaToggleIndicator(isOn: isOn, accent: themeManager.accent, animated: motionEffects)
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .sensoryFeedback(.selection, trigger: isOn)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(loc.localized(isOn ? "a11y.toggle.on" : "a11y.toggle.off"))
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityAction { store.setLiveTvInBar(!isOn) }
     }
 
     // MARK: - Mode section (native segmented picker)
