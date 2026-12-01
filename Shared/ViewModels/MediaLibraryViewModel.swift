@@ -26,6 +26,37 @@ struct LibrarySortFilterState: Equatable {
     }
 }
 
+// MARK: - Deferred refresh
+
+/// The two refresh tiers a library page answers (Settings RULE « two-tier
+/// catalogue refresh »): tier-1 `.cinemaxShouldRefreshCatalogue` → a full
+/// reload, tier-2 `.cinemaxItemUserDataChanged` → the in-place refresh.
+enum LibraryRefreshTier: Equatable, Sendable {
+    case catalogue, userData
+}
+
+/// A refresh that arrived while the page was not on screen, run once on its
+/// next appearance. Several collapse into one, and a pending full reload
+/// subsumes a pending userData refresh.
+///
+/// Held by the VIEW MODEL, not the screen: the « Bibliothèque » hub keeps the
+/// view model of a rubrique that is not mounted (`LibraryHubCoordinator`), so a
+/// refresh noted while it was away must survive until the screen comes back.
+struct LibraryPendingRefresh: Equatable, Sendable {
+    private var tier: LibraryRefreshTier?
+
+    mutating func note(_ tier: LibraryRefreshTier) {
+        if self.tier == .catalogue { return }
+        self.tier = tier
+    }
+
+    /// The pending tier, if any — and clears it.
+    mutating func take() -> LibraryRefreshTier? {
+        defer { tier = nil }
+        return tier
+    }
+}
+
 // MARK: - View Model
 
 @MainActor @Observable
@@ -88,6 +119,10 @@ final class MediaLibraryViewModel {
 
     // Sort & filter
     var sortFilter = LibrarySortFilterState()
+
+    /// A refresh noted while the page was hidden — `MediaLibraryScreen` runs it
+    /// on its next `.onAppear`. Not observed: nothing draws it.
+    @ObservationIgnored var pendingRefresh = LibraryPendingRefresh()
 
     // Internal
     private let genreItemLimit = 12

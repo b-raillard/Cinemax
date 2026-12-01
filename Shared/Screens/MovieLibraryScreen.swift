@@ -40,13 +40,11 @@ struct MediaLibraryScreen: View {
     /// fan-out on any catalogue notification. Degrades safely: if `onDisappear`
     /// doesn't fire, `isVisible` stays true and behavior is today's immediate
     /// reload.
+    /// A refresh that arrives while hidden is noted on the VIEW MODEL
+    /// (`MediaLibraryViewModel.pendingRefresh`, tier-1 subsuming tier-2) and run
+    /// on next appear — there, not here, so the « Bibliothèque » hub can note
+    /// one on a rubrique that is not even mounted.
     @State private var isVisible = false
-    /// A refresh notification (tier-1 or tier-2) arrived while hidden — run one
-    /// reload on next appear. Several while hidden collapse into one.
-    @State private var pendingReload = false
-    /// Tier-2 counterpart of `pendingReload`. A pending full reload subsumes
-    /// this one, and repeated tier-2 events while hidden coalesce into one.
-    @State private var pendingUserDataRefresh = false
     /// Card → fiche zoom (iOS). Owned here, handed to the cards through
     /// `cardZoomScope` with one surface per row — a film filed under two
     /// genres is two cards on this screen, see `CardZoom`.
@@ -64,16 +62,32 @@ struct MediaLibraryScreen: View {
     /// surfaces the library name in place of the generic "Movies" / "TV Shows".
     let parentId: String?
     let overrideTitle: String?
+    /// Mounted as a rubrique of the « Bibliothèque » hub (`LibraryHubScreen`).
+    /// No behaviour of its own yet — the hub's rubrique chooser builds on it.
+    let inHub: Bool
 
     init(
         itemType: BaseItemKind?,
         parentId: String? = nil,
         overrideTitle: String? = nil
     ) {
-        self.itemType = itemType
-        self.parentId = parentId
+        self.init(
+            viewModel: MediaLibraryViewModel(itemType: itemType, parentId: parentId),
+            overrideTitle: overrideTitle
+        )
+    }
+
+    /// A page on a view model someone else keeps — the « Bibliothèque » hub's
+    /// (`LibraryHubCoordinator`). The model is the `@State`'s INITIAL value, so
+    /// a remount (`.id`) gets the kept one back: `loadInitial` stays latched —
+    /// no reload, no skeleton — and a refresh noted on it while away runs on
+    /// appear.
+    init(viewModel: MediaLibraryViewModel, overrideTitle: String? = nil, inHub: Bool = false) {
+        self.itemType = viewModel.itemType
+        self.parentId = viewModel.parentId
         self.overrideTitle = overrideTitle
-        _viewModel = State(initialValue: MediaLibraryViewModel(itemType: itemType, parentId: parentId))
+        self.inHub = inHub
+        _viewModel = State(initialValue: viewModel)
     }
 
     /// Concrete kind used for layout fall-back (hero aspect ratios, poster
@@ -162,13 +176,13 @@ struct MediaLibraryScreen: View {
         }
         .onAppear {
             isVisible = true
-            if pendingReload {
-                pendingReload = false
-                pendingUserDataRefresh = false // subsumed by the full reload
-                performReload() // re-derives `heroPlay` on its own
-            } else if pendingUserDataRefresh {
-                pendingUserDataRefresh = false
+            switch viewModel.pendingRefresh.take() {
+            case .catalogue:
+                performReload() // subsumes a userData one; re-derives `heroPlay` on its own
+            case .userData:
                 performUserDataRefresh()
+            case nil:
+                break
             }
         }
         .onDisappear { isVisible = false }
@@ -177,7 +191,7 @@ struct MediaLibraryScreen: View {
     /// Reloads immediately if the tab is visible, otherwise records the intent
     /// to reload on next appear.
     private func reloadOrDefer() {
-        if isVisible { performReload() } else { pendingReload = true }
+        if isVisible { performReload() } else { viewModel.pendingRefresh.note(.catalogue) }
     }
 
     /// Tier-2 sibling of `reloadOrDefer`. Neither branch may flip `isLoading`:
@@ -192,7 +206,7 @@ struct MediaLibraryScreen: View {
     /// grid takes the in-place span refresh.
     private func refreshUserDataOrDefer() {
         guard isVisible else {
-            pendingUserDataRefresh = true
+            viewModel.pendingRefresh.note(.userData)
             return
         }
         performUserDataRefresh()

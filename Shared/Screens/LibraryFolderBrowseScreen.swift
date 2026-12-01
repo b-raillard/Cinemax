@@ -29,12 +29,32 @@ struct LibraryFolderBrowseScreen: View {
     let title: String
     /// Drives the empty-state copy + icon (Playlists vs Collections).
     let isPlaylist: Bool
+    /// A rubrique of the « Bibliothèque » hub: its view model is kept by the
+    /// hub (`LibraryHubCoordinator`), so an attach loads only when the model
+    /// is stale (`loadIfNeeded`) instead of on every attach.
+    let inHub: Bool
 
     @Environment(AppState.self) private var appState
     @Environment(LocalizationManager.self) private var loc
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    @State private var viewModel = FolderBrowseViewModel()
+    /// The given model is the `@State`'s INITIAL value, so a remount gets the
+    /// kept one back; without one the screen builds its own, as before.
+    @State private var viewModel: FolderBrowseViewModel
+
+    init(
+        source: Source,
+        title: String,
+        isPlaylist: Bool,
+        viewModel: FolderBrowseViewModel? = nil,
+        inHub: Bool = false
+    ) {
+        self.source = source
+        self.title = title
+        self.isPlaylist = isPlaylist
+        self.inHub = inHub
+        _viewModel = State(initialValue: viewModel ?? FolderBrowseViewModel())
+    }
     /// Hoisted out of the `LazyVGrid` so `navigationDestination(item:)` is honored
     /// — SwiftUI silently ignores it inside lazy containers (see CLAUDE.md).
     @State private var selection: FolderSelection?
@@ -76,7 +96,11 @@ struct LibraryFolderBrowseScreen: View {
                 }
             }
             .task(id: source) {
-                await viewModel.load(source: source, using: appState)
+                if inHub {
+                    await viewModel.loadIfNeeded(source: source, using: appState)
+                } else {
+                    await viewModel.load(source: source, using: appState)
+                }
             }
             // A playlist created, renamed or deleted — here or anywhere else.
             // `load` keeps the grid on screen while it refetches.
@@ -277,12 +301,32 @@ final class FolderBrowseViewModel {
     /// `.cinemaxPlaylistsChanged` reload): only the newest load may write, or
     /// a slower, older answer could bring back a playlist just deleted.
     @ObservationIgnored private var loadGeneration = 0
+    /// Whether the next `loadIfNeeded` must fetch: true until a load starts,
+    /// again after a failure or `markStale()`. Not observed: nothing draws it.
+    @ObservationIgnored private var isStale = true
+
+    /// Loads only when nothing loaded yet, the last load failed, or the model
+    /// was marked stale — the « Bibliothèque » hub's attach, where the model
+    /// outlives its screen (`LibraryHubCoordinator`).
+    func loadIfNeeded(source: LibraryFolderBrowseScreen.Source, using appState: AppState) async {
+        guard isStale else { return }
+        await load(source: source, using: appState)
+    }
+
+    /// What it shows may be out of date — the next `loadIfNeeded` refetches.
+    func markStale() {
+        isStale = true
+    }
 
     func load(source: LibraryFolderBrowseScreen.Source, using appState: AppState) async {
         loadGeneration += 1
         let generation = loadGeneration
+        // Cleared before the first await, so a second `loadIfNeeded` arriving
+        // meanwhile does not start a parallel load.
+        isStale = false
         guard let userId = appState.currentUserId else {
             state = .failed
+            isStale = true
             return
         }
         if case .loaded = state {} else { state = .loading }
@@ -307,6 +351,7 @@ final class FolderBrowseViewModel {
         } catch {
             guard generation == loadGeneration else { return }
             state = .failed
+            isStale = true // the next attach retries
         }
     }
 }

@@ -32,6 +32,9 @@ struct MainTabView: View {
     /// transition get their completions in an order UIKit does not promise,
     /// and the older one could win (review round 2, R2-m1).
     @State private var deepLinkRequest = 0
+    /// The « Bibliothèque » hub's kept rubrique view models — above the
+    /// `TabView`, so they outlive a rubrique switch (`LibraryHubScreen`).
+    @State private var libraryHub = LibraryHubCoordinator()
 
     private struct DeepLinkFallback: Identifiable, Hashable {
         let itemId: String
@@ -137,6 +140,7 @@ struct MainTabView: View {
             tvTabLayout(tabs: displayedTabs)
                 .environment(playerCoordinator)
                 .environment(tvBack)
+                .environment(libraryHub)
                 .task {
                     playerCoordinator.localizationManager = loc
                     // A channel's star in the player (the favourites' owner).
@@ -151,6 +155,7 @@ struct MainTabView: View {
             // mutation inside `TabView`'s happy path, so a toggle / reorder
             // updates the bar the instant it happens.
             iOSTabLayout(tabs: menuConfig.resolvedTabs)
+                .environment(libraryHub)
             #endif
         }
         // The bubble's identity came back (online again, signed in, Pro or
