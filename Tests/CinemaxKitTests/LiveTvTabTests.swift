@@ -1101,7 +1101,6 @@ struct LiveTvSettingsVisibilityTests {
     }
 }
 
-#if os(iOS)
 /// Counts the channel re-reads an admin change asks for.
 @MainActor
 private final class RefreshCounter {
@@ -1213,8 +1212,16 @@ struct LiveTvAdminRefreshTests {
         #expect(String(format: try #require(strings["admin.liveTv.add.note"]), tab)
                 == "Les chaînes apparaîtront dès que le serveur aura lu la liste (cela peut prendre un moment), dans l'onglet « TV ».")
     }
+
+    /// The Apple TV form's − / + buttons: the iOS `Stepper`'s range, 0…99
+    /// (0 = « Illimité »), clamped at both ends.
+    @Test func tunerCountSteps() {
+        #expect(AdminLiveTvViewModel.steppedTunerCount(0, by: -1) == 0)
+        #expect(AdminLiveTvViewModel.steppedTunerCount(0, by: 1) == 1)
+        #expect(AdminLiveTvViewModel.steppedTunerCount(99, by: 1) == 99)
+        #expect(AdminLiveTvViewModel.steppedTunerCount(5, by: -1) == 4)
+    }
 }
-#endif
 
 // MARK: - Task 9, fix round 1
 
@@ -1243,7 +1250,6 @@ struct LiveTvChannelCacheDropTests {
     }
 }
 
-#if os(iOS)
 /// The order of the channel re-read's steps.
 @MainActor
 private final class ChannelReadLog {
@@ -1298,7 +1304,6 @@ struct LiveTvAdminReReadTests {
         #expect(store.isAvailable)
     }
 }
-#endif
 
 // MARK: - Status (library hub, lot 5)
 

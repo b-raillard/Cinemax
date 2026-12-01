@@ -1,4 +1,3 @@
-#if os(iOS)
 import Foundation
 import Observation
 import OSLog
@@ -9,7 +8,9 @@ private let logger = Logger(subsystem: "com.cinemax", category: "AdminLiveTv")
 
 /// Administration → « TV en direct »: the server's channel sources (list, add
 /// an M3U list, remove). HDHomeRun sources already on the server are listed
-/// and removable, not addable here.
+/// and removable, not addable here. Compiled on both platforms: iOS draws it
+/// in `AdminLiveTvScreen` (iOS only); Apple TV gets its own page in Réglages
+/// → « TV en direct » (library hub, lot 6) — the one admin exception on tvOS.
 @MainActor @Observable
 final class AdminLiveTvViewModel {
     var sources: [LiveTvSource] = []
@@ -97,6 +98,14 @@ final class AdminLiveTvViewModel {
     }
 
     // MARK: - Add
+
+    /// The streams count one step up or down, held to the iOS `Stepper`'s
+    /// range (0 = « Illimité », Jellyfin's no-limit) — the Apple TV form's
+    /// − / + buttons, which clamp rather than disable (a disabled button
+    /// would drop the focus).
+    nonisolated static func steppedTunerCount(_ current: Int, by delta: Int) -> Int {
+        min(max(current + delta, 0), 99)
+    }
 
     func beginAdd() {
         draftAddress = ""
@@ -194,4 +203,3 @@ final class AdminLiveTvViewModel {
         }
     }
 }
-#endif
