@@ -1981,15 +1981,26 @@ struct LibraryHubMenuTests {
         #expect(persisted(defaults)["s|u2"]?.liveTvInBar == false)
         #expect(persisted(defaults)["s"]?.liveTvInBar == true, "the server's profile is untouched")
 
-        // A ticked custom « TV » is the arrangement: it comes along, as before.
-        let custom = MenuConfigStore(capacity: 5, defaults: .isolatedForTesting())
+        // A ticked custom « TV » is a request too: switched off in the copy,
+        // the rest of the arrangement kept; the first account's own profile
+        // untouched.
+        let customDefaults = UserDefaults.isolatedForTesting()
+        let custom = MenuConfigStore(capacity: 5, defaults: customDefaults)
         custom.activate(serverId: "s", knownServerIds: ["s"])
         custom.setMode(.custom)
         custom.setLiveTvAvailable(true)
         #expect(custom.toggle(MenuEntry.seriesID) == .disabled)
         #expect(custom.toggle(MenuEntry.liveTvID) == .enabled)
+        let first = custom.contentTypeEntries
         custom.activate(accountKey: "s|u2", serverId: "s", knownProfileIds: ["s", "s|u2"])
-        #expect(custom.contentTypeEntries.first { $0.id == MenuEntry.liveTvID }?.enabled == true)
+        #expect(custom.mode == .custom, "the arrangement comes along")
+        #expect(custom.contentTypeEntries.first { $0.id == MenuEntry.liveTvID }?.enabled == false)
+        #expect(custom.contentTypeEntries.first { $0.id == MenuEntry.seriesID }?.enabled == false, "Séries stays off")
+        #expect(custom.contentTypeEntries.map(\.id) == first.map(\.id), "same order")
+        #expect(!custom.resolvedTabs.contains { $0.id == MenuEntry.liveTvID })
+        #expect(persisted(customDefaults)["s"]?.contentTypeEntries == first, "the first account's profile untouched")
+        custom.setMode(.default)
+        #expect(!custom.resolvedTabs.contains { $0.id == MenuEntry.liveTvID }, "nor in the default bar")
     }
 
     @Test("custom editor: without Live TV, the « TV » row is a manager's (owner 01/12); never a capped profile's")

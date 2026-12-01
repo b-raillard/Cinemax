@@ -75,7 +75,7 @@ struct LiveTvSettingsScreen: View {
 
     private var showsDoor: Bool {
         LiveTvSettingsVisibility.showsSourcesDoor(
-            canManage: LiveTvSettingsVisibility.canManage(appState.currentUser?.policy), isTVOS: false)
+            canManage: LiveTvSettingsVisibility.canManage(LiveTvStore.currentPolicy(appState)), isTVOS: false)
     }
 
     var body: some View {

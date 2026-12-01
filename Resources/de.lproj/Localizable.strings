@@ -182,6 +182,7 @@
 "liveTv.absent.remove" = "Aus dem Menü entfernen";
 "liveTv.remove.title" = "Tab „Live-TV“ entfernen?";
 "liveTv.remove.message" = "Sobald dieser Server Live-TV anbietet, kannst du ihn unter %1$@ → %2$@ → %3$@ wieder hinzufügen.";
+"liveTv.remove.message.manager" = "Du kannst ihn unter %@ wieder hinzufügen.";
 "liveTv.yourChannels" = "Deine Sender";
 "liveTv.onNow" = "Läuft gerade";
 "liveTv.category.movies" = "Filme gerade";

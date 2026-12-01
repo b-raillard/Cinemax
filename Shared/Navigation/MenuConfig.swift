@@ -783,10 +783,12 @@ final class MenuConfigStore {
             profile = stored
         } else if profileId != serverId, var serverProfile = profiles[serverId] {
             // First activation of this account: start from its server's menu
-            // — its arrangement, never its « TV » request: `liveTvInBar` is
-            // the account's own act (a ticked custom entry is the arrangement
-            // and comes along, as before).
+            // — its arrangement, never its « TV » request, which is the
+            // account's own act: `liveTvInBar` cleared and a ticked custom
+            // « TV » switched off in both lists (the rest kept as it is).
             serverProfile.liveTvInBar = false
+            serverProfile.contentTypeEntries = Self.liveTvSwitchedOff(serverProfile.contentTypeEntries)
+            serverProfile.libraryEntries = Self.liveTvSwitchedOff(serverProfile.libraryEntries)
             profile = serverProfile
             profiles[profileId] = serverProfile
             dirty = true
@@ -820,6 +822,11 @@ final class MenuConfigStore {
 
         if dirty { persistProfiles() }
         recomputeResolvedTabs()
+    }
+
+    /// `entries` with « TV » off, everything else as it was.
+    private static func liveTvSwitchedOff(_ entries: [MenuEntry]) -> [MenuEntry] {
+        entries.map { $0.id == MenuEntry.liveTvID && $0.enabled ? MenuEntry(id: $0.id, enabled: false) : $0 }
     }
 
     /// The pre-multi-server global menu (`SettingsKey.menu*`), read once to

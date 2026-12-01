@@ -1479,7 +1479,8 @@ struct LiveTvStatusTests {
     /// cap is known locally. At a real switch only the device cap is: the new
     /// user's record (the server cap) is read after the reset, so the legs
     /// below that pre-load it model the state once `refreshCurrentUser` has
-    /// answered, not the switch itself (`anUnreadPolicyIsNoServerCap`).
+    /// answered, not the switch itself (`switchToALastSeenCappedAccount`,
+    /// `anUnreadPolicyIsNoServerCapForANeverSeenAccount`).
     @MainActor @Test func afterAResetACappedProfilesTabNeverAppears() async {
         // Device cap, then a server cap whose policy is known: both local.
         for serverCapped in [false, true] {
@@ -1528,12 +1529,50 @@ struct LiveTvStatusTests {
         #expect(api.liveChannelsCallCount == 1, "only the first account's read")
     }
 
-    /// The default chosen for a cap that is not known yet: the server's cap
-    /// arrives with the user record, so an unread policy is NO server cap —
-    /// the requested « TV » shows (no launch flash for every uncapped user);
-    /// the device cap still applies at once.
-    @MainActor @Test func anUnreadPolicyIsNoServerCap() async {
-        let (app, _) = signedInApp(policy: nil)
+    /// An app state on server « S1 » (so the account key `S1|<user>` exists,
+    /// as in a real session), signed in as `userId`, the user record NOT read
+    /// — the state at a cold start or right after a switch.
+    @MainActor
+    private func accountApp(userId: String = "u1", defaults: UserDefaults = .isolatedForTesting())
+        -> (AppState, MockAPIClient) {
+        let api = MockAPIClient()
+        let keychain = MockKeychain()
+        keychain.savedActiveServerId = "S1"
+        let app = AppState(apiClient: api, keychain: keychain)
+        app.settingsDefaults = defaults
+        app.loadServersFromKeychain()
+        app.isAuthenticated = true
+        app.currentUserId = userId
+        return (app, api)
+    }
+
+    @MainActor
+    private func record(_ userId: String, policy: UserPolicy) -> UserDto {
+        var user = UserDto()
+        user.id = userId
+        user.policy = policy
+        return user
+    }
+
+    /// A custom content-type menu with « TV » ticked.
+    @MainActor
+    private func customRequestingMenu() -> MenuConfigStore {
+        let menu = MenuConfigStore(capacity: 5, defaults: .isolatedForTesting())
+        menu.activate(serverId: "s", knownServerIds: ["s"])
+        menu.setMode(.custom)
+        menu.setLiveTvAvailable(true)
+        _ = menu.toggle(MenuEntry.seriesID)
+        _ = menu.toggle(MenuEntry.liveTvID)
+        menu.setLiveTvAvailable(false)
+        return menu
+    }
+
+    /// A NEVER-SEEN account (no last known cap) with an unread policy counts
+    /// as uncapped — the requested « TV » shows (no launch flash for every
+    /// uncapped user); the device cap still applies at once.
+    @MainActor @Test func anUnreadPolicyIsNoServerCapForANeverSeenAccount() async {
+        let (app, _) = accountApp()
+        #expect(app.activeAccountKey == "S1|u1")
         let menu = requestingMenu()
         let store = LiveTvStore()
         LiveTvMenuLink.connect(store, to: menu)
@@ -1551,6 +1590,113 @@ struct LiveTvStatusTests {
         app.currentUserId = nil
         store.reset(using: app)
         #expect(store.status == .unknown)
+    }
+
+    /// Cold start of an account last SEEN capped by its server, « TV »
+    /// requested (default hub bar and custom menu): the record is not read,
+    /// yet the tab never appears — launch seed, reset, refresh.
+    @MainActor @Test func lastSeenCappedStaysHiddenFromColdStart() async {
+        let defaults = UserDefaults.isolatedForTesting()
+        LiveTvCapMemory.record(true, for: "S1|u1", defaults: defaults)
+        let (app, api) = accountApp(defaults: defaults)
+        api.stubbedLiveChannels = [liveChannel("c1")]
+        for menu in [requestingMenu(), customRequestingMenu()] {
+            let requested = menu.resolvedTabs.map(\.id)
+            #expect(requested.contains(MenuEntry.liveTvID))
+            let store = LiveTvStore()
+            LiveTvMenuLink.connect(store, to: menu)
+            let recorder = recordBar(store, menu)
+            store.applyKnownCap(using: app)              // right after restoreSession
+            #expect(!menu.resolvedTabs.contains { $0.id == MenuEntry.liveTvID })
+            store.reset(using: app)                      // the account / user observers
+            await store.refresh(using: app)              // the follow-up refresh
+            #expect(store.status == .capped)
+            #expect(recorder.steps.map(\.status) == [.capped])
+            #expect(recorder.steps.allSatisfy { !$0.tabs.contains(MenuEntry.liveTvID) })
+        }
+        #expect(api.liveChannelsCallCount == 0, "nothing read without the policy")
+    }
+
+    /// The same account answered uncapped: the tab comes back and the
+    /// remembered cap is cleared.
+    @MainActor @Test func answeredUncappedBringsTheTabBack() async {
+        let defaults = UserDefaults.isolatedForTesting()
+        LiveTvCapMemory.record(true, for: "S1|u1", defaults: defaults)
+        let (app, api) = accountApp(defaults: defaults)
+        api.stubbedLiveChannels = []
+        let menu = requestingMenu()
+        let store = LiveTvStore()
+        LiveTvMenuLink.connect(store, to: menu)
+        store.applyKnownCap(using: app)
+        #expect(menu.resolvedTabs.map(\.id) == Self.hubTabs)
+
+        app.currentUser = record("u1", policy: livePolicy())   // refreshCurrentUser answered
+        store.applyKnownCap(using: app)                         // onCurrentUserRefreshed, synchronously
+        #expect(!LiveTvCapMemory.isServerCapped("S1|u1", defaults: defaults), "the bit is cleared")
+        await store.refresh(using: app)
+        #expect(store.status == .absent)
+        #expect(menu.resolvedTabs.map(\.id) == Self.hubTabsWithTv, "asked for: it is back")
+    }
+
+    /// A switch from an uncapped account to one last seen capped: the record
+    /// still in memory is the previous account's (as at a real switch), and
+    /// the requested « TV » never appears for the new one.
+    @MainActor @Test func switchToALastSeenCappedAccount() async {
+        let defaults = UserDefaults.isolatedForTesting()
+        LiveTvCapMemory.record(true, for: "S1|u2", defaults: defaults)
+        let (app, api) = accountApp(defaults: defaults)
+        app.currentUser = record("u1", policy: livePolicy())
+        api.stubbedLiveChannels = [liveChannel("c1")]
+        let menu = requestingMenu()
+        let store = LiveTvStore()
+        LiveTvMenuLink.connect(store, to: menu)
+        await store.refresh(using: app)
+        #expect(store.status == .available)
+        #expect(menu.resolvedTabs.map(\.id) == Self.hubTabsWithTv)
+        #expect(!LiveTvCapMemory.isServerCapped("S1|u1", defaults: defaults))
+
+        let recorder = recordBar(store, menu)
+        app.currentUserId = "u2"                                // `currentUser` still u1's
+        store.reset(using: app)
+        await store.refresh(using: app)
+        #expect(recorder.steps.map(\.status) == [.capped])
+        #expect(recorder.steps.allSatisfy { !$0.tabs.contains(MenuEntry.liveTvID) })
+        #expect(api.liveChannelsCallCount == 1, "only the first account's read")
+    }
+
+    /// Offline (the record cannot be read, the channel read fails): an account
+    /// last seen capped stays hidden.
+    @MainActor @Test func offlineStaysHidden() async {
+        let defaults = UserDefaults.isolatedForTesting()
+        LiveTvCapMemory.record(true, for: "S1|u1", defaults: defaults)
+        let (app, api) = accountApp(defaults: defaults)
+        api.liveChannelsError = MockError.genericFailure
+        let menu = requestingMenu()
+        let store = LiveTvStore()
+        LiveTvMenuLink.connect(store, to: menu)
+        store.reset(using: app)
+        await store.refresh(using: app)
+        await store.refresh(using: app)
+        #expect(store.status == .capped)
+        #expect(menu.resolvedTabs.map(\.id) == Self.hubTabs)
+    }
+
+    /// The remembered cap is per account, the cap only, and goes with the
+    /// account (or its server).
+    @MainActor @Test func capMemoryIsForgottenWithTheAccount() {
+        let defaults = UserDefaults.isolatedForTesting()
+        LiveTvCapMemory.record(true, for: "S1|u1", defaults: defaults)
+        LiveTvCapMemory.record(true, for: "S1|u2", defaults: defaults)
+        LiveTvCapMemory.record(true, for: "S2|u1", defaults: defaults)
+        #expect(LiveTvCapMemory.isServerCapped("S1|u1", defaults: defaults))
+        #expect(!LiveTvCapMemory.isServerCapped("S1|u3", defaults: defaults))
+        LiveTvCapMemory.forget("S1|u1", defaults: defaults)
+        #expect(!LiveTvCapMemory.isServerCapped("S1|u1", defaults: defaults))
+        LiveTvCapMemory.forgetServer("S1", defaults: defaults)
+        #expect(!LiveTvCapMemory.isServerCapped("S1|u2", defaults: defaults))
+        #expect(LiveTvCapMemory.isServerCapped("S2|u1", defaults: defaults))
+        LiveTvCapMemory.record(false, for: "S2|u1", defaults: defaults)
+        #expect(defaults.object(forKey: SettingsKey.liveTvServerCapped) == nil, "nothing left, nothing stored")
     }
 
     /// A cap set while a read that started uncapped is out: the cap wins,

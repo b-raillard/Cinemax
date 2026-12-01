@@ -160,6 +160,9 @@ enum SettingsKey {
     /// light/dark of every account remembered on this device (multi-account).
     /// Written only through `AccountSettingsStore`.
     static let accountSettings = "account.settings"
+    /// `[accountKey]` — the accounts whose SERVER age cap was last read as set
+    /// (`LiveTvCapMemory`, R4 fail-closed for the « TV » tab). Cap only.
+    static let liveTvServerCapped = "liveTv.serverCapped"
     /// tvOS « Qui regarde ? » at launch (multi-account), default on.
     static let accountsAskOnLaunch = "accounts.askOnLaunch"
 

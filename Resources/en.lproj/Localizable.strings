@@ -182,6 +182,7 @@
 "liveTv.absent.remove" = "Remove from menu";
 "liveTv.remove.title" = "Remove the Live TV tab?";
 "liveTv.remove.message" = "Once this server offers live TV, you can put it back in %1$@ → %2$@ → %3$@.";
+"liveTv.remove.message.manager" = "You can put it back in %@.";
 "liveTv.yourChannels" = "Your channels";
 "liveTv.onNow" = "On now";
 "liveTv.category.movies" = "Movies on now";

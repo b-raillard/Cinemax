@@ -60,8 +60,9 @@ enum LiveTvAvailability {
 @MainActor
 @Observable
 final class LiveTvStore {
-    /// `.unknown` at start, while signed out and after `reset()`. Written only
-    /// by `apply(status:)`.
+    /// `.unknown` at start and while signed out; after `reset(using:)`,
+    /// `.capped` when the new account's cap is known locally, else `.unknown`.
+    /// Written only by `apply(status:)`.
     private(set) var status: LiveTvStatus = .unknown
     /// The tab's content exists: `status == .available`.
     var isAvailable: Bool { status == .available }
@@ -122,7 +123,8 @@ final class LiveTvStore {
         }
         let policy = Self.currentPolicy(appState)
         let policyAllows = policy?.enableLiveTvAccess
-        let ageCapped = Self.isAgeCapped(appState, policy: policy)
+        Self.rememberServerCap(appState, policy: policy)
+        let ageCapped = Self.knownCap(appState)
 
         var channelCount: Int?
         var fresh: [LiveChannel]?
@@ -193,21 +195,37 @@ final class LiveTvStore {
     /// `refreshCurrentUser` last read — no request. Applies `.capped` at once
     /// when it says so, superseding a refresh in flight that started
     /// uncapped; otherwise changes nothing (the next `refresh` decides).
-    /// Called by the root right after `restoreSession` and on a cap change.
+    /// Called by the root right after `restoreSession`, on a cap change and
+    /// on every user record read (`onCurrentUserRefreshed`, synchronously).
     func applyKnownCap(using appState: AppState) {
+        Self.rememberServerCap(appState, policy: Self.currentPolicy(appState))
         guard Self.knownCap(appState) else { return }
         refreshPass &+= 1
         apply(status: .capped)
     }
 
     /// Whether the signed-in account is capped by what is known without the
-    /// network. The server's cap is unknown until the user record is read
-    /// (`currentUser` is not stored — at launch it arrives with the first
-    /// `refreshCurrentUser`): an unread policy counts as NO server cap, the
-    /// device cap alone applies (`docs/rules/live-tv.md`, « who sees the tab »).
+    /// network: the device cap, and the server's — from the policy when the
+    /// user record is read, else from the account's LAST KNOWN server cap
+    /// (`LiveTvCapMemory`; `currentUser` is in memory only, so at launch and at
+    /// every switch the record is read after the reset). Fail closed: an
+    /// account last seen capped stays capped until an answer says otherwise.
+    /// A never-seen account with an unread policy counts as NO server cap
+    /// (`docs/rules/live-tv.md`, « who sees the tab »).
     static func knownCap(_ appState: AppState) -> Bool {
         guard let userId = appState.currentUserId, !userId.isEmpty else { return false }
-        return isAgeCapped(appState, policy: currentPolicy(appState))
+        if let policy = currentPolicy(appState) { return isAgeCapped(appState, policy: policy) }
+        let remembered = appState.activeAccountKey.map {
+            LiveTvCapMemory.isServerCapped($0, defaults: appState.settingsDefaults)
+        } ?? false
+        return remembered || isAgeCapped(appState, policy: nil)
+    }
+
+    /// A READ policy (never an unread one) records the account's server cap,
+    /// true or false.
+    private static func rememberServerCap(_ appState: AppState, policy: UserPolicy?) {
+        guard let policy, let key = appState.activeAccountKey else { return }
+        LiveTvCapMemory.record(policy.maxParentalRating != nil, for: key, defaults: appState.settingsDefaults)
     }
 
     /// The signed-in user's policy, as `refreshCurrentUser` last read it —
@@ -249,6 +267,51 @@ final class LiveTvStore {
         status = newStatus
         onStatusChanged(newStatus)
         if wasAvailable != available { onAvailabilityChanged(available) }
+    }
+}
+
+// MARK: - The last known server cap
+
+/// Each account's server age cap (`policy.maxParentalRating`) as last READ on
+/// this device — the CAP only, never anything about Live TV (R1). `AppState`
+/// keeps the user record in memory, so without it a profile capped on the
+/// server only would see a « TV » it asked for at every launch, sign-in and
+/// switch until its record arrived (and indefinitely offline). A set of
+/// account keys (`serverId|userId`) under `SettingsKey.liveTvServerCapped`:
+/// present = capped. Written by `LiveTvStore` from every read policy;
+/// forgotten with the account's other data (`AppState.forgetAccountData`,
+/// `removeServer`).
+enum LiveTvCapMemory {
+    static func isServerCapped(_ accountKey: String, defaults: UserDefaults) -> Bool {
+        keys(defaults).contains(accountKey)
+    }
+
+    static func record(_ capped: Bool, for accountKey: String, defaults: UserDefaults) {
+        var set = keys(defaults)
+        let changed = capped ? set.insert(accountKey).inserted : set.remove(accountKey) != nil
+        if changed { write(set, defaults) }
+    }
+
+    static func forget(_ accountKey: String, defaults: UserDefaults) {
+        record(false, for: accountKey, defaults: defaults)
+    }
+
+    static func forgetServer(_ serverId: String, defaults: UserDefaults) {
+        let set = keys(defaults)
+        let kept = set.filter { !$0.hasPrefix(serverId + "|") }
+        if kept.count != set.count { write(kept, defaults) }
+    }
+
+    private static func keys(_ defaults: UserDefaults) -> Set<String> {
+        Set(defaults.stringArray(forKey: SettingsKey.liveTvServerCapped) ?? [])
+    }
+
+    private static func write(_ set: Set<String>, _ defaults: UserDefaults) {
+        if set.isEmpty {
+            defaults.removeObject(forKey: SettingsKey.liveTvServerCapped)
+        } else {
+            defaults.set(set.sorted(), forKey: SettingsKey.liveTvServerCapped)
+        }
     }
 }
 

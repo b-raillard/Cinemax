@@ -297,6 +297,10 @@ struct AppNavigation: View {
             // The freshly read policy says who manages Live TV (the menu
             // editor's « TV » row), at once.
             LiveTvMenuLink.syncCanManage(menuConfig, appState: appState)
+            // …and the server's cap, at once (no request): « TV » goes now for
+            // a capped account, without waiting for the refresh's hop; the
+            // read also updates the account's last known cap.
+            liveTv.applyKnownCap(using: appState)
             // Live TV re-reads the freshly read policy (`maxParentalRating`
             // included) and the channel list — in its own task, so a slow
             // Seerr never holds the tab back.

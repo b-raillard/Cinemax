@@ -293,7 +293,7 @@ struct SettingsScreen: View {
 
     /// The signed-in account may manage the server's Live TV sources.
     var canManageLiveTv: Bool {
-        LiveTvSettingsVisibility.canManage(appState.currentUser?.policy)
+        LiveTvSettingsVisibility.canManage(LiveTvStore.currentPolicy(appState))
     }
 
     /// « TV en direct »: wherever Live TV is available, and to a manager on

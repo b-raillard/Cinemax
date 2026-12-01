@@ -581,6 +581,12 @@ struct LiveTvAbsentState: View {
     @Environment(SettingsNavCoordinator.self) private var settingsNav
 
     @State private var confirmsRemoval = false
+    #if os(tvOS)
+    /// tvOS: the removal confirmed in the dialog, waiting for the focus to be
+    /// back on « Retirer du menu » (see `confirmRemoval`).
+    @State private var removalConfirmed = false
+    @FocusState private var removeHasFocus: Bool
+    #endif
 
     private var isTVOS: Bool {
         #if os(tvOS)
@@ -638,15 +644,20 @@ struct LiveTvAbsentState: View {
                     confirmsRemoval = true
                 }
                 .fixedSize(horizontal: false, vertical: true)
+                #if os(tvOS)
+                .focused($removeHasFocus)
+                .onChange(of: removeHasFocus) { _, focused in
+                    if focused && removalConfirmed { remove() }
+                }
+                #endif
                 // On the button: iOS draws the dialog as a popover pointing
                 // at what opened it.
                 .confirmationDialog(loc.localized("liveTv.remove.title"), isPresented: $confirmsRemoval,
                                     titleVisibility: .visible) {
-                    Button(loc.localized("liveTv.absent.remove"), role: .destructive) { remove() }
+                    Button(loc.localized("liveTv.absent.remove"), role: .destructive) { confirmRemoval() }
                     Button(loc.localized("action.cancel"), role: .cancel) {}
                 } message: {
-                    Text(loc.localized("liveTv.remove.message", loc.localized("tab.settings"),
-                                       loc.localized("settings.interface"), loc.localized("settings.interface.menu")))
+                    Text(removeMessage(canManage: canManage))
                 }
             }
             .frame(width: buttonWidth)
@@ -669,6 +680,33 @@ struct LiveTvAbsentState: View {
         #endif
     }
 
+    /// Where the tab is put back (Réglages → Interface → Menu principal). A
+    /// manager keeps the editor row and can put it back at once; anyone else
+    /// only once the server has Live TV (`MenuTabPolicy.hiddenEntryIDs`).
+    private func removeMessage(canManage: Bool) -> String {
+        let place = [loc.localized("tab.settings"), loc.localized("settings.interface"),
+                     loc.localized("settings.interface.menu")]
+        return canManage
+            ? loc.localized("liveTv.remove.message.manager", place.joined(separator: " → "))
+            : loc.localized("liveTv.remove.message", place[0], place[1], place[2])
+    }
+
+    /// The dialog's confirmation. iOS removes at once. tvOS removes once the
+    /// focus is back on « Retirer du menu »: removed while the dialog still
+    /// held the focus, the tab left a bar that never got the focus back, and
+    /// its unfocused highlight stayed on the tab that slid into « TV »'s slot
+    /// (UIKit's own selection was already Accueil — measured with a probe on
+    /// `UITabBarController`; removed from the page, the focus falls into the
+    /// bar on Accueil and the highlight follows).
+    private func confirmRemoval() {
+        #if os(tvOS)
+        removalConfirmed = true
+        if removeHasFocus { remove() }
+        #else
+        remove()
+        #endif
+    }
+
     /// Undoes the request (`removeLiveTvFromMenu`); the bar drops the tab and
     /// `MainTabView.repairSelection` lands on Accueil. tvOS: the bar is
     /// frozen while Réglages' menu editor sub-page is open — reachable here
@@ -676,6 +714,7 @@ struct LiveTvAbsentState: View {
     /// closed first, or « TV » would stay in the bar with no page behind it.
     private func remove() {
         #if os(tvOS)
+        removalConfirmed = false
         if settingsNav.selectedInterfaceSub == .menu { settingsNav.selectedInterfaceSub = nil }
         #endif
         menuConfig.removeLiveTvFromMenu()

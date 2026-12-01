@@ -1132,6 +1132,7 @@ final class AppState {
         // that library's queries on the device.
         SearchHistoryStore.clearServer(serverId: entry.id)
         AccountSettingsStore.removeServer(serverId: entry.id, defaults: settingsDefaults)
+        LiveTvCapMemory.forgetServer(entry.id, defaults: settingsDefaults)
         // So does its Home snapshot (`HomeSnapshot`): the cached rails of a
         // library nothing can sign into any more.
         HomeSnapshotStore.standard.clear(serverId: entry.id)
@@ -1324,9 +1325,11 @@ final class AppState {
     }
 
     /// Everything that followed an account leaving this device for good: its
-    /// settings snapshot, its search history, and — through the hook — its code.
+    /// settings snapshot, its last known server cap, its search history, and —
+    /// through the hook — its code.
     private func forgetAccountData(_ key: String) {
         AccountSettingsStore.remove(accountKey: key, defaults: settingsDefaults)
+        LiveTvCapMemory.forget(key, defaults: settingsDefaults)
         SearchHistoryStore.clear(serverId: key)
         onAccountForgotten(key)
     }

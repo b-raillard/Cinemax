@@ -182,6 +182,7 @@
 "liveTv.absent.remove" = "Retirer du menu";
 "liveTv.remove.title" = "Retirer l'onglet TV ?";
 "liveTv.remove.message" = "Quand ce serveur proposera la TV en direct, vous pourrez le remettre dans %1$@ → %2$@ → %3$@.";
+"liveTv.remove.message.manager" = "Vous pourrez le remettre dans %@.";
 "liveTv.yourChannels" = "Vos chaînes";
 "liveTv.onNow" = "En ce moment";
 "liveTv.category.movies" = "Films en ce moment";
