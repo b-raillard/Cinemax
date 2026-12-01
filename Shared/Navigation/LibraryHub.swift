@@ -49,6 +49,15 @@ enum LibraryHubPolicy {
         if let remembered, offered.contains(remembered) { return remembered }
         return offered.first ?? .movies
     }
+
+    /// Whether the « Bibliothèque » tab is in the bar. Its kept models are
+    /// dropped when it leaves (`LibraryHubCoordinator.reset`): out of the bar,
+    /// nothing forwards the refresh notifications to them. Read on the LIVE
+    /// resolved tabs, whatever made it leave — the hub flag, the tab switched
+    /// off in a custom menu, or a library-mode menu the hub does not apply to.
+    nonisolated static func isInBar(_ destinations: [ResolvedTab.Destination]) -> Bool {
+        destinations.contains(.libraryHub)
+    }
 }
 
 // MARK: - LibraryHubCoordinator
@@ -65,15 +74,27 @@ enum LibraryHubPolicy {
 ///
 /// Storage is not observed: the hub reads the models from its `body`, and a
 /// get-or-create there must not be a state write during a view update.
+///
+/// When the tab leaves the bar, `MainTabView` calls `reset()`: the hub's
+/// `.onReceive` handlers leave with it, so a kept model would miss every
+/// refresh until the tab came back — and show, latched, titles a lowered age
+/// cap now hides.
 @MainActor @Observable
 final class LibraryHubCoordinator {
+    /// Bumped by `reset()`. Part of the mounted page's identity
+    /// (`LibraryHubScreen`), so a page still mounted when its model is
+    /// dropped — the tvOS bar snapshot lags while the menu editor is open —
+    /// is remounted on the coordinator's new model instead of keeping the old
+    /// one. Observed on purpose: that is what re-renders the hub.
+    private(set) var generation = 0
     @ObservationIgnored private var profileId: String?
     @ObservationIgnored private var mediaModels: [LibraryRubrique: MediaLibraryViewModel] = [:]
     @ObservationIgnored private var folderModels: [LibraryRubrique: FolderBrowseViewModel] = [:]
 
     /// The kept model of a media rubrique (`.movies` / `.series`), built on
-    /// first ask. Any other rubrique is answered with a films model.
+    /// first ask.
     func mediaModel(for rubrique: LibraryRubrique, profileId: String?) -> MediaLibraryViewModel {
+        assert(rubrique == .movies || rubrique == .series, "not a media rubrique: \(rubrique)")
         adopt(profileId)
         if let kept = mediaModels[rubrique] { return kept }
         let model = MediaLibraryViewModel(itemType: rubrique == .series ? .series : .movie)
@@ -84,6 +105,7 @@ final class LibraryHubCoordinator {
     /// The kept model of a folder rubrique (`.collections` / `.playlists`),
     /// built on first ask.
     func folderModel(for rubrique: LibraryRubrique, profileId: String?) -> FolderBrowseViewModel {
+        assert(rubrique == .collections || rubrique == .playlists, "not a folder rubrique: \(rubrique)")
         adopt(profileId)
         if let kept = folderModels[rubrique] { return kept }
         let model = FolderBrowseViewModel()
@@ -110,6 +132,14 @@ final class LibraryHubCoordinator {
     func notePlaylistsChanged(except open: LibraryRubrique) {
         guard open != .playlists else { return }
         folderModels[.playlists]?.markStale()
+    }
+
+    /// Drops every kept model — the tab left the bar. Asked again, each
+    /// rubrique starts from a new model, with nothing pending.
+    func reset() {
+        mediaModels = [:]
+        folderModels = [:]
+        generation &+= 1
     }
 
     private func adopt(_ profileId: String?) {

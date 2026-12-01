@@ -321,4 +321,52 @@ struct LibraryHubKeptModelsTests {
         await playlists.loadIfNeeded(source: .playlists, using: appState)
         #expect(api.getPlaylistsCallCount == 4)
     }
+
+    @Test("the hub tab is in the bar only while a resolved tab routes to the hub")
+    func hubTabPresenceInBar() {
+        #expect(LibraryHubPolicy.isInBar([.home, .libraryHub, .search, .settings]))
+        // Hub off, or its tab switched off in a custom menu, or a library-mode
+        // menu the hub does not apply to: no hub destination, whatever the flag.
+        #expect(!LibraryHubPolicy.isInBar([.home, .mediaLibrary(.movie), .mediaLibrary(.series), .settings]))
+        #expect(!LibraryHubPolicy.isInBar([
+            .home,
+            .libraryView(id: "lib-films", name: "Films", kind: .movie),
+            .libraryFolders(id: "lib-pl", name: "Playlists", isPlaylist: true),
+            .settings,
+        ]))
+        #expect(!LibraryHubPolicy.isInBar([]))
+    }
+
+    @Test("a reset drops every kept model and what was pending on it")
+    func coordinatorResetDropsModels() async {
+        let api = MockAPIClient()
+        api.stubbedPlaylists = [BaseItemDto(id: "pl1", name: "Soirée", type: .playlist)]
+        let appState = AppState(apiClient: api, keychain: MockKeychain())
+        appState.currentUserId = "u1"
+        let hub = LibraryHubCoordinator()
+        let movies = hub.mediaModel(for: .movies, profileId: "p1")
+        let series = hub.mediaModel(for: .series, profileId: "p1")
+        let playlists = hub.folderModel(for: .playlists, profileId: "p1")
+        await playlists.loadIfNeeded(source: .playlists, using: appState)
+        hub.noteRefresh(.catalogue, except: .movies)
+        let generation = hub.generation
+
+        // The tab left the bar (e.g. a lowered age cap is about to post tier-1
+        // with nobody forwarding it): nothing kept may come back latched.
+        hub.reset()
+        #expect(hub.generation != generation)
+
+        let newMovies = hub.mediaModel(for: .movies, profileId: "p1")
+        let newSeries = hub.mediaModel(for: .series, profileId: "p1")
+        let newPlaylists = hub.folderModel(for: .playlists, profileId: "p1")
+        #expect(newMovies !== movies)
+        #expect(newSeries !== series)
+        #expect(newPlaylists !== playlists)
+        #expect(newSeries.pendingRefresh.take() == nil)
+        // The new playlists model has loaded nothing: it fetches on its attach.
+        await newPlaylists.loadIfNeeded(source: .playlists, using: appState)
+        #expect(api.getPlaylistsCallCount == 2)
+        // Kept again after the reset, until the next one.
+        #expect(hub.mediaModel(for: .movies, profileId: "p1") === newMovies)
+    }
 }

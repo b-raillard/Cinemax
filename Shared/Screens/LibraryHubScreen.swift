@@ -24,11 +24,12 @@ struct LibraryHubScreen: View {
         let open = LibraryHubPolicy.opened(remembered: menuConfig.libraryHubRubrique)
         let profileId = menuConfig.activeProfileId
         rubrique(open, profileId: profileId)
-            // The rubrique AND the account: the screens keep their model as
-            // `@State`, so a new account's model needs a new identity to be
-            // taken up — `.id(rubrique)` alone would keep the previous
-            // account's page on screen, orphaned from the coordinator.
-            .id(MountID(rubrique: open, profileId: profileId))
+            // The rubrique, the account and the coordinator's generation: the
+            // screens keep their model as `@State`, so a new model needs a new
+            // identity to be taken up — `.id(rubrique)` alone would keep the
+            // previous account's page (or a model `reset()` dropped) on
+            // screen, orphaned from the coordinator.
+            .id(MountID(rubrique: open, profileId: profileId, generation: hub.generation))
             .onReceive(NotificationCenter.default.publisher(for: .cinemaxShouldRefreshCatalogue)) { _ in
                 hub.noteRefresh(.catalogue, except: open)
             }
@@ -60,5 +61,6 @@ struct LibraryHubScreen: View {
     private struct MountID: Hashable {
         let rubrique: LibraryRubrique
         let profileId: String?
+        let generation: Int
     }
 }
