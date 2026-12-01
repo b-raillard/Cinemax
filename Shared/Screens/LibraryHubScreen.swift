@@ -38,7 +38,7 @@ struct LibraryHubScreen: View {
         ZStack {
             SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
             VStack(spacing: 0) {
-                LibraryHubPillRow(open: open, profileId: profileId)
+                LibraryHubPillRow(open: open, profileId: profileId, generation: hub.generation)
                 page(open, profileId: profileId)
                     .mask(alignment: .top) {
                         Rectangle()
@@ -146,6 +146,13 @@ struct LibraryHubScreen: View {
 private struct LibraryHubPillRow: View {
     let open: LibraryRubrique
     let profileId: String?
+    /// The coordinator's generation — not read, but an INPUT: the row sits
+    /// outside the page's `.id`, and the kept models are not observed, so
+    /// after `reset()` (same rubrique, same account) nothing else would make
+    /// SwiftUI re-run this body, and the sort / « Filtres » / « Nouvelle
+    /// playlist » would stay bound to a model the remounted page no longer
+    /// uses — a button raising a flag nothing presents.
+    let generation: Int
 
     @Environment(MenuConfigStore.self) private var menuConfig
     @Environment(LibraryHubCoordinator.self) private var hub
@@ -168,14 +175,17 @@ private struct LibraryHubPillRow: View {
             .accessibilityLabel(loc.localized("library.hub.rubriques.a11y"))
 
             Spacer(minLength: CinemaSpacing.spacing4)
-        }
-        // Over the row, not in it: the pills alone set its height. In the
-        // stack, the taller « Nouvelle playlist » CTA made the row 26 pt
-        // taller on Playlists — the pills and the page moved on every
-        // rubrique change (seen 2026-12-01). It overhangs into the padding.
-        .overlay(alignment: .trailing) {
+
+            // Zero height: the pills alone set the row's height. Laid out
+            // normally, the taller « Nouvelle playlist » CTA made the row
+            // 26 pt taller on Playlists — the pills and the page moved on
+            // every rubrique change (seen 2026-12-01); the controls overhang
+            // into the row's padding instead. (An `.overlay` did the same
+            // for the height but left the sort / « Filtres » labels truncated
+            // after a sort change made under the sheet.)
             trailing
                 .focused($trailingHasFocus)
+                .frame(height: 0)
         }
         .padding(.vertical, CinemaSpacing.spacing3)
         .padding(.horizontal, CinemaTVLayout.pagePadding)
