@@ -1289,3 +1289,103 @@ struct LiveTvAdminReReadTests {
     }
 }
 #endif
+
+// MARK: - Status (library hub, lot 5)
+
+/// Records `onStatusChanged` calls.
+@MainActor
+private final class StatusRecorder {
+    var statuses: [LiveTvStatus] = []
+}
+
+/// « Not known yet » is told from « the server has none » and from « capped »
+/// (`LiveTvAvailability.status`, `LiveTvStore.status`): the « TV » tab a user
+/// asked for stays on an absent server, never on a capped profile.
+@Suite("Live TV status")
+struct LiveTvStatusTests {
+    @Test func statusTellsUnknownFromAbsent() {
+        typealias A = LiveTvAvailability
+        // Nothing read yet: the account not loaded, or a failed first read.
+        #expect(A.status(policyAllows: nil, ageCapped: false, channelCount: nil, confirmedThisSession: false) == .unknown)
+        #expect(A.status(policyAllows: true, ageCapped: false, channelCount: nil, confirmedThisSession: false) == .unknown)
+        #expect(A.status(policyAllows: nil, ageCapped: false, channelCount: 3, confirmedThisSession: false) == .unknown)
+        // Definite noes.
+        #expect(A.status(policyAllows: false, ageCapped: false, channelCount: nil, confirmedThisSession: true) == .absent)
+        #expect(A.status(policyAllows: true, ageCapped: false, channelCount: 0, confirmedThisSession: true) == .absent)
+        // The cap wins over everything, channels included.
+        #expect(A.status(policyAllows: true, ageCapped: true, channelCount: 3, confirmedThisSession: true) == .capped)
+        #expect(A.status(policyAllows: false, ageCapped: true, channelCount: 0, confirmedThisSession: false) == .capped)
+        // A yes, and a failed re-read after a confirmed yes.
+        #expect(A.status(policyAllows: true, ageCapped: false, channelCount: 3, confirmedThisSession: false) == .available)
+        #expect(A.status(policyAllows: true, ageCapped: false, channelCount: nil, confirmedThisSession: true) == .available)
+        #expect(A.status(policyAllows: nil, ageCapped: false, channelCount: nil, confirmedThisSession: true) == .available)
+
+        // `decide` is exactly « the status is available ».
+        for policy in [Bool?.none, true, false] {
+            for capped in [false, true] {
+                for count in [Int?.none, 0, 3] {
+                    for confirmed in [false, true] {
+                        #expect(A.decide(policyAllows: policy, ageCapped: capped, channelCount: count,
+                                         confirmedThisSession: confirmed)
+                            == (A.status(policyAllows: policy, ageCapped: capped, channelCount: count,
+                                         confirmedThisSession: confirmed) == .available))
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor @Test func storeStatusFollowsTheServer() async {
+        let (app, api) = signedInApp()
+        let store = LiveTvStore()
+        let recorder = StatusRecorder()
+        store.onStatusChanged = { recorder.statuses.append($0) }
+        #expect(store.status == .unknown)                    // nothing before any answer
+
+        api.liveChannelsError = MockError.genericFailure     // a failed first read
+        await store.refresh(using: app)
+        #expect(store.status == .unknown)
+        #expect(recorder.statuses.isEmpty)                   // no real change
+
+        api.liveChannelsError = nil
+        api.stubbedLiveChannels = [liveChannel("c1")]
+        await store.refresh(using: app)
+        #expect(store.status == .available)
+        #expect(store.isAvailable)
+        await store.refresh(using: app)                      // the same answer again
+        #expect(recorder.statuses == [.available])
+
+        api.stubbedLiveChannels = []
+        await store.refresh(using: app)
+        #expect(store.status == .absent)
+        #expect(!store.isAvailable)
+
+        app.settingsDefaults.set(12, forKey: SettingsKey.privacyMaxContentAge)
+        await store.refresh(using: app)
+        #expect(store.status == .capped)
+        #expect(recorder.statuses == [.available, .absent, .capped])
+    }
+
+    @MainActor @Test func resetLeavesStatusUnknown() async {
+        let (app, api) = signedInApp()
+        let (store, flips) = observedStore()
+        let recorder = StatusRecorder()
+        store.onStatusChanged = { recorder.statuses.append($0) }
+        api.stubbedLiveChannels = [liveChannel("c1")]
+        await store.refresh(using: app)
+        #expect(store.status == .available)
+
+        store.reset()
+        #expect(store.status == .unknown)
+        #expect(!store.isAvailable)
+        #expect(store.channels.isEmpty)
+        #expect(recorder.statuses == [.available, .unknown])
+        #expect(flips.flips == [true, false])                // `onAvailabilityChanged` keeps its meaning
+
+        // Signed out: unknown too, never « absent ».
+        app.currentUserId = nil
+        await store.refresh(using: app)
+        #expect(store.status == .unknown)
+        #expect(recorder.statuses == [.available, .unknown])
+    }
+}

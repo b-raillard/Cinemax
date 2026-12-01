@@ -5,6 +5,15 @@ import OSLog
 
 private let logger = Logger(subsystem: "com.cinemax", category: "LiveTv")
 
+/// What the active account's Live TV is, as far as this session knows.
+/// `.unknown` (nothing read yet, signed out, a failed first read) is never
+/// `.absent` (the server answered: no right, or no channel): the « TV » tab a
+/// user asked for shows its empty state on `.absent` only. `.capped` = an
+/// age-capped profile (R4), which never sees « TV » at all.
+enum LiveTvStatus: Equatable, Sendable {
+    case unknown, available, absent, capped
+}
+
 /// Who sees Live TV. Pure: every input is passed in.
 ///
 /// Owner's rulings: nothing is stored (R1) — the tab appears only once the
@@ -14,18 +23,28 @@ private let logger = Logger(subsystem: "com.cinemax", category: "LiveTv")
 enum LiveTvAvailability {
     /// policyAllows nil = account not loaded; channelCount nil = not asked / failed;
     /// ageCapped = SeerrAccess.isAgeCapped(deviceMaxAge:policy:) (app cap OR server maxParentalRating, R4).
-    /// Unknown ⇒ true only when this session already CONFIRMED yes (in memory — a flaky foreground must
-    /// not pull the tab from the bar; nothing stored, R1), else false. A definite no (policy off, cap, empty list) ⇒ false at once.
+    /// The cap ⇒ `.capped`, whatever else; a definite no (policy off, an empty list) ⇒ `.absent` at once;
+    /// the policy's yes with a channel count ⇒ `.available`. Anything else is an unknown: `.available`
+    /// only when this session already CONFIRMED yes (in memory — a flaky foreground must not pull the
+    /// tab from the bar; nothing stored, R1), else `.unknown`.
     ///
     /// An unknown POLICY (`nil`, the account not loaded yet) is an unknown like a
     /// failed channel read: it keeps a confirmed yes and never makes one.
+    nonisolated static func status(
+        policyAllows: Bool?, ageCapped: Bool, channelCount: Int?, confirmedThisSession: Bool
+    ) -> LiveTvStatus {
+        if ageCapped { return .capped }
+        if policyAllows == false || channelCount == 0 { return .absent }
+        if policyAllows == true, channelCount != nil { return .available }
+        return confirmedThisSession ? .available : .unknown
+    }
+
+    /// Whether the « TV » tab's content exists: `status(…) == .available`.
     nonisolated static func decide(
         policyAllows: Bool?, ageCapped: Bool, channelCount: Int?, confirmedThisSession: Bool
     ) -> Bool {
-        guard !ageCapped, policyAllows != false else { return false }
-        if channelCount == 0 { return false }
-        if policyAllows == true, channelCount != nil { return true }
-        return confirmedThisSession
+        status(policyAllows: policyAllows, ageCapped: ageCapped,
+               channelCount: channelCount, confirmedThisSession: confirmedThisSession) == .available
     }
 
     /// Ask the server at all? No request without the right or under a cap.
@@ -41,7 +60,11 @@ enum LiveTvAvailability {
 @MainActor
 @Observable
 final class LiveTvStore {
-    private(set) var isAvailable = false
+    /// `.unknown` at start, while signed out and after `reset()`. Written only
+    /// by `apply(status:)`.
+    private(set) var status: LiveTvStatus = .unknown
+    /// The tab's content exists: `status == .available`.
+    var isAvailable: Bool { status == .available }
     private(set) var channels: [LiveChannel] = []
     private(set) var airing: [LiveProgramme] = []
     /// A guide answer exists (an empty one = the server has no guide).
@@ -56,6 +79,10 @@ final class LiveTvStore {
     /// Called on every real flip of `isAvailable` (never for an equal write).
     /// Wired to the menu by the root (Task 3); a no-op until then.
     @ObservationIgnored var onAvailabilityChanged: @MainActor (Bool) -> Void = { _ in }
+    /// Called on every real change of `status` (never for an equal write) —
+    /// what the menu needs beyond availability: `.capped` hides a requested
+    /// « TV », `.absent` lets it stay with its empty state.
+    @ObservationIgnored var onStatusChanged: @MainActor (LiveTvStatus) -> Void = { _ in }
 
     /// This session has seen a definite yes and no definite no since. In
     /// memory only (R1); forgotten by `reset()`.
@@ -72,14 +99,14 @@ final class LiveTvStore {
         favourites.store = self
     }
 
-    /// Policy → channels → `isAvailable`. The policy is the signed-in user's
+    /// Policy → channels → `status`. The policy is the signed-in user's
     /// as `refreshCurrentUser` last read it (`maxParentalRating` included);
     /// the device cap is read from `appState.settingsDefaults`.
     func refresh(using appState: AppState) async {
         refreshPass &+= 1
         let pass = (generation: generation, refresh: refreshPass)
         guard let userId = appState.currentUserId, !userId.isEmpty else {
-            apply(available: false)
+            apply(status: .unknown)
             return
         }
         let user = appState.currentUser
@@ -102,12 +129,23 @@ final class LiveTvStore {
             guard isCurrent(pass), appState.currentUserId == userId else { return }
         }
 
-        let available = LiveTvAvailability.decide(
+        let answer = Self.debugForcingAbsent(LiveTvAvailability.status(
             policyAllows: policyAllows, ageCapped: ageCapped,
-            channelCount: channelCount, confirmedThisSession: confirmedThisSession)
+            channelCount: channelCount, confirmedThisSession: confirmedThisSession))
+        let available = answer == .available
         if available, let fresh, channels != fresh { channels = fresh }
         if available, fresh != nil { favourites.listArrived(fromPass: pass.refresh) }
-        apply(available: available)
+        apply(status: answer)
+    }
+
+    /// A DEBUG build maps `.available` to `.absent` under the
+    /// `-debug.liveTvForceAbsent YES` launch argument (bench only: the « TV »
+    /// empty state without touching the server). Compiled out of Release.
+    private static func debugForcingAbsent(_ status: LiveTvStatus) -> LiveTvStatus {
+        #if DEBUG
+        if status == .available, UserDefaults.standard.bool(forKey: "debug.liveTvForceAbsent") { return .absent }
+        #endif
+        return status
     }
 
     /// What is on air now — asked only while Live TV is available. A failure
@@ -127,12 +165,12 @@ final class LiveTvStore {
         }
     }
 
-    /// Sign-out / account switch: everything back to hidden, the session's
+    /// Sign-out / account switch: everything back to `.unknown`, the session's
     /// confirmation forgotten, any answer in flight dropped.
     func reset() {
         generation &+= 1
         confirmedThisSession = false
-        apply(available: false)
+        apply(status: .unknown)
     }
 
     // MARK: Private
@@ -141,10 +179,13 @@ final class LiveTvStore {
         generation == pass.generation && refreshPass == pass.refresh
     }
 
-    /// The one writer of `isAvailable`. A no clears the lists (a capped or
-    /// refused profile keeps nothing of the channels) and the confirmation —
-    /// a later failed read must not bring the tab back.
-    private func apply(available: Bool) {
+    /// The one writer of `status` (hence `isAvailable`). Anything but
+    /// `.available` clears the lists (a capped or refused profile keeps nothing
+    /// of the channels) and the confirmation — a later failed read must not
+    /// bring the tab back. `onStatusChanged` fires on a real change of the
+    /// status, `onAvailabilityChanged` on a real flip of `isAvailable`.
+    private func apply(status newStatus: LiveTvStatus) {
+        let available = newStatus == .available
         confirmedThisSession = available
         if !available {
             favourites.forgetAll()
@@ -152,9 +193,11 @@ final class LiveTvStore {
             if !airing.isEmpty { airing = [] }
             if airingLoaded { airingLoaded = false }
         }
-        guard isAvailable != available else { return }
-        isAvailable = available
-        onAvailabilityChanged(available)
+        guard status != newStatus else { return }
+        let wasAvailable = isAvailable
+        status = newStatus
+        onStatusChanged(newStatus)
+        if wasAvailable != available { onAvailabilityChanged(available) }
     }
 }
 

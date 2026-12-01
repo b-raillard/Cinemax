@@ -54,8 +54,9 @@ struct MenuEntry: Codable, Identifiable, Equatable, Hashable {
     static let moviesID = "movies"
     static let seriesID = "series"
     /// « TV » (Live TV). A built-in entry ensured DISABLED in both lists
-    /// (`MenuTabPolicy.ensureLiveTvEntry`), hidden while the account has no
-    /// Live TV; the server's own `livetv` view is never a library tab
+    /// (`MenuTabPolicy.ensureLiveTvEntry`), hidden for a capped profile, or
+    /// while off and the account has no Live TV (switched on, it is a request
+    /// and stays — `MenuTabPolicy.hiddenEntryIDs`); the server's own `livetv` view is never a library tab
     /// (`LibraryView.nonVideoCollectionTypes`) — this entry is the way in.
     static let liveTvID = "livetv"
     /// « Bibliothèque » (the library hub). A built-in entry of the content-type
@@ -95,9 +96,10 @@ struct MenuEntry: Codable, Identifiable, Equatable, Hashable {
 /// `mergeLibraryEntries` drops the libraries the signed-in account can't see.
 ///
 /// Decoded by hand (`init(from:)`, extension below): a profile saved before the
-/// hub carries neither `libraryHub` nor `libraryHubRubrique` and must read as
-/// « hub off, no rubrique » — `menu.profiles` is ONE blob for every account,
-/// so a field that failed to decode would lose every menu at once.
+/// hub carries neither `libraryHub` nor `libraryHubRubrique` (nor, before lot 5,
+/// `liveTvInBar`) and must read as « hub off, no rubrique, « TV » not asked
+/// for » — `menu.profiles` is ONE blob for every account, so a field that
+/// failed to decode would lose every menu at once.
 struct MenuProfile: Codable, Equatable {
     var mode: MenuConfigStore.Mode
     var customKind: MenuConfigStore.CustomKind
@@ -109,6 +111,12 @@ struct MenuProfile: Codable, Equatable {
     var libraryHub = false
     /// The hub's rubrique last opened; `nil` = never opened.
     var libraryHubRubrique: LibraryRubrique?
+    /// « TV » asked for in the DEFAULT bar of a 5-slot device (iPhone, iPad):
+    /// set by the « Quoi de neuf » offer or Réglages → Menu principal, undone by
+    /// « Retirer du menu ». Shown with the hub on, whatever the availability,
+    /// never for a capped profile (`MenuTabPolicy.defaultIDs`); ignored on
+    /// Apple TV, whose default bar gains « TV » by itself.
+    var liveTvInBar = false
 
     /// What a newly added server starts from. Deliberately NOT inherited from
     /// the server the user is currently on: library entries can't transfer, and
@@ -123,8 +131,8 @@ struct MenuProfile: Codable, Equatable {
 }
 
 extension MenuProfile {
-    /// In an extension so the memberwise init survives. The two hub keys are
-    /// optional; an unknown rubrique (written by a later build) reads as `nil`
+    /// In an extension so the memberwise init survives. The two hub keys and
+    /// `liveTvInBar` are optional; an unknown rubrique (written by a later build) reads as `nil`
     /// rather than failing the whole profile dictionary.
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -136,6 +144,7 @@ extension MenuProfile {
         libraryHub = try container.decodeIfPresent(Bool.self, forKey: .libraryHub) ?? false
         // `try?` flattens: absent, or not a known rubrique → nil.
         libraryHubRubrique = try? container.decodeIfPresent(LibraryRubrique.self, forKey: .libraryHubRubrique)
+        liveTvInBar = try container.decodeIfPresent(Bool.self, forKey: .liveTvInBar) ?? false
     }
 }
 
@@ -199,18 +208,42 @@ enum MenuTabPolicy {
         min(capacity, 5)
     }
 
+    /// Whether the bar has a slot for « TV » alone — Apple TV's 6th (R6).
+    /// There « TV » joins the default bar by itself while available; on a
+    /// 5-slot bar (iPhone, iPad) only on request, in the slot the hub frees.
+    nonisolated static func hasLiveTvSlot(capacity: Int) -> Bool {
+        capacity > otherEntriesCap(capacity: capacity)
+    }
+
     /// How many entries may be enabled once `id` is switched on — enabling it
     /// fits while `enabledCount + 1 <= enableLimit`. « TV » may take the bar's
     /// whole `capacity`; any other entry `otherEntriesCap`, plus the slot of a
-    /// SHOWN « TV » (enabled and available), never past `capacity`. Without
-    /// Live TV this is exactly the pre-Live-TV cap of 5. Also the number the
+    /// SHOWN « TV » (enabled and not capped — an enabled « TV » is asked for
+    /// and stays without Live TV, spec § 9), never past `capacity`. With « TV »
+    /// off this is exactly the pre-Live-TV cap of 5. Also the number the
     /// « Maximum %d » toast prints.
     nonisolated static func enableLimit(
-        for id: String, in entries: [MenuEntry], liveTvAvailable: Bool, capacity: Int
+        for id: String, in entries: [MenuEntry], liveTvCapped: Bool, capacity: Int
     ) -> Int {
         guard id != MenuEntry.liveTvID else { return capacity }
-        let tvShown = liveTvAvailable && entries.contains { $0.id == MenuEntry.liveTvID && $0.enabled }
+        let tvShown = !liveTvCapped && entries.contains { $0.id == MenuEntry.liveTvID && $0.enabled }
         return min(capacity, otherEntriesCap(capacity: capacity) + (tvShown ? 1 : 0))
+    }
+
+    /// Whether Réglages → Menu principal (and « Quoi de neuf ») propose
+    /// « Afficher l'onglet TV » for the DEFAULT bar: only on a 5-slot bar (Apple
+    /// TV's default gains « TV » by itself), only with the hub on (it frees the
+    /// slot), never to a capped profile (R4); then while the server has Live
+    /// TV, while « TV » is already asked for (to take it back out), or to a
+    /// manager who can set Live TV up (owner, 01/12: without Live TV on the
+    /// server, proposed to administrators only). `canManage` is
+    /// `LiveTvSettingsVisibility.canManage`.
+    nonisolated static func offersLiveTvInBar( // swiftlint:disable:this function_parameter_count
+        capacity: Int, mode: MenuConfigStore.Mode, libraryHub: Bool,
+        available: Bool, capped: Bool, inBar: Bool, canManage: Bool
+    ) -> Bool {
+        !hasLiveTvSlot(capacity: capacity) && mode == .default && libraryHub && !capped
+            && (available || inBar || canManage)
     }
 
     /// Whether the app runs on Apple TV (the platform, fixed at compile time).
@@ -224,15 +257,26 @@ enum MenuTabPolicy {
 
     /// Default mode: the canonical five — or, with the library hub, Accueil,
     /// Bibliothèque, Recherche, Réglages — plus « TV » after « Séries » (after
-    /// « Bibliothèque » with the hub) when available on a 6-slot bar (Apple TV).
-    /// Keyed on the PLATFORM's 6th slot (`capacity > otherEntriesCap`), never on
-    /// « a slot is free »: the slot the hub frees on iPhone / iPad must not let
-    /// « TV » in by itself, and toggling the hub must not add or drop it.
-    nonisolated static func defaultIDs(liveTvAvailable: Bool, capacity: Int, libraryHub: Bool = false) -> [String] {
+    /// « Bibliothèque » with the hub):
+    /// - on a 6-slot bar (Apple TV) while available, by itself — a request
+    ///   changes nothing there (spec § 9: no Live TV on the server, no tab);
+    /// - on a 5-slot bar (iPhone, iPad) only when ASKED for (`liveTvRequested`,
+    ///   the profile's `liveTvInBar`) with the hub on and the profile not
+    ///   capped — then whatever the availability: a requested « TV » stays and
+    ///   shows its empty state without Live TV.
+    /// Only ever into a free slot: never past `capacity`. The slot the hub
+    /// frees never lets « TV » in by itself.
+    nonisolated static func defaultIDs(
+        liveTvAvailable: Bool, capacity: Int, libraryHub: Bool = false,
+        liveTvRequested: Bool = false, liveTvCapped: Bool = false
+    ) -> [String] {
         var ids = libraryHub
             ? [MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.searchID, MenuEntry.settingsID]
             : [MenuEntry.homeID, MenuEntry.moviesID, MenuEntry.seriesID, MenuEntry.searchID, MenuEntry.settingsID]
-        if liveTvAvailable, capacity > otherEntriesCap(capacity: capacity),
+        let wanted = hasLiveTvSlot(capacity: capacity)
+            ? liveTvAvailable
+            : libraryHub && liveTvRequested && !liveTvCapped
+        if wanted, ids.count < capacity,
            let after = ids.firstIndex(of: libraryHub ? MenuEntry.libraryHubID : MenuEntry.seriesID) {
             ids.insert(MenuEntry.liveTvID, at: after + 1)
         }
@@ -269,15 +313,20 @@ enum MenuTabPolicy {
         return placed.map { $0.id == MenuEntry.libraryHubID ? MenuEntry(id: $0.id, enabled: false) : $0 }
     }
 
-    /// The ids among `entries` the user cannot see in this list, whatever their
-    /// flag: Films and Séries while the hub is on, `library` while it is off
-    /// (content-type list only — the hub never applies to a library list), and
-    /// « TV » while Live TV is unavailable. Every count, cap, move and
-    /// resolution of a custom list skips them.
+    /// The ids among `entries` the user cannot see in this list: Films and
+    /// Séries while the hub is on, `library` while it is off (content-type list
+    /// only — the hub never applies to a library list), and « TV » when the
+    /// profile is capped (R4, whatever its flag) or when it is OFF while Live
+    /// TV is unavailable — an enabled « TV » is a request and stays, editor
+    /// row included (spec § 9), so after « Retirer du menu » on a server
+    /// without Live TV it is offered again only once the server has it. Every
+    /// count, cap, move and resolution of a custom list skips them.
     nonisolated static func hiddenEntryIDs(
-        in entries: [MenuEntry], kind: MenuConfigStore.CustomKind, libraryHub: Bool, liveTvAvailable: Bool
+        in entries: [MenuEntry], kind: MenuConfigStore.CustomKind, libraryHub: Bool, liveTvAvailable: Bool,
+        liveTvCapped: Bool = false
     ) -> Set<String> {
-        var hidden: Set<String> = liveTvAvailable ? [] : [MenuEntry.liveTvID]
+        let tvEnabled = entries.contains { $0.id == MenuEntry.liveTvID && $0.enabled }
+        var hidden: Set<String> = liveTvCapped || (!liveTvAvailable && !tvEnabled) ? [MenuEntry.liveTvID] : []
         if kind == .contentType {
             hidden.formUnion(libraryHub ? [MenuEntry.moviesID, MenuEntry.seriesID] : [MenuEntry.libraryHubID])
         }
@@ -343,12 +392,6 @@ enum MenuTabPolicy {
         return result
     }
 
-    /// Enabled entries counted against the cap; a hidden `livetv` counts for
-    /// nothing. Library lists, where « TV » is the only entry that hides.
-    nonisolated static func enabledCount(_ entries: [MenuEntry], liveTvAvailable: Bool) -> Int {
-        enabledCount(entries, hidden: liveTvAvailable ? [] : [MenuEntry.liveTvID])
-    }
-
     /// The tab to show when the selected one left the bar (« TV » is the first
     /// tab that can vanish while selected): Home, else the first tab;
     /// unchanged when still listed (or when there is nothing to pick from).
@@ -394,7 +437,7 @@ final class MenuConfigStore {
     /// toast prints (`MenuTabPolicy.enableLimit`).
     func enableLimit(for id: String) -> Int {
         let entries = customKind == .contentType ? contentTypeEntries : libraryEntries
-        return MenuTabPolicy.enableLimit(for: id, in: entries, liveTvAvailable: liveTvAvailable, capacity: capacity)
+        return MenuTabPolicy.enableLimit(for: id, in: entries, liveTvCapped: liveTvCapped, capacity: capacity)
     }
 
     /// Whether the active account has Live TV (`LiveTvStore.isAvailable`,
@@ -402,6 +445,30 @@ final class MenuConfigStore {
     /// never written into an entry: a server that loses Live TV gets the same
     /// menu back when it returns.
     private(set) var liveTvAvailable = false
+
+    /// Whether the active profile is age-capped (`LiveTvStore.status ==
+    /// .capped`, R4), mirrored by the root through `setLiveTvCapped`. An input
+    /// like `liveTvAvailable`: never persisted, never written into an entry —
+    /// a capped profile never sees « TV », even one it asked for, and gets its
+    /// request back once uncapped.
+    private(set) var liveTvCapped = false
+
+    /// « TV » asked for in the DEFAULT bar (`MenuProfile.liveTvInBar`, per
+    /// account; 5-slot bars with the hub only — `MenuTabPolicy.defaultIDs`).
+    /// Only `setLiveTvInBar(_:)`, `removeLiveTvFromMenu()` and `reset()` write it.
+    private(set) var liveTvInBar = false
+
+    /// Whether the user has asked for « TV » in the arrangement in use: the
+    /// default bar's `liveTvInBar`, or the active custom list's `livetv` entry
+    /// switched on. What « Retirer du menu » undoes (`removeLiveTvFromMenu`).
+    var liveTvRequested: Bool {
+        switch mode {
+        case .default: return liveTvInBar
+        case .custom:
+            let entries = customKind == .contentType ? contentTypeEntries : libraryEntries
+            return entries.contains { $0.id == MenuEntry.liveTvID && $0.enabled }
+        }
+    }
 
     // Stored properties — no `didSet` on purpose. Mixing `@Observable` macro
     // with `didSet` can cause subtle propagation issues: the macro instruments
@@ -495,6 +562,7 @@ final class MenuConfigStore {
         self.availableViews = seed.availableViews
         self.libraryHub = seed.libraryHub
         self.libraryHubRubrique = seed.libraryHubRubrique
+        self.liveTvInBar = seed.liveTvInBar
         // Seed the memoized tab list from the restored state (all stored
         // properties are initialized by this point).
         recomputeResolvedTabs()
@@ -555,6 +623,44 @@ final class MenuConfigStore {
         recomputeResolvedTabs()
     }
 
+    /// The active profile became age-capped or stopped being (`LiveTvStore`'s
+    /// `onStatusChanged`: `.capped`). Recomputes the bar; persists nothing and
+    /// mutates no stored entry — the request survives the cap.
+    func setLiveTvCapped(_ capped: Bool) {
+        guard liveTvCapped != capped else { return }
+        liveTvCapped = capped
+        recomputeResolvedTabs()
+    }
+
+    /// Asks for « TV » in the default bar, or takes the request back, for the
+    /// active account (« Quoi de neuf », Réglages → Menu principal). Persists.
+    func setLiveTvInBar(_ on: Bool) {
+        guard liveTvInBar != on else { return }
+        liveTvInBar = on
+        persistActiveProfile()
+        recomputeResolvedTabs()
+    }
+
+    /// « Retirer du menu »: undoes exactly what the request did, in the
+    /// arrangement in use — the default bar's `liveTvInBar`, else the active
+    /// custom list's `livetv` entry switched off (the other list untouched).
+    func removeLiveTvFromMenu() {
+        switch mode {
+        case .default:
+            setLiveTvInBar(false)
+        case .custom:
+            let keyPath: ReferenceWritableKeyPath<MenuConfigStore, [MenuEntry]> =
+                customKind == .contentType ? \.contentTypeEntries : \.libraryEntries
+            let entries = self[keyPath: keyPath]
+            guard entries.contains(where: { $0.id == MenuEntry.liveTvID && $0.enabled }) else { return }
+            self[keyPath: keyPath] = entries.map {
+                $0.id == MenuEntry.liveTvID ? MenuEntry(id: $0.id, enabled: false) : $0
+            }
+            persistActiveProfile()
+            recomputeResolvedTabs()
+        }
+    }
+
     /// Switches the « Bibliothèque » hub tab on or off for the active account.
     /// On: the `library` entry is re-placed where the first of Films / Séries
     /// is, enabled if either is (`MenuTabPolicy.placeLibraryHubEntry`). Off:
@@ -581,8 +687,8 @@ final class MenuConfigStore {
     }
 
     /// The active list as the editor shows it: without its hidden entries
-    /// (`MenuTabPolicy.hiddenEntryIDs` — « TV » while Live TV is unavailable,
-    /// Films and Séries under the hub, `library` without it). `move` / `moveBy`
+    /// (`MenuTabPolicy.hiddenEntryIDs` — « TV » when capped, or off while Live
+    /// TV is unavailable; Films and Séries under the hub, `library` without it). `move` / `moveBy`
     /// take positions in THIS list.
     var editableEntries: [MenuEntry] {
         let entries = customKind == .contentType ? contentTypeEntries : libraryEntries
@@ -592,7 +698,8 @@ final class MenuConfigStore {
 
     /// The entries of a `kind` list the user cannot see right now.
     private func hiddenIDs(in entries: [MenuEntry], kind: CustomKind) -> Set<String> {
-        MenuTabPolicy.hiddenEntryIDs(in: entries, kind: kind, libraryHub: libraryHub, liveTvAvailable: liveTvAvailable)
+        MenuTabPolicy.hiddenEntryIDs(in: entries, kind: kind, libraryHub: libraryHub,
+                                     liveTvAvailable: liveTvAvailable, liveTvCapped: liveTvCapped)
     }
 
     func attach(apiClient: any LibraryAPI, userId: String?) {
@@ -672,6 +779,7 @@ final class MenuConfigStore {
         customKind = profile.customKind
         libraryHub = profile.libraryHub
         libraryHubRubrique = profile.libraryHubRubrique
+        liveTvInBar = profile.liveTvInBar
         // Enforce the cap on restored state — defensive against snapshots
         // saved before the cap existed. « TV » is ensured (disabled) in both
         // lists, `library` in the content-type list only — a profile saved
@@ -776,7 +884,7 @@ final class MenuConfigStore {
             // « TV » may be the 6th (`MenuTabPolicy.enableLimit`). Hidden
             // entries count for nothing.
             if currentEnabled + 1 > MenuTabPolicy.enableLimit(
-                for: id, in: copy, liveTvAvailable: liveTvAvailable, capacity: capacity
+                for: id, in: copy, liveTvCapped: liveTvCapped, capacity: capacity
             ) {
                 return .refusedCapReached
             }
@@ -849,7 +957,8 @@ final class MenuConfigStore {
             libraryEntries: libraryEntries,
             availableViews: availableViews,
             libraryHub: libraryHub,
-            libraryHubRubrique: libraryHubRubrique
+            libraryHubRubrique: libraryHubRubrique,
+            liveTvInBar: liveTvInBar
         )
         persistProfiles()
     }
@@ -873,13 +982,14 @@ final class MenuConfigStore {
     }
 
     /// Restore factory defaults for the ACTIVE server only (mode + both entry
-    /// lists + the hub switched off, but keep the `availableViews` cache — it's
+    /// lists + the hub switched off + « TV » no longer asked for, but keep the `availableViews` cache — it's
     /// tied to the server, not the menu — and the hub's remembered rubrique).
     /// Other servers' profiles are untouched.
     func reset() {
         mode = .default
         customKind = .contentType
         libraryHub = false
+        liveTvInBar = false
         contentTypeEntries = MenuTabPolicy.ensureLibraryHubEntry(
             MenuTabPolicy.ensureLiveTvEntry(Self.defaultContentTypeEntries), hubOn: false)
         libraryEntries = makeLibraryDefaultEntries(from: availableViews)
@@ -1029,9 +1139,9 @@ final class MenuConfigStore {
             // A library is never the 6th (`MenuTabPolicy.enableLimit`).
             let limit = MenuTabPolicy.enableLimit(
                 for: MenuEntry.libraryID(viewId: newViews[0].id), in: result,
-                liveTvAvailable: liveTvAvailable, capacity: capacity
+                liveTvCapped: liveTvCapped, capacity: capacity
             )
-            var availableSlots = limit - MenuTabPolicy.enabledCount(result, liveTvAvailable: liveTvAvailable)
+            var availableSlots = limit - MenuTabPolicy.enabledCount(result, hidden: hiddenIDs(in: result, kind: .library))
             for view in newViews.reversed() {
                 let enable = availableSlots > 0
                 if enable { availableSlots -= 1 }
@@ -1060,6 +1170,7 @@ final class MenuConfigStore {
     /// input to the resolution calls this at its end: `setMode`,
     /// `setCustomKind`, `toggleInternal`, `move`, `moveBy`, `reset`,
     /// `refreshAvailableViews`, `activate`, `setLiveTvAvailable`,
+    /// `setLiveTvCapped`, `setLiveTvInBar`, `removeLiveTvFromMenu`,
     /// `setLibraryHub`, plus `init`. (`setLibraryHubRubrique` does not: the
     /// open rubrique is no input of the bar.)
     private func recomputeResolvedTabs() {
@@ -1077,9 +1188,9 @@ final class MenuConfigStore {
     /// legitimately come up empty (library cache invalidated by a server
     /// switch, then a fresh login that hasn't re-fetched views yet), so an
     /// empty resolution falls back to the canonical default 5 — WITHOUT
-    /// « TV »: the profile is customised, and « TV » never switches itself
-    /// on in a customised menu (R2). The hub shapes the fallback only where it
-    /// applies (never in library mode).
+    /// « TV » (neither available nor requested): the profile is customised,
+    /// and « TV » never switches itself on in a customised menu (R2). The hub
+    /// shapes the fallback only where it applies (never in library mode).
     private func computeResolvedTabs() -> [ResolvedTab] {
         let resolved: [ResolvedTab]
         switch mode {
@@ -1090,32 +1201,37 @@ final class MenuConfigStore {
             case .library: resolved = resolveLibrary()
             }
         }
-        return resolved.isEmpty ? defaultTabs(withLiveTv: false) : resolved
+        return resolved.isEmpty ? defaultTabs(withLiveTv: false, requested: false) : resolved
     }
 
     /// The canonical five (Accueil, Bibliothèque, Recherche, Réglages with the
     /// hub), plus « TV » on the Apple TV's 6-slot bar while Live TV is
-    /// available (`MenuTabPolicy.defaultIDs`).
+    /// available, or on a 5-slot bar with the hub when asked for and not
+    /// capped (`MenuTabPolicy.defaultIDs`).
     private var defaultResolved: [ResolvedTab] {
-        defaultTabs(withLiveTv: liveTvAvailable)
+        defaultTabs(withLiveTv: liveTvAvailable, requested: liveTvInBar)
     }
 
-    private func defaultTabs(withLiveTv: Bool) -> [ResolvedTab] {
+    private func defaultTabs(withLiveTv: Bool, requested: Bool) -> [ResolvedTab] {
         MenuTabPolicy.defaultIDs(liveTvAvailable: withLiveTv, capacity: capacity,
-                                 libraryHub: libraryHub && libraryHubApplies)
+                                 libraryHub: libraryHub && libraryHubApplies,
+                                 liveTvRequested: requested, liveTvCapped: liveTvCapped)
             .compactMap { builtinTab(for: $0) }
     }
 
-    /// The enabled entries the bar shows. « TV » is dropped while unavailable,
-    /// and also when it would be the tab past `capacity` — reachable when the
-    /// user filled the bar while « TV » was hidden (a hidden entry counts for
-    /// nothing): its return must not push a live bar over its capacity (the
-    /// 5 ↔ 6 `UIMoreNavigationController` hazard). No stored entry changes.
+    /// The enabled entries the bar shows. An enabled « TV » is a request: it
+    /// shows whatever the availability (spec § 9 — its page then holds the
+    /// empty state), but never for a capped profile (R4), and never as the tab
+    /// past `capacity` — reachable when the user filled the bar while « TV »
+    /// was capped (a hidden entry counts for nothing), or from a load
+    /// (`applyCap` never counts it): its return must not push a live bar over
+    /// its capacity (the 5 ↔ 6 `UIMoreNavigationController` hazard). No stored
+    /// entry changes. The only « TV » filter of a library list.
     private func shownEntries(_ entries: [MenuEntry]) -> [MenuEntry] {
         let enabled = entries.filter(\.enabled)
         guard enabled.contains(where: { $0.id == MenuEntry.liveTvID }) else { return enabled }
         let others = enabled.filter { $0.id != MenuEntry.liveTvID }
-        return liveTvAvailable && others.count < capacity ? enabled : others
+        return !liveTvCapped && others.count < capacity ? enabled : others
     }
 
     /// Hidden entries (Films and Séries under the hub, `library` without it)
