@@ -58,6 +58,11 @@ struct MenuEntry: Codable, Identifiable, Equatable, Hashable {
     /// Live TV; the server's own `livetv` view is never a library tab
     /// (`LibraryView.nonVideoCollectionTypes`) — this entry is the way in.
     static let liveTvID = "livetv"
+    /// « Bibliothèque » (the library hub). A built-in entry of the content-type
+    /// list only, ensured there (`MenuTabPolicy.ensureLibraryHubEntry`): shown
+    /// while the hub is on, in place of Films and Séries, hidden (and disabled)
+    /// while it is off. Not `libraryID` — that name builds `lib:` ids.
+    static let libraryHubID = "library"
 
     /// Always present in custom mode. Toggle attempts are silently ignored.
     /// Only Settings is strictly mandatory — without it the user couldn't
@@ -78,22 +83,32 @@ struct MenuEntry: Codable, Identifiable, Equatable, Hashable {
 
 // MARK: - MenuProfile
 
-/// The whole menu configuration for ONE registered server.
+/// The whole menu configuration for ONE account (`<serverId>|<userId>`, or a
+/// bare `ServerEntry.id` for a profile saved before multi-account).
 ///
-/// Menu state is per-server because library ids are: surfacing server A's
-/// libraries as tabs means nothing on server B. Everything else (mode, custom
-/// kind, content-type entry order) rides along so each server keeps a complete,
-/// independent menu — see `MenuConfigStore.activate(serverId:knownServerIds:)`.
+/// Menu state is per-server at least because library ids are: surfacing server
+/// A's libraries as tabs means nothing on server B. Everything else (mode,
+/// custom kind, content-type entry order, the library hub and its open
+/// rubrique) rides along so each account keeps a complete, independent menu —
+/// see `MenuConfigStore.activate(accountKey:serverId:knownProfileIds:)`. A
+/// never-seen account is seeded once from its server's profile;
+/// `mergeLibraryEntries` drops the libraries the signed-in account can't see.
 ///
-/// Keyed by `ServerEntry.id`, **not** by user: two accounts on the same server
-/// share a profile, and `mergeLibraryEntries` drops the libraries the signed-in
-/// account can't see.
+/// Decoded by hand (`init(from:)`, extension below): a profile saved before the
+/// hub carries neither `libraryHub` nor `libraryHubRubrique` and must read as
+/// « hub off, no rubrique » — `menu.profiles` is ONE blob for every account,
+/// so a field that failed to decode would lose every menu at once.
 struct MenuProfile: Codable, Equatable {
     var mode: MenuConfigStore.Mode
     var customKind: MenuConfigStore.CustomKind
     var contentTypeEntries: [MenuEntry]
     var libraryEntries: [MenuEntry]
     var availableViews: [LibraryView]
+    /// The « Bibliothèque » hub tab replaces Films and Séries (default and
+    /// content-type modes; ignored in library mode).
+    var libraryHub = false
+    /// The hub's rubrique last opened; `nil` = never opened.
+    var libraryHubRubrique: LibraryRubrique?
 
     /// What a newly added server starts from. Deliberately NOT inherited from
     /// the server the user is currently on: library entries can't transfer, and
@@ -105,6 +120,23 @@ struct MenuProfile: Codable, Equatable {
         libraryEntries: [],
         availableViews: []
     )
+}
+
+extension MenuProfile {
+    /// In an extension so the memberwise init survives. The two hub keys are
+    /// optional; an unknown rubrique (written by a later build) reads as `nil`
+    /// rather than failing the whole profile dictionary.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        mode = try container.decode(MenuConfigStore.Mode.self, forKey: .mode)
+        customKind = try container.decode(MenuConfigStore.CustomKind.self, forKey: .customKind)
+        contentTypeEntries = try container.decode([MenuEntry].self, forKey: .contentTypeEntries)
+        libraryEntries = try container.decode([MenuEntry].self, forKey: .libraryEntries)
+        availableViews = try container.decode([LibraryView].self, forKey: .availableViews)
+        libraryHub = try container.decodeIfPresent(Bool.self, forKey: .libraryHub) ?? false
+        // `try?` flattens: absent, or not a known rubrique → nil.
+        libraryHubRubrique = try? container.decodeIfPresent(LibraryRubrique.self, forKey: .libraryHubRubrique)
+    }
 }
 
 // MARK: - ResolvedTab
@@ -125,6 +157,9 @@ struct ResolvedTab: Identifiable, Hashable {
         case libraryFolders(id: String, name: String, isPlaylist: Bool)
         /// « TV » — the Live TV page.
         case liveTv
+        /// « Bibliothèque » — the library hub (Films, Séries, Collections,
+        /// Playlists in one tab).
+        case libraryHub
     }
 
     let id: String
@@ -187,16 +222,110 @@ enum MenuTabPolicy {
         #endif
     }
 
-    /// Default mode: the canonical five, plus « TV » after « Séries » when
-    /// available AND capacity > 5 (only Apple TV; iPhone and iPad keep five).
-    nonisolated static func defaultIDs(liveTvAvailable: Bool, capacity: Int) -> [String] {
-        var ids = [MenuEntry.homeID, MenuEntry.moviesID, MenuEntry.seriesID,
-                   MenuEntry.searchID, MenuEntry.settingsID]
-        if liveTvAvailable, capacity > ids.count,
-           let after = ids.firstIndex(of: MenuEntry.seriesID) {
+    /// Default mode: the canonical five — or, with the library hub, Accueil,
+    /// Bibliothèque, Recherche, Réglages — plus « TV » after « Séries » (after
+    /// « Bibliothèque » with the hub) when available on a 6-slot bar (Apple TV).
+    /// Keyed on the PLATFORM's 6th slot (`capacity > otherEntriesCap`), never on
+    /// « a slot is free »: the slot the hub frees on iPhone / iPad must not let
+    /// « TV » in by itself, and toggling the hub must not add or drop it.
+    nonisolated static func defaultIDs(liveTvAvailable: Bool, capacity: Int, libraryHub: Bool = false) -> [String] {
+        var ids = libraryHub
+            ? [MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.searchID, MenuEntry.settingsID]
+            : [MenuEntry.homeID, MenuEntry.moviesID, MenuEntry.seriesID, MenuEntry.searchID, MenuEntry.settingsID]
+        if liveTvAvailable, capacity > otherEntriesCap(capacity: capacity),
+           let after = ids.firstIndex(of: libraryHub ? MenuEntry.libraryHubID : MenuEntry.seriesID) {
             ids.insert(MenuEntry.liveTvID, at: after + 1)
         }
         return ids
+    }
+
+    /// Places the `library` entry where the first of Films / Séries is (else
+    /// before Search, else before Settings, else last), enabled if either of
+    /// them is — the hub switched on (spec § 5). An existing `library` entry is
+    /// moved there, never duplicated, and its flag re-derived. Films and Séries
+    /// themselves are untouched (hidden while the hub is on). An empty list
+    /// stays empty.
+    nonisolated static func placeLibraryHubEntry(_ entries: [MenuEntry]) -> [MenuEntry] {
+        guard !entries.isEmpty else { return entries }
+        let merged: Set<String> = [MenuEntry.moviesID, MenuEntry.seriesID]
+        var result = entries.filter { $0.id != MenuEntry.libraryHubID }
+        let enabled = result.contains { merged.contains($0.id) && $0.enabled }
+        let index = result.firstIndex { merged.contains($0.id) }
+            ?? result.firstIndex { $0.id == MenuEntry.searchID }
+            ?? result.firstIndex { $0.id == MenuEntry.settingsID }
+            ?? result.endIndex
+        result.insert(MenuEntry(id: MenuEntry.libraryHubID, enabled: enabled), at: index)
+        return result
+    }
+
+    /// Adds the `library` entry when missing — placed by `placeLibraryHubEntry`,
+    /// and DISABLED while the hub is off: a build without the hub counts an
+    /// unknown enabled id in its load-time cap and would switch a real tab off.
+    /// A present entry is left where and as it is. Content-type list only.
+    nonisolated static func ensureLibraryHubEntry(_ entries: [MenuEntry], hubOn: Bool) -> [MenuEntry] {
+        guard !entries.contains(where: { $0.id == MenuEntry.libraryHubID }) else { return entries }
+        let placed = placeLibraryHubEntry(entries)
+        guard !hubOn else { return placed }
+        return placed.map { $0.id == MenuEntry.libraryHubID ? MenuEntry(id: $0.id, enabled: false) : $0 }
+    }
+
+    /// The ids among `entries` the user cannot see in this list, whatever their
+    /// flag: Films and Séries while the hub is on, `library` while it is off
+    /// (content-type list only — the hub never applies to a library list), and
+    /// « TV » while Live TV is unavailable. Every count, cap, move and
+    /// resolution of a custom list skips them.
+    nonisolated static func hiddenEntryIDs(
+        in entries: [MenuEntry], kind: MenuConfigStore.CustomKind, libraryHub: Bool, liveTvAvailable: Bool
+    ) -> Set<String> {
+        var hidden: Set<String> = liveTvAvailable ? [] : [MenuEntry.liveTvID]
+        if kind == .contentType {
+            hidden.formUnion(libraryHub ? [MenuEntry.moviesID, MenuEntry.seriesID] : [MenuEntry.libraryHubID])
+        }
+        return hidden.intersection(entries.map(\.id))
+    }
+
+    /// Enabled entries counted against the cap; a hidden entry counts for nothing.
+    nonisolated static func enabledCount(_ entries: [MenuEntry], hidden: Set<String>) -> Int {
+        entries.filter { $0.enabled && !hidden.contains($0.id) }.count
+    }
+
+    /// Moves within the VISIBLE list (`fromOffsets` / `toOffset` are its
+    /// positions); each hidden entry rides in front of the visible entry that
+    /// followed it (trailing hidden entries stay last).
+    nonisolated static func moveVisible(
+        _ entries: [MenuEntry], hidden: Set<String>, fromOffsets: IndexSet, toOffset: Int
+    ) -> [MenuEntry] {
+        var riders: [String: [MenuEntry]] = [:]
+        var pending: [MenuEntry] = []
+        var visible: [MenuEntry] = []
+        for entry in entries {
+            if hidden.contains(entry.id) {
+                pending.append(entry)
+            } else {
+                riders[entry.id] = pending
+                pending = []
+                visible.append(entry)
+            }
+        }
+        visible.move(fromOffsets: fromOffsets, toOffset: toOffset)
+        return visible.flatMap { (riders[$0.id] ?? []) + [$0] } + pending
+    }
+
+    /// Swaps `id` with its VISIBLE neighbour at `delta` (-1 = up, +1 = down);
+    /// hidden entries are stepped over and keep their indices. `nil` when
+    /// nothing moves (hidden or unknown `id`, no neighbour there).
+    nonisolated static func swapVisible(
+        _ entries: [MenuEntry], hidden: Set<String>, id: String, delta: Int
+    ) -> [MenuEntry]? {
+        let shown = entries.filter { !hidden.contains($0.id) }
+        guard let index = shown.firstIndex(where: { $0.id == id }) else { return nil }
+        let target = index + delta
+        guard shown.indices.contains(target),
+              let from = entries.firstIndex(where: { $0.id == id }),
+              let to = entries.firstIndex(where: { $0.id == shown[target].id }) else { return nil }
+        var copy = entries
+        copy.swapAt(from, to)
+        return copy
     }
 
     /// Adds `livetv` DISABLED before Search (else before Settings, else last)
@@ -214,9 +343,10 @@ enum MenuTabPolicy {
         return result
     }
 
-    /// Enabled entries counted against the cap; a hidden `livetv` counts for nothing.
+    /// Enabled entries counted against the cap; a hidden `livetv` counts for
+    /// nothing. Library lists, where « TV » is the only entry that hides.
     nonisolated static func enabledCount(_ entries: [MenuEntry], liveTvAvailable: Bool) -> Int {
-        entries.filter { $0.enabled && (liveTvAvailable || $0.id != MenuEntry.liveTvID) }.count
+        enabledCount(entries, hidden: liveTvAvailable ? [] : [MenuEntry.liveTvID])
     }
 
     /// The tab to show when the selected one left the bar (« TV » is the first
@@ -287,6 +417,19 @@ final class MenuConfigStore {
     /// Cache of last-fetched video libraries. Persisted so library mode still
     /// renders on an offline launch without a network call.
     var availableViews: [LibraryView]
+    /// The « Bibliothèque » hub tab is on (`MenuProfile.libraryHub`, per
+    /// account). Only `setLibraryHub(_:)` writes it.
+    private(set) var libraryHub: Bool
+    /// The hub's rubrique last opened (`MenuProfile.libraryHubRubrique`).
+    /// Only `setLibraryHubRubrique(_:)` writes it; it is no input of the bar.
+    private(set) var libraryHubRubrique: LibraryRubrique?
+
+    /// Whether the hub setting means anything for the current arrangement:
+    /// everywhere but `.custom + .library`, where every library is already its
+    /// own tab (spec § 5).
+    var libraryHubApplies: Bool {
+        !(mode == .custom && customKind == .library)
+    }
 
     /// Memoized final tab list for `MainTabView` — the resolution of `mode` /
     /// `customKind` / entry arrays / `availableViews`. Recomputed by
@@ -318,6 +461,10 @@ final class MenuConfigStore {
     /// written back by `persistActiveProfile()` on every mutation.
     private var profiles: [String: MenuProfile]
 
+    /// Where the profiles (and the legacy keys) are read and written —
+    /// `.standard` in the app, an isolated suite in tests.
+    private let defaults: UserDefaults
+
     private var apiClient: (any LibraryAPI)?
     private var userId: String?
     /// Monotonic id for refreshAvailableViews — newest call wins (see method).
@@ -335,15 +482,19 @@ final class MenuConfigStore {
     /// `persistActiveProfile`), this seed is the menu the user keeps looking
     /// at, and showing them the factory default instead would be a visible
     /// regression against the pre-profiles behaviour.
-    init(capacity: Int = MenuTabPolicy.capacity(isTV: MenuTabPolicy.isTV)) {
+    init(capacity: Int = MenuTabPolicy.capacity(isTV: MenuTabPolicy.isTV), defaults: UserDefaults = .standard) {
         self.capacity = capacity
-        self.profiles = Self.load([String: MenuProfile].self, forKey: SettingsKey.menuProfiles) ?? [:]
-        let seed = Self.legacyProfileSeed() ?? MenuProfile.factoryDefault
+        self.defaults = defaults
+        self.profiles = Self.load([String: MenuProfile].self, forKey: SettingsKey.menuProfiles, from: defaults) ?? [:]
+        let seed = Self.legacyProfileSeed(from: defaults) ?? MenuProfile.factoryDefault
         self.mode = seed.mode
         self.customKind = seed.customKind
-        self.contentTypeEntries = MenuTabPolicy.ensureLiveTvEntry(seed.contentTypeEntries)
+        self.contentTypeEntries = MenuTabPolicy.ensureLibraryHubEntry(
+            MenuTabPolicy.ensureLiveTvEntry(seed.contentTypeEntries), hubOn: seed.libraryHub)
         self.libraryEntries = MenuTabPolicy.ensureLiveTvEntry(seed.libraryEntries)
         self.availableViews = seed.availableViews
+        self.libraryHub = seed.libraryHub
+        self.libraryHubRubrique = seed.libraryHubRubrique
         // Seed the memoized tab list from the restored state (all stored
         // properties are initialized by this point).
         recomputeResolvedTabs()
@@ -358,14 +509,17 @@ final class MenuConfigStore {
     /// « TV » — and launch timing decides whether availability is known yet.
     /// The bar still never exceeds `capacity` through « TV » (`shownEntries`).
     /// The budget is `MenuTabPolicy.otherEntriesCap` (5): « TV » is the only
-    /// entry that may be the 6th.
-    private func applyCap(to entries: [MenuEntry]) -> [MenuEntry] {
+    /// entry that may be the 6th. Likewise a `hidden` entry
+    /// (`MenuTabPolicy.hiddenEntryIDs` — Films and Séries under the hub, the
+    /// `library` entry without it) is neither counted nor trimmed: the user
+    /// cannot see it, so it must not cost a tab they can.
+    private func applyCap(to entries: [MenuEntry], hidden: Set<String>) -> [MenuEntry] {
         let mandatoryEnabled = entries.filter { $0.isMandatory && $0.enabled }.count
         let nonMandatoryBudget = max(0, MenuTabPolicy.otherEntriesCap(capacity: capacity) - mandatoryEnabled)
         var nonMandatoryUsed = 0
         return entries.map { entry in
             if !entry.enabled || entry.isMandatory { return entry }
-            if entry.id == MenuEntry.liveTvID { return entry }
+            if entry.id == MenuEntry.liveTvID || hidden.contains(entry.id) { return entry }
             if nonMandatoryUsed < nonMandatoryBudget {
                 nonMandatoryUsed += 1
                 return entry
@@ -401,14 +555,44 @@ final class MenuConfigStore {
         recomputeResolvedTabs()
     }
 
-    /// The active list as the editor shows it: the « TV » row only while Live
-    /// TV is available. `move` / `moveBy` take positions in THIS list.
-    var editableEntries: [MenuEntry] {
-        visible(customKind == .contentType ? contentTypeEntries : libraryEntries)
+    /// Switches the « Bibliothèque » hub tab on or off for the active account.
+    /// On: the `library` entry is re-placed where the first of Films / Séries
+    /// is, enabled if either is (`MenuTabPolicy.placeLibraryHubEntry`). Off:
+    /// only the `library` entry is disabled — Films and Séries come back
+    /// exactly as they were. Never touches a library list.
+    func setLibraryHub(_ on: Bool) {
+        guard on != libraryHub else { return }
+        libraryHub = on
+        contentTypeEntries = on
+            ? MenuTabPolicy.placeLibraryHubEntry(contentTypeEntries)
+            : contentTypeEntries.map {
+                $0.id == MenuEntry.libraryHubID ? MenuEntry(id: $0.id, enabled: false) : $0
+            }
+        persistActiveProfile()
+        recomputeResolvedTabs()
     }
 
-    private func visible(_ entries: [MenuEntry]) -> [MenuEntry] {
-        liveTvAvailable ? entries : entries.filter { $0.id != MenuEntry.liveTvID }
+    /// Remembers the hub's open rubrique for the active account. Persists;
+    /// recomputes nothing — the rubrique is no input of the bar.
+    func setLibraryHubRubrique(_ rubrique: LibraryRubrique) {
+        guard rubrique != libraryHubRubrique else { return }
+        libraryHubRubrique = rubrique
+        persistActiveProfile()
+    }
+
+    /// The active list as the editor shows it: without its hidden entries
+    /// (`MenuTabPolicy.hiddenEntryIDs` — « TV » while Live TV is unavailable,
+    /// Films and Séries under the hub, `library` without it). `move` / `moveBy`
+    /// take positions in THIS list.
+    var editableEntries: [MenuEntry] {
+        let entries = customKind == .contentType ? contentTypeEntries : libraryEntries
+        let hidden = hiddenIDs(in: entries, kind: customKind)
+        return entries.filter { !hidden.contains($0.id) }
+    }
+
+    /// The entries of a `kind` list the user cannot see right now.
+    private func hiddenIDs(in entries: [MenuEntry], kind: CustomKind) -> Set<String> {
+        MenuTabPolicy.hiddenEntryIDs(in: entries, kind: kind, libraryHub: libraryHub, liveTvAvailable: liveTvAvailable)
     }
 
     func attach(apiClient: any LibraryAPI, userId: String?) {
@@ -472,7 +656,7 @@ final class MenuConfigStore {
             profile = serverProfile
             profiles[profileId] = serverProfile
             dirty = true
-        } else if isFirstEverActivation, let legacy = Self.legacyProfileSeed() {
+        } else if isFirstEverActivation, let legacy = Self.legacyProfileSeed(from: defaults) {
             // One-shot upgrade path: the single global menu this install was
             // using becomes the first server's profile. Every later server
             // starts from factory defaults.
@@ -486,11 +670,17 @@ final class MenuConfigStore {
         activeProfileId = profileId
         mode = profile.mode
         customKind = profile.customKind
+        libraryHub = profile.libraryHub
+        libraryHubRubrique = profile.libraryHubRubrique
         // Enforce the cap on restored state — defensive against snapshots
         // saved before the cap existed. « TV » is ensured (disabled) in both
-        // lists — a profile saved before it existed lacks it.
-        contentTypeEntries = applyCap(to: MenuTabPolicy.ensureLiveTvEntry(profile.contentTypeEntries))
-        libraryEntries = applyCap(to: MenuTabPolicy.ensureLiveTvEntry(profile.libraryEntries))
+        // lists, `library` in the content-type list only — a profile saved
+        // before them lacks them. Hidden entries cost no slot in the cap.
+        let contentType = MenuTabPolicy.ensureLibraryHubEntry(
+            MenuTabPolicy.ensureLiveTvEntry(profile.contentTypeEntries), hubOn: profile.libraryHub)
+        contentTypeEntries = applyCap(to: contentType, hidden: hiddenIDs(in: contentType, kind: .contentType))
+        let library = MenuTabPolicy.ensureLiveTvEntry(profile.libraryEntries)
+        libraryEntries = applyCap(to: library, hidden: hiddenIDs(in: library, kind: .library))
         availableViews = profile.availableViews
 
         if dirty { persistProfiles() }
@@ -500,9 +690,9 @@ final class MenuConfigStore {
     /// The pre-multi-server global menu (`SettingsKey.menu*`), read once to
     /// seed the first activated server. Non-destructive: the legacy keys are
     /// left in place, mirroring `KeychainService.migrateToMultiServerIfNeeded`.
-    /// Returns `nil` when this install never wrote a menu configuration.
-    private static func legacyProfileSeed() -> MenuProfile? {
-        let defaults = UserDefaults.standard
+    /// Returns `nil` when this install never wrote a menu configuration. The
+    /// legacy menu predates the hub: the seed carries none of its fields.
+    private static func legacyProfileSeed(from defaults: UserDefaults) -> MenuProfile? {
         let legacyKeys = [
             SettingsKey.menuMode, SettingsKey.menuCustomKind,
             SettingsKey.menuContentTypeEntries, SettingsKey.menuLibraryEntries,
@@ -514,9 +704,10 @@ final class MenuConfigStore {
         return MenuProfile(
             mode: Mode(rawValue: defaults.string(forKey: SettingsKey.menuMode) ?? "") ?? .default,
             customKind: CustomKind(rawValue: defaults.string(forKey: SettingsKey.menuCustomKind) ?? "") ?? .contentType,
-            contentTypeEntries: load([MenuEntry].self, forKey: SettingsKey.menuContentTypeEntries) ?? defaultContentTypeEntries,
-            libraryEntries: load([MenuEntry].self, forKey: SettingsKey.menuLibraryEntries) ?? [],
-            availableViews: load([LibraryView].self, forKey: SettingsKey.menuCachedViews) ?? []
+            contentTypeEntries: load([MenuEntry].self, forKey: SettingsKey.menuContentTypeEntries, from: defaults)
+                ?? defaultContentTypeEntries,
+            libraryEntries: load([MenuEntry].self, forKey: SettingsKey.menuLibraryEntries, from: defaults) ?? [],
+            availableViews: load([LibraryView].self, forKey: SettingsKey.menuCachedViews, from: defaults) ?? []
         )
     }
 
@@ -579,10 +770,11 @@ final class MenuConfigStore {
         guard let idx = copy.firstIndex(where: { $0.id == id }) else { return .noChange }
         let wantsEnable = !copy[idx].enabled
         if wantsEnable {
-            let currentEnabled = MenuTabPolicy.enabledCount(copy, liveTvAvailable: liveTvAvailable)
+            let currentEnabled = MenuTabPolicy.enabledCount(copy, hidden: hiddenIDs(in: copy, kind: customKind))
             // `currentEnabled` doesn't include the flip-target yet (still
             // disabled in `copy`); enabling pushes the count to + 1. Only
-            // « TV » may be the 6th (`MenuTabPolicy.enableLimit`).
+            // « TV » may be the 6th (`MenuTabPolicy.enableLimit`). Hidden
+            // entries count for nothing.
             if currentEnabled + 1 > MenuTabPolicy.enableLimit(
                 for: id, in: copy, liveTvAvailable: liveTvAvailable, capacity: capacity
             ) {
@@ -598,48 +790,35 @@ final class MenuConfigStore {
 
     /// iOS native `.onMove` bridge — applies to whichever list is active.
     /// Offsets are positions in `editableEntries` (the list the editor shows);
-    /// a hidden « TV » entry stays in front of the entry it preceded.
+    /// each hidden entry stays in front of the entry it preceded
+    /// (`MenuTabPolicy.moveVisible`).
     func move(fromOffsets: IndexSet, toOffset: Int) {
         switch customKind {
         case .contentType:
-            contentTypeEntries = movedVisible(contentTypeEntries, fromOffsets: fromOffsets, toOffset: toOffset)
+            contentTypeEntries = MenuTabPolicy.moveVisible(
+                contentTypeEntries, hidden: hiddenIDs(in: contentTypeEntries, kind: .contentType),
+                fromOffsets: fromOffsets, toOffset: toOffset)
         case .library:
-            libraryEntries = movedVisible(libraryEntries, fromOffsets: fromOffsets, toOffset: toOffset)
+            libraryEntries = MenuTabPolicy.moveVisible(
+                libraryEntries, hidden: hiddenIDs(in: libraryEntries, kind: .library),
+                fromOffsets: fromOffsets, toOffset: toOffset)
         }
         persistActiveProfile()
         recomputeResolvedTabs()
     }
 
-    private func movedVisible(_ entries: [MenuEntry], fromOffsets: IndexSet, toOffset: Int) -> [MenuEntry] {
-        var copy = entries
-        guard !liveTvAvailable, let hiddenIndex = copy.firstIndex(where: { $0.id == MenuEntry.liveTvID }) else {
-            copy.move(fromOffsets: fromOffsets, toOffset: toOffset)
-            return copy
-        }
-        let hidden = copy.remove(at: hiddenIndex)
-        let anchor = hiddenIndex < copy.count ? copy[hiddenIndex].id : nil
-        copy.move(fromOffsets: fromOffsets, toOffset: toOffset)
-        let insertIndex = anchor.flatMap { id in copy.firstIndex { $0.id == id } } ?? copy.endIndex
-        copy.insert(hidden, at: insertIndex)
-        return copy
-    }
-
     /// tvOS bridge — swap with the VISIBLE neighbor at `delta` offset
-    /// (-1 = up, +1 = down); a hidden « TV » entry is stepped over, never
-    /// swapped with (a press that visibly did nothing).
+    /// (-1 = up, +1 = down); a hidden entry is stepped over, never swapped
+    /// with (a press that visibly did nothing) — `MenuTabPolicy.swapVisible`.
     func moveBy(_ id: String, delta: Int) {
         let keyPath: ReferenceWritableKeyPath<MenuConfigStore, [MenuEntry]> =
             customKind == .contentType ? \.contentTypeEntries : \.libraryEntries
-        var copy = self[keyPath: keyPath]
-        let shown = visible(copy)
-        guard let i = shown.firstIndex(where: { $0.id == id }) else { return }
-        let target = i + delta
-        guard target >= 0, target < shown.count,
-              let from = copy.firstIndex(where: { $0.id == id }),
-              let to = copy.firstIndex(where: { $0.id == shown[target].id }) else { return }
-        copy.swapAt(from, to)
-        self[keyPath: keyPath] = copy
-        // Only reached on a successful swap — the guards above `return` early
+        let entries = self[keyPath: keyPath]
+        guard let swapped = MenuTabPolicy.swapVisible(
+            entries, hidden: hiddenIDs(in: entries, kind: customKind), id: id, delta: delta
+        ) else { return }
+        self[keyPath: keyPath] = swapped
+        // Only reached on a successful swap — the guard above returns early
         // when nothing moved, so this never persists/recomputes for a no-op.
         persistActiveProfile()
         recomputeResolvedTabs()
@@ -668,35 +847,41 @@ final class MenuConfigStore {
             customKind: customKind,
             contentTypeEntries: contentTypeEntries,
             libraryEntries: libraryEntries,
-            availableViews: availableViews
+            availableViews: availableViews,
+            libraryHub: libraryHub,
+            libraryHubRubrique: libraryHubRubrique
         )
         persistProfiles()
     }
 
     private func persistProfiles() {
-        Self.persist(profiles, forKey: SettingsKey.menuProfiles)
+        Self.persist(profiles, forKey: SettingsKey.menuProfiles, to: defaults)
     }
 
     /// Writes the working copy to the legacy global keys — the store's only
     /// destination while no profile is active. Deliberately the SAME keys
-    /// `legacyProfileSeed()` reads, so the value round-trips through `init`
-    /// and is adopted by the first server that activates.
+    /// `legacyProfileSeed(from:)` reads, so the value round-trips through `init`
+    /// and is adopted by the first server that activates. The hub fields are
+    /// not carried: the legacy keys predate them (unreachable on the healthy
+    /// path).
     private func persistLegacyFallback() {
-        let defaults = UserDefaults.standard
         defaults.set(mode.rawValue, forKey: SettingsKey.menuMode)
         defaults.set(customKind.rawValue, forKey: SettingsKey.menuCustomKind)
-        Self.persist(contentTypeEntries, forKey: SettingsKey.menuContentTypeEntries)
-        Self.persist(libraryEntries, forKey: SettingsKey.menuLibraryEntries)
-        Self.persist(availableViews, forKey: SettingsKey.menuCachedViews)
+        Self.persist(contentTypeEntries, forKey: SettingsKey.menuContentTypeEntries, to: defaults)
+        Self.persist(libraryEntries, forKey: SettingsKey.menuLibraryEntries, to: defaults)
+        Self.persist(availableViews, forKey: SettingsKey.menuCachedViews, to: defaults)
     }
 
     /// Restore factory defaults for the ACTIVE server only (mode + both entry
-    /// lists, but keep the `availableViews` cache — it's tied to the server,
-    /// not the menu). Other servers' profiles are untouched.
+    /// lists + the hub switched off, but keep the `availableViews` cache — it's
+    /// tied to the server, not the menu — and the hub's remembered rubrique).
+    /// Other servers' profiles are untouched.
     func reset() {
         mode = .default
         customKind = .contentType
-        contentTypeEntries = MenuTabPolicy.ensureLiveTvEntry(Self.defaultContentTypeEntries)
+        libraryHub = false
+        contentTypeEntries = MenuTabPolicy.ensureLibraryHubEntry(
+            MenuTabPolicy.ensureLiveTvEntry(Self.defaultContentTypeEntries), hubOn: false)
         libraryEntries = makeLibraryDefaultEntries(from: availableViews)
         persistActiveProfile()
         recomputeResolvedTabs()
@@ -874,7 +1059,9 @@ final class MenuConfigStore {
     /// `@Observable` + property observers), every mutator that changes an
     /// input to the resolution calls this at its end: `setMode`,
     /// `setCustomKind`, `toggleInternal`, `move`, `moveBy`, `reset`,
-    /// `refreshAvailableViews`, `activate`, `setLiveTvAvailable`, plus `init`.
+    /// `refreshAvailableViews`, `activate`, `setLiveTvAvailable`,
+    /// `setLibraryHub`, plus `init`. (`setLibraryHubRubrique` does not: the
+    /// open rubrique is no input of the bar.)
     private func recomputeResolvedTabs() {
         let updated = computeResolvedTabs()
         if updated != resolvedTabs { resolvedTabs = updated }
@@ -891,7 +1078,8 @@ final class MenuConfigStore {
     /// switch, then a fresh login that hasn't re-fetched views yet), so an
     /// empty resolution falls back to the canonical default 5 — WITHOUT
     /// « TV »: the profile is customised, and « TV » never switches itself
-    /// on in a customised menu (R2).
+    /// on in a customised menu (R2). The hub shapes the fallback only where it
+    /// applies (never in library mode).
     private func computeResolvedTabs() -> [ResolvedTab] {
         let resolved: [ResolvedTab]
         switch mode {
@@ -905,14 +1093,16 @@ final class MenuConfigStore {
         return resolved.isEmpty ? defaultTabs(withLiveTv: false) : resolved
     }
 
-    /// The canonical five, plus « TV » after « Séries » on the Apple TV's 6-slot bar while
-    /// Live TV is available (`MenuTabPolicy.defaultIDs`).
+    /// The canonical five (Accueil, Bibliothèque, Recherche, Réglages with the
+    /// hub), plus « TV » on the Apple TV's 6-slot bar while Live TV is
+    /// available (`MenuTabPolicy.defaultIDs`).
     private var defaultResolved: [ResolvedTab] {
         defaultTabs(withLiveTv: liveTvAvailable)
     }
 
     private func defaultTabs(withLiveTv: Bool) -> [ResolvedTab] {
-        MenuTabPolicy.defaultIDs(liveTvAvailable: withLiveTv, capacity: capacity)
+        MenuTabPolicy.defaultIDs(liveTvAvailable: withLiveTv, capacity: capacity,
+                                 libraryHub: libraryHub && libraryHubApplies)
             .compactMap { builtinTab(for: $0) }
     }
 
@@ -928,8 +1118,13 @@ final class MenuConfigStore {
         return liveTvAvailable && others.count < capacity ? enabled : others
     }
 
+    /// Hidden entries (Films and Séries under the hub, `library` without it)
+    /// are dropped BEFORE `shownEntries`, so its capacity check counts only
+    /// what the bar can show.
     private func resolveContentType() -> [ResolvedTab] {
-        shownEntries(contentTypeEntries).compactMap { builtinTab(for: $0.id) }
+        let hidden = hiddenIDs(in: contentTypeEntries, kind: .contentType)
+        return shownEntries(contentTypeEntries.filter { !hidden.contains($0.id) })
+            .compactMap { builtinTab(for: $0.id) }
     }
 
     private func resolveLibrary() -> [ResolvedTab] {
@@ -960,6 +1155,9 @@ final class MenuConfigStore {
         case MenuEntry.liveTvID:
             return .init(id: MenuEntry.liveTvID, icon: "antenna.radiowaves.left.and.right",
                          titleKey: "tab.liveTV", title: nil, destination: .liveTv)
+        case MenuEntry.libraryHubID:
+            return .init(id: MenuEntry.libraryHubID, icon: "books.vertical.fill",
+                         titleKey: "tab.library", title: nil, destination: .libraryHub)
         default:
             return nil
         }
@@ -1002,14 +1200,14 @@ final class MenuConfigStore {
 
     // MARK: - Persistence helpers
 
-    private static func load<T: Decodable>(_ type: T.Type, forKey key: String) -> T? {
-        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+    private static func load<T: Decodable>(_ type: T.Type, forKey key: String, from defaults: UserDefaults) -> T? {
+        guard let data = defaults.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(T.self, from: data)
     }
 
-    private static func persist<T: Encodable>(_ value: T, forKey key: String) {
+    private static func persist<T: Encodable>(_ value: T, forKey key: String, to defaults: UserDefaults) {
         if let data = try? JSONEncoder().encode(value) {
-            UserDefaults.standard.set(data, forKey: key)
+            defaults.set(data, forKey: key)
         }
     }
 }

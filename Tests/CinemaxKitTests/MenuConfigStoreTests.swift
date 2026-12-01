@@ -121,7 +121,7 @@ struct MenuConfigStoreTests {
         store.move(fromOffsets: IndexSet(integer: 0), toOffset: 3)
 
         let expected = [
-            MenuEntry.moviesID, MenuEntry.seriesID, MenuEntry.homeID,
+            MenuEntry.libraryHubID, MenuEntry.moviesID, MenuEntry.seriesID, MenuEntry.homeID,
             MenuEntry.liveTvID, MenuEntry.searchID, MenuEntry.settingsID
         ]
         #expect(store.contentTypeEntries.map(\.id) == expected)
@@ -420,7 +420,7 @@ struct MenuConfigStoreTests {
         #expect(store.toggle(MenuEntry.moviesID) == .disabled)
         let orderA = store.contentTypeEntries
         #expect(orderA.map(\.id) == [
-            MenuEntry.moviesID, MenuEntry.seriesID, MenuEntry.homeID,
+            MenuEntry.libraryHubID, MenuEntry.moviesID, MenuEntry.seriesID, MenuEntry.homeID,
             MenuEntry.liveTvID, MenuEntry.searchID, MenuEntry.settingsID
         ])
 
@@ -428,7 +428,8 @@ struct MenuConfigStoreTests {
         store.activate(serverId: "B", knownServerIds: known)
         #expect(store.mode == .default)
         #expect(store.contentTypeEntries
-            == MenuTabPolicy.ensureLiveTvEntry(MenuConfigStore.defaultContentTypeEntries))
+            == MenuTabPolicy.ensureLibraryHubEntry(
+                MenuTabPolicy.ensureLiveTvEntry(MenuConfigStore.defaultContentTypeEntries), hubOn: false))
 
         // Back to A → exactly what the user left there.
         store.activate(serverId: "A", knownServerIds: known)
@@ -910,7 +911,7 @@ extension MenuConfigStoreTests {
             // Visible [home, movies, series, search, settings]: Search up past Series.
             store.moveBy(MenuEntry.searchID, delta: -1)
             #expect(store.contentTypeEntries.map(\.id) == [
-                MenuEntry.homeID, MenuEntry.moviesID, MenuEntry.searchID,
+                MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.moviesID, MenuEntry.searchID,
                 MenuEntry.liveTvID, MenuEntry.seriesID, MenuEntry.settingsID
             ])
             // iOS drag: Settings (visible index 4) to the top.
@@ -920,7 +921,7 @@ extension MenuConfigStoreTests {
                 MenuEntry.searchID, MenuEntry.seriesID
             ])
             #expect(store.contentTypeEntries.map(\.id) == [
-                MenuEntry.settingsID, MenuEntry.homeID, MenuEntry.moviesID,
+                MenuEntry.settingsID, MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.moviesID,
                 MenuEntry.searchID, MenuEntry.liveTvID, MenuEntry.seriesID
             ])
 
@@ -973,7 +974,15 @@ extension MenuConfigStoreTests {
             store.setLiveTvAvailable(true)
             store.activate(serverId: "server-tv", knownServerIds: ["server-tv"])
 
-            #expect(store.contentTypeEntries == stored, "no entry switched off by the load")
+            #expect(store.contentTypeEntries == [
+                .init(id: MenuEntry.homeID, enabled: true),
+                .init(id: MenuEntry.libraryHubID, enabled: false),
+                .init(id: MenuEntry.moviesID, enabled: true),
+                .init(id: MenuEntry.seriesID, enabled: true),
+                .init(id: MenuEntry.liveTvID, enabled: true),
+                .init(id: MenuEntry.searchID, enabled: true),
+                .init(id: MenuEntry.settingsID, enabled: true)
+            ], "no entry switched off by the load")
             // …and the bar still holds its capacity: « TV » is the one left out.
             #expect(store.resolvedTabs.map(\.id) == Self.canonicalTabs)
         }
@@ -1287,5 +1296,375 @@ struct SettingsCategoryTests {
         #expect(!SettingsCategory.liveTV.isAdminOnly)
         #expect(SettingsCategory.liveTV.proFeature == nil)
         #expect(SettingsCategory.liveTV.icon == "antenna.radiowaves.left.and.right")
+    }
+}
+
+// MARK: - Menu with library hub
+
+/// The « Bibliothèque » hub tab: its flag and open rubrique (`MenuProfile`,
+/// per account), the built-in `library` entry, and the hidden entries every
+/// count, cap, move and resolution skips (`MenuTabPolicy`, `MenuConfigStore`).
+/// Every store runs on its own `UserDefaults.isolatedForTesting()`: nothing
+/// here touches `.standard`, so the suite needs no serialisation.
+@MainActor
+@Suite("Menu with library hub")
+struct LibraryHubMenuTests {
+    private static let canonical = [
+        MenuEntry.homeID, MenuEntry.moviesID, MenuEntry.seriesID,
+        MenuEntry.searchID, MenuEntry.settingsID
+    ]
+    private static let canonicalTabs = ["home", "movies", "tvShows", "search", "settings"]
+
+    /// A profile exactly as a build before the hub wrote it: no `libraryHub`,
+    /// no `libraryHubRubrique`.
+    private static let preFeatureJSON = """
+    {"s1":{"mode":"custom","customKind":"contentType","contentTypeEntries":[\
+    {"id":"home","enabled":true},{"id":"movies","enabled":true},{"id":"series","enabled":true},\
+    {"id":"search","enabled":true},{"id":"settings","enabled":true}],\
+    "libraryEntries":[],"availableViews":[]}}
+    """
+
+    private static func entry(_ id: String, _ enabled: Bool = true) -> MenuEntry {
+        MenuEntry(id: id, enabled: enabled)
+    }
+
+    private func makeStore(capacity: Int = 5, defaults: UserDefaults = .isolatedForTesting(),
+                           server: String = "s") -> MenuConfigStore {
+        let store = MenuConfigStore(capacity: capacity, defaults: defaults)
+        store.activate(serverId: server, knownServerIds: [server])
+        return store
+    }
+
+    private func persisted(_ defaults: UserDefaults) -> [String: MenuProfile] {
+        guard let data = defaults.data(forKey: SettingsKey.menuProfiles),
+              let decoded = try? JSONDecoder().decode([String: MenuProfile].self, from: data)
+        else { return [:] }
+        return decoded
+    }
+
+    /// Number of `resolvedTabs` publications `mutate` causes.
+    private func publications(of store: MenuConfigStore, _ mutate: () -> Void) -> Int {
+        let seen = TabPublications()
+        withObservationTracking { _ = store.resolvedTabs } onChange: { seen.count += 1 }
+        mutate()
+        return seen.count
+    }
+
+    // MARK: Old profiles
+
+    @Test("a profile saved before the hub decodes: hub off, no rubrique")
+    func oldProfileJSONDecodes() throws {
+        let decoded = try JSONDecoder().decode([String: MenuProfile].self, from: Data(Self.preFeatureJSON.utf8))
+        let profile = try #require(decoded["s1"])
+        #expect(profile.libraryHub == false)
+        #expect(profile.libraryHubRubrique == nil)
+        #expect(profile.mode == .custom)
+        #expect(profile.contentTypeEntries.map(\.id) == Self.canonical)
+    }
+
+    @Test("loading an old profile keeps every enabled entry; `library` is added, off; the bar is unchanged")
+    func oldProfileLoadKeepsEveryEnabledEntry() {
+        let defaults = UserDefaults.isolatedForTesting()
+        defaults.set(Data(Self.preFeatureJSON.utf8), forKey: SettingsKey.menuProfiles)
+        let store = MenuConfigStore(capacity: 5, defaults: defaults)
+        store.activate(serverId: "s1", knownServerIds: ["s1"])
+
+        for id in Self.canonical {
+            #expect(store.contentTypeEntries.first { $0.id == id }?.enabled == true, "\(id) still on")
+        }
+        #expect(store.contentTypeEntries.first { $0.id == MenuEntry.libraryHubID }?.enabled == false)
+        #expect(store.libraryHub == false)
+        #expect(store.resolvedTabs.map(\.id) == Self.canonicalTabs)
+    }
+
+    // MARK: Pure policy
+
+    @Test("default ids with the hub: Accueil, Bibliothèque, [TV on a 6-slot bar], Recherche, Réglages")
+    func defaultBarWithHub() {
+        let hub = [MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.searchID, MenuEntry.settingsID]
+        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: false, capacity: 5, libraryHub: true) == hub)
+        // iPhone / iPad: no « TV » by itself, even with the slot the hub frees.
+        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 5, libraryHub: true) == hub)
+        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 6, libraryHub: true) == [
+            MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.liveTvID, MenuEntry.searchID, MenuEntry.settingsID
+        ])
+        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: false, capacity: 6, libraryHub: true) == hub)
+
+        // Hub off: unchanged.
+        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 5) == Self.canonical)
+        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: false, capacity: 6) == Self.canonical)
+        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 6, libraryHub: false) == [
+            MenuEntry.homeID, MenuEntry.moviesID, MenuEntry.seriesID,
+            MenuEntry.liveTvID, MenuEntry.searchID, MenuEntry.settingsID
+        ])
+    }
+
+    @Test("placeLibraryHubEntry: where the first of Films / Séries was, on if either was; ensure leaves a present one")
+    func placeLibraryHubEntry() {
+        let mixed = [Self.entry(MenuEntry.homeID), Self.entry(MenuEntry.moviesID, false),
+                     Self.entry(MenuEntry.seriesID), Self.entry(MenuEntry.searchID), Self.entry(MenuEntry.settingsID)]
+        let placed = MenuTabPolicy.placeLibraryHubEntry(mixed)
+        #expect(placed.map(\.id) == [MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.moviesID,
+                                     MenuEntry.seriesID, MenuEntry.searchID, MenuEntry.settingsID])
+        #expect(placed[1].enabled)
+        #expect(Array(placed.dropFirst(2)) == Array(mixed.dropFirst()), "Films and Séries untouched")
+
+        // Both off → the hub entry is off.
+        let bothOff = mixed.map { $0.id == MenuEntry.seriesID ? Self.entry($0.id, false) : $0 }
+        #expect(MenuTabPolicy.placeLibraryHubEntry(bothOff)[1] == Self.entry(MenuEntry.libraryHubID, false))
+
+        // No Films / Séries → before Search.
+        let noMedia = [Self.entry(MenuEntry.homeID), Self.entry(MenuEntry.searchID), Self.entry(MenuEntry.settingsID)]
+        #expect(MenuTabPolicy.placeLibraryHubEntry(noMedia).map(\.id)
+            == [MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.searchID, MenuEntry.settingsID])
+
+        // An existing `library` is moved, never duplicated.
+        let elsewhere = [Self.entry(MenuEntry.homeID), Self.entry(MenuEntry.moviesID), Self.entry(MenuEntry.seriesID),
+                         Self.entry(MenuEntry.searchID), Self.entry(MenuEntry.libraryHubID, false),
+                         Self.entry(MenuEntry.settingsID)]
+        let moved = MenuTabPolicy.placeLibraryHubEntry(elsewhere)
+        #expect(moved.map(\.id) == [MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.moviesID,
+                                    MenuEntry.seriesID, MenuEntry.searchID, MenuEntry.settingsID])
+        #expect(moved.filter { $0.id == MenuEntry.libraryHubID }.count == 1)
+        #expect(moved[1].enabled, "re-derived from Films / Séries")
+
+        #expect(MenuTabPolicy.placeLibraryHubEntry([]).isEmpty)
+
+        // ensure: a present one stays where it is, as it is.
+        #expect(MenuTabPolicy.ensureLibraryHubEntry(elsewhere, hubOn: true) == elsewhere)
+        // Missing: placed — DISABLED when the hub is off.
+        let canonical = MenuConfigStore.defaultContentTypeEntries
+        let off = MenuTabPolicy.ensureLibraryHubEntry(canonical, hubOn: false)
+        #expect(off.map(\.id) == [MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.moviesID,
+                                  MenuEntry.seriesID, MenuEntry.searchID, MenuEntry.settingsID])
+        #expect(off[1].enabled == false)
+        #expect(MenuTabPolicy.ensureLibraryHubEntry(canonical, hubOn: true)[1].enabled)
+        #expect(MenuTabPolicy.ensureLibraryHubEntry([], hubOn: false).isEmpty)
+    }
+
+    @Test("hiddenEntryIDs: the hub hides Films + Séries, no hub hides `library`, « TV » while unavailable")
+    func hiddenEntryIDs() {
+        let entries = MenuTabPolicy.ensureLibraryHubEntry(
+            MenuTabPolicy.ensureLiveTvEntry(MenuConfigStore.defaultContentTypeEntries), hubOn: false)
+        let hubOn = MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .contentType, libraryHub: true, liveTvAvailable: true)
+        #expect(hubOn == [MenuEntry.moviesID, MenuEntry.seriesID])
+        #expect(!hubOn.contains(MenuEntry.libraryHubID))
+        #expect(MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .contentType, libraryHub: false, liveTvAvailable: true)
+            == [MenuEntry.libraryHubID])
+        #expect(MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .contentType, libraryHub: true, liveTvAvailable: false)
+            == [MenuEntry.moviesID, MenuEntry.seriesID, MenuEntry.liveTvID])
+        #expect(MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .contentType, libraryHub: false, liveTvAvailable: false)
+            == [MenuEntry.libraryHubID, MenuEntry.liveTvID])
+
+        // Library kind: the hub never applies.
+        let libraries = [Self.entry(MenuEntry.homeID), Self.entry(MenuEntry.libraryID(viewId: "x")),
+                         Self.entry(MenuEntry.liveTvID, false), Self.entry(MenuEntry.searchID),
+                         Self.entry(MenuEntry.settingsID)]
+        for hub in [false, true] {
+            #expect(MenuTabPolicy.hiddenEntryIDs(in: libraries, kind: .library, libraryHub: hub, liveTvAvailable: true)
+                .isEmpty)
+            #expect(MenuTabPolicy.hiddenEntryIDs(in: libraries, kind: .library, libraryHub: hub, liveTvAvailable: false)
+                == [MenuEntry.liveTvID])
+            let hubIDs: Set<String> = [MenuEntry.libraryHubID, MenuEntry.moviesID, MenuEntry.seriesID]
+            #expect(MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .library, libraryHub: hub, liveTvAvailable: true)
+                .isDisjoint(with: hubIDs))
+        }
+
+        // enabledCount skips the hidden ones; the old form forwards to it.
+        let all = entries.map { Self.entry($0.id) }
+        #expect(MenuTabPolicy.enabledCount(all, hidden: [MenuEntry.moviesID, MenuEntry.seriesID]) == 5)
+        #expect(MenuTabPolicy.enabledCount(all, liveTvAvailable: false) == 6)
+        #expect(MenuTabPolicy.enabledCount(all, liveTvAvailable: true) == 7)
+    }
+
+    @Test("moveVisible / swapVisible: offsets of the visible list; each hidden entry rides in front of the next visible one")
+    func moveAndSwapAroundHiddenEntries() {
+        let entries = [MenuEntry.homeID, MenuEntry.moviesID, MenuEntry.seriesID, MenuEntry.libraryHubID,
+                       MenuEntry.searchID, MenuEntry.settingsID].map { Self.entry($0) }
+        let hidden: Set<String> = [MenuEntry.moviesID, MenuEntry.seriesID]
+
+        let moved = MenuTabPolicy.moveVisible(entries, hidden: hidden, fromOffsets: IndexSet(integer: 3), toOffset: 0)
+        #expect(moved.map(\.id) == [MenuEntry.settingsID, MenuEntry.homeID, MenuEntry.moviesID,
+                                    MenuEntry.seriesID, MenuEntry.libraryHubID, MenuEntry.searchID])
+
+        let swapped = MenuTabPolicy.swapVisible(entries, hidden: hidden, id: MenuEntry.libraryHubID, delta: -1)
+        #expect(swapped?.filter { !hidden.contains($0.id) }.map(\.id)
+            == [MenuEntry.libraryHubID, MenuEntry.homeID, MenuEntry.searchID, MenuEntry.settingsID])
+        #expect(swapped?[1].id == MenuEntry.moviesID, "hidden entries keep their indices")
+        #expect(swapped?[2].id == MenuEntry.seriesID)
+
+        // Nothing to swap with, or a hidden id: no move.
+        #expect(MenuTabPolicy.swapVisible(entries, hidden: hidden, id: MenuEntry.homeID, delta: -1) == nil)
+        #expect(MenuTabPolicy.swapVisible(entries, hidden: hidden, id: MenuEntry.moviesID, delta: 1) == nil)
+    }
+
+    // MARK: Store
+
+    @Test("default mode with the hub: four tabs, `library` → .libraryHub; persisted; off → the canonical five")
+    func hubOnDefaultMode() {
+        let defaults = UserDefaults.isolatedForTesting()
+        let store = makeStore(capacity: 5, defaults: defaults)
+        store.setLibraryHub(true)
+        #expect(store.libraryHub)
+        #expect(store.resolvedTabs.map(\.id) == ["home", "library", "search", "settings"])
+        let tab = store.resolvedTabs.first { $0.id == "library" }
+        #expect(tab?.destination == .libraryHub)
+        #expect(tab?.icon == "books.vertical.fill")
+        #expect(tab?.titleKey == "tab.library")
+        #expect(persisted(defaults)["s"]?.libraryHub == true)
+
+        store.setLibraryHub(false)
+        #expect(store.resolvedTabs.map(\.id) == Self.canonicalTabs)
+        #expect(persisted(defaults)["s"]?.libraryHub == false)
+    }
+
+    @Test("content-type mode: the hub replaces Films + Séries in the editor and the bar; off brings them back as they were")
+    func hubInContentTypeMode() {
+        let store = makeStore()
+        store.setMode(.custom)
+        #expect(store.toggle(MenuEntry.seriesID) == .disabled)
+
+        store.setLibraryHub(true)
+        #expect(store.editableEntries.map(\.id)
+            == [MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.searchID, MenuEntry.settingsID])
+        #expect(store.editableEntries.first { $0.id == MenuEntry.libraryHubID }?.enabled == true)
+        #expect(store.resolvedTabs.map(\.id) == ["home", "library", "search", "settings"])
+
+        store.setLibraryHub(false)
+        #expect(store.editableEntries.map(\.id) == Self.canonical)
+        #expect(store.editableEntries.first { $0.id == MenuEntry.seriesID }?.enabled == false, "Séries still off")
+        #expect(store.resolvedTabs.map(\.id) == ["home", "movies", "search", "settings"])
+    }
+
+    @Test("switching the hub off disables the stored `library` entry; Films and Séries are untouched")
+    func libraryEntryOffWhileHubOff() {
+        let defaults = UserDefaults.isolatedForTesting()
+        let store = makeStore(defaults: defaults)
+        store.setMode(.custom)
+        store.setLibraryHub(true)
+        #expect(store.contentTypeEntries.first { $0.id == MenuEntry.libraryHubID }?.enabled == true)
+
+        store.setLibraryHub(false)
+        #expect(store.contentTypeEntries.first { $0.id == MenuEntry.libraryHubID }?.enabled == false)
+        #expect(persisted(defaults)["s"]?.contentTypeEntries.first { $0.id == MenuEntry.libraryHubID }?.enabled
+            == false)
+        #expect(store.contentTypeEntries.first { $0.id == MenuEntry.moviesID }?.enabled == true)
+        #expect(store.contentTypeEntries.first { $0.id == MenuEntry.seriesID }?.enabled == true)
+    }
+
+    @Test("library mode: the hub changes no tab and does not apply")
+    func hubIgnoredInLibraryMode() {
+        let store = makeStore()
+        #expect(store.libraryHubApplies)
+        store.availableViews = [LibraryView(id: "a", name: "Ciné", collectionType: "movies")]
+        store.libraryEntries = [Self.entry(MenuEntry.homeID), Self.entry(MenuEntry.libraryID(viewId: "a")),
+                                Self.entry(MenuEntry.searchID), Self.entry(MenuEntry.settingsID)]
+        store.setMode(.custom)
+        store.setCustomKind(.library)
+        let before = store.resolvedTabs
+        let entriesBefore = store.libraryEntries
+
+        store.setLibraryHub(true)
+        #expect(!store.libraryHubApplies)
+        #expect(store.resolvedTabs == before)
+        #expect(store.libraryEntries == entriesBefore)
+        #expect(!store.libraryEntries.contains { $0.id == MenuEntry.libraryHubID })
+
+        store.setCustomKind(.contentType)
+        #expect(store.libraryHubApplies)
+    }
+
+    @Test("cap: Films and Séries hidden under the hub count for nothing")
+    func capIgnoresHiddenHubEntries() {
+        let store = makeStore(capacity: 5)
+        store.setMode(.custom)
+        store.setLiveTvAvailable(true)
+        store.setLibraryHub(true)
+        #expect(store.contentTypeEntries.first { $0.id == MenuEntry.moviesID }?.enabled == true)
+        #expect(store.contentTypeEntries.first { $0.id == MenuEntry.seriesID }?.enabled == true)
+
+        #expect(store.toggle(MenuEntry.liveTvID) == .enabled)
+        #expect(store.resolvedTabs.map(\.id) == ["home", "library", "livetv", "search", "settings"])
+    }
+
+    @Test("switching the hub on / off never puts more tabs in the bar than its capacity")
+    func hubToggleNeverExceedsCapacity() {
+        let ids = [MenuEntry.homeID, MenuEntry.moviesID, MenuEntry.seriesID, MenuEntry.searchID, MenuEntry.liveTvID]
+        var checked = 0
+        for capacity in [5, 6] {
+            for available in [false, true] {
+                for mask in 0..<(1 << ids.count) {
+                    let wanted = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, mask & (1 << $0) != 0) })
+                    let store = makeStore(capacity: capacity)
+                    store.setMode(.custom)
+                    store.setLiveTvAvailable(true)
+                    // Switch off first, then on, so a refusal means the cap forbids it.
+                    let isOn = { (id: String) in store.contentTypeEntries.first { $0.id == id }?.enabled == true }
+                    let offs = ids.filter { wanted[$0] == false && isOn($0) }
+                    let ons = ids.filter { wanted[$0] == true && !isOn($0) }
+                    guard (offs + ons).allSatisfy({ store.toggle($0) != .refusedCapReached }) else { continue }
+                    store.setLiveTvAvailable(available)
+                    checked += 1
+
+                    for on in [true, false, true] {
+                        store.setLibraryHub(on)
+                        #expect(store.resolvedTabs.count <= capacity, "capacity \(capacity), mask \(mask), TV \(available), hub \(on)")
+                    }
+                    store.setMode(.default)
+                    for on in [false, true] {
+                        store.setLibraryHub(on)
+                        #expect(store.resolvedTabs.count <= capacity, "default, capacity \(capacity), hub \(on)")
+                    }
+                }
+            }
+        }
+        #expect(checked > 0)
+    }
+
+    @Test("the open rubrique is remembered per account and publishes no tab change")
+    func rubriqueRememberedPerAccount() {
+        let defaults = UserDefaults.isolatedForTesting()
+        let known: Set<String> = ["s", "s|a", "s|b"]
+        let store = MenuConfigStore(capacity: 5, defaults: defaults)
+        store.activate(accountKey: "s|a", serverId: "s", knownProfileIds: known)
+        #expect(store.libraryHubRubrique == nil)
+
+        #expect(publications(of: store) { store.setLibraryHubRubrique(.series) } == 0)
+        #expect(store.libraryHubRubrique == .series)
+        #expect(persisted(defaults)["s|a"]?.libraryHubRubrique == .series)
+
+        store.activate(accountKey: "s|b", serverId: "s", knownProfileIds: known)
+        #expect(store.libraryHubRubrique == nil)
+
+        store.activate(accountKey: "s|a", serverId: "s", knownProfileIds: known)
+        #expect(store.libraryHubRubrique == .series)
+    }
+
+    @Test("reset switches the hub off and restores the canonical tabs")
+    func resetClearsHub() {
+        let defaults = UserDefaults.isolatedForTesting()
+        let store = makeStore(defaults: defaults)
+        store.setLibraryHub(true)
+        store.reset()
+        #expect(store.libraryHub == false)
+        #expect(store.resolvedTabs.map(\.id) == Self.canonicalTabs)
+        #expect(store.contentTypeEntries.first { $0.id == MenuEntry.libraryHubID }?.enabled == false)
+        #expect(persisted(defaults)["s"]?.libraryHub == false)
+    }
+
+    // MARK: Rubriques
+
+    @Test("the rubrique opened: the remembered one while offered, else Films")
+    func openedRubrique() {
+        #expect(LibraryRubrique.offered == [.movies, .series, .playlists])
+        #expect(LibraryHubPolicy.opened(remembered: nil) == .movies)
+        #expect(LibraryHubPolicy.opened(remembered: .series) == .series)
+        #expect(LibraryHubPolicy.opened(remembered: .collections, offered: [.movies, .series, .playlists]) == .movies)
+        #expect(LibraryHubPolicy.opened(remembered: .collections, offered: LibraryRubrique.allCases) == .collections)
+
+        #expect(LibraryRubrique.allCases.map(\.titleKey)
+            == ["tab.movies", "tab.tvShows", "library.collections", "library.playlists"])
+        #expect(LibraryRubrique.allCases.map(\.icon)
+            == ["film", "tv.fill", "rectangle.stack.fill", "music.note.list"])
     }
 }

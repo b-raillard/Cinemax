@@ -548,6 +548,9 @@ struct MainTabView: View {
             LibraryFolderBrowseScreen(source: isPlaylist ? .playlists : .parent(id), title: name, isPlaylist: isPlaylist)
         case .liveTv:
             LiveTvScreen()
+        case .libraryHub:
+            // placeholder until the hub screen lands (Task 2)
+            MediaLibraryScreen(itemType: .movie)
         }
     }
 }
