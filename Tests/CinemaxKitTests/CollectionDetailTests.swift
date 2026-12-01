@@ -139,3 +139,55 @@ struct CollectionPlayTargetTests {
         #expect(CollectionPlayTarget.startIndex(playedFlags: [true, true, true]) == 0)
     }
 }
+
+/// Locks the « Bibliothèque » hub's Collections rubrique: EVERY collection of
+/// the user, wherever it lives — Home's « Collections » rail query
+/// (`HomeViewModel`) without its `limit: 20`.
+@MainActor
+@Suite("Library hub collections")
+struct LibraryHubCollectionsTests {
+
+    private func makeAppState(api: MockAPIClient) -> AppState {
+        let appState = AppState(apiClient: api, keychain: MockKeychain())
+        appState.currentUserId = "user1"
+        return appState
+    }
+
+    @Test("the Collections source asks for every BoxSet, by name, unlimited and uncounted")
+    func collectionsSourceAsksEveryBoxSet() async throws {
+        let api = MockAPIClient()
+        api.stubbedItems = [
+            BaseItemDto(id: "box1", name: "Alien - Saga", type: .boxSet),
+            BaseItemDto(id: "box2", name: "Wonder Woman - Saga", type: .boxSet)
+        ]
+        let model = FolderBrowseViewModel()
+
+        await model.load(source: .collections, using: makeAppState(api: api))
+
+        guard case .loaded(let folders) = model.state else {
+            Issue.record("expected the collections, got \(model.state)")
+            return
+        }
+        #expect(folders.count == 2)
+        let query = try #require(api.getItemsQueries.last)
+        #expect(query.includeItemTypes == [.boxSet])
+        #expect(query.limit == nil)
+        #expect(query.sortBy == [.sortName])
+        #expect(query.sortOrder == [.ascending])
+        #expect(query.enableTotalRecordCount == false)
+        #expect(query.fieldSet == .card)
+    }
+
+    @Test("no collection on the server is the empty state, not an error")
+    func collectionsEmptyIsEmpty() async {
+        let api = MockAPIClient()
+        let model = FolderBrowseViewModel()
+
+        await model.load(source: .collections, using: makeAppState(api: api))
+
+        guard case .empty = model.state else {
+            Issue.record("expected the empty state, got \(model.state)")
+            return
+        }
+    }
+}

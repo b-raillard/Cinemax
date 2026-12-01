@@ -1034,12 +1034,28 @@ struct LibraryTVSortFilterControls: View {
     @Environment(LocalizationManager.self) private var loc
 
     var body: some View {
-        HStack(alignment: .center, spacing: CinemaSpacing.spacing4) {
+        // Spacing 0, the gaps carried by the children: a dropped count then
+        // leaves no gap behind it (a stack spacing would still be paid for
+        // its empty slot — 7 pt over at 130 % in German, seen 2026-12-01).
+        HStack(alignment: .center, spacing: 0) {
             if showsCount {
-                LibraryTVItemCount(viewModel: viewModel)
+                // The first thing given up when the row runs short: four
+                // rubrique pills at interface scale 130 % in German left no
+                // room for it (owner, 2026-12-01) — the pills and the two
+                // buttons are never truncated. Only the count is inside the
+                // `ViewThatFits`, so the buttons keep their identity (and
+                // focus) when it comes or goes.
+                ViewThatFits(in: .horizontal) {
+                    LibraryTVItemCount(viewModel: viewModel)
+                        .padding(.trailing, CinemaSpacing.spacing4)
+                    Color.clear.frame(width: 0, height: 0)
+                }
             }
             sortButton
+                .fixedSize()
             filterSheetButton
+                .fixedSize()
+                .padding(.leading, CinemaSpacing.spacing4)
         }
     }
 

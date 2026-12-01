@@ -1674,9 +1674,10 @@ struct LibraryHubMenuTests {
 
     @Test("the rubrique opened: the remembered one while offered, else Films")
     func openedRubrique() {
-        #expect(LibraryRubrique.offered == [.movies, .series, .playlists])
+        #expect(LibraryRubrique.offered == [.movies, .series, .collections, .playlists])
         #expect(LibraryHubPolicy.opened(remembered: nil) == .movies)
         #expect(LibraryHubPolicy.opened(remembered: .series) == .series)
+        #expect(LibraryHubPolicy.opened(remembered: .collections) == .collections)
         #expect(LibraryHubPolicy.opened(remembered: .collections, offered: [.movies, .series, .playlists]) == .movies)
         #expect(LibraryHubPolicy.opened(remembered: .collections, offered: LibraryRubrique.allCases) == .collections)
 

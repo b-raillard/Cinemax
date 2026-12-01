@@ -125,16 +125,20 @@ struct LibraryHubScreen: View {
         case .series:
             MediaLibraryScreen(
                 viewModel: hub.mediaModel(for: .series, profileId: profileId), overrideTitle: title, inHub: true)
+        case .collections:
+            // Every collection of the user; a card opens the collection's
+            // fiche, as everywhere else. No management action: nothing beside
+            // the pills on Apple TV (`LibraryHubPolicy.trailingControls`).
+            LibraryFolderBrowseScreen(
+                source: .collections, title: title, isPlaylist: false,
+                viewModel: hub.folderModel(for: .collections, profileId: profileId), inHub: true)
         case .playlists:
             LibraryFolderBrowseScreen(
                 source: .playlists, title: title, isPlaylist: true,
                 viewModel: hub.folderModel(for: .playlists, profileId: profileId), inHub: true)
-        case .movies, .collections:
-            // `.collections` is not offered yet (`LibraryRubrique.offered`), so
-            // `opened` never returns it; listed here for exhaustiveness only.
+        case .movies:
             MediaLibraryScreen(
-                viewModel: hub.mediaModel(for: .movies, profileId: profileId),
-                overrideTitle: loc.localized(LibraryRubrique.movies.titleKey), inHub: true)
+                viewModel: hub.mediaModel(for: .movies, profileId: profileId), overrideTitle: title, inHub: true)
         }
     }
 
@@ -191,6 +195,11 @@ private struct LibraryHubPillRow: View {
                     pill(rubrique)
                 }
             }
+            // Never truncated, never moved: at 130 % in German the four
+            // pills were cut to « Samml… » / « Playli… » to make room for the
+            // count (seen 2026-12-01). The count gives way instead
+            // (`LibraryTVSortFilterControls`).
+            .fixedSize()
             .accessibilityElement(children: .contain)
             .accessibilityLabel(loc.localized("library.hub.rubriques.a11y"))
 
@@ -206,6 +215,11 @@ private struct LibraryHubPillRow: View {
             trailingControls
                 .focused($trailingHasFocus)
                 .frame(height: 0)
+                // Offered all the width the pills and the spacer leave: the
+                // stack otherwise shares what is left between its flexible
+                // children, and the count would be dropped with room to
+                // spare (reasoned from the layout, not measured).
+                .layoutPriority(1)
         }
         .padding(.vertical, CinemaSpacing.spacing3)
         .padding(.horizontal, CinemaTVLayout.pagePadding)

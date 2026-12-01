@@ -11,7 +11,8 @@ import JellyfinAPI
 /// Playlists get the playlist card (poster-stack cover, a count line that is
 /// always laid out), its rename / delete menu, a « Nouvelle playlist » action
 /// and a reload on `.cinemaxPlaylistsChanged`. Collections keep the plain
-/// poster grid, unchanged.
+/// poster grid, unchanged. The « Bibliothèque » hub's Collections rubrique
+/// is this screen on `.collections`: every collection of the user.
 struct LibraryFolderBrowseScreen: View {
     /// Where the folders come from.
     ///
@@ -20,9 +21,15 @@ struct LibraryFolderBrowseScreen: View {
     /// directly. That was the second of the two conditions that made a created
     /// playlist unfindable — the first being that only a `.custom + .library`
     /// menu could reach this screen at all.
+    ///
+    /// `.collections` is the user's collections wherever they live — no
+    /// `parentId`, so it needs no server Collections view either: the
+    /// « Bibliothèque » hub's rubrique, Home's « Collections » rail query
+    /// without its limit.
     enum Source: Hashable {
         case parent(String)
         case playlists
+        case collections
     }
 
     let source: Source
@@ -387,6 +394,18 @@ final class FolderBrowseViewModel {
                 ).items
             case .playlists:
                 folders = try await appState.apiClient.getPlaylists(userId: userId)
+            case .collections:
+                // Every collection, wherever it lives (no `parentId`): Home's
+                // « Collections » rail query (`HomeViewModel`) without its
+                // `limit: 20` — the rubrique lists them all.
+                folders = try await appState.apiClient.getItems(
+                    userId: userId,
+                    includeItemTypes: [.boxSet],
+                    sortBy: [.sortName],
+                    sortOrder: [.ascending],
+                    enableTotalRecordCount: false,
+                    fieldSet: .card
+                ).items
             }
             guard generation == loadGeneration else { return }
             state = folders.isEmpty ? .empty : .loaded(folders)

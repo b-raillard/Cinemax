@@ -30,10 +30,11 @@ enum LibraryRubrique: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The rubriques the hub offers today. Collections joins once its
-    /// rubrique is built.
+    /// The rubriques the hub offers: all four, ALWAYS — Collections and
+    /// Playlists included when the account has none (owner, 2026-12-01: the
+    /// page then says so).
     static var offered: [Self] {
-        [.movies, .series, .playlists]
+        allCases
     }
 }
 
