@@ -131,15 +131,19 @@ struct MainTabView: View {
             .onChange(of: selectedTabID, initial: true) { _, id in
                 seasonal.setCalmZone(id == MenuEntry.searchID || id == MenuEntry.settingsID)
             }
-            // The « Bibliothèque » tab left the bar: its kept models go with it
-            // (`LibraryHubCoordinator.reset`) — nothing forwards a refresh to
-            // them any more. Decided on the LIVE resolved tabs, on tvOS too: one
-            // rule for both platforms, and erring towards dropping is safe — a
-            // reset costs one reload at most. While tvOS's `displayedTabs` lags
-            // (menu editor open) the hub page is still mounted; the reset
-            // remounts it on a fresh model (`generation`), off screen.
-            .onChange(of: LibraryHubPolicy.isInBar(menuConfig.resolvedTabs.map(\.destination))) { _, inBar in
-                if !inBar { libraryHub.reset() }
+            // The « Bibliothèque » tab left or (re)joined the bar: the kept
+            // models are dropped either way (`LibraryHubCoordinator.reset`).
+            // Leaving: nothing forwards a refresh to them any more. Joining,
+            // too: on tvOS `displayedTabs` lags while the menu editor is open,
+            // so the hub page is still mounted when the tab leaves — the leave
+            // reset remounts it (`generation`), it builds FRESH models, then
+            // unmounts when the editor closes, and those models would miss
+            // every refresh (a lowered age cap) until the tab came back.
+            // Decided on the LIVE resolved tabs, on both platforms; a reset
+            // costs one reload at most. `onChange` only fires on a change, so
+            // every call here is a transition.
+            .onChange(of: LibraryHubPolicy.isInBar(menuConfig.resolvedTabs.map(\.destination))) {
+                libraryHub.reset()
             }
     }
 
