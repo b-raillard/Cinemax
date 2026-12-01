@@ -1574,9 +1574,10 @@ struct LibraryHubMenuTests {
         #expect(store.libraryHubApplies)
     }
 
-    @Test("cap: Films and Séries hidden under the hub count for nothing")
+    @Test("cap: Films and Séries hidden under the hub count for nothing — at a toggle and at a load")
     func capIgnoresHiddenHubEntries() {
-        let store = makeStore(capacity: 5)
+        let defaults = UserDefaults.isolatedForTesting()
+        let store = makeStore(capacity: 5, defaults: defaults)
         store.setMode(.custom)
         store.setLiveTvAvailable(true)
         store.setLibraryHub(true)
@@ -1585,6 +1586,17 @@ struct LibraryHubMenuTests {
 
         #expect(store.toggle(MenuEntry.liveTvID) == .enabled)
         #expect(store.resolvedTabs.map(\.id) == ["home", "library", "livetv", "search", "settings"])
+
+        // Relaunch: the load-time cap must not count the hidden Films / Séries
+        // and trim Search to make room for them.
+        let relaunched = MenuConfigStore(capacity: 5, defaults: defaults)
+        relaunched.setLiveTvAvailable(true)
+        relaunched.activate(serverId: "s", knownServerIds: ["s"])
+        #expect(relaunched.contentTypeEntries == store.contentTypeEntries)
+        for id in [MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.liveTvID, MenuEntry.searchID] {
+            #expect(relaunched.contentTypeEntries.first { $0.id == id }?.enabled == true, "\(id) kept on")
+        }
+        #expect(relaunched.resolvedTabs.map(\.id) == ["home", "library", "livetv", "search", "settings"])
     }
 
     @Test("switching the hub on / off never puts more tabs in the bar than its capacity")
