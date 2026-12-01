@@ -1694,4 +1694,12 @@ struct LibraryHubMenuTests {
         #expect(store.libraryHubRubrique == .series)
         #expect(LibraryHubPolicy.opened(remembered: store.libraryHubRubrique) == .series)
     }
+
+    @Test("Apple TV pill row: sort and Filtres beside Films and Séries, « Nouvelle playlist » beside Playlists, nothing beside Collections")
+    func trailingControlsPerRubrique() {
+        #expect(LibraryHubPolicy.trailingControls(for: .movies) == .sortFilter)
+        #expect(LibraryHubPolicy.trailingControls(for: .series) == .sortFilter)
+        #expect(LibraryHubPolicy.trailingControls(for: .playlists) == .newPlaylist)
+        #expect(LibraryHubPolicy.trailingControls(for: .collections) == LibraryHubTrailing.none)
+    }
 }

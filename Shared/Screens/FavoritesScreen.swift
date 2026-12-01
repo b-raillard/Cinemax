@@ -135,8 +135,9 @@ struct FavoritesScreen: View {
                 // On the stack's ROOT content, never on the presentation: an
                 // ancestor `onExitCommand` swallows the pop of a fiche pushed
                 // from a card. Only in the modal branch — the pushed screen
-                // must keep Home's own Menu routing (and a `nil` handler
-                // would send the app to the background).
+                // must keep Home's own Menu routing (a `nil` handler would
+                // hand the press to the system: focus into the tab bar from
+                // the content, the app suspended from the bar).
                 .onExitCommand { dismiss() }
             } else {
                 content

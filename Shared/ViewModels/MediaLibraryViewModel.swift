@@ -72,6 +72,12 @@ final class MediaLibraryViewModel {
     /// rather than the entire catalogue.
     let parentId: String?
 
+    /// The sort-and-filter sheet is up. On the model, not the screen: on
+    /// Apple TV the « Bibliothèque » hub's pill row — outside the rubrique's
+    /// screen — carries the sort and « Filtres » buttons, while the sheet
+    /// still presents from the screen (`MediaLibraryScreen`).
+    var isSortFilterPresented = false
+
     // Hero
     var heroItem: BaseItemDto?
 

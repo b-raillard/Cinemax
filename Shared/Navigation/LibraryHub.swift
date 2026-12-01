@@ -58,6 +58,23 @@ enum LibraryHubPolicy {
     nonisolated static func isInBar(_ destinations: [ResolvedTab.Destination]) -> Bool {
         destinations.contains(.libraryHub)
     }
+
+    /// What the Apple TV pill row carries after the pills, for the open
+    /// rubrique: the count, sort and « Filtres » of a media page, the
+    /// « Nouvelle playlist » of Playlists, nothing beside Collections.
+    nonisolated static func trailingControls(for rubrique: LibraryRubrique) -> LibraryHubTrailing {
+        switch rubrique {
+        case .movies, .series: .sortFilter
+        case .playlists: .newPlaylist
+        case .collections: .none
+        }
+    }
+}
+
+/// The controls at the end of the Apple TV pill row
+/// (`LibraryHubPolicy.trailingControls(for:)`).
+enum LibraryHubTrailing: Equatable, Sendable {
+    case sortFilter, newPlaylist, none
 }
 
 // MARK: - LibraryHubCoordinator

@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import Observation
 @testable import Cinemax
 
 /// The tvOS Menu button's rule, locked away from its single call site.
@@ -59,6 +60,41 @@ struct TVBackPolicyTests {
             TVBackPolicy.decide(hasBack: false, hasSubMenu: true, subMenuHasFocus: true, barHasFocus: false)
                 == .system
         )
+    }
+
+    @Test("the whole table: all 16 combinations of the four inputs")
+    func exhaustiveTable() {
+        // (hasBack, hasSubMenu, subMenuHasFocus, barHasFocus) → decision,
+        // written out rather than re-derived, so a change to `decide` has to
+        // change a row here. `subMenuHasFocus && barHasFocus` cannot happen
+        // on screen (one focused item) but a stale flag can produce it:
+        // `.system`, never back into the row.
+        let table: [(Bool, Bool, Bool, Bool, TVBackDecision)] = [
+            (false, false, false, false, .system),
+            (false, false, false, true, .system),
+            (false, false, true, false, .system),
+            (false, false, true, true, .system),
+            (false, true, false, false, .focusSubMenu),
+            (false, true, false, true, .system),
+            (false, true, true, false, .system),
+            (false, true, true, true, .system),
+            (true, false, false, false, .goBack),
+            (true, false, false, true, .goBack),
+            (true, false, true, false, .goBack),
+            (true, false, true, true, .goBack),
+            (true, true, false, false, .goBack),
+            (true, true, false, true, .goBack),
+            (true, true, true, false, .goBack),
+            (true, true, true, true, .goBack),
+        ]
+        #expect(Set(table.map { "\($0.0)\($0.1)\($0.2)\($0.3)" }).count == 16)
+        for (hasBack, hasSubMenu, subMenuHasFocus, barHasFocus, expected) in table {
+            #expect(
+                TVBackPolicy.decide(hasBack: hasBack, hasSubMenu: hasSubMenu,
+                                    subMenuHasFocus: subMenuHasFocus, barHasFocus: barHasFocus) == expected,
+                "hasBack \(hasBack), hasSubMenu \(hasSubMenu), subMenuHasFocus \(subMenuHasFocus), barHasFocus \(barHasFocus)"
+            )
+        }
     }
 
     @Test("a page without a sub-menu hands the press to the system — never to Accueil")
@@ -283,6 +319,67 @@ struct TVBackCoordinatorTests {
         #expect(!coordinator.hasSubMenu(in: "library"))
     }
 
+    @Test("a focus change from a row that is no longer the live one changes nothing")
+    func subMenuUpdateOnlyFromLiveToken() {
+        // A remounted row (B) registers before the old row (A) leaves. A's
+        // focus flag can still change meanwhile: its update must neither
+        // overwrite B's entry nor bring back one A already gave up.
+        let coordinator = TVBackCoordinator()
+        let rowA = UUID()
+        let rowB = UUID()
+        var focused: [String] = []
+        coordinator.registerSubMenu(rowA, tabID: "library", hasFocus: { false }, focus: { focused.append("A") })
+        coordinator.registerSubMenu(rowB, tabID: "library", hasFocus: { false }, focus: { focused.append("B") })
+
+        coordinator.updateSubMenu(rowA, tabID: "library", hasFocus: { true }, focus: { focused.append("A2") })
+        #expect(!coordinator.subMenuHasFocus(in: "library"))
+        coordinator.focusSubMenu(in: "library")
+        #expect(focused == ["B"])
+
+        // The live row's own update goes through.
+        coordinator.updateSubMenu(rowB, tabID: "library", hasFocus: { true }, focus: { focused.append("B2") })
+        #expect(coordinator.subMenuHasFocus(in: "library"))
+        coordinator.focusSubMenu(in: "library")
+        #expect(focused == ["B", "B2"])
+
+        // Unregistered: an update registers nothing.
+        coordinator.unregisterSubMenu(rowB, tabID: "library")
+        coordinator.updateSubMenu(rowB, tabID: "library", hasFocus: { true }, focus: {})
+        #expect(!coordinator.hasSubMenu(in: "library"))
+    }
+
+    @Test("the sub-menu state is observed — MainTabView's render-time Menu handler depends on it")
+    func subMenuStateIsObserved() {
+        // `MainTabView.tvExitCommand` reads these at render time; a write
+        // that did not invalidate that read would leave a stale (or `nil`)
+        // Menu handler in place.
+        let coordinator = TVBackCoordinator()
+        let id = UUID()
+        let changes = SubMenuChanges()
+
+        func track() {
+            withObservationTracking {
+                _ = coordinator.hasSubMenu(in: "library")
+                _ = coordinator.subMenuHasFocus(in: "library")
+            } onChange: {
+                changes.count += 1
+            }
+        }
+
+        track()
+        coordinator.registerSubMenu(id, tabID: "library", hasFocus: { false }, focus: {})
+        #expect(changes.count == 1)
+
+        track()
+        coordinator.updateSubMenu(id, tabID: "library", hasFocus: { true }, focus: {})
+        #expect(changes.count == 2)
+        #expect(coordinator.subMenuHasFocus(in: "library"))
+
+        track()
+        coordinator.unregisterSubMenu(id, tabID: "library")
+        #expect(changes.count == 3)
+    }
+
     @Test("a sub-menu does not count as something to go back to")
     func subMenuIsNotABackLevel() {
         // A rubrique change is not a navigation level: the row registers no
@@ -291,4 +388,10 @@ struct TVBackCoordinatorTests {
         coordinator.registerSubMenu(UUID(), tabID: "library", hasFocus: { false }, focus: {})
         #expect(!coordinator.canGoBack(in: "library"))
     }
+}
+
+/// `withObservationTracking`'s `onChange` is `@Sendable`; it fires
+/// synchronously, on this thread, inside the write.
+private final class SubMenuChanges: @unchecked Sendable {
+    var count = 0
 }

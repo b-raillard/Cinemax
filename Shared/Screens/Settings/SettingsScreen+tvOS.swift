@@ -34,7 +34,7 @@ extension SettingsScreen {
                         // a local `.onExitCommand`: `MainTabView` now carries
                         // one on the `TabView`, and on tvOS the ANCESTOR wins —
                         // a handler here would simply never run, and Menu would
-                        // jump to Accueil from inside a settings sub-page.
+                        // skip the sub-page: focus would go up into the tab bar.
                         tvInterfaceSubDetailView(for: sub)
                             .tvBackAction { selectedInterfaceSub = nil }
                     } else if let category = selectedCategory {

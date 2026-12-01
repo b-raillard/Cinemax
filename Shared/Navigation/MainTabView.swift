@@ -100,8 +100,11 @@ struct MainTabView: View {
     ///    the row nor the bar → focus the row;
     /// 3. otherwise **nil**, which hands the press to the system: from the
     ///    content it moves focus into the tab bar on the CURRENT tab, from the
-    ///    bar it suspends the app (measured 2026-12-01). Any non-nil handler
-    ///    consumes the press, so nil is the only way to get either.
+    ///    bar it suspends the app (measured 2026-12-01); from a PUSHED screen
+    ///    that forgot `.tvPushedScreen()`, the stack pops natively (measured
+    ///    2026-12-01, the modifier taken off a fiche pushed from the hub).
+    ///    Any non-nil handler consumes the press, so nil is the only way to
+    ///    get any of these.
     ///
     /// Computed at render time from observed state — `tvBack` (back entries,
     /// the sub-menu and its focus flag) and `topBarHasFocus` — so the handler
@@ -116,14 +119,18 @@ struct MainTabView: View {
             // From the bar, Menu suspends (owner's order). `topBarHasFocus`
             // follows `UIFocusSystem.didUpdateNotification`, recognising the
             // bar by STRUCTURE (`TVTopBarFocus`) — the reading the account
-            // avatar has relied on since 2026-10. A wrong reading degrades,
-            // never traps: stale TRUE in the content → `nil`, the system
-            // takes focus to the bar (the row is skipped once); stale FALSE
-            // in the bar → focus goes to the row, the next Menu from the row
-            // is `nil` again and the system puts focus back in the bar — one
-            // extra round trip through the row. Every non-nil handler MOVES
-            // focus, so no Menu press is ever dead, and the TV button leaves
-            // the app whatever this says.
+            // avatar has relied on since 2026-10 (the avatar counts as the
+            // bar: Menu with it focused suspends — measured 2026-12-01). What
+            // a WRONG reading costs:
+            // - stale FALSE in the bar — MEASURED 2026-12-01 (Apple TV
+            //   simulator, the flag forced false, real Menu presses): the
+            //   handler's `@FocusState` write moves focus from the bar to the
+            //   open pill; the next Menu, from the row, is `nil` and the
+            //   system puts focus back in the bar. Not a dead press — but
+            //   while the reading STAYS false, Menu alternates row ↔ bar and
+            //   never suspends (the TV button still leaves the app).
+            // - stale TRUE in the content — NOT measured, reasoned: `nil`,
+            //   the system takes focus to the bar (the row is skipped once).
             barHasFocus: topBarHasFocus
         ) {
         case .goBack: return { tvBack.goBack(in: tab) }

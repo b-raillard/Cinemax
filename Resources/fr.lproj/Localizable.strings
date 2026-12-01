@@ -115,6 +115,7 @@
 "library.collections" = "Collections";
 "library.playlists" = "Playlists";
 "library.hub.menu" = "Choisir une rubrique";
+"library.hub.rubriques.a11y" = "Rubriques de la bibliothèque";
 "library.collections.empty" = "Aucune collection pour le moment";
 "library.playlists.empty" = "Aucune playlist pour le moment";
 "empty.home.title" = "Votre bibliothèque est vide";

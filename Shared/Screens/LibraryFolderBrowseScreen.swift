@@ -32,7 +32,10 @@ struct LibraryFolderBrowseScreen: View {
     /// A rubrique of the « Bibliothèque » hub: its view model is kept by the
     /// hub (`LibraryHubCoordinator`), so an attach loads only when the model
     /// is stale (`loadIfNeeded`) instead of on every attach; iOS draws the
-    /// title inline, where the hub's rubrique menu hangs.
+    /// title inline, where the hub's rubrique menu hangs; Apple TV draws no
+    /// in-scroll title row — the hub's pinned pill row stands in for it and
+    /// carries « Nouvelle playlist » (raised through the model's
+    /// `managementRequest`).
     let inHub: Bool
 
     @Environment(AppState.self) private var appState
@@ -59,13 +62,9 @@ struct LibraryFolderBrowseScreen: View {
     /// Hoisted out of the `LazyVGrid` so `navigationDestination(item:)` is honored
     /// — SwiftUI silently ignores it inside lazy containers (see CLAUDE.md).
     @State private var selection: FolderSelection?
-    /// Rename / delete / create — screen-level for the same reason: a dialog
-    /// attached to a grid cell dies when the cell is recycled.
-    @State private var playlistManagement: PlaylistManagementRequest?
 
     var body: some View {
-        content
-            .navigationTitle(title)
+        titled(content)
             #if os(iOS)
             // Inline in the hub: the rubrique menu hangs from the title
             // (`LibraryHubScreen`'s `toolbarTitleMenu`), the same bar as Films.
@@ -76,7 +75,7 @@ struct LibraryFolderBrowseScreen: View {
                         // No glass button style of its own: iOS 26 already
                         // draws toolbar items in Liquid Glass (toolbar RULE).
                         Button {
-                            playlistManagement = .create
+                            viewModel.managementRequest = .create
                         } label: {
                             Label(loc.localized("playlist.new.label"), systemImage: "plus")
                         }
@@ -111,7 +110,25 @@ struct LibraryFolderBrowseScreen: View {
                 guard isPlaylist else { return }
                 Task { await viewModel.load(source: source, using: appState) }
             }
-            .playlistManagement($playlistManagement)
+            .playlistManagement($viewModel.managementRequest)
+    }
+
+    /// The navigation title — except on Apple TV inside the « Bibliothèque »
+    /// hub: there tvOS DRAWS it (a large grey « Playlists » centred above the
+    /// page, seen 2026-12-01), above the hub's pinned pill row, which it
+    /// pushed ~150 pt lower on Playlists than on Films. The pills name the
+    /// rubrique already.
+    @ViewBuilder
+    private func titled(_ page: some View) -> some View {
+        #if os(tvOS)
+        if inHub {
+            page
+        } else {
+            page.navigationTitle(title)
+        }
+        #else
+        page.navigationTitle(title)
+        #endif
     }
 
     @ViewBuilder
@@ -133,7 +150,7 @@ struct LibraryFolderBrowseScreen: View {
                     systemImage: "music.note.list",
                     title: loc.localized("library.playlists.empty"),
                     actionTitle: loc.localized("playlist.new.label"),
-                    onAction: { playlistManagement = .create }
+                    onAction: { viewModel.managementRequest = .create }
                 )
             } else {
                 EmptyStateView(
@@ -153,22 +170,25 @@ struct LibraryFolderBrowseScreen: View {
             // nothing at all — the page arrived untitled. Same in-scroll title
             // `FavoritesScreen` carries. Playlists put their « Nouvelle
             // playlist » beside it (iOS has it in the toolbar), in its own
-            // focus section so an up-press from the grid reaches it.
-            HStack(alignment: .center, spacing: CinemaSpacing.spacing4) {
-                Text(title)
-                    .font(CinemaFont.display(.small))
-                    .foregroundStyle(CinemaColor.onSurface)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if isPlaylist {
-                    CinemaButton(title: loc.localized("playlist.new.label"), style: .ghost, icon: "plus") {
-                        playlistManagement = .create
+            // focus section so an up-press from the grid reaches it. Not in
+            // the « Bibliothèque » hub: its pinned pill row takes this place.
+            if !inHub {
+                HStack(alignment: .center, spacing: CinemaSpacing.spacing4) {
+                    Text(title)
+                        .font(CinemaFont.display(.small))
+                        .foregroundStyle(CinemaColor.onSurface)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if isPlaylist {
+                        CinemaButton(title: loc.localized("playlist.new.label"), style: .ghost, icon: "plus") {
+                            viewModel.managementRequest = .create
+                        }
+                        .frame(width: CinemaTVLayout.ctaWidth)
                     }
-                    .frame(width: CinemaTVLayout.ctaWidth)
                 }
+                .focusSection()
+                .padding(.horizontal, gridPadding)
+                .padding(.top, CinemaSpacing.spacing5)
             }
-            .focusSection()
-            .padding(.horizontal, gridPadding)
-            .padding(.top, CinemaSpacing.spacing5)
             #endif
 
             LazyVGrid(columns: columns, spacing: gridSpacing) {
@@ -219,7 +239,7 @@ struct LibraryFolderBrowseScreen: View {
                 )
             }
         } onManage: { request in
-            playlistManagement = request
+            viewModel.managementRequest = request
         }
     }
 
@@ -300,6 +320,12 @@ final class FolderBrowseViewModel {
     }
 
     private(set) var state: State = .loading
+    /// Rename / delete / create — raised here, hosted by the screen's
+    /// `.playlistManagement`, outside the grid (a dialog attached to a grid
+    /// cell dies when the cell is recycled). On the model so the
+    /// « Bibliothèque » hub's Apple TV pill row, outside this screen, can
+    /// raise « Nouvelle playlist ».
+    var managementRequest: PlaylistManagementRequest?
     /// Three callers can overlap (`.task`, pull-to-refresh, and the
     /// `.cinemaxPlaylistsChanged` reload): only the newest load may write, or
     /// a slower, older answer could bring back a playlist just deleted.

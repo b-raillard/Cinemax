@@ -16,7 +16,6 @@ struct MediaLibraryScreen: View {
     /// When the skeleton last gave way to content — drives `.contentReveal`.
     @State private var revealClock = ContentRevealClock()
     @Environment(\.motionEffectsEnabled) private var motionEnabled
-    @State private var showSortFilter = false
     #if os(iOS)
     /// Lifted from `AdminItemMenu` so `navigationDestination(item:)` can
     /// live outside the lazy grid/row hosting the poster cards. The menu
@@ -63,7 +62,11 @@ struct MediaLibraryScreen: View {
     let parentId: String?
     let overrideTitle: String?
     /// Mounted as a rubrique of the « Bibliothèque » hub (`LibraryHubScreen`).
-    /// No behaviour of its own yet — the hub's rubrique chooser builds on it.
+    /// On Apple TV the hub's pinned pill row then stands in for the whole top
+    /// bar (title, count, sort, « Filtres »), and the hub draws the season's
+    /// backdrop and frost once for the page — so the screen draws neither.
+    /// iOS: no difference (the hub hangs its title menu on this screen's
+    /// inline title).
     let inHub: Bool
 
     init(
@@ -101,6 +104,17 @@ struct MediaLibraryScreen: View {
         return itemType == .series ? loc.localized("tvShows.title") : loc.localized("movies.title")
     }
 
+    /// The season's backdrop and frost — drawn by the hub instead on Apple TV
+    /// (see `inHub`), so the page under the pinned pill row is not cut at the
+    /// row's edge and the ambiance does not run twice.
+    private var drawsSeasonalBackdrop: Bool {
+        #if os(tvOS)
+        !inHub
+        #else
+        true
+        #endif
+    }
+
     var body: some View {
         // Noted from body on purpose: see `ContentRevealClock`.
         // The skeleton only while there is nothing to show: a reload over a
@@ -109,7 +123,9 @@ struct MediaLibraryScreen: View {
         let loadingFromEmpty = viewModel.isLoading && !viewModel.hasPresentedContent
         let skeleton = revealClock.noting(skeletonVisible: loadingFromEmpty, motionEnabled: motionEnabled)
         ZStack {
-            SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
+            if drawsSeasonalBackdrop {
+                SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
+            }
 
             if skeleton {
                 loadingView
@@ -122,7 +138,9 @@ struct MediaLibraryScreen: View {
             }
 
             // The season's frost, in FRONT of the hero (the backdrop's is off).
-            SeasonalTopDecor().ignoresSafeArea()
+            if drawsSeasonalBackdrop {
+                SeasonalTopDecor().ignoresSafeArea()
+            }
         }
         .animation(CinemaMotion.gated(CinemaMotion.skeletonFade, enabled: motionEnabled), value: skeleton)
         #if os(iOS)
@@ -140,14 +158,16 @@ struct MediaLibraryScreen: View {
                 filterButton
             }
         }
-        .sheet(isPresented: $showSortFilter) {
+        .sheet(isPresented: $viewModel.isSortFilterPresented) {
             makeSortFilterSheet()
         }
         #else
         // tvOS: use `.fullScreenCover`. `.sheet` renders as a narrow centered
         // modal with a broken NavigationStack toolbar — see the bug we fixed
         // by giving the sheet its own tvOS body in `LibrarySortFilterSheet`.
-        .fullScreenCover(isPresented: $showSortFilter) {
+        // Raised from the model: in the « Bibliothèque » hub the buttons sit
+        // in the hub's pill row, outside this screen.
+        .fullScreenCover(isPresented: $viewModel.isSortFilterPresented) {
             makeSortFilterSheet()
                 .environment(themeManager)
                 .environment(loc)
@@ -349,8 +369,11 @@ struct MediaLibraryScreen: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             #if os(tvOS)
             Color.clear.frame(height: 0).id("library.top")
-            tvTopBar
-                .padding(.bottom, CinemaSpacing.spacing4)
+            // In the hub, the pinned pill row above the page stands in for it.
+            if !inHub {
+                tvTopBar
+                    .padding(.bottom, CinemaSpacing.spacing4)
+            }
             #endif
 
             if let hero = viewModel.heroItem {
@@ -477,7 +500,11 @@ struct MediaLibraryScreen: View {
                 VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
                     #if os(tvOS)
                     Color.clear.frame(height: 0).id("library.top")
-                    tvTopBar
+                    // In the hub, the pinned pill row stands in for it; the
+                    // letter strip stays with the grid it jumps through.
+                    if !inHub {
+                        tvTopBar
+                    }
                     if shouldShowJumpBar {
                         tvLetterStrip(proxy: proxy)
                     }
@@ -600,6 +627,10 @@ struct MediaLibraryScreen: View {
     /// text and the grid's posters, and the backdrop shows through. A glass
     /// panel read as a black band, and its edges never matched the hero's
     /// width on every library (user, 2026-11-02).
+    ///
+    /// Not drawn in the « Bibliothèque » hub (`inHub`): there the hub's pinned
+    /// pill row takes the title's place and carries the same count, sort and
+    /// « Filtres » (`LibraryTVSortFilterControls`, shared with this bar).
     private var tvTopBar: some View {
         HStack(alignment: .center, spacing: CinemaSpacing.spacing4) {
             VStack(alignment: .leading, spacing: 4) {
@@ -608,16 +639,12 @@ struct MediaLibraryScreen: View {
                     .foregroundStyle(CinemaColor.onSurface)
                     .accessibilityAddTraits(.isHeader)
 
-                Text(loc.counted("movies.titles", viewModel.sortFilter.isFiltered ? viewModel.filteredLoader.totalCount : viewModel.totalCount))
-                    .font(CinemaFont.label(.large))
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
-                    .rollingNumber(viewModel.sortFilter.isFiltered ? viewModel.filteredLoader.totalCount : viewModel.totalCount)
+                LibraryTVItemCount(viewModel: viewModel)
             }
 
             Spacer()
 
-            tvSortButton
-            tvFilterSheetButton
+            LibraryTVSortFilterControls(viewModel: viewModel, showsCount: false)
         }
         .padding(.vertical, CinemaSpacing.spacing3)
         .padding(.horizontal, CinemaTVLayout.pagePadding)
@@ -626,87 +653,6 @@ struct MediaLibraryScreen: View {
         // backdrop and land on the top bar (and ultimately escape upward to
         // the tab bar) instead of getting absorbed by the hero's own bounds.
         .focusSection()
-    }
-
-    /// Shows the current sort and opens the sort-and-filter sheet.
-    ///
-    /// It used to raise a `confirmationDialog` of its own, so sorting and
-    /// filtering — one job — had two different idioms, and the sheet titled
-    /// "Trier et filtrer" could not in fact sort. The button survives because
-    /// it is the only place the CURRENT sort is legible without opening
-    /// anything; only its destination changed.
-    private var tvSortButton: some View {
-        Button {
-            showSortFilter = true
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "arrow.up.arrow.down")
-                    .font(.system(size: CinemaScale.pt(16), weight: .semibold))
-                Text(currentSortLabel)
-                    .font(.system(size: CinemaScale.pt(18), weight: .semibold))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(CinemaColor.onSurface)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-            .background(CinemaColor.surfaceContainerHigh)
-            .clipShape(Capsule())
-        }
-        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
-    }
-
-    /// Opens `LibrarySortFilterSheet` (full-screen overlay on tvOS). Active
-    /// state mirrors iOS: filled icon + accent background + numeric badge
-    /// when filters are applied.
-    private var tvFilterSheetButton: some View {
-        let isActive = viewModel.sortFilter.isFiltered
-        return Button {
-            showSortFilter = true
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "line.3.horizontal.decrease.circle\(isActive ? ".fill" : "")")
-                    .font(.system(size: CinemaScale.pt(16), weight: .semibold))
-                Text(loc.localized("library.filter.button"))
-                    .font(.system(size: CinemaScale.pt(18), weight: .semibold))
-                if isActive {
-                    Text("\(activeFilterCount)")
-                        .font(.system(size: CinemaScale.pt(14), weight: .bold))
-                        .foregroundStyle(themeManager.onAccentContainer)
-                        .frame(minWidth: 22, minHeight: 22)
-                        .background(Circle().fill(CinemaColor.onSurface.opacity(0.25)))
-                }
-            }
-            .foregroundStyle(isActive ? themeManager.onAccentContainer : CinemaColor.onSurface)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-            .background(isActive ? themeManager.accentContainer : CinemaColor.surfaceContainerHigh)
-            .clipShape(Capsule())
-        }
-        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
-    }
-
-    /// Label shown on the sort button — current field + direction arrow.
-    private var currentSortLabel: String {
-        let fieldLabel: String
-        switch viewModel.sortFilter.sortBy {
-        case .dateCreated:     fieldLabel = loc.localized("sort.dateAdded")
-        case .sortName:        fieldLabel = loc.localized("sort.name")
-        case .productionYear:  fieldLabel = loc.localized("sort.releaseYear")
-        case .communityRating: fieldLabel = loc.localized("sort.rating")
-        default:               fieldLabel = loc.localized("sort.dateAdded")
-        }
-        return "\(fieldLabel) \(viewModel.sortFilter.sortAscending ? "↑" : "↓")"
-    }
-
-    /// Count of active filters shown as a numeric badge on the filters button.
-    private var activeFilterCount: Int {
-        viewModel.sortFilter.selectedGenres.count
-            + viewModel.sortFilter.selectedDecades.count
-            + (viewModel.sortFilter.showUnwatchedOnly ? 1 : 0)
     }
     #endif
 
@@ -784,7 +730,7 @@ struct MediaLibraryScreen: View {
     @ViewBuilder
     private var filterButton: some View {
         let button = Button {
-            showSortFilter = true
+            viewModel.isSortFilterPresented = true
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "line.3.horizontal.decrease.circle\(viewModel.sortFilter.isNonDefault ? ".fill" : "")")
@@ -854,7 +800,8 @@ struct MediaLibraryScreen: View {
 
     private var skeletonGridShowsTitle: Bool {
         #if os(tvOS)
-        true
+        // In the hub the pinned pill row takes the title's place.
+        !inHub
         #else
         false
         #endif
@@ -1055,3 +1002,126 @@ struct MediaLibraryScreen: View {
     }
 }
 
+#if os(tvOS)
+// MARK: - tvOS count, sort and « Filtres »
+
+/// « 825 titres » — the library's count, or the filtered set's while a
+/// filter is applied.
+private struct LibraryTVItemCount: View {
+    let viewModel: MediaLibraryViewModel
+    @Environment(LocalizationManager.self) private var loc
+
+    var body: some View {
+        let count = viewModel.sortFilter.isFiltered ? viewModel.filteredLoader.totalCount : viewModel.totalCount
+        Text(loc.counted("movies.titles", count))
+            .font(CinemaFont.label(.large))
+            .foregroundStyle(CinemaColor.onSurfaceVariant)
+            .rollingNumber(count)
+    }
+}
+
+/// The count, the sort pill and « Filtres » of a media library page — at
+/// the end of `MediaLibraryScreen`'s top bar (which keeps the count under its
+/// title, `showsCount: false`) and of the « Bibliothèque » hub's pill row,
+/// where they act on the open rubrique's kept model. Both buttons raise the
+/// model's `isSortFilterPresented`; the sheet presents from the screen.
+struct LibraryTVSortFilterControls: View {
+    let viewModel: MediaLibraryViewModel
+    /// The hub's row has no title line to carry the count.
+    var showsCount = true
+
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(LocalizationManager.self) private var loc
+
+    var body: some View {
+        HStack(alignment: .center, spacing: CinemaSpacing.spacing4) {
+            if showsCount {
+                LibraryTVItemCount(viewModel: viewModel)
+            }
+            sortButton
+            filterSheetButton
+        }
+    }
+
+    /// Shows the current sort and opens the sort-and-filter sheet.
+    ///
+    /// It used to raise a `confirmationDialog` of its own, so sorting and
+    /// filtering — one job — had two different idioms, and the sheet titled
+    /// "Trier et filtrer" could not in fact sort. The button survives because
+    /// it is the only place the CURRENT sort is legible without opening
+    /// anything; only its destination changed.
+    private var sortButton: some View {
+        Button {
+            viewModel.isSortFilterPresented = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: CinemaScale.pt(16), weight: .semibold))
+                Text(currentSortLabel)
+                    .font(.system(size: CinemaScale.pt(18), weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(CinemaColor.onSurface)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .background(CinemaColor.surfaceContainerHigh)
+            .clipShape(Capsule())
+        }
+        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
+        .focusEffectDisabled()
+        .hoverEffectDisabled()
+    }
+
+    /// Opens `LibrarySortFilterSheet` (full-screen overlay on tvOS). Active
+    /// state mirrors iOS: filled icon + accent background + numeric badge
+    /// when filters are applied.
+    private var filterSheetButton: some View {
+        let isActive = viewModel.sortFilter.isFiltered
+        return Button {
+            viewModel.isSortFilterPresented = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "line.3.horizontal.decrease.circle\(isActive ? ".fill" : "")")
+                    .font(.system(size: CinemaScale.pt(16), weight: .semibold))
+                Text(loc.localized("library.filter.button"))
+                    .font(.system(size: CinemaScale.pt(18), weight: .semibold))
+                if isActive {
+                    Text("\(activeFilterCount)")
+                        .font(.system(size: CinemaScale.pt(14), weight: .bold))
+                        .foregroundStyle(themeManager.onAccentContainer)
+                        .frame(minWidth: 22, minHeight: 22)
+                        .background(Circle().fill(CinemaColor.onSurface.opacity(0.25)))
+                }
+            }
+            .foregroundStyle(isActive ? themeManager.onAccentContainer : CinemaColor.onSurface)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .background(isActive ? themeManager.accentContainer : CinemaColor.surfaceContainerHigh)
+            .clipShape(Capsule())
+        }
+        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
+        .focusEffectDisabled()
+        .hoverEffectDisabled()
+    }
+
+    /// Label shown on the sort button — current field + direction arrow.
+    private var currentSortLabel: String {
+        let fieldLabel: String
+        switch viewModel.sortFilter.sortBy {
+        case .dateCreated:     fieldLabel = loc.localized("sort.dateAdded")
+        case .sortName:        fieldLabel = loc.localized("sort.name")
+        case .productionYear:  fieldLabel = loc.localized("sort.releaseYear")
+        case .communityRating: fieldLabel = loc.localized("sort.rating")
+        default:               fieldLabel = loc.localized("sort.dateAdded")
+        }
+        return "\(fieldLabel) \(viewModel.sortFilter.sortAscending ? "↑" : "↓")"
+    }
+
+    /// Count of active filters shown as a numeric badge on the filters button.
+    private var activeFilterCount: Int {
+        viewModel.sortFilter.selectedGenres.count
+            + viewModel.sortFilter.selectedDecades.count
+            + (viewModel.sortFilter.showUnwatchedOnly ? 1 : 0)
+    }
+}
+#endif

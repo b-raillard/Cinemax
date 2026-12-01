@@ -119,8 +119,8 @@ final class TVBackCoordinator {
     /// One sub-menu row per tab, the newest registration winning. OBSERVED on
     /// purpose: `MainTabView` decides at render time whether its Menu handler
     /// is `nil`, and the row's focus flag reaches it only through this storage
-    /// — `.tvSubMenu` re-registers (replacing the entry) on every change of
-    /// that flag.
+    /// — `.tvSubMenu` replaces the entry (`updateSubMenu`, live token only) on
+    /// every change of that flag. Locked by `subMenuStateIsObserved`.
     private var subMenus: [String: SubMenu] = [:]
 
     /// True when this tab has something to go back to — a pushed screen, or a
@@ -176,6 +176,19 @@ final class TVBackCoordinator {
         _ id: UUID, tabID: String, hasFocus: @escaping () -> Bool, focus: @escaping () -> Void
     ) {
         guard !tabID.isEmpty else { return }
+        subMenus[tabID] = SubMenu(id: id, hasFocus: hasFocus, focus: focus)
+    }
+
+    /// Replaces the entry's focus state and action — but only while `id` is
+    /// still the live registration. A row's focus flag can change after a
+    /// remounted row took over (the same overlap as `unregisterSubMenu`
+    /// below): writing then would overwrite the new row's entry, which the
+    /// old row's `onDisappear` would then remove. An entry already gone stays
+    /// gone — a row (re)enters only through `registerSubMenu`, on appear.
+    func updateSubMenu(
+        _ id: UUID, tabID: String, hasFocus: @escaping () -> Bool, focus: @escaping () -> Void
+    ) {
+        guard subMenus[tabID]?.id == id else { return }
         subMenus[tabID] = SubMenu(id: id, hasFocus: hasFocus, focus: focus)
     }
 
@@ -260,16 +273,19 @@ private struct TVSubMenuModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onAppear { register(hasFocus) }
+            .onAppear {
+                let flag = hasFocus
+                coordinator?.registerSubMenu(id, tabID: tabID, hasFocus: { flag }, focus: focus)
+            }
             .onDisappear { coordinator?.unregisterSubMenu(id, tabID: tabID) }
             // Every change REPLACES the entry, with the current focus closure
-            // too (it captures the open rubrique): that write is what tells
-            // `MainTabView` to recompute whether its handler is `nil`.
-            .onChange(of: hasFocus) { _, new in register(new) }
-    }
-
-    private func register(_ flag: Bool) {
-        coordinator?.registerSubMenu(id, tabID: tabID, hasFocus: { flag }, focus: focus)
+            // too: that write is what tells `MainTabView` to recompute
+            // whether its handler is `nil`. An UPDATE, not a registration: it
+            // goes through only while this row's token is the live one, so a
+            // row on its way out cannot overwrite a newer row's entry.
+            .onChange(of: hasFocus) { _, new in
+                coordinator?.updateSubMenu(id, tabID: tabID, hasFocus: { new }, focus: focus)
+            }
     }
 }
 
@@ -317,10 +333,11 @@ extension View {
     /// Menu from the page's content puts focus there (`focus`), and from the
     /// row itself the system takes over (focus into the tab bar, on this
     /// tab). Registers against the enclosing tab (`\.tvTabID`) on appear,
-    /// unregisters on disappear, and re-registers on every change of
-    /// `hasFocus` — pass whether focus is in the row right now, e.g.
-    /// `.tvSubMenu(hasFocus: focus != nil) { focus = openRubrique }`.
-    /// No-op on iOS.
+    /// unregisters on disappear, and updates its entry (while it is still the
+    /// live one) on every change of `hasFocus` — pass whether focus is
+    /// anywhere in the row right now. `focus` is kept until the next change
+    /// of `hasFocus`, so it must read what it targets when it RUNS (the open
+    /// rubrique from the store), not capture it. No-op on iOS.
     func tvSubMenu(hasFocus: Bool, focus: @escaping () -> Void) -> some View {
         #if os(tvOS)
         modifier(TVSubMenuModifier(hasFocus: hasFocus, focus: focus))
