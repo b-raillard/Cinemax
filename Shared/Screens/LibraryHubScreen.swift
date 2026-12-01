@@ -160,8 +160,8 @@ struct LibraryHubScreen: View {
 ///
 /// No background (the library top-bar RULE). Chip focus level
 /// (`TVFilterChipButtonStyle`); on the FILLED open pill the accent ring is
-/// drawn OUTSIDE the capsule, after a gap (`ringOutside`) — PROVISIONAL,
-/// pending the owner's choice.
+/// drawn OUTSIDE the capsule, after a gap (`ringOutside`) — validated by the
+/// owner, 2026-12-01.
 /// A pill changes the rubrique on click only, and focus stays on it: the row
 /// lives outside the page and keeps its identity across the change.
 ///
@@ -255,8 +255,8 @@ private struct LibraryHubPillRow: View {
         }
         // The filled open pill's ring sits OUTSIDE it, after a gap, in the
         // accent every other pill's ring uses — one focus cue for all pills
-        // (PROVISIONAL, owner to choose: the `onAccentContainer` ring drawn
-        // on its edge did not read, recette 2026-12-01).
+        // (validated by the owner 2026-12-01: the `onAccentContainer` ring
+        // drawn on its edge did not read).
         .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent, ringOutside: isOpen))
         .focusEffectDisabled()
         .hoverEffectDisabled()
