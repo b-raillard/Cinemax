@@ -149,8 +149,23 @@ struct LiveTvSourceTests {
         // User info is masked, the host kept.
         #expect(LiveTvSourceAddress.displayed("http://bob:s3cret@host:8080/list.m3u?x=1") == "http://•••@host:8080/list.m3u")
         #expect(LiveTvSourceAddress.displayed("http://bob@host/list.m3u") == "http://•••@host/list.m3u")
-        // An « @ » in the path is not user info.
-        #expect(LiveTvSourceAddress.displayed("http://host/a@b.m3u") == "http://host/a@b.m3u")
+        // Any scheme, a one-letter one included.
+        #expect(LiveTvSourceAddress.displayed("x://u:p@h/?password=1") == "x://•••@h/")
+        // A password with an unencoded « / » or « ? »: everything up to the
+        // LAST « @ » is hidden; when « ? » comes before the « @ » the address
+        // cannot be read safely and only the scheme is left (hide more).
+        #expect(LiveTvSourceAddress.displayed("http://u:pa/ss@host/l") == "http://•••@host/l")
+        #expect(LiveTvSourceAddress.displayed("http://u:p?ss@host/l?x=1") == "http://•••")
+        #expect(LiveTvSourceAddress.displayed("http://host/get.php?username=a@b.c&password=x") == "http://•••")
+        // No scheme: user info still masked.
+        #expect(LiveTvSourceAddress.displayed("user:pass@host/l") == "•••@host/l")
+        #expect(LiveTvSourceAddress.displayed("user:pass@host/l?password=x") == "•••@host/l")
+        // A « :// » inside the query is not a scheme.
+        #expect(LiveTvSourceAddress.displayed("host/get?password=x&r=http://y") == "host/get")
+        // An « @ » in a URL's path reads like user info: hidden too (hide more, never less).
+        #expect(LiveTvSourceAddress.displayed("http://host/a@b.m3u") == "http://•••@b.m3u")
+        // A server path stays readable, « @ » included.
+        #expect(LiveTvSourceAddress.displayed("/config/user@box.m3u") == "/config/user@box.m3u")
         // A server path is a file name: shown whole, « ? » and « # » included.
         #expect(LiveTvSourceAddress.displayed("/config/livetv/what?.m3u") == "/config/livetv/what?.m3u")
         #expect(LiveTvSourceAddress.displayed(#"\\?\C:\TV\list.m3u"#) == #"\\?\C:\TV\list.m3u"#)

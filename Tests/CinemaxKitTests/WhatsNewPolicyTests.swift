@@ -921,6 +921,32 @@ struct WhatsNewMenuOfferTests {
         #expect(WhatsNewMenuOffers.state(for: .libraryHub, menu: store.whatsNewSnapshot) == .enabled)
     }
 
+    /// M3 (fix round 1): « Activer et regrouper » can never turn the hub on
+    /// and leave « TV » out — proved over every content-type arrangement
+    /// (each optional entry off in turn, an old « TV » request, Live TV and
+    /// the manager right either way), so the store needs no rollback branch.
+    @MainActor @Test("« Activer et regrouper » met toujours la fusion ET « TV » — jamais à moitié")
+    func mergeAcceptAlwaysLands() {
+        for mode in [MenuConfigStore.Mode.default, .custom] {
+            for available in [false, true] {
+                for manager in [false, true] {
+                    for requested in [false, true] {
+                        for off in [nil, MenuEntry.moviesID, MenuEntry.seriesID, MenuEntry.libraryHubID] {
+                            let store = menu(capacity: 5, mode: mode, available: available, manager: manager)
+                            store.setLiveTvInBar(requested)
+                            if let off { store.toggle(off) }
+                            let label = "\(mode) live:\(available) manager:\(manager) req:\(requested) off:\(off ?? "-")"
+                            guard WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) == .pendingWithHub
+                            else { continue }
+                            store.answerWhatsNewOffer(.liveTvTab, accepted: true)
+                            #expect(store.libraryHub && tvShown(store), "\(label)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @MainActor @Test("Menu « type de contenu » plein avec Films et Séries : la fusion lui fait une place")
     func customListMergesToMakeRoom() {
         let store = menu(capacity: 5, mode: .custom)
@@ -1083,13 +1109,72 @@ struct WhatsNewAccountOfferTests {
 
     // swiftlint:disable:next function_parameter_count
     private func decide(lastSeen: String?, account: String?, baseline: String? = nil, installed: ServerVersion? = nil,
-                        firstRun: Bool = false, signedIn: Bool = true,
+                        firstRun: Bool = false, signedIn: Bool = true, tvOwed: Bool = false, known: Bool = true,
                         catalogue: [WhatsNewRelease]? = nil,
                         menu: @escaping ([WhatsNewPage]) -> [WhatsNewPage] = { $0 }) -> WhatsNewAccountOffers.Decision {
         WhatsNewAccountOffers.decide(
             lastSeenVersion: lastSeen, accountStamp: account, baseline: baseline, installed: installed ?? v9,
-            isFirstRun: firstRun, isSignedIn: signedIn, catalogue: catalogue ?? self.catalogue, platform: .iOS,
-            resolveMenu: menu)
+            isFirstRun: firstRun, isSignedIn: signedIn, liveTvOwed: tvOwed, liveTvKnown: known,
+            catalogue: catalogue ?? self.catalogue, platform: .iOS, resolveMenu: menu)
+    }
+
+    /// Menus as the pager would read them.
+    private func dropping(_ offers: Set<String>) -> ([WhatsNewPage]) -> [WhatsNewPage] {
+        { pages in pages.filter { page in !offers.contains(page.id) } }
+    }
+
+    /// Fix round 1 (I1), scenario A: a non-manager in a « par bibliothèque »
+    /// menu, Live TV answering after the wait. Nothing is shown, the « TV »
+    /// offer stays owed; once the status is known it is shown, or settled.
+    @Test("Réponse lente, menu « par bibliothèque » : rien, la page « TV » reste due puis vient une fois")
+    func slowAnswerLibraryModeKeepsTvOwed() {
+        let first = decide(lastSeen: "9.0.0", account: nil, known: false, menu: dropping(["hub", "tv"]))
+        #expect(first.pages.isEmpty && first.stampsAccount && first.liveTvStillOwed)
+        // Known, present: the page, once — closing it settles the offer.
+        let present = decide(lastSeen: "9.0.0", account: "9.0.0", tvOwed: true, menu: dropping(["hub"]))
+        #expect(present.pages == [tv] && !present.liveTvStillOwed && !present.stampsAccount)
+        // Known, absent for a non-manager: nothing, and settled.
+        let absent = decide(lastSeen: "9.0.0", account: "9.0.0", tvOwed: true, menu: dropping(["hub", "tv"]))
+        #expect(absent.pages.isEmpty && !absent.liveTvStillOwed)
+        // Still unknown: still owed, nothing shown.
+        let again = decide(lastSeen: "9.0.0", account: "9.0.0", tvOwed: true, known: false, menu: dropping(["hub"]))
+        #expect(again.pages.isEmpty && again.liveTvStillOwed)
+    }
+
+    /// Scenario B: an Apple TV manager on the default bar, Live TV unknown at
+    /// the deadline: the hub page alone, « TV » still owed; known-absent → M1
+    /// (no page) and settled; known-present → the page once.
+    @Test("Administrateur Apple TV, statut inconnu : la fusion seule, puis « TV » réglée par la première réponse")
+    func unknownStatusShowsHubOnly() {
+        let first = decide(lastSeen: "9.0.0", account: nil, known: false, menu: dropping(["tv"]))
+        #expect(first.pages == [hub] && first.liveTvStillOwed && first.stampsAccount)
+        let absent = decide(lastSeen: "9.0.0", account: "9.0.0", tvOwed: true, menu: dropping(["tv"]))
+        #expect(absent.pages.isEmpty && !absent.liveTvStillOwed)
+        let present = decide(lastSeen: "9.0.0", account: "9.0.0", tvOwed: true)
+        #expect(present.pages == [tv] && !present.liveTvStillOwed)
+    }
+
+    @Test("Une réponse connue règle toujours l'offre « TV » due")
+    func aKnownAnswerAlwaysSettles() {
+        for menu in [dropping([]), dropping(["tv"]), dropping(["hub", "tv"])] {
+            #expect(!decide(lastSeen: "9.0.0", account: "9.0.0", tvOwed: true, menu: menu).liveTvStillOwed)
+            #expect(!decide(lastSeen: "9.0.0", account: nil, menu: menu).liveTvStillOwed)
+        }
+        // The install reel keeps its own rule (owner-accepted timeout stamp):
+        // its « TV » page is never held back.
+        let full = decide(lastSeen: "8.0.0", account: nil, known: false)
+        #expect(full.pages == [hub, tv, plain] && !full.liveTvStillOwed)
+        // An owed « TV » page is a launch-wait candidate.
+        #expect(WhatsNewAccountOffers.owedPages(accountStamp: "9.0.0", baseline: nil, installed: v9, liveTvOwed: true,
+                                                catalogue: catalogue, platform: .iOS) == [tv])
+    }
+
+    /// M6: the rating invitation belongs to the full install reel only.
+    @Test("« Noter JellyGlass » : la bobine de l'installation, jamais la bobine courte d'un profil")
+    func ratingOnlyOnTheInstallReel() {
+        #expect(decide(lastSeen: "8.0.0", account: nil).offersRating)
+        #expect(!decide(lastSeen: "9.0.0", account: nil).offersRating)
+        #expect(!decide(lastSeen: "9.0.0", account: "9.0.0", tvOwed: true).offersRating)
     }
 
     @Test("Premier profil d'une installation mise à jour : la bobine entière, deux tampons")
@@ -1166,5 +1251,11 @@ struct WhatsNewAccountOfferTests {
         WhatsNewAccountOffers.setBaselineIfAbsent("9.0.0", in: defaults)
         WhatsNewAccountOffers.setBaselineIfAbsent("10.0.0", in: defaults)
         #expect(WhatsNewAccountOffers.baseline(in: defaults) == "9.0.0")
+        #expect(!WhatsNewAccountOffers.liveTvOwed(for: "a", in: defaults))
+        WhatsNewAccountOffers.setLiveTvOwed(true, for: "a", in: defaults)
+        #expect(WhatsNewAccountOffers.liveTvOwed(for: "a", in: defaults))
+        #expect(!WhatsNewAccountOffers.liveTvOwed(for: "b", in: defaults))
+        WhatsNewAccountOffers.setLiveTvOwed(false, for: "a", in: defaults)
+        #expect(!WhatsNewAccountOffers.liveTvOwed(for: "a", in: defaults))
     }
 }

@@ -98,7 +98,7 @@ enum WhatsNewLaunchWait {
     static let presentationGrace: Duration = .seconds(2)
 
     /// A first run needs no account and no menu: decided at once — it is a
-    /// silent stamp (`WhatsNewPolicy.decide`), signed out included, so a
+    /// silent stamp (`WhatsNewAccountOffers.decide`), signed out included, so a
     /// newcomer who leaves before signing in is never later greeted with
     /// every page since the beginning.
     static func step(
@@ -155,6 +155,13 @@ enum WhatsNewAccountOffers {
         let stampsAccount: Bool
         /// A first run: `whatsNew.offersBaseline` is written if absent.
         let setsBaseline: Bool
+        /// The account's « TV » offer was decided against an UNKNOWN Live TV
+        /// status: held back, still owed (`whatsNew.liveTvOfferOwed`) — the
+        /// next decision point decides it again; a known answer settles it.
+        var liveTvStillOwed = false
+        /// The reel carries the install's own pages: its last page may invite
+        /// to rate the app. A profile's short reel never does (fix round 1, M6).
+        var offersRating = false
 
         static let none = Self(pages: [], stampsInstall: false, stampsAccount: false, setsBaseline: false)
     }
@@ -164,7 +171,12 @@ enum WhatsNewAccountOffers {
     /// whichever account is on at close.
     struct OwedStamps: Equatable {
         let install: Bool
+        /// The account the reel was decided for (`nil` signed out).
         let account: String?
+        /// Its version stamp moves (it was behind).
+        let stampsAccount: Bool
+        /// What `whatsNew.liveTvOfferOwed` says for it afterwards.
+        let liveTvStillOwed: Bool
     }
 
     /// - Parameters:
@@ -176,7 +188,8 @@ enum WhatsNewAccountOffers {
     ///     announcements included.
     static func decide( // swiftlint:disable:this function_parameter_count
         lastSeenVersion: String?, accountStamp: String?, baseline: String?, installed: ServerVersion?,
-        isFirstRun: Bool, isSignedIn: Bool, catalogue: [WhatsNewRelease] = WhatsNewCatalogue.releases,
+        isFirstRun: Bool, isSignedIn: Bool, liveTvOwed: Bool = false, liveTvKnown: Bool = true,
+        catalogue: [WhatsNewRelease] = WhatsNewCatalogue.releases,
         platform: WhatsNewPlatform = .current,
         resolveInstall: ([WhatsNewPage]) -> [WhatsNewPage] = { $0 },
         resolveMenu: ([WhatsNewPage]) -> [WhatsNewPage] = { $0 }
@@ -195,29 +208,51 @@ enum WhatsNewAccountOffers {
             reel = resolveInstall(WhatsNewCatalogue.pages(since: lastSeen, upTo: installed, in: catalogue, platform: platform))
             stampsInstall = true
         }
+        let installPages = reel.count
+        // The account's own offers. Its « TV » page against an UNKNOWN Live
+        // TV status is held back and stays owed (fix round 1, I1) — never the
+        // install reel's own « TV » page, whose timeout rule stands.
+        var liveTvStillOwed = false
         if isSignedIn {
             let owed = owedPages(accountStamp: accountStamp, baseline: baseline, installed: installed,
-                                 catalogue: catalogue, platform: platform)
-            for page in owed where !reel.contains(where: { $0.id == page.id }) { reel.append(page) }
+                                 liveTvOwed: liveTvOwed, catalogue: catalogue, platform: platform)
+            for page in owed where !reel.contains(where: { $0.id == page.id }) {
+                if page.offer == .liveTvTab && !liveTvKnown {
+                    liveTvStillOwed = true
+                    continue
+                }
+                reel.append(page)
+            }
         }
         let shown = resolveMenu(reel)
         return Decision(pages: shown.isEmpty ? [] : reel, stampsInstall: stampsInstall,
-                        stampsAccount: accountBehind, setsBaseline: false)
+                        stampsAccount: accountBehind, setsBaseline: false, liveTvStillOwed: liveTvStillOwed,
+                        offersRating: installPages > 0 && !shown.isEmpty)
     }
 
     /// The menu-offer pages an account still owes, unresolved: those of the
     /// releases after its stamp — or, unstamped, after the install's
-    /// baseline — up to the installed version. Also the launch wait's
+    /// baseline — up to the installed version, plus its « TV » page when
+    /// that offer was held back (`liveTvOwed`). Also the launch wait's
     /// candidates (a « TV » page among them waits for Live TV's answer).
     static func owedPages(
-        accountStamp: String?, baseline: String?, installed: ServerVersion?,
+        accountStamp: String?, baseline: String?, installed: ServerVersion?, liveTvOwed: Bool = false,
         catalogue: [WhatsNewRelease] = WhatsNewCatalogue.releases, platform: WhatsNewPlatform = .current
     ) -> [WhatsNewPage] {
         guard let installed else { return [] }
-        let since = (accountStamp ?? baseline).flatMap(ServerVersion.init)
-        if let since, since >= installed { return [] }
-        return WhatsNewCatalogue.pages(since: since, upTo: installed, in: catalogue, platform: platform)
-            .filter { $0.offer.map(WhatsNewMenuOffers.isMenuOffer) ?? false }
+        let base = baseline.flatMap(ServerVersion.init)
+        let since = accountStamp.flatMap(ServerVersion.init) ?? base
+        var owed: [WhatsNewPage] = []
+        if since.map({ $0 < installed }) ?? true {
+            owed = WhatsNewCatalogue.pages(since: since, upTo: installed, in: catalogue, platform: platform)
+                .filter { $0.offer.map(WhatsNewMenuOffers.isMenuOffer) ?? false }
+        }
+        if liveTvOwed {
+            let tv = WhatsNewCatalogue.pages(since: base, upTo: installed, in: catalogue, platform: platform)
+                .filter { $0.offer == .liveTvTab }
+            for page in tv where !owed.contains(where: { $0.id == page.id }) { owed.append(page) }
+        }
+        return owed
     }
 
     // MARK: Storage
@@ -239,6 +274,24 @@ enum WhatsNewAccountOffers {
     static func setBaselineIfAbsent(_ version: String, in defaults: UserDefaults) {
         guard baseline(in: defaults) == nil else { return }
         defaults.set(version, forKey: SettingsKey.whatsNewOffersBaseline)
+    }
+
+    /// `whatsNew.liveTvOfferOwed`: the accounts whose « TV » offer was held
+    /// back against an unknown Live TV status — their version stamp says the
+    /// hub was seen, this list says « TV » is still owed.
+    static func liveTvOwed(for account: String, in defaults: UserDefaults) -> Bool {
+        defaults.stringArray(forKey: SettingsKey.whatsNewLiveTvOfferOwed)?.contains(account) ?? false
+    }
+
+    static func setLiveTvOwed(_ owed: Bool, for account: String, in defaults: UserDefaults) {
+        var all = defaults.stringArray(forKey: SettingsKey.whatsNewLiveTvOfferOwed) ?? []
+        guard all.contains(account) != owed else { return }
+        if owed { all.append(account) } else { all.removeAll { $0 == account } }
+        if all.isEmpty {
+            defaults.removeObject(forKey: SettingsKey.whatsNewLiveTvOfferOwed)
+        } else {
+            defaults.set(all, forKey: SettingsKey.whatsNewLiveTvOfferOwed)
+        }
     }
 
     private static func stamps(in defaults: UserDefaults) -> [String: String] {

@@ -27,9 +27,14 @@ struct WhatsNewScreen: View {
     /// host owns what that means: stamping the installed version at launch,
     /// dismissing on a replay.
     let onFinish: () -> Void
+    /// The last page may invite to rate the app (tvOS « Noter JellyGlass »):
+    /// the install's reel and the Réglages replay; never a profile's short
+    /// reel of menu offers (`WhatsNewAccountOffers.Decision.offersRating`).
+    let offersRating: Bool
 
-    init(pages: [WhatsNewPage], onFinish: @escaping () -> Void) {
+    init(pages: [WhatsNewPage], offersRating: Bool = true, onFinish: @escaping () -> Void) {
         _pages = State(initialValue: pages)
+        self.offersRating = offersRating
         self.onFinish = onFinish
     }
 
@@ -401,7 +406,7 @@ struct WhatsNewScreen: View {
                 CinemaButton(title: loc.localized("whatsNew.skip"), style: .ghost) { onFinish() }
                     .frame(maxWidth: ctaWidth)
                     .focused($focusedControl, equals: .skip)
-            } else if let rateURL {
+            } else if offersRating, let rateURL {
                 rateButton(rateURL)
             }
             #else

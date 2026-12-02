@@ -134,6 +134,12 @@ struct AppNavigation: View {
     /// (the session restore moving `activeAccountKey`) owes no decision —
     /// the launch's own, after « Qui regarde ? », is the one that counts.
     @State private var whatsNewLaunchTaken = false
+    /// An owed decision arrived while a reel was up: it runs when the reel
+    /// closes, not at the next foreground (fix round 1, M2).
+    @State private var whatsNewDecisionAfterReel = false
+    /// The reel on screen carries the install's own pages: its last page may
+    /// invite to rate the app; a profile's short reel never does (M6).
+    @State private var whatsNewOffersRating = false
     /// Empty string = never stamped. See the key's own note: absent is NOT
     /// "first run" — it is also every install upgrading from a build that
     /// predates the reel, which is exactly who it exists for.
@@ -228,19 +234,26 @@ struct AppNavigation: View {
     private func decideWhatsNew(isFirstRun: Bool) async {
         let installedVersion = AppUpdateChecker.installedVersion
         let defaults = UserDefaults.standard
-        // The install's pages AND the menu offers the account on still owes
+        // The account this decision is for, read ONCE (fix round 1, M1): the
+        // candidates, the wait and the stamps all use it. If another account
+        // comes on during the wait, this decision is dropped — the account
+        // change owes its own.
+        let account = appState.activeAccountKey ?? appState.activeServerId
+        let liveTvOwed = account.map { WhatsNewAccountOffers.liveTvOwed(for: $0, in: defaults) } ?? false
+        // The install's pages AND the menu offers that account still owes
         // (owner, 02/12: once per profile) — a « TV » page among either makes
         // the launch wait for Live TV's answer.
         let candidates = WhatsNewCatalogue.pages(
             since: (whatsNewLastSeen.isEmpty ? nil : whatsNewLastSeen).flatMap(ServerVersion.init),
             upTo: installedVersion ?? ServerVersion(0, 0, 0))
             + WhatsNewAccountOffers.owedPages(
-                accountStamp: (appState.activeAccountKey ?? appState.activeServerId)
-                    .flatMap { WhatsNewAccountOffers.stamp(for: $0, in: defaults) },
-                baseline: WhatsNewAccountOffers.baseline(in: defaults), installed: installedVersion)
+                accountStamp: account.flatMap { WhatsNewAccountOffers.stamp(for: $0, in: defaults) },
+                baseline: WhatsNewAccountOffers.baseline(in: defaults), installed: installedVersion,
+                liveTvOwed: liveTvOwed)
         let deadline = ContinuousClock.now + WhatsNewLaunchWait.timeout
         waiting: while true {
-            let menuMatches = menuConfig.activeProfileId == (appState.activeAccountKey ?? appState.activeServerId)
+            guard (appState.activeAccountKey ?? appState.activeServerId) == account else { return }
+            let menuMatches = menuConfig.activeProfileId == account
             switch WhatsNewLaunchWait.step(
                 isFirstRun: isFirstRun, pages: candidates, isAuthenticated: appState.isAuthenticated,
                 menuProfileMatches: menuMatches, liveTvStatus: liveTv.status
@@ -265,8 +278,8 @@ struct AppNavigation: View {
                 }
             }
         }
-        // The account the reel is decided for — the one its stamp goes to.
-        let account = appState.activeAccountKey ?? appState.activeServerId
+        guard (appState.activeAccountKey ?? appState.activeServerId) == account else { return }
+        let signedIn = appState.isAuthenticated && account != nil
         // The menu pages are kept UNRESOLVED for the pager, which reads the
         // menu live; the strict reading only decides whether there is a reel
         // at all, so it is never empty.
@@ -276,7 +289,9 @@ struct AppNavigation: View {
             baseline: WhatsNewAccountOffers.baseline(in: defaults),
             installed: installedVersion,
             isFirstRun: isFirstRun,
-            isSignedIn: appState.isAuthenticated && account != nil,
+            isSignedIn: signedIn,
+            liveTvOwed: liveTvOwed,
+            liveTvKnown: liveTv.status != .unknown,
             resolveInstall: { [loc] pages in
                 WhatsNewCatalogue.resolvingOffers(
                     pages, appLanguage: loc.languageCode, preferredLanguages: AppLanguage.deviceLanguages())
@@ -287,7 +302,8 @@ struct AppNavigation: View {
             WhatsNewAccountOffers.setBaselineIfAbsent(stamp, in: defaults)
         }
         let stamps = WhatsNewAccountOffers.OwedStamps(
-            install: decision.stampsInstall, account: decision.stampsAccount ? account : nil)
+            install: decision.stampsInstall, account: signedIn ? account : nil,
+            stampsAccount: decision.stampsAccount, liveTvStillOwed: decision.liveTvStillOwed)
         if decision.pages.isEmpty {
             // A genuine first run, a version shipping no pages at all, or
             // nothing that applies to this menu: stamped at once. Moving the
@@ -295,7 +311,8 @@ struct AppNavigation: View {
             // everything accumulated since.
             writeWhatsNewStamps(stamps)
         } else {
-            await presentWhatsNew(decision.pages, stamps: stamps, isFirstRun: isFirstRun)
+            await presentWhatsNew(decision.pages, stamps: stamps, offersRating: decision.offersRating,
+                                  isFirstRun: isFirstRun)
         }
     }
 
@@ -304,7 +321,13 @@ struct AppNavigation: View {
     private func writeWhatsNewStamps(_ stamps: WhatsNewAccountOffers.OwedStamps) {
         guard let stamp = WhatsNewPolicy.stamp(installed: AppUpdateChecker.installedVersion) else { return }
         if stamps.install { whatsNewLastSeen = stamp }
-        if let account = stamps.account { WhatsNewAccountOffers.setStamp(stamp, for: account, in: .standard) }
+        guard let account = stamps.account else { return }
+        if stamps.stampsAccount { WhatsNewAccountOffers.setStamp(stamp, for: account, in: .standard) }
+        WhatsNewAccountOffers.setLiveTvOwed(stamps.liveTvStillOwed, for: account, in: .standard)
+        // A « TV » offer held back against an unknown Live TV status is
+        // decided again at the next decision point (foreground, launch,
+        // switch back) — never in a loop: nothing here starts a decision.
+        if stamps.liveTvStillOwed, pendingWhatsNewFirstRun == nil { pendingWhatsNewFirstRun = false }
     }
 
     /// Shows a decided reel once the main window is free — no player, sheet,
@@ -315,7 +338,7 @@ struct AppNavigation: View {
     /// the way at the deadline: owed to the next foreground (or launch),
     /// never stamped, never shown over it.
     private func presentWhatsNew(
-        _ pages: [WhatsNewPage], stamps: WhatsNewAccountOffers.OwedStamps, isFirstRun: Bool
+        _ pages: [WhatsNewPage], stamps: WhatsNewAccountOffers.OwedStamps, offersRating: Bool, isFirstRun: Bool
     ) async {
         let deadline = ContinuousClock.now + WhatsNewLaunchWait.presentationGrace
         while true {
@@ -327,6 +350,7 @@ struct AppNavigation: View {
             ) {
             case .decide:
                 whatsNewOwedStamps = stamps
+                whatsNewOffersRating = offersRating
                 whatsNewPages = pages
                 return
             case .defer:
@@ -349,7 +373,9 @@ struct AppNavigation: View {
     /// account change and a return to the foreground. Never while a reel is
     /// up; while a decision runs, it asks for one more run after it.
     private func decidePendingWhatsNew() {
-        guard !showWhoIsWatching, whatsNewPages.isEmpty, let isFirstRun = pendingWhatsNewFirstRun else { return }
+        guard !showWhoIsWatching, let isFirstRun = pendingWhatsNewFirstRun else { return }
+        // A reel is up: run it when that reel closes (M2).
+        guard whatsNewPages.isEmpty else { whatsNewDecisionAfterReel = true; return }
         guard !whatsNewDeciding else { whatsNewDecisionRequested = true; return }
         pendingWhatsNewFirstRun = nil
         runWhatsNewDecision(isFirstRun: isFirstRun)
@@ -375,6 +401,10 @@ struct AppNavigation: View {
         if let stamps = whatsNewOwedStamps { writeWhatsNewStamps(stamps) }
         whatsNewOwedStamps = nil
         whatsNewPages = []
+        if whatsNewDecisionAfterReel {
+            whatsNewDecisionAfterReel = false
+            decidePendingWhatsNew()
+        }
     }
 
     // MARK: Seerr arrival message
@@ -731,7 +761,7 @@ struct AppNavigation: View {
     /// The « Quoi de neuf » pager, its environment re-injected by hand (a
     /// presentation is its own context).
     private var whatsNewScreen: some View {
-        WhatsNewScreen(pages: whatsNewPages) { finishWhatsNew() }
+        WhatsNewScreen(pages: whatsNewPages, offersRating: whatsNewOffersRating) { finishWhatsNew() }
             .environment(themeManager)
             .environment(loc)
             .environment(seasonal)

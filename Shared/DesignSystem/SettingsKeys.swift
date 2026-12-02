@@ -226,6 +226,10 @@ enum SettingsKey {
     /// The install's first-run version, written once: its accounts owe no
     /// menu offer from before it. Only through `WhatsNewAccountOffers`.
     static let whatsNewOffersBaseline = "whatsNew.offersBaseline"
+    /// The account keys whose « TV » offer was held back against an unknown
+    /// Live TV status, still owed (fix round 1, I1). Only through
+    /// `WhatsNewAccountOffers`.
+    static let whatsNewLiveTvOfferOwed = "whatsNew.liveTvOfferOwed"
 
     // App update check — all four written only through `AppUpdateChecker`.
     /// When the App Store was last asked (seconds since 1970, `0` = never).

@@ -752,8 +752,11 @@ final class MenuConfigStore {
     /// merci » changes nothing at all: an offer never switches anything on by
     /// itself (owner, 02/12). « Activer et regrouper » (the « TV » page in
     /// `.pendingWithHub`, read from the same pure state the page shows) turns
-    /// the hub on THEN « TV », in one call — the bar settles once — and takes
-    /// the hub back off if « TV » still did not make it (never half done).
+    /// the hub on THEN « TV », in one call — the bar settles once. It cannot
+    /// land half done: `.pendingWithHub` is only read when the list the hub
+    /// makes has room for « TV » (`liveTvSlotFreeWithHub`, the same cap check
+    /// `toggle` applies) — proved over every arrangement by
+    /// `mergeAcceptAlwaysLands`, so there is no rollback branch.
     func answerWhatsNewOffer(_ offer: WhatsNewOffer, accepted: Bool) {
         guard accepted else { return }
         switch offer {
@@ -765,7 +768,6 @@ final class MenuConfigStore {
             }
             setLibraryHub(true)
             acceptLiveTvOffer()
-            if !resolvedTabs.contains(where: { $0.destination == .liveTv }) { setLibraryHub(false) }
         case .seasonalTheme, .deviceLanguage, .appLanguage: break
         }
     }

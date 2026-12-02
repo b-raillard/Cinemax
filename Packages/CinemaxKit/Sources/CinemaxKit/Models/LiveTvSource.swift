@@ -107,23 +107,37 @@ public enum LiveTvSourceAddress {
     /// The address as the app SHOWS it — rows, the removal dialog, VoiceOver
     /// (owner, 02/12): an M3U provider's address often carries the account in
     /// its query (`get.php?username=…&password=…`) or its user info. Display
-    /// only: the stored and sent value is never this.
-    /// - everything from the first « ? » or « # » on is dropped;
-    /// - the user info of a `scheme://user:pass@host` address becomes `•••@`;
-    /// - an absolute server path is a FILE name and is shown whole (« ? » and
-    ///   « # » are legal there, and `\\?\` is a Windows long-path prefix).
-    /// Never fails: a malformed string is cut the same way.
+    /// only: the stored and sent value is never this. When in doubt, hide
+    /// more, never less:
+    /// - an absolute server path is a FILE name and is shown whole (« ? »,
+    ///   « # » and « @ » are legal there; `\\?\` is a Windows long-path prefix);
+    /// - otherwise everything up to the LAST « @ » after the scheme (any
+    ///   scheme, or none) is user info and becomes `•••` — a password may hold
+    ///   an unencoded « / », and an « @ » in a path is hidden with it;
+    /// - then everything from the first « ? » or « # » on is dropped; and if
+    ///   one comes BEFORE that « @ » (a « ? » in the password, or an « @ » in
+    ///   the query) nothing past the scheme can be read safely: `scheme://•••`.
+    /// Credentials carried in the PATH (Xtream's `/live/user/pass/…`) are not
+    /// recognised — a known limit. Never fails: a malformed string is cut the
+    /// same way.
     public static func displayed(_ raw: String) -> String {
-        if isAbsolutePath(raw) { return raw }
-        var shown = raw
-        if let cut = shown.firstIndex(where: { $0 == "?" || $0 == "#" }) {
-            shown = String(shown[..<cut])
+        // A scheme only when nothing before its « :// » is a path, query or
+        // user-info character: a « :// » inside a query is not one.
+        let schemeEnd = raw.range(of: "://")
+            .flatMap { sep in raw[..<sep.lowerBound].contains { "/?#@".contains($0) } ? nil : sep.upperBound }
+        // A one-letter scheme (`x://`) is not a drive path (`C:/`).
+        if schemeEnd == nil, isAbsolutePath(raw) { return raw }
+        let authorityStart = schemeEnd ?? raw.startIndex
+        let head = String(raw[..<authorityStart])
+        let rest = raw[authorityStart...]
+        let cut = rest.firstIndex { $0 == "?" || $0 == "#" }
+        guard let at = rest.lastIndex(of: "@") else {
+            return head + String(rest[..<(cut ?? rest.endIndex)])
         }
-        guard let schemeEnd = shown.range(of: "://") else { return shown }
-        let authorityStart = schemeEnd.upperBound
-        let authorityEnd = shown[authorityStart...].firstIndex(of: "/") ?? shown.endIndex
-        guard let at = shown[authorityStart..<authorityEnd].lastIndex(of: "@") else { return shown }
-        return String(shown[..<authorityStart]) + "•••" + String(shown[at...])
+        if let cut, cut < at { return head + "•••" }
+        let tail = rest[rest.index(after: at)...]
+        let tailCut = tail.firstIndex { $0 == "?" || $0 == "#" } ?? tail.endIndex
+        return head + "•••@" + String(tail[..<tailCut])
     }
 
     /// The address to send, trimmed, or why it cannot be sent.
