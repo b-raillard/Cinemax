@@ -1465,6 +1465,14 @@
 "whatsNew.rememberedTracks.body" = "Pick the audio and subtitles once: JellyGlass keeps them for the whole show, and a film you resume opens in the languages you chose, on all your devices. Set your preferred languages in Settings → Playback → Languages.";
 "whatsNew.requestFiche.title" = "See it before you ask*";
 "whatsNew.requestFiche.body" = "A title to request now opens on its own page: picture, summary, cast and details, so you know what you're asking for before you send it.";
+"whatsNew.libraryHub.title" = "A single Library";
+"whatsNew.libraryHub.body" = "Movies, TV Shows, Collections and Playlists now share a single tab. Tap the page title to switch between them.";
+"whatsNew.libraryHubTV.title" = "A single Library";
+"whatsNew.libraryHubTV.body" = "Movies, TV Shows, Collections and Playlists now share a single tab. Pick a section at the top of the page.";
+"whatsNew.liveTvTab.title" = "Live TV gets its own tab";
+"whatsNew.liveTvTab.body" = "Your channels, what's on now and your favorites, one step away in the menu.";
+"whatsNew.liveTvTabTV.title" = "Live TV gets its own tab";
+"whatsNew.liveTvTabTV.body" = "Your channels, what's on now and your favorites, one step away in the menu.";
 "whatsNew.footnote.seerr" = "* Requires a Seerr server";
 "whatsNew.accounts.title" = "Who’s watching?";
 "whatsNew.accounts.body" = "Everyone keeps their own account on the same device, with their own progress and settings. Your avatar, top left, switches between them, and a code can protect each account.";

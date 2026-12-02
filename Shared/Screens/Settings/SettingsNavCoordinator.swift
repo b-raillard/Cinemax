@@ -36,6 +36,14 @@ final class SettingsNavCoordinator {
     /// user's page and before the category; iOS pushes the page instead.
     var requestsPage: RequestsPage?
 
+    /// Réglages → Serveur → « Nouveautés »: the replay is up. Here rather than
+    /// in `SettingsScreen` because its tvOS cover is hosted by the Réglages
+    /// tab, and a menu offer accepted in it (the hub) shifts the bar — UIKit
+    /// then recreates that tab's hosting controller and the cover went with
+    /// it. `MainTabView` holds the tvOS bar while this is true and catches up
+    /// when the replay closes.
+    var showsWhatsNewReplay = false
+
     #if os(tvOS)
     /// tvOS: TV en direct → the sources page (`.list`), then its add form
     /// (`.add`), drawn in place. Closed by Menu or the « ‹ TV en direct » row

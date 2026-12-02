@@ -423,7 +423,7 @@ extension SettingsScreen {
                     showOnboarding = true
                 }
                 navigationRow(icon: "wand.and.stars", label: loc.localized("settings.whatsNew")) {
-                    showWhatsNew = true
+                    settingsNav.showsWhatsNewReplay = true
                 }
             }
             .glassPanel(cornerRadius: CinemaRadius.extraLarge)

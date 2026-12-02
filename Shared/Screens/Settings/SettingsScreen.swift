@@ -345,8 +345,11 @@ struct SettingsScreen: View {
     /// « Quoi de neuf », re-opened from Réglages. A replay shows the WHOLE
     /// catalogue (`WhatsNewCatalogue.allPages()`), not the slice this user had
     /// left to see, and stamps nothing — somebody asking for it has not just
-    /// updated, they are looking something up.
-    @State var showWhatsNew = false
+    /// updated, they are looking something up. Held by `settingsNav`
+    /// (`showsWhatsNewReplay`): the tvOS bar waits for it to close.
+    var showWhatsNew: Binding<Bool> {
+        Binding(get: { settingsNav.showsWhatsNewReplay }, set: { settingsNav.showsWhatsNewReplay = $0 })
+    }
     /// TV en direct → « Chaînes favorites » (tvOS: a full-screen cover; iOS
     /// pushes it from `LiveTvSettingsScreen`).
     @State var showLiveTvFavourites = false
@@ -643,7 +646,7 @@ struct SettingsScreen: View {
         .sheet(isPresented: $showFavoritesScreen) { favoritesSheet }
         .sheet(isPresented: $showServers) { serversSheet }
         .sheet(isPresented: $showOnboarding) { onboardingSheet }
-        .whatsNewPresentation(isPresented: $showWhatsNew) { whatsNewSheet }
+        .whatsNewPresentation(isPresented: showWhatsNew) { whatsNewSheet }
         .sheet(isPresented: $showProfile) { profileSheet }
         #else
         .fullScreenCover(isPresented: $showLicenses) { licensesSheet }
@@ -654,7 +657,7 @@ struct SettingsScreen: View {
         .fullScreenCover(isPresented: $showFavoritesScreen) { favoritesSheet }
         .fullScreenCover(isPresented: $showServers) { serversSheet }
         .fullScreenCover(isPresented: $showOnboarding) { onboardingSheet }
-        .whatsNewPresentation(isPresented: $showWhatsNew) { whatsNewSheet }
+        .whatsNewPresentation(isPresented: showWhatsNew) { whatsNewSheet }
         .fullScreenCover(isPresented: $showProfile) { profileSheet }
         .fullScreenCover(isPresented: $showLiveTvFavourites) { liveTvFavouritesSheet }
         #endif
@@ -740,7 +743,7 @@ struct SettingsScreen: View {
     private var whatsNewSheet: some View {
         WhatsNewScreen(pages: WhatsNewCatalogue.resolvingOffers(
             WhatsNewCatalogue.allPages(), appLanguage: loc.languageCode, preferredLanguages: AppLanguage.deviceLanguages()
-        )) { showWhatsNew = false }
+        )) { settingsNav.showsWhatsNewReplay = false }
             .environment(appState)
             .environment(themeManager)
             .environment(loc)

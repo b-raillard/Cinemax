@@ -10,7 +10,7 @@ import SwiftUI
 /// dark/light and scale through `CinemaScale`. Most motifs are still; the ones
 /// that move have their own views, whose motion Motion Effects and Reduce
 /// Motion both stop: `.halloweenNight` (`WhatsNewHalloweenScene`), `.duoTable`
-/// (`WhatsNewDuoScene`) and the four 2.6.0 motifs (`WhatsNewAnimatedMotif`).
+/// (`WhatsNewDuoScene`) and the 2.6.0, 2.8.0 and 2.9.0 motifs (`WhatsNewAnimatedMotif`).
 /// The onboarding draws its pages with this enum too.
 ///
 /// Kept apart from `CinemaIllustration` on purpose: that enum is the vocabulary
@@ -72,6 +72,12 @@ enum WhatsNewIllustration: Equatable, Sendable, CaseIterable {
     case rememberedTracks
     /// The Seerr request fiche — a card opening into its page (animated).
     case requestFiche
+    /// The « Bibliothèque » hub — two tabs of the bar merge into one and a
+    /// slot is freed (animated; mock-up 2.9, variant B « La barre »).
+    case libraryHub
+    /// The « TV » tab — a new tab drops into the bar (animated; mock-up 2.9,
+    /// variant B « Le nouvel onglet »).
+    case liveTvTab
 }
 
 struct WhatsNewIllustrationView: View {
@@ -123,7 +129,8 @@ struct WhatsNewIllustrationView: View {
             case .language:      language(u)
             case .everyScreen, .smoothSpeed, .server, .quickConnect, .personalize, .accounts, .resumeHere, .appIcon:
                 MotifCanvas(kind: kind, ink: ink)
-            case .localAddress, .episodeQuality, .seerrRequests, .missingEpisodes, .rememberedTracks, .requestFiche:
+            case .localAddress, .episodeQuality, .seerrRequests, .missingEpisodes, .rememberedTracks, .requestFiche,
+                 .libraryHub, .liveTvTab:
                 WhatsNewAnimatedMotif(kind: kind, ink: ink)
             case .halloweenNight, .christmasFrost, .duoTable: EmptyView()   // drawn by `body` as scenes
             }
@@ -140,7 +147,7 @@ struct WhatsNewIllustrationView: View {
             MotifInk.mix(CinemaColor.onSurface, amount, into: CinemaColor.surface, in: environment)
         }
         return MotifInk(tile: mix(0.14), tileHigh: mix(0.22), mark: CinemaColor.onSurfaceVariant,
-                        accent: themeManager.accent, text: CinemaColor.onSurface)
+                        accent: themeManager.accent, text: CinemaColor.onSurface, onAccent: themeManager.onAccent)
     }
 
     // MARK: - Motifs
@@ -348,6 +355,9 @@ struct MotifInk {
     let mark: Color
     let accent: Color
     let text: Color
+    /// Marks drawn ON the accent (the 2.9.0 mock-up's `on-acc`): `onAccent`,
+    /// which pairs with `accent` — near-black in dark mode, white in light.
+    let onAccent: Color
 
     /// `color-mix(in srgb, a amount, b)`, resolved for this environment.
     static func mix(_ a: Color, _ amount: Double, into b: Color, in environment: EnvironmentValues) -> Color {

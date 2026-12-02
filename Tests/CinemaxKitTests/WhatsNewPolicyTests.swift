@@ -772,3 +772,68 @@ struct WhatsNewMenuOfferTests {
         }
     }
 }
+
+/// The 2.9.0 reel: the « Bibliothèque » hub and the « TV » tab, each in an
+/// iPhone / iPad page and an Apple TV page (the rubriques are chosen
+/// differently there), both carrying a menu offer; the two motifs are the
+/// owner's variants B (« La barre », « Le nouvel onglet ») of the mock-up
+/// « Illustrations Quoi de neuf 2.9 », timings included.
+@Suite("Nouveautés 2.9.0")
+struct WhatsNew290Tests {
+    @Test("La 2.9.0 sur iPhone et iPad : la Bibliothèque, puis l'onglet TV")
+    func shipped290iOS() {
+        let pages = WhatsNewCatalogue.pages(since: ServerVersion(2, 8, 0), upTo: ServerVersion(2, 9, 0), platform: .iOS)
+        #expect(pages.map(\.id) == ["libraryHub", "liveTvTab"])
+        #expect(pages.map(\.offer) == [.libraryHub, .liveTvTab])
+        #expect(pages.map(\.illustration) == [.libraryHub, .liveTvTab])
+    }
+
+    @Test("La 2.9.0 sur Apple TV : ses propres pages, mêmes offres, mêmes dessins")
+    func shipped290tvOS() {
+        let pages = WhatsNewCatalogue.pages(since: ServerVersion(2, 8, 0), upTo: ServerVersion(2, 9, 0), platform: .tvOS)
+        #expect(pages.map(\.id) == ["libraryHubTV", "liveTvTabTV"])
+        #expect(pages.map(\.offer) == [.libraryHub, .liveTvTab])
+        #expect(pages.map(\.illustration) == [.libraryHub, .liveTvTab])
+    }
+
+    @Test("La 2.9.0 ouvre la relecture des Réglages, dans le plafond", arguments: [WhatsNewPlatform.iOS, .tvOS])
+    func replayLeadsWith290(platform: WhatsNewPlatform) {
+        let all = WhatsNewCatalogue.allPages(platform: platform)
+        #expect(all.count <= WhatsNewCatalogue.maxPages)
+        #expect(all.prefix(2).map(\.offer) == [.libraryHub, .liveTvTab])
+        let release = WhatsNewCatalogue.releases.first { $0.version == ServerVersion(2, 9, 0) }
+        #expect(WhatsNewCatalogue.releases.first?.version == ServerVersion(2, 9, 0))
+        #expect((release?.pages.filter { $0.platforms.contains(platform) }.count ?? 0) <= WhatsNewCatalogue.maxPages)
+    }
+
+    @Test("Sans animations, les deux dessins sont au repos : la place libérée, l'onglet posé")
+    func restIsStill() {
+        #expect(MotifMotion.hub(at: nil) == MotifMotion.Hub())
+        #expect(MotifMotion.drop(at: nil) == MotifMotion.Layer())
+    }
+
+    /// The mock-up starts the merge 2.4 s into its 4 s loop (`animation-delay:
+    /// -2.4s`): at once the two pills have merged and the freed slot shows.
+    @Test("La fusion démarre déjà fondue, puis les deux onglets se rejoignent")
+    func hubTimeline() {
+        let start = MotifMotion.hub(at: 0.4)                                 // phase 0.7
+        #expect(start.left.opacity == 0 && start.right.opacity == 0)
+        #expect(start.merged.opacity == 1 && start.ghost.opacity == 1)
+        let apart = MotifMotion.hub(at: MotifMotion.hubPeriod * 0.1 + 1.6)   // phase 0.1
+        #expect(apart.left.opacity == 1 && apart.left.dx == -7)
+        #expect(apart.right.opacity == 1 && apart.right.dx == 17)
+        #expect(apart.merged.opacity == 0 && apart.ghost.opacity == 0)
+    }
+
+    /// `drop`: 3.6 s, delay -1.6 s, an overshooting cubic-bezier(.3,1.4,.5,1).
+    @Test("Le nouvel onglet tombe d'en haut, dépasse un peu et se pose")
+    func dropTimeline() {
+        let landed = MotifMotion.drop(at: 0)                                  // phase 0.44
+        #expect(landed.dy == 0 && landed.opacity == 1)
+        let above = MotifMotion.drop(at: MotifMotion.dropPeriod * 0.1 + 2.0)   // phase 0.1
+        #expect(above.dy == -22 && above.opacity == 0)
+        let overshoot = (0..<100).map { MotifMotion.drop(at: 2.0 + MotifMotion.dropPeriod * (0.15 + 0.23 * Double($0) / 100)) }
+        #expect(overshoot.contains { $0.dy > 0 })
+        #expect(overshoot.allSatisfy { $0.opacity >= 0 && $0.opacity <= 1 })
+    }
+}

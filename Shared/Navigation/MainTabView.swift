@@ -90,6 +90,16 @@ struct MainTabView: View {
         settingsNav.selectedInterfaceSub == .menu
     }
 
+    /// The Réglages « Nouveautés » replay is up. Its cover is hosted by the
+    /// Réglages tab, and a menu offer accepted in it (the hub) would shift
+    /// the bar: UIKit recreates that tab's hosting controller and the cover
+    /// went with it (measured, Apple TV simulator, 2026-12-02). The bar —
+    /// hidden by the cover anyway — is held, structural edit included, and
+    /// catches up when the replay closes.
+    private var isReplayingWhatsNew: Bool {
+        settingsNav.showsWhatsNewReplay
+    }
+
     /// The single Menu-button decision for the whole tvOS tab layout, in the
     /// owner's order (2026-12-01, every tab alike, Accueil included):
     ///
@@ -305,12 +315,18 @@ struct MainTabView: View {
             // every toggle reconfigures the tab bar and rips focus off
             // the row the user is touching. The bar catches up the
             // moment they back out (handled below).
-            guard !isEditingMenu else { return }
+            guard !isEditingMenu, !isReplayingWhatsNew else { return }
             displayedTabs = new
         }
         .onChange(of: isEditingMenu) { _, editing in
             // Editor just closed → flush pending edits into the bar.
             if !editing {
+                displayedTabs = menuConfig.resolvedTabs
+            }
+        }
+        .onChange(of: isReplayingWhatsNew) { _, replaying in
+            // Replay closed → the offers it accepted reach the bar.
+            if !replaying {
                 displayedTabs = menuConfig.resolvedTabs
             }
         }
@@ -331,6 +347,8 @@ struct MainTabView: View {
             // The « Bibliothèque » hub swaps Films + Séries for one tab (and
             // back) — structural like a kind change, so the bar follows live
             // while the editor is open; the toggle's toast explains the jump.
+            // Not under the « Nouveautés » replay (`isReplayingWhatsNew`).
+            guard !isReplayingWhatsNew else { return }
             displayedTabs = menuConfig.resolvedTabs
         }
         .onChange(of: menuConfig.activeProfileId) { _, _ in

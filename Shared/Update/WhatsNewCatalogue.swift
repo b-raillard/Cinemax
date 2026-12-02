@@ -184,6 +184,17 @@ enum WhatsNewCatalogue {
     static let maxPages = 6
 
     static let releases: [WhatsNewRelease] = [
+        // The « Bibliothèque » hub and the « TV » tab, each with a menu offer
+        // (`WhatsNewMenuOffers`). One page id per platform: the rubriques are
+        // chosen from the page title on iPhone / iPad, from the pills on
+        // Apple TV. Art: the owner's variants B of « Illustrations Quoi de
+        // neuf 2.9 ».
+        WhatsNewRelease(version: ServerVersion(2, 9, 0), pages: [
+            WhatsNewPage(id: "libraryHub", illustration: .libraryHub, offer: .libraryHub, platforms: [.iOS]),
+            WhatsNewPage(id: "libraryHubTV", illustration: .libraryHub, offer: .libraryHub, platforms: [.tvOS]),
+            WhatsNewPage(id: "liveTvTab", illustration: .liveTvTab, offer: .liveTvTab, platforms: [.iOS]),
+            WhatsNewPage(id: "liveTvTabTV", illustration: .liveTvTab, offer: .liveTvTab, platforms: [.tvOS])
+        ]),
         // Givre is offered on both apps, but only the iPhone page names the
         // Seerr row (owner, mockup « Nouveautés 2.8.0 », 2026-11-24): one page
         // id per platform, never platform branches inside one text.

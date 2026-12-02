@@ -1467,6 +1467,14 @@
 "whatsNew.rememberedTracks.body" = "Choisissez l'audio et les sous-titres une fois : JellyGlass les garde pour toute la série, et un film repris s'ouvre dans les langues choisies, sur tous vos appareils. Vos langues préférées se règlent dans Réglages → Lecture → Langues.";
 "whatsNew.requestFiche.title" = "Voir avant de demander*";
 "whatsNew.requestFiche.body" = "Un titre à demander s'ouvre maintenant sur sa fiche : image, résumé, distribution et infos, pour savoir ce que vous demandez avant de l'envoyer.";
+"whatsNew.libraryHub.title" = "Une seule Bibliothèque";
+"whatsNew.libraryHub.body" = "Films, Séries, Collections et Playlists se rangent dans un seul onglet. Touchez le titre de la page pour passer de l'un à l'autre.";
+"whatsNew.libraryHubTV.title" = "Une seule Bibliothèque";
+"whatsNew.libraryHubTV.body" = "Films, Séries, Collections et Playlists se rangent dans un seul onglet. Choisissez la rubrique en haut de la page.";
+"whatsNew.liveTvTab.title" = "La TV en direct a son onglet";
+"whatsNew.liveTvTab.body" = "Vos chaînes, le programme en cours et vos favorites, à un geste dans le menu.";
+"whatsNew.liveTvTabTV.title" = "La TV en direct a son onglet";
+"whatsNew.liveTvTabTV.body" = "Vos chaînes, le programme en cours et vos favorites, à un geste dans le menu.";
 "whatsNew.footnote.seerr" = "* Nécessite un serveur Seerr";
 "whatsNew.accounts.title" = "Qui regarde ?";
 "whatsNew.accounts.body" = "Chacun garde son compte sur le même appareil, avec ses reprises et ses réglages. Votre avatar, en haut à gauche, passe de l’un à l’autre, et un code peut protéger chaque compte.";

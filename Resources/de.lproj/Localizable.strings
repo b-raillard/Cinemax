@@ -1465,6 +1465,14 @@
 "whatsNew.rememberedTracks.body" = "Wähl Ton und Untertitel einmal: JellyGlass behält sie für die ganze Serie, und ein fortgesetzter Film startet in den gewählten Sprachen, auf all deinen Geräten. Deine bevorzugten Sprachen stellst du unter Einstellungen → Wiedergabe → Sprachen ein.";
 "whatsNew.requestFiche.title" = "Erst ansehen, dann anfragen*";
 "whatsNew.requestFiche.body" = "Ein anfragbarer Titel öffnet jetzt seine eigene Seite: Bild, Inhalt, Besetzung und Infos, damit du weißt, was du anfragst, bevor du es abschickst.";
+"whatsNew.libraryHub.title" = "Eine einzige Mediathek";
+"whatsNew.libraryHub.body" = "Filme, Serien, Sammlungen und Playlists teilen sich jetzt einen einzigen Tab. Tippe auf den Seitentitel, um zwischen ihnen zu wechseln.";
+"whatsNew.libraryHubTV.title" = "Eine einzige Mediathek";
+"whatsNew.libraryHubTV.body" = "Filme, Serien, Sammlungen und Playlists teilen sich jetzt einen einzigen Tab. Wähle oben auf der Seite einen Bereich.";
+"whatsNew.liveTvTab.title" = "Live-TV hat seinen eigenen Tab";
+"whatsNew.liveTvTab.body" = "Deine Sender, das laufende Programm und deine Favoriten, nur einen Schritt entfernt im Menü.";
+"whatsNew.liveTvTabTV.title" = "Live-TV hat seinen eigenen Tab";
+"whatsNew.liveTvTabTV.body" = "Deine Sender, das laufende Programm und deine Favoriten, nur einen Schritt entfernt im Menü.";
 "whatsNew.footnote.seerr" = "* Erfordert einen Seerr-Server";
 "whatsNew.accounts.title" = "Wer schaut?";
 "whatsNew.accounts.body" = "Jeder behält sein eigenes Konto auf demselben Gerät, mit eigenem Fortschritt und eigenen Einstellungen. Dein Avatar oben links wechselt zwischen ihnen, und ein Code kann jedes Konto schützen.";
