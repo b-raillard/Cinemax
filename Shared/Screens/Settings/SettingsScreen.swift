@@ -347,7 +347,8 @@ struct SettingsScreen: View {
     /// left to see, and stamps nothing — somebody asking for it has not just
     /// updated, they are looking something up. LOCAL state on purpose:
     /// `settingsNav.showsWhatsNewReplay` only MIRRORS it (the tvOS bar holds
-    /// while it is up, `whatsNewReplayMirror`). Bound to the root-lifetime
+    /// while it is up, `whatsNewReplayMirror`; the flag cleared from outside
+    /// closes it, never opens it). Bound to the root-lifetime
     /// flag instead (round 1), it was read by an outgoing `SettingsScreen` too
     /// — the instance a bar rebuild leaves alive after its `onDisappear` —
     /// which presented its own cover from outside the window; the live
@@ -667,10 +668,17 @@ struct SettingsScreen: View {
         .fullScreenCover(isPresented: $showLiveTvFavourites) { liveTvFavouritesSheet }
         #endif
         .onChange(of: showWhatsNew) { _, up in whatsNewReplayMirror(up) }
+        .onChange(of: settingsNav.showsWhatsNewReplay) { _, up in
+            // The way back is a CLOSE only: `endWhatsNewReplay()` from an
+            // account change or a sign-in / sign-out still closes the
+            // replay. Never an open — an outgoing instance must not present.
+            if !up, showWhatsNew { showWhatsNew = false }
+        }
     }
 
     /// The replay's open state, mirrored into `settingsNav` for the tvOS bar
-    /// hold — never read back to present anything.
+    /// hold. Read back for a close only (the `onChange` above), never to
+    /// present.
     private func whatsNewReplayMirror(_ up: Bool) {
         if up { settingsNav.showsWhatsNewReplay = true } else { settingsNav.endWhatsNewReplay() }
     }
