@@ -60,6 +60,11 @@ struct WhatsNewScreen: View {
     /// Height of the scrolling page area, so a short page can be centred in it
     /// while a long one (large Dynamic Type) still scrolls.
     @State private var pageViewportHeight: CGFloat = 0
+    /// The page's text (badges, title, body, the offer's line) and the
+    /// illustration, measured APART so the illustration can give way without
+    /// changing what decides it (`showsIllustration`).
+    @State private var pageTextHeight: CGFloat = 0
+    @State private var illustrationHeight: CGFloat = 0
     #endif
 
     private enum Control: Hashable { case primary, back, skip, decline, rate }
@@ -221,6 +226,8 @@ struct WhatsNewScreen: View {
         ScrollView {
             pageContent
                 .padding(.vertical, CinemaSpacing.spacing4)
+                // Room for the last line to scroll clear of the fade.
+                .padding(.bottom, pageOverflows ? Self.overflowFadeHeight : 0)
                 .frame(maxWidth: .infinity, minHeight: pageViewportHeight)
                 .contentShape(Rectangle())
                 .simultaneousGesture(
@@ -231,7 +238,45 @@ struct WhatsNewScreen: View {
                 )
         }
         .scrollBounceBehavior(.basedOnSize)
+        // Where the text still cannot fit (large Dynamic Type), the page
+        // scrolls — and shows it: the indicators flash on every page.
+        .scrollIndicatorsFlash(onAppear: true)
+        .scrollIndicatorsFlash(trigger: currentID)
+        // …and, while the text runs past the bottom, a fade on that edge: a
+        // line fading out reads as « more below », a line cut in half does not.
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: pageOverflows ? Self.overflowFadeHeight : 0)
+            }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageViewportHeight = $0 }
+        #endif
+    }
+
+    /// The illustration gives way before the text is cut (fix round 3, D2):
+    /// on the smallest screens (iPhone Duo closed; an iPhone in German at a
+    /// larger text size) the « TV » page's merge line — the only one saying
+    /// what « Activer et regrouper » does — sat cut under the page dots, with
+    /// nothing showing that more text followed. Pages that fit are unchanged.
+    #if os(iOS)
+    private static let overflowFadeHeight: CGFloat = 40
+
+    /// Even without its illustration the page's text is taller than the
+    /// visible area (large Dynamic Type): it scrolls, with the fade as cue.
+    private var pageOverflows: Bool {
+        pageViewportHeight > 0 && pageTextHeight + 2 * CinemaSpacing.spacing4 > pageViewportHeight
+    }
+    #endif
+
+    private var showsIllustration: Bool {
+        #if os(iOS)
+        guard pageViewportHeight > 0, pageTextHeight > 0 else { return true }
+        let room = pageViewportHeight - 2 * CinemaSpacing.spacing4
+        return pageTextHeight + CinemaSpacing.spacing5 + illustrationHeight <= room
+        #else
+        return true
         #endif
     }
 
@@ -239,37 +284,13 @@ struct WhatsNewScreen: View {
     private var pageContent: some View {
         if let page {
             VStack(alignment: .leading, spacing: CinemaSpacing.spacing5) {
-                WhatsNewIllustrationView(kind: page.illustration, baseSize: illustrationSize)
-
-                if let season = offeredSeason { offerBadges(for: season) }
-                if let code = offeredLanguage { languageBadges(for: code) }
-                if menuOfferState == .enabled {
-                    badge(loc.localized("whatsNew.offer.enabled"), systemImage: "checkmark", tint: themeManager.accent)
+                if showsIllustration {
+                    WhatsNewIllustrationView(kind: page.illustration, baseSize: illustrationSize)
+                        #if os(iOS)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { illustrationHeight = $0 }
+                        #endif
                 }
-
-                Text(texts(for: page).title)
-                    .font(offeredSeason.flatMap { SeasonalTypography.titleFont(for: $0, size: CinemaScale.pt(titleFaceSize)) }
-                          ?? CinemaFont.headline(.large))
-                    .foregroundStyle(CinemaColor.onSurface)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(texts(for: page).body)
-                    .font(CinemaFont.dynamicBody)
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if case .blocked(let noteKey)? = menuOfferState {
-                    Text(blockedNote(noteKey))
-                        .font(CinemaFont.dynamicLabel(.medium))
-                        .foregroundStyle(CinemaColor.onSurface)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if mergesToMakeRoom {
-                    Text(loc.localized(WhatsNewMenuOffers.mergeNoteKey))
-                        .font(CinemaFont.dynamicLabel(.medium))
-                        .foregroundStyle(CinemaColor.onSurface)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                pageText(page)
             }
             .frame(maxWidth: proseWidth, alignment: .leading)
             .padding(.horizontal, pagePadding)
@@ -277,6 +298,44 @@ struct WhatsNewScreen: View {
             .transition(.opacity)
             .animation(motionEffects ? .easeInOut(duration: 0.25) : nil, value: currentID)
         }
+    }
+
+    /// Everything on a page but its illustration.
+    private func pageText(_ page: WhatsNewPage) -> some View {
+        VStack(alignment: .leading, spacing: CinemaSpacing.spacing5) {
+            if let season = offeredSeason { offerBadges(for: season) }
+            if let code = offeredLanguage { languageBadges(for: code) }
+            if menuOfferState == .enabled {
+                badge(loc.localized("whatsNew.offer.enabled"), systemImage: "checkmark", tint: themeManager.accent)
+            }
+
+            Text(texts(for: page).title)
+                .font(offeredSeason.flatMap { SeasonalTypography.titleFont(for: $0, size: CinemaScale.pt(titleFaceSize)) }
+                      ?? CinemaFont.headline(.large))
+                .foregroundStyle(CinemaColor.onSurface)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(texts(for: page).body)
+                .font(CinemaFont.dynamicBody)
+                .foregroundStyle(CinemaColor.onSurfaceVariant)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if case .blocked(let noteKey)? = menuOfferState {
+                Text(blockedNote(noteKey))
+                    .font(CinemaFont.dynamicLabel(.medium))
+                    .foregroundStyle(CinemaColor.onSurface)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if mergesToMakeRoom {
+                Text(loc.localized(WhatsNewMenuOffers.mergeNoteKey))
+                    .font(CinemaFont.dynamicLabel(.medium))
+                    .foregroundStyle(CinemaColor.onSurface)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        #if os(iOS)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageTextHeight = $0 }
+        #endif
     }
 
     /// « Éphémère · du 1er octobre au 2 novembre » — dates read from the
