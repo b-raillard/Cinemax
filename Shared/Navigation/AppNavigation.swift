@@ -477,6 +477,8 @@ struct AppNavigation: View {
             accountLocks.remove(key: key)
             // Its Seerr session cookie goes with it.
             seerr.forgetAccount(key)
+            // …and its « Quoi de neuf » offer stamp / owed « TV » offer.
+            WhatsNewAccountOffers.forget(key, in: .standard)
         }
         // A removed server's Seerr API key (per device, per server) too.
         appState.onServerForgotten = { [seerr] serverId in seerr.forgetServer(serverId) }

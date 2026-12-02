@@ -925,17 +925,18 @@ struct WhatsNewMenuOfferTests {
     /// and leave « TV » out — proved over every content-type arrangement
     /// (each optional entry off in turn, an old « TV » request, Live TV and
     /// the manager right either way), so the store needs no rollback branch.
-    @MainActor @Test("« Activer et regrouper » met toujours la fusion ET « TV » — jamais à moitié")
-    func mergeAcceptAlwaysLands() {
+    @MainActor @Test("« Activer et regrouper » met toujours la fusion ET « TV » — jamais à moitié", arguments: [5, 6])
+    func mergeAcceptAlwaysLands(capacity: Int) {
         for mode in [MenuConfigStore.Mode.default, .custom] {
             for available in [false, true] {
                 for manager in [false, true] {
                     for requested in [false, true] {
                         for off in [nil, MenuEntry.moviesID, MenuEntry.seriesID, MenuEntry.libraryHubID] {
-                            let store = menu(capacity: 5, mode: mode, available: available, manager: manager)
+                            let store = menu(capacity: capacity, mode: mode, available: available, manager: manager)
                             store.setLiveTvInBar(requested)
                             if let off { store.toggle(off) }
-                            let label = "\(mode) live:\(available) manager:\(manager) req:\(requested) off:\(off ?? "-")"
+                            let label = "\(capacity) \(mode) live:\(available) manager:\(manager) req:\(requested) "
+                                + "off:\(off ?? "-")"
                             guard WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) == .pendingWithHub
                             else { continue }
                             store.answerWhatsNewOffer(.liveTvTab, accepted: true)
@@ -1160,13 +1161,50 @@ struct WhatsNewAccountOfferTests {
             #expect(!decide(lastSeen: "9.0.0", account: "9.0.0", tvOwed: true, menu: menu).liveTvStillOwed)
             #expect(!decide(lastSeen: "9.0.0", account: nil, menu: menu).liveTvStillOwed)
         }
-        // The install reel keeps its own rule (owner-accepted timeout stamp):
-        // its « TV » page is never held back.
-        let full = decide(lastSeen: "8.0.0", account: nil, known: false)
-        #expect(full.pages == [hub, tv, plain] && !full.liveTvStillOwed)
+        // A known answer at the first decision records nothing owed.
+        let firstKnown = decide(lastSeen: "8.0.0", account: nil)
+        #expect(firstKnown.pages == [hub, tv, plain] && !firstKnown.liveTvStillOwed)
         // An owed « TV » page is a launch-wait candidate.
         #expect(WhatsNewAccountOffers.owedPages(accountStamp: "9.0.0", baseline: nil, installed: v9, liveTvOwed: true,
                                                 catalogue: catalogue, platform: .iOS) == [tv])
+    }
+
+    /// Fix round 2: the FIRST profile too. On a 2.8 → 2.9 upgrade the « TV »
+    /// page is the install reel's own; decided against an unknown Live TV
+    /// status it is held back and owed to that account — the install stamp
+    /// still moves (the reel is not replayed), the hub page is never shown
+    /// twice.
+    @Test("Premier profil, réponse lente, « par bibliothèque » : tampon de l'installation, « TV » due")
+    func firstProfileSlowAnswerLibraryMode() {
+        let first = decide(lastSeen: "8.0.0", account: nil, known: false, menu: dropping(["hub", "tv"]))
+        // The reel keeps its menu pages unresolved (the pager reads the menu
+        // live): the hub page is in it, hidden by this menu; « TV » is not.
+        #expect(first.pages == [hub, plain] && first.stampsInstall && first.stampsAccount && first.liveTvStillOwed)
+        // A reel of menu pages alone: nothing shown, still owed.
+        let onlyOffers = [WhatsNewRelease(version: ServerVersion(9, 0, 0), pages: [hub, tv])]
+        let silent = decide(lastSeen: "8.0.0", account: nil, known: false, catalogue: onlyOffers,
+                            menu: dropping(["hub", "tv"]))
+        #expect(silent.pages.isEmpty && silent.stampsInstall && silent.liveTvStillOwed)
+        // Next decision, the answer known: the « TV » page alone, once.
+        let next = decide(lastSeen: "9.0.0", account: "9.0.0", tvOwed: true, catalogue: onlyOffers,
+                          menu: dropping(["hub"]))
+        #expect(next.pages == [tv] && !next.liveTvStillOwed && !next.stampsInstall)
+    }
+
+    @Test("Premier profil, administrateur Apple TV, statut inconnu : la fusion seule, « TV » réglée ensuite")
+    func firstProfileUnknownShowsHubOnly() {
+        let onlyOffers = [WhatsNewRelease(version: ServerVersion(9, 0, 0), pages: [hub, tv])]
+        let first = decide(lastSeen: "8.0.0", account: nil, known: false, catalogue: onlyOffers, menu: dropping(["tv"]))
+        #expect(first.pages == [hub] && first.stampsInstall && first.liveTvStillOwed)
+        // Known absent: M1, no page, settled. Known present: the page once.
+        let absent = decide(lastSeen: "9.0.0", account: "9.0.0", tvOwed: true, catalogue: onlyOffers,
+                            menu: dropping(["tv"]))
+        #expect(absent.pages.isEmpty && !absent.liveTvStillOwed)
+        let present = decide(lastSeen: "9.0.0", account: "9.0.0", tvOwed: true, catalogue: onlyOffers)
+        #expect(present.pages == [tv] && !present.liveTvStillOwed)
+        // Signed out there is no account to owe it to.
+        #expect(!decide(lastSeen: "8.0.0", account: nil, signedIn: false, known: false, catalogue: onlyOffers)
+            .liveTvStillOwed)
     }
 
     /// M6: the rating invitation belongs to the full install reel only.
@@ -1257,5 +1295,12 @@ struct WhatsNewAccountOfferTests {
         #expect(!WhatsNewAccountOffers.liveTvOwed(for: "b", in: defaults))
         WhatsNewAccountOffers.setLiveTvOwed(false, for: "a", in: defaults)
         #expect(!WhatsNewAccountOffers.liveTvOwed(for: "a", in: defaults))
+        // A forgotten account leaves nothing behind; the others stay.
+        WhatsNewAccountOffers.setStamp("9.0.0", for: "b", in: defaults)
+        WhatsNewAccountOffers.setLiveTvOwed(true, for: "a", in: defaults)
+        WhatsNewAccountOffers.forget("a", in: defaults)
+        #expect(WhatsNewAccountOffers.stamp(for: "a", in: defaults) == nil)
+        #expect(!WhatsNewAccountOffers.liveTvOwed(for: "a", in: defaults))
+        #expect(WhatsNewAccountOffers.stamp(for: "b", in: defaults) == "9.0.0")
     }
 }

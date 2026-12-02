@@ -209,20 +209,21 @@ enum WhatsNewAccountOffers {
             stampsInstall = true
         }
         let installPages = reel.count
-        // The account's own offers. Its « TV » page against an UNKNOWN Live
-        // TV status is held back and stays owed (fix round 1, I1) — never the
-        // install reel's own « TV » page, whose timeout rule stands.
-        var liveTvStillOwed = false
+        // The account's own offers, after the install's pages.
         if isSignedIn {
             let owed = owedPages(accountStamp: accountStamp, baseline: baseline, installed: installed,
                                  liveTvOwed: liveTvOwed, catalogue: catalogue, platform: platform)
-            for page in owed where !reel.contains(where: { $0.id == page.id }) {
-                if page.offer == .liveTvTab && !liveTvKnown {
-                    liveTvStillOwed = true
-                    continue
-                }
-                reel.append(page)
-            }
+            for page in owed where !reel.contains(where: { $0.id == page.id }) { reel.append(page) }
+        }
+        // Any « TV » page decided for an account while Live TV is UNKNOWN —
+        // the install reel's own included (fix round 2: on a 2.8 → 2.9
+        // upgrade it is the first profile's only chance) — is held back and
+        // stays owed to that account (I1). The install stamp still moves:
+        // the reel is not replayed, the hub page never shown twice.
+        var liveTvStillOwed = false
+        if isSignedIn && !liveTvKnown && reel.contains(where: { $0.offer == .liveTvTab }) {
+            reel.removeAll { $0.offer == .liveTvTab }
+            liveTvStillOwed = true
         }
         let shown = resolveMenu(reel)
         return Decision(pages: shown.isEmpty ? [] : reel, stampsInstall: stampsInstall,
@@ -292,6 +293,20 @@ enum WhatsNewAccountOffers {
         } else {
             defaults.set(all, forKey: SettingsKey.whatsNewLiveTvOfferOwed)
         }
+    }
+
+    /// An account leaving this device for good (`AppState.onAccountForgotten`):
+    /// its offer stamp and its owed « TV » offer go with it.
+    static func forget(_ account: String, in defaults: UserDefaults) {
+        var all = stamps(in: defaults)
+        if all.removeValue(forKey: account) != nil {
+            if all.isEmpty {
+                defaults.removeObject(forKey: SettingsKey.whatsNewOffersSeenByAccount)
+            } else {
+                defaults.set(all, forKey: SettingsKey.whatsNewOffersSeenByAccount)
+            }
+        }
+        setLiveTvOwed(false, for: account, in: defaults)
     }
 
     private static func stamps(in defaults: UserDefaults) -> [String: String] {
