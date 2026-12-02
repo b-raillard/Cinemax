@@ -182,8 +182,11 @@ enum WhatsNewAccountOffers {
         resolveMenu: ([WhatsNewPage]) -> [WhatsNewPage] = { $0 }
     ) -> Decision {
         guard let installed else { return .none }
+        // The account is stamped only when behind: never rewritten at every
+        // launch, never lowered by a downgrade (as the install's stamp).
+        let accountBehind = isSignedIn && (accountStamp.flatMap(ServerVersion.init).map { $0 < installed } ?? true)
         if isFirstRun {
-            return Decision(pages: [], stampsInstall: true, stampsAccount: isSignedIn, setsBaseline: true)
+            return Decision(pages: [], stampsInstall: true, stampsAccount: accountBehind, setsBaseline: true)
         }
         var reel: [WhatsNewPage] = []
         var stampsInstall = false
@@ -199,7 +202,7 @@ enum WhatsNewAccountOffers {
         }
         let shown = resolveMenu(reel)
         return Decision(pages: shown.isEmpty ? [] : reel, stampsInstall: stampsInstall,
-                        stampsAccount: isSignedIn, setsBaseline: false)
+                        stampsAccount: accountBehind, setsBaseline: false)
     }
 
     /// The menu-offer pages an account still owes, unresolved: those of the

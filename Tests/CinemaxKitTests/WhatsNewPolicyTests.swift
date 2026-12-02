@@ -977,7 +977,9 @@ struct WhatsNewMenuOfferTests {
                                 #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) == .enabled,
                                         "\(label)")
                             case .pendingWithHub?:
-                                #expect(!hub, "\(label)")
+                                // Never on Apple TV (its 6th slot is « TV »'s):
+                                // the tvOS footer has no short-label fallback.
+                                #expect(capacity == 5 && !hub, "\(label)")
                                 store.answerWhatsNewOffer(.liveTvTab, accepted: true)
                                 #expect(store.libraryHub && tvShown(store), "\(label)")
                                 #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) == .enabled,
@@ -1102,8 +1104,11 @@ struct WhatsNewAccountOfferTests {
         let decision = decide(lastSeen: "9.0.0", account: nil)
         #expect(decision.pages == [hub, tv])
         #expect(!decision.stampsInstall && decision.stampsAccount)
-        // A profile that has seen them: nothing.
-        #expect(decide(lastSeen: "9.0.0", account: "9.0.0").pages.isEmpty)
+        // A profile that has seen them: nothing, and its stamp left alone.
+        let seen = decide(lastSeen: "9.0.0", account: "9.0.0")
+        #expect(seen.pages.isEmpty && !seen.stampsAccount)
+        // A downgrade never lowers an account's stamp.
+        #expect(!decide(lastSeen: "10.0.0", account: "10.0.0").stampsAccount)
     }
 
     @Test("Aucune offre applicable à ce menu : rien n'est montré, le compte est tamponné")

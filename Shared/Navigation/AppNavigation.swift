@@ -130,6 +130,10 @@ struct AppNavigation: View {
     /// right after the account switch that started it) asks for one more run.
     @State private var whatsNewDeciding = false
     @State private var whatsNewDecisionRequested = false
+    /// `bootstrap()` has taken `isFirstRun`: until then an account change
+    /// (the session restore moving `activeAccountKey`) owes no decision —
+    /// the launch's own, after « Qui regarde ? », is the one that counts.
+    @State private var whatsNewLaunchTaken = false
     /// Empty string = never stamped. See the key's own note: absent is NOT
     /// "first run" — it is also every install upgrading from a build that
     /// predates the reel, which is exactly who it exists for.
@@ -606,11 +610,11 @@ struct AppNavigation: View {
             hasServer: appState.hasServer,
             isAddingServer: appState.isAddingServer
         )
-        if picksProfile {
-            pendingWhatsNewFirstRun = isFirstRun
-        } else {
-            runWhatsNewDecision(isFirstRun: isFirstRun)
-        }
+        // Through the same owed path as every other trigger: one decision
+        // at a time, held while « Qui regarde ? » is up.
+        pendingWhatsNewFirstRun = isFirstRun
+        whatsNewLaunchTaken = true
+        if !picksProfile { decidePendingWhatsNew() }
         #if os(iOS)
         // The rating request's launch moment, for whoever never closes a
         // player (they swipe the app away with it open) — see
@@ -839,9 +843,14 @@ struct AppNavigation: View {
                             serverId: appState.activeServerId,
                             knownProfileIds: appState.knownMenuProfileIds)
         // Each profile owes its menu offers once (owner, 02/12): the account
-        // now on is decided — after « Qui regarde ? », once signed in.
-        if pendingWhatsNewFirstRun == nil { pendingWhatsNewFirstRun = false }
-        decidePendingWhatsNew()
+        // now on is decided — after « Qui regarde ? », once signed in. Not
+        // before the launch has taken its own (`whatsNewLaunchTaken`): the
+        // session restore moves this key too, and would decide for the
+        // restored account ahead of the picker.
+        if whatsNewLaunchTaken {
+            if pendingWhatsNewFirstRun == nil { pendingWhatsNewFirstRun = false }
+            decidePendingWhatsNew()
+        }
         // No-op once the legacy search history has found its server.
         SearchHistoryStore.migrateLegacyIfNeeded(into: appState.activeServerId)
         // Accent and light/dark follow the account. `AppState` already
