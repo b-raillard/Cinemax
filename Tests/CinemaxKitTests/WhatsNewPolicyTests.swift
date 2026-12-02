@@ -542,10 +542,12 @@ struct WhatsNewMenuOfferTests {
     private func snap(sixSlot: Bool = false, mode: MenuConfigStore.Mode = .default,
                       kind: MenuConfigStore.CustomKind = .contentType, hub: Bool = false,
                       available: Bool = true, capped: Bool = false, requested: Bool = false,
-                      slotFree: Bool = false, manager: Bool = false, shown: Bool = false) -> WhatsNewMenuSnapshot {
+                      slotFree: Bool = false, slotFreeWithHub: Bool = false, manager: Bool = false,
+                      shown: Bool = false) -> WhatsNewMenuSnapshot {
         WhatsNewMenuSnapshot(isSixSlot: sixSlot, mode: mode, customKind: kind, libraryHub: hub,
                              liveTvAvailable: available, liveTvCapped: capped, liveTvRequested: requested,
-                             liveTvSlotFree: slotFree, liveTvCanManage: manager, liveTvShown: shown)
+                             liveTvSlotFree: slotFree, liveTvSlotFreeWithHub: slotFreeWithHub,
+                             liveTvCanManage: manager, liveTvShown: shown)
     }
 
     /// A signed-in menu on an isolated store, Live TV inputs as given.
@@ -635,8 +637,9 @@ struct WhatsNewMenuOfferTests {
                 == .pending)
         #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(hub: true, available: false, slotFree: true, manager: true))
                 == .pending)
-        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(available: false, manager: true))
-                == .blocked(noteKey: WhatsNewMenuOffers.fullNoteKey))
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab,
+                                         menu: snap(available: false, slotFreeWithHub: true, manager: true))
+                == .pendingWithHub)
         // Live TV on the server: unchanged.
         #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(sixSlot: true, manager: true, shown: true)) == .announcement)
     }
@@ -645,10 +648,40 @@ struct WhatsNewMenuOfferTests {
     func tvBlockedWhenFull() {
         #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap()) == .blocked(noteKey: WhatsNewMenuOffers.fullNoteKey))
         #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(mode: .custom))
-                == .blocked(noteKey: WhatsNewMenuOffers.fullCustomNoteKey))
+                == .blocked(noteKey: WhatsNewMenuOffers.fullNoteKey))
         #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(mode: .custom, hub: true))
-                == .blocked(noteKey: WhatsNewMenuOffers.fullCustomNoteKey))
+                == .blocked(noteKey: WhatsNewMenuOffers.fullNoteKey))
         #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(hub: true, slotFree: true)) == .pending)
+    }
+
+    /// Owner, 02/12: « TV » cannot enter the bar as it is, but the hub would
+    /// free its slot (a default bar without the hub; a « type de contenu »
+    /// list with Films AND Séries in the bar) — one button does both.
+    @Test("Barre pleine que la fusion libérerait : « Activer et regrouper »")
+    func tvOffersMergeWhenTheHubFreesTheSlot() {
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(slotFreeWithHub: true)) == .pendingWithHub)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(mode: .custom, slotFreeWithHub: true))
+                == .pendingWithHub)
+        // The hub just accepted on the page before: the plain offer.
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(hub: true, slotFree: true, slotFreeWithHub: true))
+                == .pending)
+        // No merge can free a slot: the « faites de la place » line.
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(mode: .custom))
+                == .blocked(noteKey: WhatsNewMenuOffers.fullNoteKey))
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(mode: .custom, kind: .library))
+                == .blocked(noteKey: WhatsNewMenuOffers.fullNoteKey))
+        // Already there, or room already: never the merge.
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(slotFreeWithHub: true, shown: true)) == .enabled)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(slotFree: true, slotFreeWithHub: true)) == .pending)
+        // M1 (batch 1) still wins: Apple TV's default bar without Live TV.
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab,
+                                         menu: snap(sixSlot: true, available: false, slotFreeWithHub: true, manager: true))
+                == nil)
+        // A capped profile, or no Live TV for a non-manager: still no page.
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(capped: true, slotFreeWithHub: true)) == nil)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(available: false, slotFreeWithHub: true)) == nil)
+        // The hub page itself is untouched by it.
+        #expect(WhatsNewMenuOffers.state(for: .libraryHub, menu: snap(slotFreeWithHub: true)) == .pending)
     }
 
     @Test("Les pages sans offre de menu ne sont jamais touchées")
@@ -808,16 +841,25 @@ struct WhatsNewMenuOfferTests {
         #expect(WhatsNewPager.position(of: "x", in: [], fallback: 3) == 0)
     }
 
-    @Test("Les deux lignes « barre pleine » existent dans chaque langue, avec leurs trois places")
+    @Test("La ligne « menu plein » et celle de la fusion existent dans chaque langue")
     func blockedNotesLocalized() {
         for code in AppLanguage.supported {
             let bundle = Bundle.localizedBundle(for: code)
-            for key in [WhatsNewMenuOffers.fullNoteKey, WhatsNewMenuOffers.fullCustomNoteKey] {
+            let key = WhatsNewMenuOffers.fullNoteKey
+            let text = bundle.localizedString(forKey: key, value: nil, table: nil)
+            #expect(text != key, "\(code) \(key)")
+            #expect(text.contains("%1$@") && text.contains("%2$@") && text.contains("%3$@"), "\(code) \(key)")
+            for key in [WhatsNewMenuOffers.mergeNoteKey, WhatsNewMenuOffers.acceptAndMergeKey] {
                 let text = bundle.localizedString(forKey: key, value: nil, table: nil)
-                #expect(text != key, "\(code) \(key)")
-                #expect(text.contains("%1$@") && text.contains("%2$@") && text.contains("%3$@"), "\(code) \(key)")
+                #expect(text != key && !text.contains("%"), "\(code) \(key)")
             }
         }
+        // The French the owner wrote.
+        let french = Bundle.localizedBundle(for: "fr")
+        #expect(french.localizedString(forKey: WhatsNewMenuOffers.acceptAndMergeKey, value: nil, table: nil)
+                == "Activer et regrouper")
+        #expect(french.localizedString(forKey: WhatsNewMenuOffers.fullNoteKey, value: nil, table: nil)
+                == "Le menu est plein : faites de la place dans %1$@ → %2$@ → %3$@.")
     }
 
     // MARK: Against a real store
@@ -825,8 +867,7 @@ struct WhatsNewMenuOfferTests {
     @MainActor @Test("Accepter la fusion en page 1 rend la page « TV » acceptable aussitôt")
     func acceptingHubFreesTvSlot() {
         let store = menu(capacity: 5)
-        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot)
-                == .blocked(noteKey: WhatsNewMenuOffers.fullNoteKey))
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) == .pendingWithHub)
         store.setLibraryHub(true)
         #expect(WhatsNewMenuOffers.state(for: .libraryHub, menu: store.whatsNewSnapshot) == .enabled)
         #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) == .pending)
@@ -863,8 +904,39 @@ struct WhatsNewMenuOfferTests {
         store.setLiveTvInBar(true)
         store.setLibraryHub(false)
         #expect(!tvShown(store))
-        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot)
-                == .blocked(noteKey: WhatsNewMenuOffers.fullNoteKey))
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) == .pendingWithHub)
+    }
+
+    /// « Activer et regrouper », by the pager's only route: the hub AND « TV »
+    /// in one answer — the bar goes from the canonical five to Accueil ·
+    /// Bibliothèque · TV · Recherche · Réglages.
+    @MainActor @Test("« Activer et regrouper » : la fusion et « TV » d'un seul geste")
+    func acceptAndMergeInOneStep() {
+        let store = menu(capacity: 5)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) == .pendingWithHub)
+        store.answerWhatsNewOffer(.liveTvTab, accepted: true)
+        #expect(store.libraryHub)
+        #expect(store.resolvedTabs.map(\.id) == ["home", MenuEntry.libraryHubID, MenuEntry.liveTvID, "search", "settings"])
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) == .enabled)
+        #expect(WhatsNewMenuOffers.state(for: .libraryHub, menu: store.whatsNewSnapshot) == .enabled)
+    }
+
+    @MainActor @Test("Menu « type de contenu » plein avec Films et Séries : la fusion lui fait une place")
+    func customListMergesToMakeRoom() {
+        let store = menu(capacity: 5, mode: .custom)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) == .pendingWithHub)
+        let library = store.libraryEntries
+        store.answerWhatsNewOffer(.liveTvTab, accepted: true)
+        #expect(store.libraryHub)
+        #expect(tvShown(store))
+        #expect(store.libraryEntries == library)
+        // Séries off: room already — the plain offer, the hub left alone.
+        let roomy = menu(capacity: 5, mode: .custom)
+        roomy.toggle(MenuEntry.seriesID)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: roomy.whatsNewSnapshot) == .pending)
+        roomy.answerWhatsNewOffer(.liveTvTab, accepted: true)
+        #expect(!roomy.libraryHub)
+        #expect(tvShown(roomy))
     }
 
     @MainActor @Test("Menu personnalisé : « Activer » coche « TV » dans la liste active, l'autre intacte")
@@ -885,7 +957,9 @@ struct WhatsNewMenuOfferTests {
     /// « TV » in the bar, `.enabled` that it is there, `.blocked` that it is
     /// not, `.announcement` only on Apple TV's default bar and with « TV » in
     /// it, `nil` only without Live TV — for a non-manager, or on Apple TV's
-    /// default bar, where nothing would bring the tab (M1, owner 02/12).
+    /// default bar, where nothing would bring the tab (M1, owner 02/12);
+    /// `.pendingWithHub` that « Activer et regrouper » puts the hub on AND
+    /// « TV » in the bar, `.blocked` only in a custom menu.
     @MainActor @Test("« Activer » met « TV » dans la barre, « ✓ Activé » dit vrai", arguments: [5, 6])
     func stateMatchesTheBar(capacity: Int) {
         for mode in [MenuConfigStore.Mode.default, .custom] {
@@ -898,14 +972,21 @@ struct WhatsNewMenuOfferTests {
                             let label = "\(capacity) \(mode) hub:\(hub) live:\(available) manager:\(manager) seriesOff:\(seriesOff)"
                             switch WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) {
                             case .pending?:
-                                store.acceptLiveTvOffer()
+                                store.answerWhatsNewOffer(.liveTvTab, accepted: true)
                                 #expect(tvShown(store), "\(label)")
+                                #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) == .enabled,
+                                        "\(label)")
+                            case .pendingWithHub?:
+                                #expect(!hub, "\(label)")
+                                store.answerWhatsNewOffer(.liveTvTab, accepted: true)
+                                #expect(store.libraryHub && tvShown(store), "\(label)")
                                 #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) == .enabled,
                                         "\(label)")
                             case .enabled?:
                                 #expect(tvShown(store), "\(label)")
                             case .blocked?:
                                 #expect(!tvShown(store), "\(label)")
+                                #expect(mode == .custom, "\(label)")
                             case .announcement?:
                                 #expect(capacity == 6 && mode == .default, "\(label)")
                                 #expect(tvShown(store), "\(label)")

@@ -1489,6 +1489,7 @@
 "whatsNew.offer.window" = "Befristet · %1$@ → %2$@";
 "whatsNew.offer.enabled" = "Aktiviert";
 "whatsNew.offer.accept" = "Aktivieren";
+"whatsNew.offer.acceptAndMerge" = "Aktivieren und zusammenfassen";
 "whatsNew.language.title" = "JellyGlass auf Deutsch";
 "whatsNew.language.body" = "Dein Gerät ist auf %@ eingestellt. JellyGlass kann auch in dieser Sprache erscheinen; ändern kannst du sie jederzeit unter Einstellungen → Darstellung.";
 "whatsNew.tableMode.title" = "Klappt wie im Kino";
@@ -1504,8 +1505,8 @@
 "whatsNew.offer.decline" = "Nein danke";
 "whatsNew.offer.accepted" = "Saisonales Design aktiviert";
 "whatsNew.offer.startsOn" = "Es beginnt am %@.";
-"whatsNew.offer.liveTvTab.full" = "Um Platz dafür zu schaffen, aktiviere den Tab „Mediathek“ unter %1$@ → %2$@ → %3$@.";
-"whatsNew.offer.liveTvTab.full.custom" = "Das Menü ist voll: Schaffe Platz unter %1$@ → %2$@ → %3$@.";
+"whatsNew.offer.liveTvTab.full" = "Das Menü ist voll: Schaffe Platz unter %1$@ → %2$@ → %3$@.";
+"whatsNew.offer.liveTvTab.merge" = "Das Menü ist voll: Filme und Serien werden im Tab „Mediathek“ zusammengefasst, um Platz dafür zu schaffen.";
 "whatsNew.accessibility.title" = "Barrierefreier";
 "whatsNew.accessibility.body" = "VoiceOver sagt an, ob ein Titel gesehen oder angefangen ist, und nennt Serie, Staffel und Folge auf den Karten „Weiterschauen“ und „Als Nächstes“. Die Beschriftungen der Karten sind besser lesbar, und durchscheinende Bereiche berücksichtigen „Transparenz reduzieren“ und „Kontrast erhöhen“.";
 "whatsNew.underTheHood.title" = "Unter der Haube";

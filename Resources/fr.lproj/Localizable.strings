@@ -1491,6 +1491,7 @@
 "whatsNew.offer.window" = "Éphémère · %1$@ → %2$@";
 "whatsNew.offer.enabled" = "Activé";
 "whatsNew.offer.accept" = "Activer";
+"whatsNew.offer.acceptAndMerge" = "Activer et regrouper";
 "whatsNew.language.title" = "JellyGlass en français";
 "whatsNew.language.body" = "Votre appareil est réglé en %@. JellyGlass peut s'afficher dans cette langue ; vous pourrez toujours la changer dans Réglages → Apparence.";
 "whatsNew.tableMode.title" = "Films sur table";
@@ -1506,8 +1507,8 @@
 "whatsNew.offer.decline" = "Non merci";
 "whatsNew.offer.accepted" = "Thème éphémère activé";
 "whatsNew.offer.startsOn" = "Il arrive le %@.";
-"whatsNew.offer.liveTvTab.full" = "Pour lui faire une place, activez l'onglet « Bibliothèque » dans %1$@ → %2$@ → %3$@.";
-"whatsNew.offer.liveTvTab.full.custom" = "Le menu est plein : faites de la place dans %1$@ → %2$@ → %3$@.";
+"whatsNew.offer.liveTvTab.full" = "Le menu est plein : faites de la place dans %1$@ → %2$@ → %3$@.";
+"whatsNew.offer.liveTvTab.merge" = "Le menu est plein : Films et Séries seront regroupés dans l'onglet « Bibliothèque » pour lui faire une place.";
 "whatsNew.accessibility.title" = "Plus accessible";
 "whatsNew.accessibility.body" = "VoiceOver annonce si un titre est vu ou en cours, et nomme la série, la saison et l'épisode des cartes « Reprendre » et « À suivre ». Les sous-titres des cartes sont plus lisibles, et les panneaux translucides suivent Réduire la transparence et Augmenter le contraste.";
 "whatsNew.underTheHood.title" = "Sous le capot";

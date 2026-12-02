@@ -695,22 +695,40 @@ final class MenuConfigStore {
     /// live — the pager re-reads it on every render.
     var whatsNewSnapshot: WhatsNewMenuSnapshot {
         let slotFree: Bool
+        let slotFreeWithHub: Bool
+        let liveTv = LiveTvMenuInputs(available: liveTvAvailable, capped: liveTvCapped, canManage: liveTvCanManage)
         switch mode {
         case .default:
             slotFree = MenuTabPolicy.offersLiveTvInBar(
-                capacity: capacity, mode: mode, libraryHub: libraryHub, inBar: liveTvInBar,
-                liveTv: LiveTvMenuInputs(available: liveTvAvailable, capped: liveTvCapped, canManage: liveTvCanManage))
+                capacity: capacity, mode: mode, libraryHub: libraryHub, inBar: liveTvInBar, liveTv: liveTv)
+            slotFreeWithHub = !libraryHub && MenuTabPolicy.offersLiveTvInBar(
+                capacity: capacity, mode: mode, libraryHub: true, inBar: liveTvInBar, liveTv: liveTv)
         case .custom:
             let entries = customKind == .contentType ? contentTypeEntries : libraryEntries
-            slotFree = entries.contains { $0.id == MenuEntry.liveTvID }
-                && MenuTabPolicy.enabledCount(entries, hidden: hiddenIDs(in: entries, kind: customKind))
-                    < enableLimit(for: MenuEntry.liveTvID)
+            slotFree = hasLiveTvRoom(in: entries, kind: customKind, libraryHub: libraryHub)
+            // The hub only ever applies to the content-type list.
+            slotFreeWithHub = customKind == .contentType && !libraryHub
+                && hasLiveTvRoom(in: MenuTabPolicy.placeLibraryHubEntry(entries), kind: .contentType, libraryHub: true)
         }
         return WhatsNewMenuSnapshot(
             isSixSlot: MenuTabPolicy.hasLiveTvSlot(capacity: capacity), mode: mode, customKind: customKind,
             libraryHub: libraryHub, liveTvAvailable: liveTvAvailable, liveTvCapped: liveTvCapped,
-            liveTvRequested: liveTvRequested, liveTvSlotFree: slotFree, liveTvCanManage: liveTvCanManage,
+            liveTvRequested: liveTvRequested, liveTvSlotFree: slotFree, liveTvSlotFreeWithHub: slotFreeWithHub,
+            liveTvCanManage: liveTvCanManage,
             liveTvShown: resolvedTabs.contains { $0.destination == .liveTv })
+    }
+
+    /// Whether `entries` hold a « TV » entry that could be switched on within
+    /// the cap — the custom list's half of the « TV » offer, read for the
+    /// list as it is and for the list the hub would make.
+    private func hasLiveTvRoom(in entries: [MenuEntry], kind: CustomKind, libraryHub: Bool) -> Bool {
+        let hidden = MenuTabPolicy.hiddenEntryIDs(in: entries, kind: kind, libraryHub: libraryHub,
+                                                  liveTvAvailable: liveTvAvailable, liveTvCapped: liveTvCapped,
+                                                  liveTvCanManage: liveTvCanManage)
+        return entries.contains { $0.id == MenuEntry.liveTvID }
+            && MenuTabPolicy.enabledCount(entries, hidden: hidden)
+                < MenuTabPolicy.enableLimit(for: MenuEntry.liveTvID, in: entries, liveTvCapped: liveTvCapped,
+                                            capacity: capacity)
     }
 
     /// « Quoi de neuf »'s « Activer » on the « TV » page: the default bar's
@@ -732,12 +750,22 @@ final class MenuConfigStore {
     /// way into the menu. « Activer » (`accepted`) switches the offer on: the
     /// hub (`setLibraryHub(true)`) or « TV » (`acceptLiveTvOffer()`). « Non
     /// merci » changes nothing at all: an offer never switches anything on by
-    /// itself (owner, 02/12).
+    /// itself (owner, 02/12). « Activer et regrouper » (the « TV » page in
+    /// `.pendingWithHub`, read from the same pure state the page shows) turns
+    /// the hub on THEN « TV », in one call — the bar settles once — and takes
+    /// the hub back off if « TV » still did not make it (never half done).
     func answerWhatsNewOffer(_ offer: WhatsNewOffer, accepted: Bool) {
         guard accepted else { return }
         switch offer {
         case .libraryHub: setLibraryHub(true)
-        case .liveTvTab: acceptLiveTvOffer()
+        case .liveTvTab:
+            guard WhatsNewMenuOffers.state(for: .liveTvTab, menu: whatsNewSnapshot) == .pendingWithHub else {
+                acceptLiveTvOffer()
+                return
+            }
+            setLibraryHub(true)
+            acceptLiveTvOffer()
+            if !resolvedTabs.contains(where: { $0.destination == .liveTv }) { setLibraryHub(false) }
         case .seasonalTheme, .deviceLanguage, .appLanguage: break
         }
     }

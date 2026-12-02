@@ -1489,6 +1489,7 @@
 "whatsNew.offer.window" = "Limited time · %1$@ → %2$@";
 "whatsNew.offer.enabled" = "On";
 "whatsNew.offer.accept" = "Turn on";
+"whatsNew.offer.acceptAndMerge" = "Turn on and group";
 "whatsNew.language.title" = "JellyGlass in English";
 "whatsNew.language.body" = "Your device is set to %@. JellyGlass can speak it too; you can always change it in Settings → Appearance.";
 "whatsNew.tableMode.title" = "Put your movies on the table";
@@ -1504,8 +1505,8 @@
 "whatsNew.offer.decline" = "No thanks";
 "whatsNew.offer.accepted" = "Limited-time theme on";
 "whatsNew.offer.startsOn" = "It starts on %@.";
-"whatsNew.offer.liveTvTab.full" = "To make room for it, turn on the “Library” tab in %1$@ → %2$@ → %3$@.";
-"whatsNew.offer.liveTvTab.full.custom" = "The menu is full: make room in %1$@ → %2$@ → %3$@.";
+"whatsNew.offer.liveTvTab.full" = "The menu is full: make room in %1$@ → %2$@ → %3$@.";
+"whatsNew.offer.liveTvTab.merge" = "The menu is full: Movies and TV Shows will be grouped in the “Library” tab to make room for it.";
 "whatsNew.accessibility.title" = "More accessible";
 "whatsNew.accessibility.body" = "VoiceOver tells you whether a title is watched or in progress, and names the series, season and episode on Continue Watching and Next Up cards. Card subtitles are easier to read, and translucent panels follow Reduce Transparency and Increase Contrast.";
 "whatsNew.underTheHood.title" = "Under the hood";

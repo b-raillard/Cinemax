@@ -120,8 +120,12 @@ struct WhatsNewScreen: View {
         // A forced Halloween (lot C) has accepted it too: never re-offered.
         if offeredSeason != nil { return !seasonal.setting.isOptedIn }
         if let code = offeredLanguage { return loc.languageCode != code }
-        return menuOfferState == .pending
+        return menuOfferState == .pending || mergesToMakeRoom
     }
+
+    /// The « TV » page whose « Activer » also turns the hub on, to free the
+    /// slot (`.pendingWithHub`, owner 02/12).
+    private var mergesToMakeRoom: Bool { menuOfferState == .pendingWithHub }
 
     /// Title and body of a page. The language offer is the exception to the
     /// `whatsNew.<id>.*` rule on two counts: its TITLE is read in the offered
@@ -255,6 +259,12 @@ struct WhatsNewScreen: View {
                         .foregroundStyle(CinemaColor.onSurface)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if mergesToMakeRoom {
+                    Text(loc.localized(WhatsNewMenuOffers.mergeNoteKey))
+                        .font(CinemaFont.dynamicLabel(.medium))
+                        .foregroundStyle(CinemaColor.onSurface)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: proseWidth, alignment: .leading)
             .padding(.horizontal, pagePadding)
@@ -334,48 +344,14 @@ struct WhatsNewScreen: View {
                     .frame(maxWidth: proseWidth, alignment: .leading)
             }
             dots
-            // Same layout rule as `OnboardingScreen`'s footer: fixed-width CTAs
-            // and a spacer on tvOS; equal slots across the row on iOS, where
-            // three fixed 130 pt buttons came to 486 pt on a 402 pt iPhone and
-            // pushed the whole screen past both edges.
-            HStack(spacing: CinemaSpacing.spacing4) {
-                #if os(tvOS)
-                if position > 0 { backButton }
-                Spacer(minLength: CinemaSpacing.spacing4)
-                if offerPending {
-                    declineButton
-                } else if !isLast {
-                    CinemaButton(title: loc.localized("whatsNew.skip"), style: .ghost) { onFinish() }
-                        .frame(maxWidth: ctaWidth)
-                        .focused($focusedControl, equals: .skip)
-                } else if let rateURL {
-                    rateButton(rateURL)
-                }
-                #else
-                // The offer's « Non merci » takes the back slot; a swipe still
-                // goes back. An offer is normally its reel's FIRST page (the
-                // newest release leads), so no « Précédent » is lost — but an
-                // install skipping from 2.2 to 2.3.1 gets the language offer
-                // THEN the Halloween one, whose page then has no « Précédent »
-                // button (the swipe still goes back) — accepted: going back to
-                // a language already chosen has nothing left to do.
-                if offerPending {
-                    declineButton
-                } else {
-                    backButton.slotVisible(position > 0)
-                }
-                #endif
-                // ONE button whose title and action switch: two views swapped
-                // under focus let tvOS drop focus onto « Précédent » while
-                // `index` moves in the same transaction.
-                CinemaButton(title: primaryTitle, style: .accent) {
-                    if offerPending { acceptOffer() } else { advance() }
-                }
-                .frame(maxWidth: ctaWidth)
-                .focused($focusedControl, equals: .primary)
-            }
             #if os(iOS)
-            .frame(maxWidth: proseWidth)
+            if mergesToMakeRoom {
+                mergeFooterButtons
+            } else {
+                footerRow
+            }
+            #else
+            footerRow
             #endif
         }
         .padding(.horizontal, pagePadding)
@@ -395,9 +371,100 @@ struct WhatsNewScreen: View {
         .onChange(of: currentID) { focusedControl = .primary }
     }
 
+    #if os(iOS)
+    /// « Activer et regrouper » / « Non merci », STACKED: the label does not
+    /// fit a half-width slot on an iPhone in French at the default text size
+    /// (measured 2026-12-02: ≈ 155 pt of room for ≈ 210 pt of text), so the
+    /// primary takes the row's whole width, « Non merci » under it.
+    private var mergeFooterButtons: some View {
+        VStack(spacing: CinemaSpacing.spacing3) {
+            primaryButton
+                .focused($focusedControl, equals: .primary)
+            declineButton
+        }
+        .frame(maxWidth: proseWidth)
+    }
+    #endif
+
+    /// Same layout rule as `OnboardingScreen`'s footer: fixed-width CTAs
+    /// and a spacer on tvOS; equal slots across the row on iOS, where
+    /// three fixed 130 pt buttons came to 486 pt on a 402 pt iPhone and
+    /// pushed the whole screen past both edges.
+    private var footerRow: some View {
+        HStack(spacing: CinemaSpacing.spacing4) {
+            #if os(tvOS)
+            if position > 0 { backButton }
+            Spacer(minLength: CinemaSpacing.spacing4)
+            if offerPending {
+                declineButton
+            } else if !isLast {
+                CinemaButton(title: loc.localized("whatsNew.skip"), style: .ghost) { onFinish() }
+                    .frame(maxWidth: ctaWidth)
+                    .focused($focusedControl, equals: .skip)
+            } else if let rateURL {
+                rateButton(rateURL)
+            }
+            #else
+            // The offer's « Non merci » takes the back slot; a swipe still
+            // goes back. An offer is normally its reel's FIRST page (the
+            // newest release leads), so no « Précédent » is lost — but an
+            // install skipping from 2.2 to 2.3.1 gets the language offer
+            // THEN the Halloween one, whose page then has no « Précédent »
+            // button (the swipe still goes back) — accepted: going back to
+            // a language already chosen has nothing left to do.
+            if offerPending {
+                declineButton
+            } else {
+                backButton.slotVisible(position > 0)
+            }
+            #endif
+            primaryButton
+                .frame(maxWidth: ctaWidth)
+                .focused($focusedControl, equals: .primary)
+        }
+        #if os(iOS)
+        .frame(maxWidth: proseWidth)
+        #endif
+    }
+
     private var primaryTitle: String {
+        if mergesToMakeRoom { return loc.localized(WhatsNewMenuOffers.acceptAndMergeKey) }
         if offerPending { return loc.localized("whatsNew.offer.accept") }
         return loc.localized(isLast ? "whatsNew.done" : "whatsNew.next")
+    }
+
+    /// ONE button whose title and action switch: two views swapped under
+    /// focus let tvOS drop focus onto « Précédent » while `index` moves in
+    /// the same transaction. The iPhone / iPad exception: « Activer et
+    /// regrouper » (on its own row, `mergeFooterButtons`) falls back to
+    /// « Activer » when even the whole row is too narrow (very large text) —
+    /// a shorter label, never a truncation — read by VoiceOver as one button
+    /// with the full label (a
+    /// `ViewThatFits` keeps its unchosen child in the accessibility tree).
+    /// tvOS never gets there (its bar always has room for « TV ») and keeps
+    /// the one button.
+    @ViewBuilder
+    private var primaryButton: some View {
+        #if os(iOS)
+        if mergesToMakeRoom {
+            ViewThatFits(in: .horizontal) {
+                CinemaButton(title: primaryTitle, style: .accent) { acceptOffer() }
+                CinemaButton(title: loc.localized("whatsNew.offer.accept"), style: .accent) { acceptOffer() }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(primaryTitle)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { acceptOffer() }
+        } else {
+            CinemaButton(title: primaryTitle, style: .accent) {
+                if offerPending { acceptOffer() } else { advance() }
+            }
+        }
+        #else
+        CinemaButton(title: primaryTitle, style: .accent) {
+            if offerPending { acceptOffer() } else { advance() }
+        }
+        #endif
     }
 
     private var declineButton: some View {

@@ -84,6 +84,11 @@ struct WhatsNewMenuSnapshot: Equatable, Sendable {
     /// (`MenuTabPolicy.offersLiveTvInBar` — the hub frees the slot), or the
     /// active custom list has room for it (`enableLimit`).
     let liveTvSlotFree: Bool
+    /// The hub off, accepting would put « TV » in the bar ONCE the hub is on
+    /// — it frees the slot: the default bar (`offersLiveTvInBar` with the
+    /// hub), or a « type de contenu » list with Films AND Séries in the bar
+    /// (owner, 02/12: « l'activer et fusionner en même temps »).
+    let liveTvSlotFreeWithHub: Bool
     /// The account can set Live TV up (`LiveTvSettingsVisibility.canManage`):
     /// without Live TV on the server, the « TV » page is for it alone.
     let liveTvCanManage: Bool
@@ -97,6 +102,9 @@ struct WhatsNewMenuSnapshot: Equatable, Sendable {
 enum WhatsNewMenuOfferState: Equatable, Sendable {
     /// « Activer » / « Non merci ».
     case pending
+    /// « Activer et regrouper » / « Non merci »: no room for « TV » as the
+    /// bar is, but the hub frees it — one answer turns both on.
+    case pendingWithHub
     /// Already on: a plain page with the « ✓ Activé » chip.
     case enabled
     /// Nothing to switch on (Apple TV's default bar takes « TV » by itself):
@@ -108,8 +116,14 @@ enum WhatsNewMenuOfferState: Equatable, Sendable {
 
 /// The two menu offers' rules. Pure: every input is in the snapshot.
 enum WhatsNewMenuOffers {
+    /// « Le menu est plein : faites de la place dans … » — no merge can free
+    /// a slot.
     static let fullNoteKey = "whatsNew.offer.liveTvTab.full"
-    static let fullCustomNoteKey = "whatsNew.offer.liveTvTab.full.custom"
+    /// The line under `.pendingWithHub`'s body: Films and Séries will be
+    /// merged to make room.
+    static let mergeNoteKey = "whatsNew.offer.liveTvTab.merge"
+    /// `.pendingWithHub`'s button (« Activer et regrouper »).
+    static let acceptAndMergeKey = "whatsNew.offer.acceptAndMerge"
 
     /// `nil` for a page that is not shown to this menu at all — and for an
     /// offer that is not a menu offer (the caller leaves those alone).
@@ -123,8 +137,11 @@ enum WhatsNewMenuOffers {
     ///   (`MenuTabPolicy.defaultIDs`: a request changes nothing there), so the
     ///   page would announce a tab that does not come (owner, 02/12, final
     ///   review M1); Apple TV's default bar takes « TV » by itself → `.announcement`; in
-    ///   the bar → `.enabled`; room for it → `.pending`; else `.blocked`, the
-    ///   default bar's line naming the hub, a custom bar's naming the editor.
+    ///   the bar → `.enabled`; room for it → `.pending`; room once the hub is
+    ///   on → `.pendingWithHub` (« Activer et regrouper », owner 02/12 — also
+    ///   after « Non merci » on the hub page, or in a reel without it); else
+    ///   `.blocked`, the line naming the editor (only a custom menu gets
+    ///   there: the default bar always has the hub to free its slot).
     static func state(for offer: WhatsNewOffer, menu: WhatsNewMenuSnapshot) -> WhatsNewMenuOfferState? {
         switch offer {
         case .libraryHub:
@@ -136,7 +153,8 @@ enum WhatsNewMenuOffers {
             if menu.isSixSlot && menu.mode == .default { return menu.liveTvAvailable ? .announcement : nil }
             if menu.liveTvShown { return .enabled }
             if menu.liveTvSlotFree { return .pending }
-            return .blocked(noteKey: menu.mode == .default ? fullNoteKey : fullCustomNoteKey)
+            if !menu.libraryHub && menu.liveTvSlotFreeWithHub { return .pendingWithHub }
+            return .blocked(noteKey: fullNoteKey)
         case .seasonalTheme, .deviceLanguage, .appLanguage:
             return nil
         }
