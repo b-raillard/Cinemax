@@ -127,3 +127,118 @@ enum WhatsNewLaunchWait {
         return deadlinePassed ? .defer : .wait
     }
 }
+
+/// Owner, 02/12: « chaque profil une fois ». The reel stays once per INSTALL
+/// (`whatsNew.lastSeenVersion`); its MENU offers (the hub and « TV » pages,
+/// `WhatsNewMenuOffers.isMenuOffer`) are ALSO owed once per account — the
+/// server + user key the menu profile is stored under — so the first profile
+/// to open a new version no longer consumes them for everyone. Pure, but for
+/// the two storage helpers at the bottom (a `defaults:` seam).
+///
+/// Storage: `whatsNew.offersSeenByAccount`, a dictionary account key → the
+/// installed version stamped when that account saw (or was silently
+/// stamped for) its offers; `whatsNew.offersBaseline`, the version of the
+/// install's FIRST run, written once — an install met at ≥ 2.9.0 never
+/// showed the reel, so its accounts owe nothing from before it. An upgraded
+/// install has no baseline: its accounts owe every menu offer up to the
+/// installed version (in practice, 2.9.0's two).
+enum WhatsNewAccountOffers {
+    /// What the launch does. `pages` empty: nothing shown, the stamps are
+    /// written at once. Otherwise they are written when the reel closes —
+    /// never for a reel that could not be presented.
+    struct Decision: Equatable {
+        /// The reel, its menu pages UNRESOLVED (the pager reads the menu live):
+        /// the install's pages since its stamp, then the menu offers this
+        /// account still owes that are not among them (older, so after).
+        let pages: [WhatsNewPage]
+        let stampsInstall: Bool
+        let stampsAccount: Bool
+        /// A first run: `whatsNew.offersBaseline` is written if absent.
+        let setsBaseline: Bool
+
+        static let none = Self(pages: [], stampsInstall: false, stampsAccount: false, setsBaseline: false)
+    }
+
+    /// The stamps a presented reel writes when it closes: the install's,
+    /// and the account it was decided for — captured at decision time, never
+    /// whichever account is on at close.
+    struct OwedStamps: Equatable {
+        let install: Bool
+        let account: String?
+    }
+
+    /// - Parameters:
+    ///   - resolveInstall: the install-dependent resolution of the install's
+    ///     pages (`WhatsNewCatalogue.resolvingOffers`).
+    ///   - resolveMenu: the menu's reading (`WhatsNewMenuOffers.resolving`) —
+    ///     used ONLY to tell whether anything would be shown. A page counts as
+    ///     applicable when it resolves at all for this menu, « ✓ Activé » and
+    ///     announcements included.
+    static func decide( // swiftlint:disable:this function_parameter_count
+        lastSeenVersion: String?, accountStamp: String?, baseline: String?, installed: ServerVersion?,
+        isFirstRun: Bool, isSignedIn: Bool, catalogue: [WhatsNewRelease] = WhatsNewCatalogue.releases,
+        platform: WhatsNewPlatform = .current,
+        resolveInstall: ([WhatsNewPage]) -> [WhatsNewPage] = { $0 },
+        resolveMenu: ([WhatsNewPage]) -> [WhatsNewPage] = { $0 }
+    ) -> Decision {
+        guard let installed else { return .none }
+        if isFirstRun {
+            return Decision(pages: [], stampsInstall: true, stampsAccount: isSignedIn, setsBaseline: true)
+        }
+        var reel: [WhatsNewPage] = []
+        var stampsInstall = false
+        let lastSeen = lastSeenVersion.flatMap(ServerVersion.init)
+        if lastSeen.map({ $0 < installed }) ?? true {
+            reel = resolveInstall(WhatsNewCatalogue.pages(since: lastSeen, upTo: installed, in: catalogue, platform: platform))
+            stampsInstall = true
+        }
+        if isSignedIn {
+            let owed = owedPages(accountStamp: accountStamp, baseline: baseline, installed: installed,
+                                 catalogue: catalogue, platform: platform)
+            for page in owed where !reel.contains(where: { $0.id == page.id }) { reel.append(page) }
+        }
+        let shown = resolveMenu(reel)
+        return Decision(pages: shown.isEmpty ? [] : reel, stampsInstall: stampsInstall,
+                        stampsAccount: isSignedIn, setsBaseline: false)
+    }
+
+    /// The menu-offer pages an account still owes, unresolved: those of the
+    /// releases after its stamp — or, unstamped, after the install's
+    /// baseline — up to the installed version. Also the launch wait's
+    /// candidates (a « TV » page among them waits for Live TV's answer).
+    static func owedPages(
+        accountStamp: String?, baseline: String?, installed: ServerVersion?,
+        catalogue: [WhatsNewRelease] = WhatsNewCatalogue.releases, platform: WhatsNewPlatform = .current
+    ) -> [WhatsNewPage] {
+        guard let installed else { return [] }
+        let since = (accountStamp ?? baseline).flatMap(ServerVersion.init)
+        if let since, since >= installed { return [] }
+        return WhatsNewCatalogue.pages(since: since, upTo: installed, in: catalogue, platform: platform)
+            .filter { $0.offer.map(WhatsNewMenuOffers.isMenuOffer) ?? false }
+    }
+
+    // MARK: Storage
+
+    static func stamp(for account: String, in defaults: UserDefaults) -> String? {
+        stamps(in: defaults)[account]
+    }
+
+    static func setStamp(_ version: String, for account: String, in defaults: UserDefaults) {
+        var all = stamps(in: defaults)
+        all[account] = version
+        defaults.set(all, forKey: SettingsKey.whatsNewOffersSeenByAccount)
+    }
+
+    static func baseline(in defaults: UserDefaults) -> String? {
+        defaults.string(forKey: SettingsKey.whatsNewOffersBaseline)
+    }
+
+    static func setBaselineIfAbsent(_ version: String, in defaults: UserDefaults) {
+        guard baseline(in: defaults) == nil else { return }
+        defaults.set(version, forKey: SettingsKey.whatsNewOffersBaseline)
+    }
+
+    private static func stamps(in defaults: UserDefaults) -> [String: String] {
+        defaults.dictionary(forKey: SettingsKey.whatsNewOffersSeenByAccount) as? [String: String] ?? [:]
+    }
+}

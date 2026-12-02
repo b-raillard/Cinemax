@@ -1065,3 +1065,101 @@ struct WhatsNew290Tests {
         #expect(overshoot.allSatisfy { $0.opacity >= 0 && $0.opacity <= 1 })
     }
 }
+
+/// Owner, 02/12: « chaque profil une fois ». The reel stays once per INSTALL;
+/// its two menu offers (hub, « TV ») are owed once per ACCOUNT on top.
+@Suite("Offres du menu, une fois par profil")
+struct WhatsNewAccountOfferTests {
+    private let hub = WhatsNewPage(id: "hub", illustration: .playOn, offer: .libraryHub)
+    private let tv = WhatsNewPage(id: "tv", illustration: .playOn, offer: .liveTvTab)
+    private let plain = WhatsNewPage(id: "plain", illustration: .playOn)
+    private let later = WhatsNewPage(id: "later", illustration: .playOn)
+    private var catalogue: [WhatsNewRelease] {
+        [WhatsNewRelease(version: ServerVersion(9, 0, 0), pages: [hub, tv, plain])]
+    }
+    private let v9 = ServerVersion(9, 0, 0)
+
+    // swiftlint:disable:next function_parameter_count
+    private func decide(lastSeen: String?, account: String?, baseline: String? = nil, installed: ServerVersion? = nil,
+                        firstRun: Bool = false, signedIn: Bool = true,
+                        catalogue: [WhatsNewRelease]? = nil,
+                        menu: @escaping ([WhatsNewPage]) -> [WhatsNewPage] = { $0 }) -> WhatsNewAccountOffers.Decision {
+        WhatsNewAccountOffers.decide(
+            lastSeenVersion: lastSeen, accountStamp: account, baseline: baseline, installed: installed ?? v9,
+            isFirstRun: firstRun, isSignedIn: signedIn, catalogue: catalogue ?? self.catalogue, platform: .iOS,
+            resolveMenu: menu)
+    }
+
+    @Test("Premier profil d'une installation mise à jour : la bobine entière, deux tampons")
+    func firstProfileGetsTheWholeReel() {
+        let decision = decide(lastSeen: "8.0.0", account: nil)
+        #expect(decision.pages == [hub, tv, plain])
+        #expect(decision.stampsInstall && decision.stampsAccount && !decision.setsBaseline)
+    }
+
+    @Test("Profil suivant, installation déjà tamponnée : les seules pages d'offre")
+    func nextProfileGetsTheOffersOnly() {
+        let decision = decide(lastSeen: "9.0.0", account: nil)
+        #expect(decision.pages == [hub, tv])
+        #expect(!decision.stampsInstall && decision.stampsAccount)
+        // A profile that has seen them: nothing.
+        #expect(decide(lastSeen: "9.0.0", account: "9.0.0").pages.isEmpty)
+    }
+
+    @Test("Aucune offre applicable à ce menu : rien n'est montré, le compte est tamponné")
+    func noApplicableOfferStampsSilently() {
+        let decision = decide(lastSeen: "9.0.0", account: nil, menu: { $0.filter { $0.offer != .libraryHub && $0.offer != .liveTvTab } })
+        #expect(decision.pages.isEmpty)
+        #expect(decision.stampsAccount && !decision.stampsInstall)
+        // Only « TV » left (« par bibliothèque »): the short reel is that page.
+        let tvOnly = decide(lastSeen: "9.0.0", account: nil, menu: { $0.filter { $0.offer != .libraryHub } })
+        #expect(tvOnly.pages == [hub, tv])
+    }
+
+    /// Ruling: an install whose FIRST run is at ≥ 2.9.0 never showed the
+    /// reel — its accounts get no offer page either.
+    @Test("Premier lancement : tampon silencieux et ligne de base, ses comptes n'ont pas d'offres")
+    func firstRunSetsTheBaseline() {
+        let first = decide(lastSeen: nil, account: nil, firstRun: true, signedIn: false)
+        #expect(first.pages.isEmpty && first.stampsInstall && first.setsBaseline && !first.stampsAccount)
+        #expect(decide(lastSeen: "9.0.0", account: nil, baseline: "9.0.0").pages.isEmpty)
+    }
+
+    /// The trap the review named: a LATER release's reel must not stamp a
+    /// profile that never saw the 2.9.0 offers — they ride along, after it.
+    @Test("Une version suivante n'efface pas les offres dues à un profil")
+    func laterReleaseCarriesTheOwedOffers() {
+        let catalogue = self.catalogue + [WhatsNewRelease(version: ServerVersion(10, 0, 0), pages: [later])]
+        let decision = decide(lastSeen: "9.0.0", account: nil, installed: ServerVersion(10, 0, 0), catalogue: catalogue)
+        #expect(decision.pages == [later, hub, tv])
+        #expect(decision.stampsInstall && decision.stampsAccount)
+        // The profile that saw them at 9.0.0 gets the new page alone.
+        #expect(decide(lastSeen: "9.0.0", account: "9.0.0", installed: ServerVersion(10, 0, 0), catalogue: catalogue).pages
+                == [later])
+    }
+
+    @Test("Les pages dues au compte sont aussi celles que l'attente du lancement regarde")
+    func owedPagesAreCandidates() {
+        #expect(WhatsNewAccountOffers.owedPages(accountStamp: nil, baseline: nil, installed: v9, catalogue: catalogue,
+                                                platform: .iOS) == [hub, tv])
+        #expect(WhatsNewAccountOffers.owedPages(accountStamp: "9.0.0", baseline: nil, installed: v9, catalogue: catalogue,
+                                                platform: .iOS).isEmpty)
+        #expect(WhatsNewAccountOffers.owedPages(accountStamp: nil, baseline: "9.0.0", installed: v9, catalogue: catalogue,
+                                                platform: .iOS).isEmpty)
+        // A downgrade replays nothing.
+        #expect(WhatsNewAccountOffers.owedPages(accountStamp: "10.0.0", baseline: nil, installed: v9, catalogue: catalogue,
+                                                platform: .iOS).isEmpty)
+    }
+
+    @Test("Les tampons de compte sont rangés par compte, sur des réglages isolés")
+    func stampsArePerAccount() {
+        let defaults = UserDefaults.isolatedForTesting()
+        #expect(WhatsNewAccountOffers.stamp(for: "a", in: defaults) == nil)
+        WhatsNewAccountOffers.setStamp("9.0.0", for: "a", in: defaults)
+        #expect(WhatsNewAccountOffers.stamp(for: "a", in: defaults) == "9.0.0")
+        #expect(WhatsNewAccountOffers.stamp(for: "b", in: defaults) == nil)
+        WhatsNewAccountOffers.setBaselineIfAbsent("9.0.0", in: defaults)
+        WhatsNewAccountOffers.setBaselineIfAbsent("10.0.0", in: defaults)
+        #expect(WhatsNewAccountOffers.baseline(in: defaults) == "9.0.0")
+    }
+}

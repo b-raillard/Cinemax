@@ -219,6 +219,13 @@ enum SettingsKey {
     /// two are told apart by `OnboardingPolicy.shouldShow`, never by this being
     /// missing. Read and written only through `WhatsNewPolicy`.
     static let whatsNewLastSeenVersion = "whatsNew.lastSeenVersion"
+    /// Account key (server + user) → the installed version stamped when that
+    /// account saw its « Quoi de neuf » MENU offers (owner, 02/12: once per
+    /// profile). Read and written only through `WhatsNewAccountOffers`.
+    static let whatsNewOffersSeenByAccount = "whatsNew.offersSeenByAccount"
+    /// The install's first-run version, written once: its accounts owe no
+    /// menu offer from before it. Only through `WhatsNewAccountOffers`.
+    static let whatsNewOffersBaseline = "whatsNew.offersBaseline"
 
     // App update check — all four written only through `AppUpdateChecker`.
     /// When the App Store was last asked (seconds since 1970, `0` = never).

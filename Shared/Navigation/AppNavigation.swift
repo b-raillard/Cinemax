@@ -123,6 +123,13 @@ struct AppNavigation: View {
     /// `isFirstRun` of a launch whose reel waits for « Qui regarde ? »
     /// (tvOS): decided by `decidePendingWhatsNew` once a profile is chosen.
     @State private var pendingWhatsNewFirstRun: Bool?
+    /// The stamps the reel on screen writes when it closes (the account it
+    /// was decided for included).
+    @State private var whatsNewOwedStamps: WhatsNewAccountOffers.OwedStamps?
+    /// One decision at a time: a trigger arriving while one runs (a sign-in
+    /// right after the account switch that started it) asks for one more run.
+    @State private var whatsNewDeciding = false
+    @State private var whatsNewDecisionRequested = false
     /// Empty string = never stamped. See the key's own note: absent is NOT
     /// "first run" — it is also every install upgrading from a build that
     /// predates the reel, which is exactly who it exists for.
@@ -216,9 +223,17 @@ struct AppNavigation: View {
     /// A method, not `body` (type-checker limit).
     private func decideWhatsNew(isFirstRun: Bool) async {
         let installedVersion = AppUpdateChecker.installedVersion
+        let defaults = UserDefaults.standard
+        // The install's pages AND the menu offers the account on still owes
+        // (owner, 02/12: once per profile) — a « TV » page among either makes
+        // the launch wait for Live TV's answer.
         let candidates = WhatsNewCatalogue.pages(
             since: (whatsNewLastSeen.isEmpty ? nil : whatsNewLastSeen).flatMap(ServerVersion.init),
             upTo: installedVersion ?? ServerVersion(0, 0, 0))
+            + WhatsNewAccountOffers.owedPages(
+                accountStamp: (appState.activeAccountKey ?? appState.activeServerId)
+                    .flatMap { WhatsNewAccountOffers.stamp(for: $0, in: defaults) },
+                baseline: WhatsNewAccountOffers.baseline(in: defaults), installed: installedVersion)
         let deadline = ContinuousClock.now + WhatsNewLaunchWait.timeout
         waiting: while true {
             let menuMatches = menuConfig.activeProfileId == (appState.activeAccountKey ?? appState.activeServerId)
@@ -246,35 +261,46 @@ struct AppNavigation: View {
                 }
             }
         }
-        let lastSeen = whatsNewLastSeen.isEmpty ? nil : whatsNewLastSeen
+        // The account the reel is decided for — the one its stamp goes to.
+        let account = appState.activeAccountKey ?? appState.activeServerId
         // The menu pages are kept UNRESOLVED for the pager, which reads the
         // menu live; the strict reading only decides whether there is a reel
         // at all, so it is never empty.
-        var reelPages: [WhatsNewPage] = []
-        switch WhatsNewPolicy.decide(
-            lastSeenVersion: lastSeen,
+        let decision = WhatsNewAccountOffers.decide(
+            lastSeenVersion: whatsNewLastSeen.isEmpty ? nil : whatsNewLastSeen,
+            accountStamp: account.flatMap { WhatsNewAccountOffers.stamp(for: $0, in: defaults) },
+            baseline: WhatsNewAccountOffers.baseline(in: defaults),
             installed: installedVersion,
             isFirstRun: isFirstRun,
-            resolve: { [loc, menuConfig] pages in
-                reelPages = WhatsNewCatalogue.resolvingOffers(
-                    pages, appLanguage: loc.languageCode, preferredLanguages: AppLanguage.deviceLanguages()
-                )
-                return WhatsNewMenuOffers.resolving(reelPages, menu: menuConfig.whatsNewSnapshot)
-            }
-        ) {
-        case .nothing:
-            break
-        case .stampOnly:
-            // A genuine first run, or a version shipping no pages at all.
-            // Moving the stamp is what stops the NEXT version's launch
-            // handing the user everything accumulated since — including
-            // announcements for a version they started on.
-            if let stamp = WhatsNewPolicy.stamp(installed: installedVersion) {
-                whatsNewLastSeen = stamp
-            }
-        case .show:
-            await presentWhatsNew(reelPages, isFirstRun: isFirstRun)
+            isSignedIn: appState.isAuthenticated && account != nil,
+            resolveInstall: { [loc] pages in
+                WhatsNewCatalogue.resolvingOffers(
+                    pages, appLanguage: loc.languageCode, preferredLanguages: AppLanguage.deviceLanguages())
+            },
+            resolveMenu: { [menuConfig] pages in WhatsNewMenuOffers.resolving(pages, menu: menuConfig.whatsNewSnapshot) }
+        )
+        if decision.setsBaseline, let stamp = WhatsNewPolicy.stamp(installed: installedVersion) {
+            WhatsNewAccountOffers.setBaselineIfAbsent(stamp, in: defaults)
         }
+        let stamps = WhatsNewAccountOffers.OwedStamps(
+            install: decision.stampsInstall, account: decision.stampsAccount ? account : nil)
+        if decision.pages.isEmpty {
+            // A genuine first run, a version shipping no pages at all, or
+            // nothing that applies to this menu: stamped at once. Moving the
+            // stamp is what stops the NEXT version's launch handing the user
+            // everything accumulated since.
+            writeWhatsNewStamps(stamps)
+        } else {
+            await presentWhatsNew(decision.pages, stamps: stamps, isFirstRun: isFirstRun)
+        }
+    }
+
+    /// The one writer of both stamps — the install's version, and the
+    /// account's menu offers (`WhatsNewAccountOffers`).
+    private func writeWhatsNewStamps(_ stamps: WhatsNewAccountOffers.OwedStamps) {
+        guard let stamp = WhatsNewPolicy.stamp(installed: AppUpdateChecker.installedVersion) else { return }
+        if stamps.install { whatsNewLastSeen = stamp }
+        if let account = stamps.account { WhatsNewAccountOffers.setStamp(stamp, for: account, in: .standard) }
     }
 
     /// Shows a decided reel once the main window is free — no player, sheet,
@@ -284,7 +310,9 @@ struct AppNavigation: View {
     /// closes, an update alert for the instant « Plus tard » takes. Still in
     /// the way at the deadline: owed to the next foreground (or launch),
     /// never stamped, never shown over it.
-    private func presentWhatsNew(_ pages: [WhatsNewPage], isFirstRun: Bool) async {
+    private func presentWhatsNew(
+        _ pages: [WhatsNewPage], stamps: WhatsNewAccountOffers.OwedStamps, isFirstRun: Bool
+    ) async {
         let deadline = ContinuousClock.now + WhatsNewLaunchWait.presentationGrace
         while true {
             switch WhatsNewLaunchWait.presentationStep(
@@ -294,6 +322,7 @@ struct AppNavigation: View {
                 deadlinePassed: ContinuousClock.now >= deadline
             ) {
             case .decide:
+                whatsNewOwedStamps = stamps
                 whatsNewPages = pages
                 return
             case .defer:
@@ -311,21 +340,36 @@ struct AppNavigation: View {
     }
 
     /// A reel decision still owed — held back by « Qui regarde ? », a
-    /// signed-out launch or a presentation in the way — runs now, once: from
-    /// the picker's completion, a sign-in and a return to the foreground.
+    /// signed-out launch, a presentation in the way, or an account switched
+    /// to — runs now, once: from the picker's completion, a sign-in, an
+    /// account change and a return to the foreground. Never while a reel is
+    /// up; while a decision runs, it asks for one more run after it.
     private func decidePendingWhatsNew() {
-        guard !showWhoIsWatching, let isFirstRun = pendingWhatsNewFirstRun else { return }
+        guard !showWhoIsWatching, whatsNewPages.isEmpty, let isFirstRun = pendingWhatsNewFirstRun else { return }
+        guard !whatsNewDeciding else { whatsNewDecisionRequested = true; return }
         pendingWhatsNewFirstRun = nil
-        Task { await decideWhatsNew(isFirstRun: isFirstRun) }
+        runWhatsNewDecision(isFirstRun: isFirstRun)
     }
 
-    /// Records that this build's « Quoi de neuf » has been seen, and closes it.
-    /// ONE writer for both exits — the reel finishing and the cover being
-    /// dismissed — so the two can never disagree about the stamp.
-    private func finishWhatsNew() {
-        if let stamp = WhatsNewPolicy.stamp(installed: AppUpdateChecker.installedVersion) {
-            whatsNewLastSeen = stamp
+    private func runWhatsNewDecision(isFirstRun: Bool) {
+        whatsNewDeciding = true
+        Task {
+            await decideWhatsNew(isFirstRun: isFirstRun)
+            whatsNewDeciding = false
+            if whatsNewDecisionRequested {
+                whatsNewDecisionRequested = false
+                decidePendingWhatsNew()
+            }
         }
+    }
+
+    /// Records that the reel has been seen — the install's version and the
+    /// account it was decided for — and closes it. ONE writer for both exits
+    /// — the reel finishing and the cover being dismissed — so the two can
+    /// never disagree about the stamps.
+    private func finishWhatsNew() {
+        if let stamps = whatsNewOwedStamps { writeWhatsNewStamps(stamps) }
+        whatsNewOwedStamps = nil
         whatsNewPages = []
     }
 
@@ -565,7 +609,7 @@ struct AppNavigation: View {
         if picksProfile {
             pendingWhatsNewFirstRun = isFirstRun
         } else {
-            Task { await decideWhatsNew(isFirstRun: isFirstRun) }
+            runWhatsNewDecision(isFirstRun: isFirstRun)
         }
         #if os(iOS)
         // The rating request's launch moment, for whoever never closes a
@@ -794,6 +838,10 @@ struct AppNavigation: View {
         menuConfig.activate(accountKey: newKey,
                             serverId: appState.activeServerId,
                             knownProfileIds: appState.knownMenuProfileIds)
+        // Each profile owes its menu offers once (owner, 02/12): the account
+        // now on is decided — after « Qui regarde ? », once signed in.
+        if pendingWhatsNewFirstRun == nil { pendingWhatsNewFirstRun = false }
+        decidePendingWhatsNew()
         // No-op once the legacy search history has found its server.
         SearchHistoryStore.migrateLegacyIfNeeded(into: appState.activeServerId)
         // Accent and light/dark follow the account. `AppState` already
