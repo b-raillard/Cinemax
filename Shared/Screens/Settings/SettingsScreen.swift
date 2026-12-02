@@ -296,15 +296,11 @@ struct SettingsScreen: View {
         LiveTvSettingsVisibility.canManage(LiveTvStore.currentPolicy(appState))
     }
 
-    /// « TV en direct »: wherever Live TV is available, and to a manager on
-    /// iPhone / iPad whose server has no channel yet (Conflict C3). A capped
-    /// profile reads `isAvailable == false` (the store applies both caps).
+    /// « TV en direct »: wherever Live TV is available, and to a manager
+    /// whose server has no channel yet (Conflict C3), on both platforms. A
+    /// capped profile reads `isAvailable == false` (the store applies both caps).
     var showsLiveTVCategory: Bool {
-        #if os(tvOS)
-        LiveTvSettingsVisibility.showsCategory(available: liveTv.isAvailable, canManage: canManageLiveTv, isTVOS: true)
-        #else
-        LiveTvSettingsVisibility.showsCategory(available: liveTv.isAvailable, canManage: canManageLiveTv, isTVOS: false)
-        #endif
+        LiveTvSettingsVisibility.showsCategory(available: liveTv.isAvailable, canManage: canManageLiveTv)
     }
 
     /// The « Seerr » entry's bubble: « 3 », « 99+ », or nothing

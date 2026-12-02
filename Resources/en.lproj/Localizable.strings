@@ -408,6 +408,8 @@
 "admin.liveTv.add.name" = "Name (optional)";
 "admin.liveTv.add.namePlaceholder" = "My list";
 "admin.liveTv.add.streams" = "Simultaneous streams";
+"admin.liveTv.add.streams.increase" = "One more stream";
+"admin.liveTv.add.streams.decrease" = "One fewer stream";
 "admin.liveTv.add.streamsUnlimited" = "Unlimited";
 "admin.liveTv.add.streamsHint" = "How many channels the server may open at once. “Unlimited” if the list sets none.";
 "admin.liveTv.add.submit" = "Add";
@@ -837,7 +839,6 @@
 "settings.liveTv" = "Live TV";
 "settings.liveTv.favourites" = "Favorite channels";
 "settings.liveTv.sources" = "Sources and guide";
-"settings.liveTv.sources.tvNote" = "Sources and the guide are set up in JellyGlass on iPhone or iPad, or in Jellyfin's web interface.";
 "settings.playback.languages" = "Languages";
 "settings.playback.languages.none" = "None";
 "settings.interface.menu" = "Main Menu";

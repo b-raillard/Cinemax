@@ -567,8 +567,8 @@ struct LiveTvScreen: View {
 
 /// The « TV » tab a user ASKED for, on a server without Live TV (spec § 9,
 /// `LiveTvStore.showsAbsentState` — a definite no, never an unknown): what is
-/// missing, « Configurer » for a manager (→ Réglages → « TV en direct »,
-/// iPhone and iPad for now — `LiveTvSettingsVisibility.showsConfigure`) and
+/// missing, « Configurer » for a manager (→ Réglages → « TV en direct », on
+/// every platform — `LiveTvSettingsVisibility.showsConfigure`) and
 /// « Retirer du menu » for everyone, confirmed by a dialog that says where to
 /// put the tab back; confirmed, the tab leaves the bar and the selection goes
 /// to Accueil (`MainTabView.repairSelection`). tvOS: the buttons are the
@@ -582,19 +582,18 @@ struct LiveTvAbsentState: View {
 
     @State private var confirmsRemoval = false
     #if os(tvOS)
-    /// tvOS: the removal confirmed in the dialog, waiting for the focus to be
-    /// back on « Retirer du menu » (see `confirmRemoval`).
+    /// tvOS: the removal confirmed in the dialog, waiting for the focus to
+    /// leave the dialog for one of the state's buttons (see `confirmRemoval`).
+    /// Armed only by a confirmation, disarmed by the removal itself and when
+    /// the state goes away — never left to fire on a later focus move.
     @State private var removalConfirmed = false
-    @FocusState private var removeHasFocus: Bool
-    #endif
+    @FocusState private var focusedButton: AbsentButton?
 
-    private var isTVOS: Bool {
-        #if os(tvOS)
-        true
-        #else
-        false
-        #endif
+    private enum AbsentButton: Hashable {
+        case configure
+        case remove
     }
+    #endif
 
     var body: some View {
         Group {
@@ -634,21 +633,21 @@ struct LiveTvAbsentState: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(spacing: CinemaSpacing.spacing3) {
-                if LiveTvSettingsVisibility.showsConfigure(canManage: canManage, isTVOS: isTVOS) {
+                if LiveTvSettingsVisibility.showsConfigure(canManage: canManage) {
                     CinemaButton(title: loc.localized("liveTv.absent.configure"), style: .accent) {
                         LiveTvSettingsRoute.open(appState: appState, settingsNav: settingsNav)
                     }
                     .fixedSize(horizontal: false, vertical: true)
+                    #if os(tvOS)
+                    .focused($focusedButton, equals: .configure)
+                    #endif
                 }
                 CinemaButton(title: loc.localized("liveTv.absent.remove"), style: .ghost) {
                     confirmsRemoval = true
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 #if os(tvOS)
-                .focused($removeHasFocus)
-                .onChange(of: removeHasFocus) { _, focused in
-                    if focused && removalConfirmed { remove() }
-                }
+                .focused($focusedButton, equals: .remove)
                 #endif
                 // On the button: iOS draws the dialog as a popover pointing
                 // at what opened it.
@@ -664,6 +663,12 @@ struct LiveTvAbsentState: View {
             .padding(.top, CinemaSpacing.spacing2)
             #if os(tvOS)
             .focusSection()
+            // Whichever button the focus comes back to after the dialog —
+            // « Configurer » shows on tvOS too since lot 6.
+            .onChange(of: focusedButton) { _, button in
+                if button != nil && removalConfirmed { remove() }
+            }
+            .onDisappear { removalConfirmed = false }
             #endif
         }
         .padding(.horizontal, CinemaSpacing.spacing6)
@@ -692,16 +697,18 @@ struct LiveTvAbsentState: View {
     }
 
     /// The dialog's confirmation. iOS removes at once. tvOS removes once the
-    /// focus is back on « Retirer du menu »: removed while the dialog still
+    /// focus has left the dialog for one of the state's buttons — whichever
+    /// (« Configurer » or « Retirer du menu »): removed while the dialog still
     /// held the focus, the tab left a bar that never got the focus back, and
     /// its unfocused highlight stayed on the tab that slid into « TV »'s slot
     /// (UIKit's own selection was already Accueil — measured with a probe on
     /// `UITabBarController`; removed from the page, the focus falls into the
-    /// bar on Accueil and the highlight follows).
+    /// bar on Accueil and the highlight follows). Exactly once: `remove()`
+    /// disarms; a cancel never arms; leaving the state disarms.
     private func confirmRemoval() {
         #if os(tvOS)
         removalConfirmed = true
-        if removeHasFocus { remove() }
+        if focusedButton != nil { remove() }
         #else
         remove()
         #endif

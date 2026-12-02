@@ -64,6 +64,9 @@ extension SettingsScreen {
                 if metrics.visibleHeight != tvLandingVisibleHeight { tvLandingVisibleHeight = metrics.visibleHeight }
             }
             .onChange(of: selectedCategory) { _, newValue in
+                // The sources page belongs to « TV en direct » alone: any
+                // other category (or none) closes it.
+                if newValue != .liveTV { settingsNav.liveTvSourcesPage = nil }
                 // When a category is closed (newValue == nil), bring the page
                 // back to the top so the tab bar resurfaces naturally.
                 if newValue == nil {
@@ -451,6 +454,10 @@ extension SettingsScreen {
                         settingsNav.requestsUserId = nil
                     } else if category == .requests, settingsNav.requestsPage != nil {
                         settingsNav.requestsPage = nil
+                    } else if category == .liveTV, canManageLiveTv, let page = settingsNav.liveTvSourcesPage {
+                        // TV en direct → Sources → its form: closed one
+                        // level at a time, like Menu.
+                        settingsNav.liveTvSourcesPage = page == .add ? .list : nil
                     } else {
                         selectedCategory = nil
                     }
@@ -725,29 +732,54 @@ extension SettingsScreen {
     // MARK: Live TV Detail (tvOS)
 
     /// Page « TV en direct »: « Chaînes favorites » (a full-screen cover,
-    /// `LiveTvFavouritesCover`), then — for a manager — a read-only line: tvOS
-    /// has no admin screens, the sources are set up on iPhone / iPad or on the
-    /// web. Only listed while Live TV is available (`showsLiveTVCategory`).
+    /// `LiveTvFavouritesCover`) while Live TV is available, then — for a
+    /// manager — the door to the sources, drawn IN PLACE of the rows
+    /// (`LiveTvSourcesTVPage`, its list then its form; Demandes' pattern).
+    /// Menu walks back through `.tvBackAction` only — form → list → the
+    /// category's rows — reading the level at the press (the closure is
+    /// captured once, at appear), and focus returns to the door. Gated on
+    /// `canManageLiveTv` too, so a stale page never stays on screen (or
+    /// registered) for an account that cannot manage.
+    @ViewBuilder
     var tvLiveTvDetail: some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
-            if liveTv.isAvailable {
-                tvActionRow(
-                    id: "liveTvFavourites",
-                    icon: "star",
-                    label: loc.localized("settings.liveTv.favourites"),
-                    showsChevron: true,
-                    action: { showLiveTvFavourites = true }
-                )
-            }
-            if LiveTvSettingsVisibility.showsSourcesNote(canManage: canManageLiveTv, isTVOS: true) {
-                Text(loc.localized("settings.liveTv.sources.tvNote"))
-                    .font(CinemaFont.label(.medium))
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, CinemaSpacing.spacing2)
+            if canManageLiveTv, let page = settingsNav.liveTvSourcesPage {
+                LiveTvSourcesTVPage(page: page)
+                    .tvBackAction { [settingsNav] in
+                        settingsNav.liveTvSourcesPage = settingsNav.liveTvSourcesPage == .add ? .list : nil
+                    }
+            } else {
+                if liveTv.isAvailable {
+                    tvActionRow(
+                        id: "liveTvFavourites",
+                        icon: "star",
+                        label: loc.localized("settings.liveTv.favourites"),
+                        showsChevron: true,
+                        action: { showLiveTvFavourites = true }
+                    )
+                }
+                if LiveTvSettingsVisibility.showsSourcesDoor(canManage: canManageLiveTv) {
+                    // No `ProFeatureAccess`, no badge: the sources are not a
+                    // Pro feature (Conflict C3).
+                    tvActionRow(
+                        id: Self.liveTvSourcesRowID,
+                        icon: "antenna.radiowaves.left.and.right",
+                        label: loc.localized("settings.liveTv.sources"),
+                        showsChevron: true,
+                        action: { settingsNav.liveTvSourcesPage = .list }
+                    )
+                }
             }
         }
+        // Back from the sources (Menu or the « ‹ TV en direct » row): focus
+        // returns to the door once the rows are drawn again.
+        .onChange(of: settingsNav.liveTvSourcesPage) { closed, now in
+            guard now == nil, closed != nil else { return }
+            Task { @MainActor in focusedItem = .toggle(Self.liveTvSourcesRowID) }
+        }
     }
+
+    static let liveTvSourcesRowID = "liveTvSources"
 
     // MARK: Debug Detail (tvOS)
 

@@ -8,10 +8,11 @@ import JellyfinAPI
 ///
 /// The category shows wherever Live TV is available (`LiveTvStore.isAvailable`,
 /// which already applies the app's and the server's age caps, R4) and ALSO to
-/// a manager on iPhone / iPad whose server has no channel yet — there it holds
-/// only the door to « Sources et guide » (Conflict C3: Administration is a Pro
-/// entry, so a free admin on an unconfigured server had no way in). tvOS has no
-/// admin screens: a manager reads a line saying where sources are set up.
+/// a manager whose server has no channel yet — there it holds only the door to
+/// the sources (Conflict C3: Administration is a Pro entry, so a free admin on
+/// an unconfigured server had no way in). Same rule on both platforms since
+/// lot 6: iPhone / iPad open `AdminLiveTvScreen`, Apple TV
+/// `LiveTvSourcesTVPage` — the one admin page tvOS has.
 enum LiveTvSettingsVisibility {
     /// An administrator whose policy ALSO grants Live TV management — the
     /// server refuses the source calls otherwise. Absent reads as no.
@@ -20,25 +21,21 @@ enum LiveTvSettingsVisibility {
         policy?.isAdministrator == true && policy?.enableLiveTvManagement == true
     }
 
-    nonisolated static func showsCategory(available: Bool, canManage: Bool, isTVOS: Bool) -> Bool {
-        available || (canManage && !isTVOS)
+    nonisolated static func showsCategory(available: Bool, canManage: Bool) -> Bool {
+        available || canManage
     }
 
-    /// « Sources et guide » → `AdminLiveTvScreen` (iOS only, never Pro-gated).
-    nonisolated static func showsSourcesDoor(canManage: Bool, isTVOS: Bool) -> Bool {
-        canManage && !isTVOS
-    }
-
-    /// tvOS: the read-only line `settings.liveTv.sources.tvNote`.
-    nonisolated static func showsSourcesNote(canManage: Bool, isTVOS: Bool) -> Bool {
-        canManage && isTVOS
+    /// The door to the sources (iOS « Sources et guide » → `AdminLiveTvScreen`,
+    /// tvOS → `LiveTvSourcesTVPage`), never Pro-gated.
+    nonisolated static func showsSourcesDoor(canManage: Bool) -> Bool {
+        canManage
     }
 
     /// « Configurer » in the « TV » tab's empty state (no Live TV on the
-    /// server): a manager, where Réglages → « TV en direct » holds the sources
-    /// door — iPhone and iPad for now (lot 6 brings the sources to Apple TV).
-    nonisolated static func showsConfigure(canManage: Bool, isTVOS: Bool) -> Bool {
-        canManage && !isTVOS
+    /// server): a manager, on every platform — Réglages → « TV en direct »
+    /// holds the sources door on both.
+    nonisolated static func showsConfigure(canManage: Bool) -> Bool {
+        canManage
     }
 }
 
@@ -53,6 +50,9 @@ enum LiveTvSettingsRoute {
         settingsNav.showsAppIconPage = false
         settingsNav.requestsUserId = nil
         settingsNav.requestsPage = nil
+        #if os(tvOS)
+        settingsNav.liveTvSourcesPage = nil
+        #endif
         settingsNav.selectedCategory = .liveTV
         appState.pendingDeepLinkTabId = MenuEntry.settingsID
     }
@@ -75,7 +75,7 @@ struct LiveTvSettingsScreen: View {
 
     private var showsDoor: Bool {
         LiveTvSettingsVisibility.showsSourcesDoor(
-            canManage: LiveTvSettingsVisibility.canManage(LiveTvStore.currentPolicy(appState)), isTVOS: false)
+            canManage: LiveTvSettingsVisibility.canManage(LiveTvStore.currentPolicy(appState)))
     }
 
     var body: some View {

@@ -36,5 +36,13 @@ final class SettingsNavCoordinator {
     /// user's page and before the category; iOS pushes the page instead.
     var requestsPage: RequestsPage?
 
+    #if os(tvOS)
+    /// tvOS: TV en direct → the sources page (`.list`), then its add form
+    /// (`.add`), drawn in place. Closed by Menu or the « ‹ TV en direct » row
+    /// one level at a time — form, list, then the category; iOS pushes
+    /// `AdminLiveTvScreen` instead.
+    var liveTvSourcesPage: LiveTvSourcesTVPage.Page?
+    #endif
+
     init() {}
 }

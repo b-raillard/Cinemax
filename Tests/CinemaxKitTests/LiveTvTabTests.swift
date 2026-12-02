@@ -1050,28 +1050,22 @@ struct LivePlayerFavouriteLabelTests {
 
 @Suite("Live TV settings visibility")
 struct LiveTvSettingsVisibilityTests {
-    /// The category: wherever Live TV is available, and also for a manager on
-    /// iPhone / iPad whose server has no channel yet (Conflict C3) — there it
-    /// holds only the door to « Sources et guide ». tvOS has no admin.
-    @Test func categoryShowsWhenAvailableOrForAnIOSManager() {
-        #expect(LiveTvSettingsVisibility.showsCategory(available: true, canManage: false, isTVOS: true))
-        #expect(LiveTvSettingsVisibility.showsCategory(available: true, canManage: false, isTVOS: false))
-        #expect(LiveTvSettingsVisibility.showsCategory(available: true, canManage: true, isTVOS: true))
-        #expect(LiveTvSettingsVisibility.showsCategory(available: false, canManage: true, isTVOS: false))
-        #expect(!LiveTvSettingsVisibility.showsCategory(available: false, canManage: true, isTVOS: true))
-        #expect(!LiveTvSettingsVisibility.showsCategory(available: false, canManage: false, isTVOS: false))
-        #expect(!LiveTvSettingsVisibility.showsCategory(available: false, canManage: false, isTVOS: true))
+    /// The category: wherever Live TV is available, and also for a manager
+    /// whose server has no channel yet (Conflict C3) — on both platforms since
+    /// lot 6 brought the sources to Apple TV; there it holds only the door to
+    /// the sources. Never a non-manager without Live TV.
+    @Test func categoryShowsWhenAvailableOrForAManager() {
+        #expect(LiveTvSettingsVisibility.showsCategory(available: true, canManage: false))
+        #expect(LiveTvSettingsVisibility.showsCategory(available: true, canManage: true))
+        #expect(LiveTvSettingsVisibility.showsCategory(available: false, canManage: true))
+        #expect(!LiveTvSettingsVisibility.showsCategory(available: false, canManage: false))
     }
 
-    /// The door is iOS-only and for a manager only; tvOS gets a read-only line.
-    @Test func sourcesDoorOnlyForAnIOSManager() {
-        #expect(LiveTvSettingsVisibility.showsSourcesDoor(canManage: true, isTVOS: false))
-        #expect(!LiveTvSettingsVisibility.showsSourcesDoor(canManage: true, isTVOS: true))
-        #expect(!LiveTvSettingsVisibility.showsSourcesDoor(canManage: false, isTVOS: false))
-        #expect(!LiveTvSettingsVisibility.showsSourcesDoor(canManage: false, isTVOS: true))
-        #expect(LiveTvSettingsVisibility.showsSourcesNote(canManage: true, isTVOS: true))
-        #expect(!LiveTvSettingsVisibility.showsSourcesNote(canManage: true, isTVOS: false))
-        #expect(!LiveTvSettingsVisibility.showsSourcesNote(canManage: false, isTVOS: true))
+    /// The door to the sources: a manager, on iPhone / iPad
+    /// (`AdminLiveTvScreen`) and on Apple TV (`LiveTvSourcesTVPage`) alike.
+    @Test func sourcesDoorForAManager() {
+        #expect(LiveTvSettingsVisibility.showsSourcesDoor(canManage: true))
+        #expect(!LiveTvSettingsVisibility.showsSourcesDoor(canManage: false))
     }
 
     /// The manager test, shared by both platforms (the admin view model's
@@ -1090,14 +1084,12 @@ struct LiveTvSettingsVisibilityTests {
         #expect(!LiveTvSettingsVisibility.canManage(nil))
     }
 
-    /// « Configurer » in the « TV » tab's empty state: a manager on iPhone /
-    /// iPad (Réglages → « TV en direct » holds the sources door there); not on
-    /// Apple TV until lot 6 brings the sources there; never a non-manager.
-    @Test func configureOnlyForAManagerOnIPhoneAndIPad() {
-        #expect(LiveTvSettingsVisibility.showsConfigure(canManage: true, isTVOS: false))
-        #expect(!LiveTvSettingsVisibility.showsConfigure(canManage: true, isTVOS: true))
-        #expect(!LiveTvSettingsVisibility.showsConfigure(canManage: false, isTVOS: false))
-        #expect(!LiveTvSettingsVisibility.showsConfigure(canManage: false, isTVOS: true))
+    /// « Configurer » in the « TV » tab's empty state: a manager, on every
+    /// platform (Réglages → « TV en direct » holds the sources door on both);
+    /// never a non-manager.
+    @Test func configureForAManager() {
+        #expect(LiveTvSettingsVisibility.showsConfigure(canManage: true))
+        #expect(!LiveTvSettingsVisibility.showsConfigure(canManage: false))
     }
 }
 

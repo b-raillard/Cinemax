@@ -130,6 +130,9 @@ enum SeerrArrivalWatcher {
         settingsNav.showsAppIconPage = false
         settingsNav.requestsUserId = nil
         settingsNav.requestsPage = nil
+        #if os(tvOS)
+        settingsNav.liveTvSourcesPage = nil
+        #endif
         settingsNav.selectedCategory = .requests
         appState.pendingDeepLinkTabId = MenuEntry.settingsID
     }
