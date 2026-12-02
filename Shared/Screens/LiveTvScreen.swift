@@ -583,7 +583,8 @@ struct LiveTvAbsentState: View {
     @State private var confirmsRemoval = false
     #if os(tvOS)
     /// tvOS: the removal confirmed in the dialog, waiting for the focus to
-    /// leave the dialog for one of the state's buttons (see `confirmRemoval`).
+    /// leave the dialog — for one of the state's buttons or the tab bar (see
+    /// `confirmRemoval`).
     /// Armed only by a confirmation, disarmed by the removal itself and when
     /// the state goes away — never left to fire on a later focus move.
     @State private var removalConfirmed = false
@@ -668,6 +669,12 @@ struct LiveTvAbsentState: View {
             .onChange(of: focusedButton) { _, button in
                 if button != nil && removalConfirmed { remove() }
             }
+            // …or the tab bar, if tvOS hands the focus there instead: the
+            // first focus update outside the dialog is the moment, never a
+            // later move.
+            .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { note in
+                if removalConfirmed && TVTopBarFocus.isInTopBar(note) == true { remove() }
+            }
             .onDisappear { removalConfirmed = false }
             #endif
         }
@@ -697,9 +704,11 @@ struct LiveTvAbsentState: View {
     }
 
     /// The dialog's confirmation. iOS removes at once. tvOS removes once the
-    /// focus has left the dialog for one of the state's buttons — whichever
-    /// (« Configurer » or « Retirer du menu »): removed while the dialog still
-    /// held the focus, the tab left a bar that never got the focus back, and
+    /// focus has left the dialog — for one of the state's buttons, whichever
+    /// (« Configurer » or « Retirer du menu »), or for the tab bar (a branch
+    /// never produced on the simulator: reasoned code): removed while the
+    /// dialog still held the focus, the tab left a bar that never got the
+    /// focus back, and
     /// its unfocused highlight stayed on the tab that slid into « TV »'s slot
     /// (UIKit's own selection was already Accueil — measured with a probe on
     /// `UITabBarController`; removed from the page, the focus falls into the

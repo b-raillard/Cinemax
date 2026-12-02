@@ -83,6 +83,39 @@ final class AdminLiveTvViewModel {
                              loc.localized("settings.interface"), loc.localized("settings.interface.menu"))
     }
 
+    // MARK: - How a source reads (both screens)
+
+    /// The row's glyph: a list for M3U, an antenna for a tuner.
+    static func icon(for kind: LiveTvSource.Kind) -> String {
+        switch kind {
+        case .m3u: "list.bullet.rectangle"
+        case .hdHomeRun, .other: "antenna.radiowaves.left.and.right"
+        }
+    }
+
+    /// « Liste M3U », « HDHomeRun », or the server's own name for the type.
+    static func typeLabel(for kind: LiveTvSource.Kind, loc: LocalizationManager) -> String {
+        switch kind {
+        case .m3u: loc.localized("admin.liveTv.type.m3u")
+        case .hdHomeRun: "HDHomeRun"
+        case .other(let name): name.isEmpty ? loc.localized("admin.liveTv.type.unknown") : name
+        }
+    }
+
+    /// « Flux illimités » at 0 (Jellyfin's no-limit), else the counted line.
+    static func streamsLabel(_ count: Int, loc: LocalizationManager) -> String {
+        count == 0 ? loc.localized("admin.liveTv.streams.unlimited") : loc.counted("admin.liveTv.streams", count)
+    }
+
+    /// The removal dialog's message: the name, or the address when the source
+    /// has none; a tuner's adds that it can only be re-added from the web.
+    static func removalMessage(for source: LiveTvSource, loc: LocalizationManager) -> String {
+        let name = source.friendlyName ?? source.url
+        let message = loc.localized("admin.liveTv.remove.message", name)
+        guard source.kind != .m3u else { return message }
+        return message + "\n\n" + loc.localized("admin.liveTv.remove.notReAddable")
+    }
+
     // MARK: - Load
 
     func load(using apiClient: any AdminAPI, loc: LocalizationManager) async {
@@ -107,7 +140,11 @@ final class AdminLiveTvViewModel {
         min(max(current + delta, 0), 99)
     }
 
+    /// Opens a fresh form — ignored while an add is in flight: resetting the
+    /// drafts then would rewrite the form of the request still running (Apple
+    /// TV can leave the form with Menu and come back to « Ajouter une source »).
     func beginAdd() {
+        guard !isAdding else { return }
         draftAddress = ""
         draftName = ""
         draftTunerCount = 0

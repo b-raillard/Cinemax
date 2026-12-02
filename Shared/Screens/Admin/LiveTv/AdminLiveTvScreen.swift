@@ -83,7 +83,7 @@ struct AdminLiveTvScreen: View {
                 viewModel.pendingRemoval = nil
             }
         } message: { source in
-            Text(removalMessage(for: source))
+            Text(AdminLiveTvViewModel.removalMessage(for: source, loc: loc))
         }
     }
 
@@ -141,7 +141,7 @@ struct AdminLiveTvScreen: View {
     private func sourceRow(_ source: LiveTvSource) -> some View {
         iOSSettingsRow {
             HStack(alignment: .top, spacing: CinemaSpacing.spacing3) {
-                iOSRowIcon(systemName: icon(for: source.kind), color: themeManager.accent)
+                iOSRowIcon(systemName: AdminLiveTvViewModel.icon(for: source.kind), color: themeManager.accent)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(source.friendlyName ?? source.url)
                         .font(CinemaFont.dynamicLabel(.large))
@@ -155,7 +155,7 @@ struct AdminLiveTvScreen: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     }
-                    Text("\(typeLabel(for: source.kind)) · \(streamsLabel(source.tunerCount))")
+                    Text("\(AdminLiveTvViewModel.typeLabel(for: source.kind, loc: loc)) · \(AdminLiveTvViewModel.streamsLabel(source.tunerCount, loc: loc))")
                         .font(CinemaFont.dynamicLabel(.small))
                         .foregroundStyle(CinemaColor.onSurfaceVariant)
                         .fixedSize(horizontal: false, vertical: true)
@@ -178,32 +178,6 @@ struct AdminLiveTvScreen: View {
                 .disabled(viewModel.isRemoving)
             }
         }
-    }
-
-    private func icon(for kind: LiveTvSource.Kind) -> String {
-        switch kind {
-        case .m3u: "list.bullet.rectangle"
-        case .hdHomeRun, .other: "antenna.radiowaves.left.and.right"
-        }
-    }
-
-    private func typeLabel(for kind: LiveTvSource.Kind) -> String {
-        switch kind {
-        case .m3u: loc.localized("admin.liveTv.type.m3u")
-        case .hdHomeRun: "HDHomeRun"
-        case .other(let name): name.isEmpty ? loc.localized("admin.liveTv.type.unknown") : name
-        }
-    }
-
-    private func streamsLabel(_ count: Int) -> String {
-        count == 0 ? loc.localized("admin.liveTv.streams.unlimited") : loc.counted("admin.liveTv.streams", count)
-    }
-
-    private func removalMessage(for source: LiveTvSource) -> String {
-        let name = source.friendlyName ?? source.url
-        let message = loc.localized("admin.liveTv.remove.message", name)
-        guard source.kind != .m3u else { return message }
-        return message + "\n\n" + loc.localized("admin.liveTv.remove.notReAddable")
     }
 }
 

@@ -42,6 +42,14 @@ final class SettingsNavCoordinator {
     /// one level at a time — form, list, then the category; iOS pushes
     /// `AdminLiveTvScreen` instead.
     var liveTvSourcesPage: LiveTvSourcesTVPage.Page?
+
+    /// Another account became active (`AppState.activeAccountKey`): the
+    /// sources page is closed — its list, and an id a removal would send,
+    /// belonged to the previous account (possibly another server). Demandes
+    /// does the same for its pages (`RequestsSettingsScreen`).
+    func closeAccountScopedPages() {
+        liveTvSourcesPage = nil
+    }
     #endif
 
     init() {}

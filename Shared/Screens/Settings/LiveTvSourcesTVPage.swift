@@ -89,7 +89,7 @@ struct LiveTvSourcesTVPage: View {
                 viewModel.pendingRemoval = nil
             }
         } message: { source in
-            Text(removalMessage(for: source))
+            Text(AdminLiveTvViewModel.removalMessage(for: source, loc: loc))
         }
     }
 
@@ -101,7 +101,12 @@ struct LiveTvSourcesTVPage: View {
                 addedNote
             }
             sectionLabel(loc.localized("admin.liveTv.sources"))
-            actionRow(field: .add, icon: "plus", label: loc.localized("admin.liveTv.add")) {
+            // While an add runs (the form left with Menu), the row shows its
+            // progress and ignores a press: a new form would reset the drafts
+            // of the request in flight (`beginAdd` refuses too).
+            actionRow(field: .add, icon: "plus", label: loc.localized("admin.liveTv.add"),
+                      inFlight: viewModel.isAdding) {
+                guard !viewModel.isAdding else { return }
                 viewModel.beginAdd()
                 settingsNav.liveTvSourcesPage = .add
             }
@@ -167,10 +172,10 @@ struct LiveTvSourcesTVPage: View {
     }
 
     /// One source: its name (or address), the address under a name, then
-    /// « type · streams » as on iOS. The address is shown whole, wrapped (an
-    /// M3U URL can run past 200 characters), and cut in the MIDDLE only
-    /// beyond three lines — the row never pushes anything off screen. A press
-    /// asks to remove it.
+    /// « type · streams » as on iOS. The address is shown WHOLE, wrapped, as on
+    /// iOS — a path cut in the middle is unreadable; an M3U URL can run past
+    /// 200 characters, and the row grows (the page scrolls). A press asks to
+    /// remove it.
     private func sourceRow(_ source: LiveTvSource) -> some View {
         let field = Field.source(source.id)
         let isFocused = focus == field
@@ -180,7 +185,7 @@ struct LiveTvSourcesTVPage: View {
             viewModel.pendingRemoval = source
         } label: {
             HStack(alignment: .center, spacing: CinemaSpacing.spacing3) {
-                Image(systemName: icon(for: source.kind))
+                Image(systemName: AdminLiveTvViewModel.icon(for: source.kind))
                     .font(.system(size: CinemaScale.pt(20), weight: .medium))
                     .foregroundStyle(themeManager.accent)
                     .frame(width: 24)
@@ -188,16 +193,13 @@ struct LiveTvSourcesTVPage: View {
                     Text(source.friendlyName ?? source.url)
                         .font(.system(size: CinemaScale.pt(20), weight: .medium))
                         .foregroundStyle(CinemaColor.onSurface)
-                        .lineLimit(3)
-                        .truncationMode(.middle)
                     if source.friendlyName != nil, !source.url.isEmpty {
                         Text(source.url)
                             .font(.system(size: CinemaScale.pt(16), weight: .regular))
                             .foregroundStyle(CinemaColor.onSurfaceVariant)
-                            .lineLimit(3)
-                            .truncationMode(.middle)
                     }
-                    Text("\(typeLabel(for: source.kind)) · \(streamsLabel(source.tunerCount))")
+                    Text("\(AdminLiveTvViewModel.typeLabel(for: source.kind, loc: loc)) · "
+                         + AdminLiveTvViewModel.streamsLabel(source.tunerCount, loc: loc))
                         .font(.system(size: CinemaScale.pt(16), weight: .regular))
                         .foregroundStyle(CinemaColor.onSurfaceVariant)
                 }
@@ -350,13 +352,22 @@ struct LiveTvSourcesTVPage: View {
 
     /// Adds the drafted list; on success back to the list (only if the form
     /// is still the page — Menu may have left it while the server read the
-    /// list) with a toast. A failure keeps the form and its message.
+    /// list) with a toast. A failure keeps the form and its message; when the
+    /// form is no longer on screen, the message comes as an error toast
+    /// instead (it would otherwise land on a form nobody sees).
     private func submit() {
         guard !viewModel.isAdding else { return }
         Task {
-            guard await viewModel.add(using: appState.apiClient, loc: loc) else { return }
-            toasts.success(loc.localized("admin.liveTv.add.success"))
-            if settingsNav.liveTvSourcesPage == .add { settingsNav.liveTvSourcesPage = .list }
+            let ok = await viewModel.add(using: appState.apiClient, loc: loc)
+            let formShown = settingsNav.liveTvSourcesPage == .add
+            if ok {
+                toasts.success(loc.localized("admin.liveTv.add.success"))
+                if formShown { settingsNav.liveTvSourcesPage = .list }
+            } else if !formShown {
+                // Already mapped by the view model (`userFacingMessage`, or its
+                // own « list unreadable » line).
+                toasts.error(viewModel.addErrorMessage ?? loc.localized("error.generic"))
+            }
         }
     }
 
@@ -370,7 +381,13 @@ struct LiveTvSourcesTVPage: View {
             viewModel.pendingRemoval = nil
             if ok {
                 toasts.success(loc.localized("admin.liveTv.remove.success"))
-                if case .source = focus { focus = .add }
+                // The removed row held the focus: back on « Ajouter une
+                // source », also when the focus was re-homed outside this
+                // page's lane (`focus` then reads nil).
+                switch focus {
+                case .source, nil: focus = .add
+                default: break
+                }
             } else if let message = viewModel.removeErrorMessage {
                 toasts.error(message)
             }
@@ -395,7 +412,9 @@ struct LiveTvSourcesTVPage: View {
     }
 
     /// A focusable row in the settings style (`tvActionRow`'s look).
-    private func actionRow(field: Field, icon: String, label: String, action: @escaping () -> Void) -> some View {
+    private func actionRow(
+        field: Field, icon: String, label: String, inFlight: Bool = false, action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             HStack(spacing: CinemaSpacing.spacing3) {
                 Image(systemName: icon)
@@ -407,6 +426,9 @@ struct LiveTvSourcesTVPage: View {
                     .foregroundStyle(CinemaColor.onSurface)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
+                if inFlight {
+                    ProgressView()
+                }
             }
             .padding(.horizontal, CinemaSpacing.spacing4)
             .frame(maxWidth: .infinity, minHeight: 80)
@@ -432,34 +454,6 @@ struct LiveTvSourcesTVPage: View {
             .font(.system(size: CinemaScale.pt(16), weight: .regular))
             .foregroundStyle(CinemaColor.onSurfaceVariant)
             .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func icon(for kind: LiveTvSource.Kind) -> String {
-        switch kind {
-        case .m3u: "list.bullet.rectangle"
-        case .hdHomeRun, .other: "antenna.radiowaves.left.and.right"
-        }
-    }
-
-    private func typeLabel(for kind: LiveTvSource.Kind) -> String {
-        switch kind {
-        case .m3u: loc.localized("admin.liveTv.type.m3u")
-        case .hdHomeRun: "HDHomeRun"
-        case .other(let name): name.isEmpty ? loc.localized("admin.liveTv.type.unknown") : name
-        }
-    }
-
-    private func streamsLabel(_ count: Int) -> String {
-        count == 0 ? loc.localized("admin.liveTv.streams.unlimited") : loc.counted("admin.liveTv.streams", count)
-    }
-
-    /// As on iOS: the name, or the address when the source has none; an
-    /// HDHomeRun's dialog adds that it can only be re-added from the web.
-    private func removalMessage(for source: LiveTvSource) -> String {
-        let name = source.friendlyName ?? source.url
-        let message = loc.localized("admin.liveTv.remove.message", name)
-        guard source.kind != .m3u else { return message }
-        return message + "\n\n" + loc.localized("admin.liveTv.remove.notReAddable")
     }
 }
 #endif

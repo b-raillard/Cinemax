@@ -1213,7 +1213,59 @@ struct LiveTvAdminRefreshTests {
         #expect(AdminLiveTvViewModel.steppedTunerCount(99, by: 1) == 99)
         #expect(AdminLiveTvViewModel.steppedTunerCount(5, by: -1) == 4)
     }
+
+    /// A new form never resets the drafts of an add still in flight (Apple
+    /// TV: Menu leaves the form while the server reads the list, then
+    /// « Ajouter une source » is pressed again).
+    @Test func beginAddIgnoredWhileAdding() {
+        let vm = AdminLiveTvViewModel()
+        vm.beginAdd()
+        vm.draftAddress = "/config/livetv/a.m3u"
+        vm.draftTunerCount = 3
+        vm.isAdding = true
+        vm.beginAdd()
+        #expect(vm.draftAddress == "/config/livetv/a.m3u")
+        #expect(vm.draftTunerCount == 3)
+        vm.isAdding = false
+        vm.beginAdd()
+        #expect(vm.draftAddress.isEmpty)
+        #expect(vm.draftTunerCount == 0)
+    }
+
+    /// Both screens read a source through the view model's helpers: one
+    /// wording for the type, the streams, and the removal message.
+    @Test func sourceWordingIsShared() {
+        let loc = LocalizationManager()
+        #expect(AdminLiveTvViewModel.streamsLabel(0, loc: loc) == loc.localized("admin.liveTv.streams.unlimited"))
+        #expect(AdminLiveTvViewModel.streamsLabel(4, loc: loc) == loc.counted("admin.liveTv.streams", 4))
+        #expect(AdminLiveTvViewModel.typeLabel(for: .hdHomeRun, loc: loc) == "HDHomeRun")
+        #expect(AdminLiveTvViewModel.typeLabel(for: .other(""), loc: loc) == loc.localized("admin.liveTv.type.unknown"))
+        let m3u = LiveTvSource(id: "a", kind: .m3u, url: "/a.m3u", friendlyName: nil, tunerCount: 0)
+        #expect(AdminLiveTvViewModel.removalMessage(for: m3u, loc: loc)
+                == loc.localized("admin.liveTv.remove.message", "/a.m3u"))
+        let tuner = LiveTvSource(id: "b", kind: .hdHomeRun, url: "http://hd", friendlyName: "Salon", tunerCount: 2)
+        #expect(AdminLiveTvViewModel.removalMessage(for: tuner, loc: loc)
+                .hasSuffix(loc.localized("admin.liveTv.remove.notReAddable")))
+        #expect(AdminLiveTvViewModel.icon(for: .m3u) != AdminLiveTvViewModel.icon(for: .hdHomeRun))
+    }
 }
+
+#if os(tvOS)
+@Suite("Live TV sources page per account")
+@MainActor
+struct LiveTvSourcesPageAccountTests {
+    /// Another account closes the Apple TV sources page: its list (and the
+    /// id a removal would send) belonged to the previous account.
+    @Test func accountChangeClosesTheSourcesPage() {
+        let nav = SettingsNavCoordinator()
+        nav.selectedCategory = .liveTV
+        nav.liveTvSourcesPage = .add
+        nav.closeAccountScopedPages()
+        #expect(nav.liveTvSourcesPage == nil)
+        #expect(nav.selectedCategory == .liveTV)
+    }
+}
+#endif
 
 // MARK: - Task 9, fix round 1
 

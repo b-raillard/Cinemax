@@ -63,6 +63,13 @@ extension SettingsScreen {
                 if offset != tvLandingScrollY { tvLandingScrollY = offset }
                 if metrics.visibleHeight != tvLandingVisibleHeight { tvLandingVisibleHeight = metrics.visibleHeight }
             }
+            // Another account: its Live TV sources are another list (another
+            // server, perhaps) — the page closes (Demandes' account-change
+            // reset). On the layout, not the category, so it runs whatever
+            // the Settings page on screen.
+            .onChange(of: appState.activeAccountKey) { _, _ in
+                settingsNav.closeAccountScopedPages()
+            }
             .onChange(of: selectedCategory) { _, newValue in
                 // The sources page belongs to « TV en direct » alone: any
                 // other category (or none) closes it.
@@ -745,6 +752,9 @@ extension SettingsScreen {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
             if canManageLiveTv, let page = settingsNav.liveTvSourcesPage {
                 LiveTvSourcesTVPage(page: page)
+                    // The page — its view model, its list — belongs to ONE
+                    // account: a new account is a new page.
+                    .id(appState.activeAccountKey)
                     .tvBackAction { [settingsNav] in
                         settingsNav.liveTvSourcesPage = settingsNav.liveTvSourcesPage == .add ? .list : nil
                     }
@@ -774,7 +784,9 @@ extension SettingsScreen {
         // Back from the sources (Menu or the « ‹ TV en direct » row): focus
         // returns to the door once the rows are drawn again.
         .onChange(of: settingsNav.liveTvSourcesPage) { closed, now in
-            guard now == nil, closed != nil else { return }
+            // Only while the category is on screen: a page closed with the
+            // category (or by a route elsewhere) has no door to return to.
+            guard now == nil, closed != nil, selectedCategory == .liveTV else { return }
             Task { @MainActor in focusedItem = .toggle(Self.liveTvSourcesRowID) }
         }
     }
