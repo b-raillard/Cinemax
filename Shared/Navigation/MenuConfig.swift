@@ -188,6 +188,15 @@ struct ResolvedTab: Identifiable, Hashable {
 
 // MARK: - MenuTabPolicy
 
+/// Live TV's three inputs to the menu, as the store holds them
+/// (`liveTvAvailable`, `liveTvCapped`, `liveTvCanManage`) — one value so a
+/// decision taking all three keeps a short signature, every field required.
+struct LiveTvMenuInputs: Equatable, Sendable {
+    let available: Bool
+    let capped: Bool
+    let canManage: Bool
+}
+
 /// Pure decisions about the bar's size and the « TV » tab. Every input is
 /// passed in; `MenuConfigStore` applies them.
 enum MenuTabPolicy {
@@ -238,12 +247,11 @@ enum MenuTabPolicy {
     /// manager who can set Live TV up (owner, 01/12: without Live TV on the
     /// server, proposed to administrators only). `canManage` is
     /// `LiveTvSettingsVisibility.canManage`.
-    nonisolated static func offersLiveTvInBar( // swiftlint:disable:this function_parameter_count
-        capacity: Int, mode: MenuConfigStore.Mode, libraryHub: Bool,
-        available: Bool, capped: Bool, inBar: Bool, canManage: Bool
+    nonisolated static func offersLiveTvInBar(
+        capacity: Int, mode: MenuConfigStore.Mode, libraryHub: Bool, inBar: Bool, liveTv: LiveTvMenuInputs
     ) -> Bool {
-        !hasLiveTvSlot(capacity: capacity) && mode == .default && libraryHub && !capped
-            && (available || inBar || canManage)
+        !hasLiveTvSlot(capacity: capacity) && mode == .default && libraryHub && !liveTv.capped
+            && (liveTv.available || inBar || liveTv.canManage)
     }
 
     /// Whether the app runs on Apple TV (the platform, fixed at compile time).
@@ -268,7 +276,7 @@ enum MenuTabPolicy {
     /// frees never lets « TV » in by itself.
     nonisolated static func defaultIDs(
         liveTvAvailable: Bool, capacity: Int, libraryHub: Bool = false,
-        liveTvRequested: Bool = false, liveTvCapped: Bool = false
+        liveTvRequested: Bool = false, liveTvCapped: Bool
     ) -> [String] {
         var ids = libraryHub
             ? [MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.searchID, MenuEntry.settingsID]
@@ -326,7 +334,7 @@ enum MenuTabPolicy {
     /// and resolution of a custom list skips them.
     nonisolated static func hiddenEntryIDs(
         in entries: [MenuEntry], kind: MenuConfigStore.CustomKind, libraryHub: Bool, liveTvAvailable: Bool,
-        liveTvCapped: Bool = false, liveTvCanManage: Bool = false
+        liveTvCapped: Bool, liveTvCanManage: Bool = false
     ) -> Set<String> {
         let tvEnabled = entries.contains { $0.id == MenuEntry.liveTvID && $0.enabled }
         let tvHidden = liveTvCapped || (!liveTvAvailable && !tvEnabled && !liveTvCanManage)
@@ -690,8 +698,8 @@ final class MenuConfigStore {
         switch mode {
         case .default:
             slotFree = MenuTabPolicy.offersLiveTvInBar(
-                capacity: capacity, mode: mode, libraryHub: libraryHub, available: liveTvAvailable,
-                capped: liveTvCapped, inBar: liveTvInBar, canManage: liveTvCanManage)
+                capacity: capacity, mode: mode, libraryHub: libraryHub, inBar: liveTvInBar,
+                liveTv: LiveTvMenuInputs(available: liveTvAvailable, capped: liveTvCapped, canManage: liveTvCanManage))
         case .custom:
             let entries = customKind == .contentType ? contentTypeEntries : libraryEntries
             slotFree = entries.contains { $0.id == MenuEntry.liveTvID }

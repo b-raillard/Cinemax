@@ -93,9 +93,19 @@ enum WhatsNewLaunchWait {
     static let timeout: Duration = .seconds(4)
     static let pollInterval: Duration = .milliseconds(100)
 
+    /// How long a decided reel waits for the main window to be free before
+    /// it is owed to the next foreground (`presentationStep`).
+    static let presentationGrace: Duration = .seconds(2)
+
+    /// A first run needs no account and no menu: decided at once — it is a
+    /// silent stamp (`WhatsNewPolicy.decide`), signed out included, so a
+    /// newcomer who leaves before signing in is never later greeted with
+    /// every page since the beginning.
     static func step(
-        pages: [WhatsNewPage], isAuthenticated: Bool, menuProfileMatches: Bool, liveTvStatus: LiveTvStatus
+        isFirstRun: Bool, pages: [WhatsNewPage], isAuthenticated: Bool, menuProfileMatches: Bool,
+        liveTvStatus: LiveTvStatus
     ) -> Step {
+        if isFirstRun { return .decide }
         guard isAuthenticated else { return .defer }
         guard menuProfileMatches else { return .wait }
         return pages.contains { $0.offer == .liveTvTab } && liveTvStatus == .unknown ? .wait : .decide
@@ -106,5 +116,14 @@ enum WhatsNewLaunchWait {
     /// launch, not stamped).
     static func mayPresent(otherPresentationUp: Bool, updateAlertUp: Bool) -> Bool {
         !otherPresentationUp && !updateAlertUp
+    }
+
+    /// A decided reel, polled: shown as soon as it may be; waiting while
+    /// something is in the way (a cover sliding out counts as « in the
+    /// way » for an instant); owed — `.defer` — only once
+    /// `presentationGrace` has passed.
+    static func presentationStep(mayPresent: Bool, deadlinePassed: Bool) -> Step {
+        if mayPresent { return .decide }
+        return deadlinePassed ? .defer : .wait
     }
 }

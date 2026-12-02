@@ -223,7 +223,7 @@ struct AppNavigation: View {
         waiting: while true {
             let menuMatches = menuConfig.activeProfileId == (appState.activeAccountKey ?? appState.activeServerId)
             switch WhatsNewLaunchWait.step(
-                pages: isFirstRun ? [] : candidates, isAuthenticated: appState.isAuthenticated,
+                isFirstRun: isFirstRun, pages: candidates, isAuthenticated: appState.isAuthenticated,
                 menuProfileMatches: menuMatches, liveTvStatus: liveTv.status
             ) {
             case .defer:
@@ -273,16 +273,40 @@ struct AppNavigation: View {
                 whatsNewLastSeen = stamp
             }
         case .show:
-            guard WhatsNewLaunchWait.mayPresent(
-                otherPresentationUp: PlayerPresentation.isPresentingOverMainWindow,
-                updateAlertUp: updateChecker.decision != .none
-            ) else {
-                // Not over a player, a sheet or the update alert, and not
-                // dropped: owed to the next foreground (or launch).
+            await presentWhatsNew(reelPages, isFirstRun: isFirstRun)
+        }
+    }
+
+    /// Shows a decided reel once the main window is free — no player, sheet,
+    /// cover or update alert in the way — polled for up to
+    /// `WhatsNewLaunchWait.presentationGrace`: « Qui regarde ? » is still
+    /// reported presented while it slides out, a sign-in sheet while it
+    /// closes, an update alert for the instant « Plus tard » takes. Still in
+    /// the way at the deadline: owed to the next foreground (or launch),
+    /// never stamped, never shown over it.
+    private func presentWhatsNew(_ pages: [WhatsNewPage], isFirstRun: Bool) async {
+        let deadline = ContinuousClock.now + WhatsNewLaunchWait.presentationGrace
+        while true {
+            switch WhatsNewLaunchWait.presentationStep(
+                mayPresent: WhatsNewLaunchWait.mayPresent(
+                    otherPresentationUp: PlayerPresentation.isPresentingOverMainWindow,
+                    updateAlertUp: updateChecker.decision != .none),
+                deadlinePassed: ContinuousClock.now >= deadline
+            ) {
+            case .decide:
+                whatsNewPages = pages
+                return
+            case .defer:
                 pendingWhatsNewFirstRun = isFirstRun
                 return
+            case .wait:
+                do {
+                    try await Task.sleep(for: WhatsNewLaunchWait.pollInterval)
+                } catch {
+                    pendingWhatsNewFirstRun = isFirstRun
+                    return
+                }
             }
-            whatsNewPages = reelPages
         }
     }
 

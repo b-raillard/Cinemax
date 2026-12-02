@@ -116,9 +116,9 @@ extension MenuSettingsScreen {
     /// the answer.
     private var offersLiveTvInBar: Bool {
         MenuTabPolicy.offersLiveTvInBar(
-            capacity: store.capacity, mode: store.mode, libraryHub: store.libraryHub,
-            available: store.liveTvAvailable, capped: store.liveTvCapped,
-            inBar: store.liveTvInBar, canManage: store.liveTvCanManage)
+            capacity: store.capacity, mode: store.mode, libraryHub: store.libraryHub, inBar: store.liveTvInBar,
+            liveTv: LiveTvMenuInputs(available: store.liveTvAvailable, capped: store.liveTvCapped,
+                                     canManage: store.liveTvCanManage))
     }
 
     /// The row itself (`MenuConfigStore.setLiveTvInBar`), in the hub row's

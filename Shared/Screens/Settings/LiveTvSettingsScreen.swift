@@ -46,13 +46,7 @@ enum LiveTvSettingsVisibility {
 enum LiveTvSettingsRoute {
     @MainActor
     static func open(appState: AppState, settingsNav: SettingsNavCoordinator) {
-        settingsNav.selectedInterfaceSub = nil
-        settingsNav.showsAppIconPage = false
-        settingsNav.requestsUserId = nil
-        settingsNav.requestsPage = nil
-        #if os(tvOS)
-        settingsNav.liveTvSourcesPage = nil
-        #endif
+        settingsNav.closeSubPages()
         settingsNav.selectedCategory = .liveTV
         appState.pendingDeepLinkTabId = MenuEntry.settingsID
     }

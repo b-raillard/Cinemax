@@ -660,7 +660,9 @@ struct LiveTvAbsentState: View {
                     Text(removeMessage(canManage: canManage))
                 }
             }
-            .frame(width: buttonWidth)
+            // At most this wide: a 320 pt Slide Over / Split View column on
+            // iPad is narrower than 300 pt + the page's padding.
+            .frame(maxWidth: buttonWidth)
             .padding(.top, CinemaSpacing.spacing2)
             #if os(tvOS)
             .focusSection()
@@ -683,7 +685,8 @@ struct LiveTvAbsentState: View {
     }
 
     /// Wide enough for the longest label in one line (« Aus dem Menü
-    /// entfernen ») — a short label, never a truncated one.
+    /// entfernen ») — a short label, never a truncated one. A MAXIMUM: a
+    /// narrower column gets narrower buttons.
     private var buttonWidth: CGFloat {
         #if os(tvOS)
         CinemaTVLayout.ctaWidth * 2

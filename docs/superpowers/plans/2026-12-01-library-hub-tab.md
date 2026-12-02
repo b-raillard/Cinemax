@@ -1,5 +1,9 @@
 # « Bibliothèque » hub tab — Implementation Plan
 
+> **Superseded on 2026-12-01 on two points (owner's decisions after the plan; the code and the rules files are authoritative):**
+> - **The second-tap popover was built, then removed by the owner** (it duplicated the title menu): the rubrique changes through the title menu « Films ⌄ » and the iPad sidebar long press. Lines concerned: the Architecture paragraph (« a popover on the tab's second tap »), Task 4's title and its popover steps, the Planner's calls on the second tap.
+> - **tvOS Menu button: the rule for EVERY tab replaces « Menu from the pill row goes to Accueil »** (Global Constraints): content → pill row → tab bar on the current tab → suspend; never Accueil (Task 4b, `Shared/Navigation/CLAUDE.md`).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** An opt-in « Bibliothèque » tab that replaces Films and Séries in the bar and also opens Collections and Playlists, so « TV » can get a slot on iPhone and iPad without a sixth tab; a « TV » tab the user asked for that stays when the server has no Live TV (« Configurer » / « Retirer du menu »); the Live TV sources page on Apple TV; and, last, two « Quoi de neuf » offers.

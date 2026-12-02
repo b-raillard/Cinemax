@@ -1815,3 +1815,58 @@ struct LiveTvStatusTests {
         #expect(!menu.liveTvCanManage)
     }
 }
+
+// MARK: - Final review fixes
+
+/// « Configurer » (the « TV » page's absent state) → Réglages → « TV en
+/// direct »: the route closes every deeper Réglages page — through the one
+/// shared `closeSubPages()` — opens the category, never the sources page,
+/// and asks for the Réglages tab.
+@Suite("Live TV settings route")
+@MainActor
+struct LiveTvSettingsRouteTests {
+    @Test func configureLandsOnTheLiveTvCategory() {
+        let (app, _) = signedInApp()
+        let nav = SettingsNavCoordinator()
+        nav.selectedCategory = .appearance
+        nav.selectedInterfaceSub = .menu
+        nav.showsAppIconPage = true
+        nav.requestsUserId = "u2"
+        #if os(tvOS)
+        nav.liveTvSourcesPage = .add
+        #endif
+
+        LiveTvSettingsRoute.open(appState: app, settingsNav: nav)
+
+        #expect(nav.selectedCategory == .liveTV)
+        #expect(nav.selectedInterfaceSub == nil)
+        #expect(!nav.showsAppIconPage)
+        #expect(nav.requestsUserId == nil)
+        #expect(nav.requestsPage == nil)
+        #if os(tvOS)
+        #expect(nav.liveTvSourcesPage == nil)
+        #endif
+        #expect(app.pendingDeepLinkTabId == MenuEntry.settingsID)
+    }
+
+    /// The removal confirmation says where to put « TV » back: both variants
+    /// carry the same placeholders in every language (three places for
+    /// anyone, one joined place for a manager).
+    @Test func removalMessagesKeepTheirPlaces() {
+        let variants: [(key: String, placeholders: [String])] = [
+            ("liveTv.remove.message", ["%1$@", "%2$@", "%3$@"]),
+            ("liveTv.remove.message.manager", ["%@"])
+        ]
+        for code in AppLanguage.supported {
+            let bundle = Bundle.localizedBundle(for: code)
+            for variant in variants {
+                let text = bundle.localizedString(forKey: variant.key, value: nil, table: nil)
+                #expect(text != variant.key, "\(code) \(variant.key)")
+                for placeholder in variant.placeholders {
+                    #expect(text.contains(placeholder), "\(code) \(variant.key) \(placeholder)")
+                }
+                #expect(text.components(separatedBy: "%").count - 1 == variant.placeholders.count, "\(code) \(variant.key)")
+            }
+        }
+    }
+}

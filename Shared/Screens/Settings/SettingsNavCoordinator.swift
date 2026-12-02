@@ -44,6 +44,21 @@ final class SettingsNavCoordinator {
     /// when the replay closes.
     var showsWhatsNewReplay = false
 
+    /// Closes every Réglages sub-page — Interface sub-page, app-icon page,
+    /// Demandes pages, the tvOS sources page — so a route can land on a
+    /// category (`LiveTvSettingsRoute.open`, `SeerrArrivalWatcher
+    /// .openRequests`). ONE place, so the next sub-page cannot be forgotten
+    /// by one of them.
+    func closeSubPages() {
+        selectedInterfaceSub = nil
+        showsAppIconPage = false
+        requestsUserId = nil
+        requestsPage = nil
+        #if os(tvOS)
+        liveTvSourcesPage = nil
+        #endif
+    }
+
     /// The replay is gone — closed, its presenter torn down, or the account /
     /// sign-in state changed under it. Idempotent. Without it a replay torn
     /// down without its binding written back would hold the tvOS bar for the

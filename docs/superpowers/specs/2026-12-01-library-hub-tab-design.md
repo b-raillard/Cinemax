@@ -1,5 +1,9 @@
 # Onglet « Bibliothèque » — document de conception
 
+> **Dépassé sur deux points le 2026-12-01 (décisions du propriétaire après validation ; le code et les fichiers de règles font foi) :**
+> - **La bulle au second toucher est retirée** (elle doublait le menu du titre) : la rubrique se change par le menu du titre « Films ⌄ » et, sur iPad, par l'appui long sur la ligne « Bibliothèque » du volet. Lignes concernées : 33, 49, 55, 84, 86 et la question 1 (l. 156).
+> - **Bouton Menu sur Apple TV** : la règle « depuis toute rubrique → Accueil » (question 5, l. 160) est remplacée par la règle de TOUS les onglets — contenu → ligne des rubriques → barre d'onglets sur l'onglet en cours → l'app se réduit ; jamais vers l'Accueil (voir § 6 et `Shared/Navigation/CLAUDE.md`).
+
 Date : 2026-12-01. Branche : `claude/library-hub-tab`, posée sur `claude/live-tv-tab` (non fusionnée).
 État : **validé par le propriétaire le 2026-12-01.** Les lignes marquées **[proposition]** étaient mes choix ; il les a validées (section 11, points 1 à 7).
 

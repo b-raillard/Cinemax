@@ -115,7 +115,7 @@ Same codebase as iPhone, but distinguished by size class + iPad-specific afforda
 1. **One focusable unit per row** — never individually focusable sub-items.
 2. **Accent picker / language row** use `onMoveCommand` (left/right cycles values, select cycles) rather than nested focusable items.
 3. **`AVPlayerViewController`'s focus environment is locked during playback** — *on the opt-in native path only*, see Playback below. There, custom overlay views cannot become focusable: use `contextualActions = [UIAction(…)]` for in-player buttons, do not embed the player as a child VC (causes `-12881`), and do not override `preferredFocusEnvironments`. **None of this applies to the default VLC path**, whose presenter is a plain `UIViewController` — it draws its own focusable HUD, cards and overlays, and does override `preferredFocusEnvironments`.
-4. **Menu button on detail settings pages**: `.onExitCommand { selectedCategory = nil }`.
+4. **Menu button**: ONE owner, `MainTabView`'s `.onExitCommand` (`TVBackPolicy` + `TVBackCoordinator`) — never an `.onExitCommand` inside tab content; a settings page closes through `.tvBackAction` (the ancestor wins, so an inner handler would never run). Rule and measurements: `Shared/Navigation/CLAUDE.md`. Modals keep their own `.onExitCommand { dismiss() }`.
 5. **Scroll-to-top on reappearance**: wrap landing-screen content in `ScrollViewReader` with a `.id("screen.top")` sentinel; `proxy.scrollTo("screen.top", anchor: .top)` in `.onAppear` so the top tab bar resurfaces after deep nav pop or tab switch.
 
 ### Playback

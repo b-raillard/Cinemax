@@ -750,7 +750,7 @@ extension MenuConfigStoreTests {
             defer { clearMenuDefaults() }
             let store = makeStore(capacity: MenuTabPolicy.capacity(isTV: false))
             store.setLiveTvAvailable(true)
-            #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: store.capacity) == Self.canonical)
+            #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: store.capacity, liveTvCapped: false) == Self.canonical)
             #expect(store.resolvedTabs.map(\.id) == Self.canonicalTabs)
 
             store.setMode(.custom)
@@ -767,12 +767,12 @@ extension MenuConfigStoreTests {
 
         @Test("default ids: « TV » after « Séries » only when available AND there is a 6th slot")
         func defaultIDs() {
-            #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 6) == [
+            #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 6, liveTvCapped: false) == [
                 MenuEntry.homeID, MenuEntry.moviesID, MenuEntry.seriesID,
                 MenuEntry.liveTvID, MenuEntry.searchID, MenuEntry.settingsID
             ])
-            #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 5) == Self.canonical)
-            #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: false, capacity: 6) == Self.canonical)
+            #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 5, liveTvCapped: false) == Self.canonical)
+            #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: false, capacity: 6, liveTvCapped: false) == Self.canonical)
         }
 
         @Test("ensureLiveTvEntry inserts « TV » DISABLED before Search, leaves a present one alone")
@@ -815,9 +815,9 @@ extension MenuConfigStoreTests {
             #expect(count(tvOn, available: true, capped: true) == 5)
             #expect(count(tvOff, available: false, capped: false) == 5)
             #expect(MenuTabPolicy.hiddenEntryIDs(in: tvOff, kind: .library, libraryHub: false,
-                                                 liveTvAvailable: false) == [MenuEntry.liveTvID])
+                                                 liveTvAvailable: false, liveTvCapped: false) == [MenuEntry.liveTvID])
             #expect(MenuTabPolicy.hiddenEntryIDs(in: tvOn, kind: .library, libraryHub: false,
-                                                 liveTvAvailable: false).isEmpty)
+                                                 liveTvAvailable: false, liveTvCapped: false).isEmpty)
         }
 
         @Test("selection repair: Home, else the first tab; unchanged while still listed")
@@ -1412,18 +1412,18 @@ struct LibraryHubMenuTests {
     @Test("default ids with the hub: Accueil, Bibliothèque, [TV on a 6-slot bar], Recherche, Réglages")
     func defaultBarWithHub() {
         let hub = [MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.searchID, MenuEntry.settingsID]
-        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: false, capacity: 5, libraryHub: true) == hub)
+        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: false, capacity: 5, libraryHub: true, liveTvCapped: false) == hub)
         // iPhone / iPad: no « TV » by itself, even with the slot the hub frees.
-        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 5, libraryHub: true) == hub)
-        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 6, libraryHub: true) == [
+        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 5, libraryHub: true, liveTvCapped: false) == hub)
+        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 6, libraryHub: true, liveTvCapped: false) == [
             MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.liveTvID, MenuEntry.searchID, MenuEntry.settingsID
         ])
-        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: false, capacity: 6, libraryHub: true) == hub)
+        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: false, capacity: 6, libraryHub: true, liveTvCapped: false) == hub)
 
         // Hub off: unchanged.
-        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 5) == Self.canonical)
-        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: false, capacity: 6) == Self.canonical)
-        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 6, libraryHub: false) == [
+        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 5, liveTvCapped: false) == Self.canonical)
+        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: false, capacity: 6, liveTvCapped: false) == Self.canonical)
+        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: true, capacity: 6, libraryHub: false, liveTvCapped: false) == [
             MenuEntry.homeID, MenuEntry.moviesID, MenuEntry.seriesID,
             MenuEntry.liveTvID, MenuEntry.searchID, MenuEntry.settingsID
         ])
@@ -1476,14 +1476,14 @@ struct LibraryHubMenuTests {
     func hiddenEntryIDs() {
         let entries = MenuTabPolicy.ensureLibraryHubEntry(
             MenuTabPolicy.ensureLiveTvEntry(MenuConfigStore.defaultContentTypeEntries), hubOn: false)
-        let hubOn = MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .contentType, libraryHub: true, liveTvAvailable: true)
+        let hubOn = MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .contentType, libraryHub: true, liveTvAvailable: true, liveTvCapped: false)
         #expect(hubOn == [MenuEntry.moviesID, MenuEntry.seriesID])
         #expect(!hubOn.contains(MenuEntry.libraryHubID))
-        #expect(MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .contentType, libraryHub: false, liveTvAvailable: true)
+        #expect(MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .contentType, libraryHub: false, liveTvAvailable: true, liveTvCapped: false)
             == [MenuEntry.libraryHubID])
-        #expect(MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .contentType, libraryHub: true, liveTvAvailable: false)
+        #expect(MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .contentType, libraryHub: true, liveTvAvailable: false, liveTvCapped: false)
             == [MenuEntry.moviesID, MenuEntry.seriesID, MenuEntry.liveTvID])
-        #expect(MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .contentType, libraryHub: false, liveTvAvailable: false)
+        #expect(MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .contentType, libraryHub: false, liveTvAvailable: false, liveTvCapped: false)
             == [MenuEntry.libraryHubID, MenuEntry.liveTvID])
 
         // Library kind: the hub never applies.
@@ -1491,12 +1491,12 @@ struct LibraryHubMenuTests {
                          Self.entry(MenuEntry.liveTvID, false), Self.entry(MenuEntry.searchID),
                          Self.entry(MenuEntry.settingsID)]
         for hub in [false, true] {
-            #expect(MenuTabPolicy.hiddenEntryIDs(in: libraries, kind: .library, libraryHub: hub, liveTvAvailable: true)
+            #expect(MenuTabPolicy.hiddenEntryIDs(in: libraries, kind: .library, libraryHub: hub, liveTvAvailable: true, liveTvCapped: false)
                 .isEmpty)
-            #expect(MenuTabPolicy.hiddenEntryIDs(in: libraries, kind: .library, libraryHub: hub, liveTvAvailable: false)
+            #expect(MenuTabPolicy.hiddenEntryIDs(in: libraries, kind: .library, libraryHub: hub, liveTvAvailable: false, liveTvCapped: false)
                 == [MenuEntry.liveTvID])
             let hubIDs: Set<String> = [MenuEntry.libraryHubID, MenuEntry.moviesID, MenuEntry.seriesID]
-            #expect(MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .library, libraryHub: hub, liveTvAvailable: true)
+            #expect(MenuTabPolicy.hiddenEntryIDs(in: entries, kind: .library, libraryHub: hub, liveTvAvailable: true, liveTvCapped: false)
                 .isDisjoint(with: hubIDs))
         }
 
@@ -1506,7 +1506,7 @@ struct LibraryHubMenuTests {
         let all = entries.map { Self.entry($0.id) }
         #expect(MenuTabPolicy.enabledCount(all, hidden: [MenuEntry.moviesID, MenuEntry.seriesID]) == 5)
         #expect(MenuTabPolicy.enabledCount(all, hidden: MenuTabPolicy.hiddenEntryIDs(
-            in: all, kind: .library, libraryHub: false, liveTvAvailable: false)) == 7)
+            in: all, kind: .library, libraryHub: false, liveTvAvailable: false, liveTvCapped: false)) == 7)
         #expect(MenuTabPolicy.enabledCount(all, hidden: MenuTabPolicy.hiddenEntryIDs(
             in: all, kind: .library, libraryHub: false, liveTvAvailable: false, liveTvCapped: true)) == 6)
         // Capped hides « TV » whatever its flag, in both kinds.
@@ -1846,7 +1846,7 @@ struct LibraryHubMenuTests {
                 #expect(store.resolvedTabs.map(\.id) == with, "hub \(hub), in bar \(inBar)")
             }
         }
-        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: false, capacity: 6, libraryHub: true, liveTvRequested: true)
+        #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: false, capacity: 6, libraryHub: true, liveTvRequested: true, liveTvCapped: false)
             == [MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.searchID, MenuEntry.settingsID])
     }
 
@@ -1856,11 +1856,11 @@ struct LibraryHubMenuTests {
         let hubTv = [MenuEntry.homeID, MenuEntry.libraryHubID, MenuEntry.liveTvID, MenuEntry.searchID, MenuEntry.settingsID]
         for available in [false, true] {
             #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: available, capacity: 5, libraryHub: true,
-                                             liveTvRequested: true) == hubTv)
+                                             liveTvRequested: true, liveTvCapped: false) == hubTv)
             #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: available, capacity: 5, libraryHub: true,
                                              liveTvRequested: true, liveTvCapped: true) == hub)
             #expect(MenuTabPolicy.defaultIDs(liveTvAvailable: available, capacity: 5, libraryHub: false,
-                                             liveTvRequested: true) == Self.canonical)
+                                             liveTvRequested: true, liveTvCapped: false) == Self.canonical)
         }
     }
 
@@ -1949,8 +1949,9 @@ struct LibraryHubMenuTests {
     func offersLiveTvInBarRow() {
         func offers(capacity: Int = 5, mode: MenuConfigStore.Mode = .default, hub: Bool = true,
                     available: Bool = false, capped: Bool = false, inBar: Bool = false, manager: Bool = false) -> Bool {
-            MenuTabPolicy.offersLiveTvInBar(capacity: capacity, mode: mode, libraryHub: hub, available: available,
-                                            capped: capped, inBar: inBar, canManage: manager)
+            MenuTabPolicy.offersLiveTvInBar(
+                capacity: capacity, mode: mode, libraryHub: hub, inBar: inBar,
+                liveTv: LiveTvMenuInputs(available: available, capped: capped, canManage: manager))
         }
         #expect(offers(available: true))
         #expect(offers(inBar: true), "already asked for: the row stays to take it back out")
