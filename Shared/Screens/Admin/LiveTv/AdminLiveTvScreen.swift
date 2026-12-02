@@ -143,13 +143,14 @@ struct AdminLiveTvScreen: View {
             HStack(alignment: .top, spacing: CinemaSpacing.spacing3) {
                 iOSRowIcon(systemName: AdminLiveTvViewModel.icon(for: source.kind), color: themeManager.accent)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(source.friendlyName ?? source.url)
+                    Text(source.displayName)
                         .font(CinemaFont.dynamicLabel(.large))
                         .foregroundStyle(CinemaColor.onSurface)
                         .fixedSize(horizontal: false, vertical: true)
-                    if source.friendlyName != nil, !source.url.isEmpty {
-                        // The whole address, wrapped — a path cut in the middle is unreadable.
-                        Text(source.url)
+                    if source.friendlyName != nil, !source.displayAddress.isEmpty {
+                        // The whole SHOWN address, wrapped — a path cut in the
+                        // middle is unreadable; no query, no credentials.
+                        Text(source.displayAddress)
                             .font(CinemaFont.dynamicLabel(.small))
                             .foregroundStyle(CinemaColor.onSurfaceVariant)
                             .fixedSize(horizontal: false, vertical: true)
@@ -174,7 +175,7 @@ struct AdminLiveTvScreen: View {
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel(loc.localized("admin.liveTv.actions", source.friendlyName ?? source.url))
+                .accessibilityLabel(loc.localized("admin.liveTv.actions", source.displayName))
                 .disabled(viewModel.isRemoving)
             }
         }

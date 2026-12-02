@@ -172,7 +172,8 @@ struct LiveTvSourcesTVPage: View {
     }
 
     /// One source: its name (or address), the address under a name, then
-    /// « type · streams » as on iOS. The address is shown WHOLE, wrapped, as on
+    /// « type · streams » as on iOS. The address (`displayAddress`: no query,
+    /// no credentials) is shown WHOLE, wrapped, as on
     /// iOS — a path cut in the middle is unreadable; an M3U URL can run past
     /// 200 characters, and the row grows (the page scrolls). A press asks to
     /// remove it.
@@ -190,11 +191,11 @@ struct LiveTvSourcesTVPage: View {
                     .foregroundStyle(themeManager.accent)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(source.friendlyName ?? source.url)
+                    Text(source.displayName)
                         .font(.system(size: CinemaScale.pt(20), weight: .medium))
                         .foregroundStyle(CinemaColor.onSurface)
-                    if source.friendlyName != nil, !source.url.isEmpty {
-                        Text(source.url)
+                    if source.friendlyName != nil, !source.displayAddress.isEmpty {
+                        Text(source.displayAddress)
                             .font(.system(size: CinemaScale.pt(16), weight: .regular))
                             .foregroundStyle(CinemaColor.onSurfaceVariant)
                     }

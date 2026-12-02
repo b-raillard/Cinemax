@@ -132,6 +132,48 @@ struct LiveTvSourceTests {
         }
     }
 
+    /// Owner, 02/12: an M3U address may carry credentials in its query
+    /// (`?username=…&password=…`) or its user info. Shown without them;
+    /// the stored and sent value is untouched.
+    @Test("a source address is shown without its query, fragment or credentials")
+    func displayedAddressHidesSecrets() {
+        // No query: unchanged.
+        #expect(LiveTvSourceAddress.displayed("http://iptv.example.com/list.m3u") == "http://iptv.example.com/list.m3u")
+        // Everything from « ? » on is hidden, « ? » included.
+        #expect(LiveTvSourceAddress.displayed("http://host:8080/get.php?username=bob&password=s3cret&type=m3u_plus")
+                == "http://host:8080/get.php")
+        #expect(LiveTvSourceAddress.displayed("https://host/list.m3u?") == "https://host/list.m3u")
+        // A fragment too, and a query after it does not survive either.
+        #expect(LiveTvSourceAddress.displayed("https://host/list.m3u#token=abc") == "https://host/list.m3u")
+        #expect(LiveTvSourceAddress.displayed("https://host/list.m3u#a?b=c") == "https://host/list.m3u")
+        // User info is masked, the host kept.
+        #expect(LiveTvSourceAddress.displayed("http://bob:s3cret@host:8080/list.m3u?x=1") == "http://•••@host:8080/list.m3u")
+        #expect(LiveTvSourceAddress.displayed("http://bob@host/list.m3u") == "http://•••@host/list.m3u")
+        // An « @ » in the path is not user info.
+        #expect(LiveTvSourceAddress.displayed("http://host/a@b.m3u") == "http://host/a@b.m3u")
+        // A server path is a file name: shown whole, « ? » and « # » included.
+        #expect(LiveTvSourceAddress.displayed("/config/livetv/what?.m3u") == "/config/livetv/what?.m3u")
+        #expect(LiveTvSourceAddress.displayed(#"\\?\C:\TV\list.m3u"#) == #"\\?\C:\TV\list.m3u"#)
+        #expect(LiveTvSourceAddress.displayed(##"C:\TV\#1.m3u"##) == ##"C:\TV\#1.m3u"##)
+        // Malformed strings come back safely, still without a query.
+        #expect(LiveTvSourceAddress.displayed("") == "")
+        #expect(LiveTvSourceAddress.displayed("?password=x") == "")
+        #expect(LiveTvSourceAddress.displayed("iptv.example.com/list?password=x") == "iptv.example.com/list")
+        #expect(LiveTvSourceAddress.displayed("http://") == "http://")
+        #expect(LiveTvSourceAddress.displayed("http://@") == "http://•••@")
+        #expect(LiveTvSourceAddress.displayed("ht tp://%%%?a=b") == "ht tp://%%%")
+    }
+
+    @Test("a row reads its name, or the shown address, never the raw one")
+    func rowsUseTheShownAddress() {
+        let named = LiveTvSource(id: "a", kind: .m3u, url: "http://h/l.m3u?password=x", friendlyName: "Banc", tunerCount: 0)
+        #expect(named.displayAddress == "http://h/l.m3u")
+        #expect(named.displayName == "Banc")
+        let unnamed = LiveTvSource(id: "b", kind: .m3u, url: "http://u:p@h/l.m3u?password=x", friendlyName: nil, tunerCount: 0)
+        #expect(unnamed.displayName == "http://•••@h/l.m3u")
+        #expect(unnamed.url == "http://u:p@h/l.m3u?password=x")
+    }
+
     @Test("a new M3U source is posted with every field explicit, on the server's defaults, without an id")
     func m3uBodyIsExplicit() {
         let body = LiveTvSourceRequest.m3u(url: "/config/livetv/test.m3u", name: "  Banc  ", tunerCount: 2)

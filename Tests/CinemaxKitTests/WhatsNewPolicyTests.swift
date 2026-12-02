@@ -610,9 +610,35 @@ struct WhatsNewMenuOfferTests {
     @Test("Apple TV, menu par défaut : « TV » y arrive seule, la page est une annonce")
     func tvAnnouncementOnSixSlotDefault() {
         #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(sixSlot: true, shown: true)) == .announcement)
-        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(sixSlot: true, available: false, manager: true))
-                == .announcement)
         #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(sixSlot: true, mode: .custom, slotFree: true)) == .pending)
+    }
+
+    /// Owner, 02/12 (final review M1): Apple TV's default bar shows « TV » only
+    /// once the server has Live TV — a request changes nothing there. Without
+    /// it the page would announce a tab that does not come: not shown, to a
+    /// manager or to an account that asked for « TV » before.
+    @Test("Apple TV, menu par défaut, sans TV en direct : pas de page « TV », même pour un administrateur")
+    func tvDroppedOnSixSlotDefaultWithoutLiveTv() {
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(sixSlot: true, available: false, manager: true)) == nil)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(sixSlot: true, hub: true, available: false, manager: true))
+                == nil)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(sixSlot: true, available: false, requested: true)) == nil)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(sixSlot: true, available: false)) == nil)
+        #expect(WhatsNewMenuOffers.resolving([hubPage, tvPage, plainA],
+                                             menu: snap(sixSlot: true, available: false, manager: true))
+                == [hubPage, plainA])
+        // Where « Activer » DOES add the tab, the manager keeps the page:
+        // Apple TV's custom menu, the iPhone / iPad bar with the hub (and its
+        // « turn the hub on » line without it).
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab,
+                                         menu: snap(sixSlot: true, mode: .custom, available: false, slotFree: true, manager: true))
+                == .pending)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(hub: true, available: false, slotFree: true, manager: true))
+                == .pending)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(available: false, manager: true))
+                == .blocked(noteKey: WhatsNewMenuOffers.fullNoteKey))
+        // Live TV on the server: unchanged.
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(sixSlot: true, manager: true, shown: true)) == .announcement)
     }
 
     @Test("Barre pleine : pas de bouton, la ligne nomme la fusion ou l'éditeur")
@@ -857,8 +883,9 @@ struct WhatsNewMenuOfferTests {
 
     /// The invariant over every arrangement: `.pending` means « Activer » puts
     /// « TV » in the bar, `.enabled` that it is there, `.blocked` that it is
-    /// not, `.announcement` only on Apple TV's default bar, `nil` only without
-    /// Live TV for a non-manager.
+    /// not, `.announcement` only on Apple TV's default bar and with « TV » in
+    /// it, `nil` only without Live TV — for a non-manager, or on Apple TV's
+    /// default bar, where nothing would bring the tab (M1, owner 02/12).
     @MainActor @Test("« Activer » met « TV » dans la barre, « ✓ Activé » dit vrai", arguments: [5, 6])
     func stateMatchesTheBar(capacity: Int) {
         for mode in [MenuConfigStore.Mode.default, .custom] {
@@ -881,8 +908,9 @@ struct WhatsNewMenuOfferTests {
                                 #expect(!tvShown(store), "\(label)")
                             case .announcement?:
                                 #expect(capacity == 6 && mode == .default, "\(label)")
+                                #expect(tvShown(store), "\(label)")
                             case nil:
-                                #expect(!available && !manager, "\(label)")
+                                #expect(!available && (!manager || (capacity == 6 && mode == .default)), "\(label)")
                             }
                         }
                     }

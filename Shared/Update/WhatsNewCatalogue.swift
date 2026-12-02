@@ -118,8 +118,11 @@ enum WhatsNewMenuOffers {
     ///   (every library is already its own tab, spec § 8); on → `.enabled`;
     ///   else `.pending`.
     /// - `.liveTvTab`: never to a capped profile (R4); without Live TV on the
-    ///   server and not asked for, to a manager alone (owner, 01/12);
-    ///   Apple TV's default bar takes « TV » by itself → `.announcement`; in
+    ///   server and not asked for, to a manager alone (owner, 01/12) — and
+    ///   never on Apple TV's default bar, whose « TV » comes with Live TV only
+    ///   (`MenuTabPolicy.defaultIDs`: a request changes nothing there), so the
+    ///   page would announce a tab that does not come (owner, 02/12, final
+    ///   review M1); Apple TV's default bar takes « TV » by itself → `.announcement`; in
     ///   the bar → `.enabled`; room for it → `.pending`; else `.blocked`, the
     ///   default bar's line naming the hub, a custom bar's naming the editor.
     static func state(for offer: WhatsNewOffer, menu: WhatsNewMenuSnapshot) -> WhatsNewMenuOfferState? {
@@ -130,7 +133,7 @@ enum WhatsNewMenuOffers {
         case .liveTvTab:
             if menu.liveTvCapped { return nil }
             if !menu.liveTvAvailable && !menu.liveTvRequested && !menu.liveTvCanManage { return nil }
-            if menu.isSixSlot && menu.mode == .default { return .announcement }
+            if menu.isSixSlot && menu.mode == .default { return menu.liveTvAvailable ? .announcement : nil }
             if menu.liveTvShown { return .enabled }
             if menu.liveTvSlotFree { return .pending }
             return .blocked(noteKey: menu.mode == .default ? fullNoteKey : fullCustomNoteKey)

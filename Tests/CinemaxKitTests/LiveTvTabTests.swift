@@ -1246,6 +1246,10 @@ struct LiveTvAdminRefreshTests {
         let tuner = LiveTvSource(id: "b", kind: .hdHomeRun, url: "http://hd", friendlyName: "Salon", tunerCount: 2)
         #expect(AdminLiveTvViewModel.removalMessage(for: tuner, loc: loc)
                 .hasSuffix(loc.localized("admin.liveTv.remove.notReAddable")))
+        // An unnamed source is named by its address, shown without its query.
+        let secret = LiveTvSource(id: "c", kind: .m3u, url: "http://h/l.m3u?password=x", friendlyName: nil, tunerCount: 0)
+        #expect(AdminLiveTvViewModel.removalMessage(for: secret, loc: loc)
+                == loc.localized("admin.liveTv.remove.message", "http://h/l.m3u"))
         #expect(AdminLiveTvViewModel.icon(for: .m3u) != AdminLiveTvViewModel.icon(for: .hdHomeRun))
     }
 }

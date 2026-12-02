@@ -63,7 +63,9 @@ final class SettingsNavCoordinator {
     /// The replay is gone — closed, its presenter torn down, or the account /
     /// sign-in state changed under it. Idempotent. Without it a replay torn
     /// down without its binding written back would hold the tvOS bar for the
-    /// rest of the process and re-open by itself at the next Réglages.
+    /// rest of the process. The flag only MIRRORS `SettingsScreen`'s local
+    /// state (sweep D2): clearing it closes an open replay, and a leftover
+    /// `true` never re-opens one.
     func endWhatsNewReplay() {
         if showsWhatsNewReplay { showsWhatsNewReplay = false }
     }

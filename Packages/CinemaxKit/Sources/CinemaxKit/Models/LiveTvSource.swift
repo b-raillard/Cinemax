@@ -31,6 +31,12 @@ public struct LiveTvSource: Sendable, Equatable, Identifiable {
         self.tunerCount = tunerCount
     }
 
+    /// `url` as it is shown (`LiveTvSourceAddress.displayed`): never print
+    /// `url` itself.
+    public var displayAddress: String { LiveTvSourceAddress.displayed(url) }
+    /// The row's title: the name, else the shown address.
+    public var displayName: String { friendlyName ?? displayAddress }
+
     /// `nil` for an entry carrying no id: the removal addresses a source by id,
     /// so a row without one could never be removed.
     public init?(host: TunerHostInfo) {
@@ -96,6 +102,28 @@ public enum LiveTvSourceAddress {
         case empty
         /// Neither an `http(s)://` address with a host nor an absolute path.
         case unsupported
+    }
+
+    /// The address as the app SHOWS it — rows, the removal dialog, VoiceOver
+    /// (owner, 02/12): an M3U provider's address often carries the account in
+    /// its query (`get.php?username=…&password=…`) or its user info. Display
+    /// only: the stored and sent value is never this.
+    /// - everything from the first « ? » or « # » on is dropped;
+    /// - the user info of a `scheme://user:pass@host` address becomes `•••@`;
+    /// - an absolute server path is a FILE name and is shown whole (« ? » and
+    ///   « # » are legal there, and `\\?\` is a Windows long-path prefix).
+    /// Never fails: a malformed string is cut the same way.
+    public static func displayed(_ raw: String) -> String {
+        if isAbsolutePath(raw) { return raw }
+        var shown = raw
+        if let cut = shown.firstIndex(where: { $0 == "?" || $0 == "#" }) {
+            shown = String(shown[..<cut])
+        }
+        guard let schemeEnd = shown.range(of: "://") else { return shown }
+        let authorityStart = schemeEnd.upperBound
+        let authorityEnd = shown[authorityStart...].firstIndex(of: "/") ?? shown.endIndex
+        guard let at = shown[authorityStart..<authorityEnd].lastIndex(of: "@") else { return shown }
+        return String(shown[..<authorityStart]) + "•••" + String(shown[at...])
     }
 
     /// The address to send, trimmed, or why it cannot be sent.

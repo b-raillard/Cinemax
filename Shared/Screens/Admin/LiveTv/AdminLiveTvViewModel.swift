@@ -107,10 +107,11 @@ final class AdminLiveTvViewModel {
         count == 0 ? loc.localized("admin.liveTv.streams.unlimited") : loc.counted("admin.liveTv.streams", count)
     }
 
-    /// The removal dialog's message: the name, or the address when the source
-    /// has none; a tuner's adds that it can only be re-added from the web.
+    /// The removal dialog's message: the name, or the SHOWN address (no query,
+    /// no credentials) when the source has none; a tuner's adds that it can
+    /// only be re-added from the web.
     static func removalMessage(for source: LiveTvSource, loc: LocalizationManager) -> String {
-        let name = source.friendlyName ?? source.url
+        let name = source.displayName
         let message = loc.localized("admin.liveTv.remove.message", name)
         guard source.kind != .m3u else { return message }
         return message + "\n\n" + loc.localized("admin.liveTv.remove.notReAddable")
