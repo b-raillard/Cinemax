@@ -345,11 +345,16 @@ struct SettingsScreen: View {
     /// « Quoi de neuf », re-opened from Réglages. A replay shows the WHOLE
     /// catalogue (`WhatsNewCatalogue.allPages()`), not the slice this user had
     /// left to see, and stamps nothing — somebody asking for it has not just
-    /// updated, they are looking something up. Held by `settingsNav`
-    /// (`showsWhatsNewReplay`): the tvOS bar waits for it to close.
-    var showWhatsNew: Binding<Bool> {
-        Binding(get: { settingsNav.showsWhatsNewReplay }, set: { settingsNav.showsWhatsNewReplay = $0 })
-    }
+    /// updated, they are looking something up. LOCAL state on purpose:
+    /// `settingsNav.showsWhatsNewReplay` only MIRRORS it (the tvOS bar holds
+    /// while it is up, `whatsNewReplayMirror`). Bound to the root-lifetime
+    /// flag instead (round 1), it was read by an outgoing `SettingsScreen` too
+    /// — the instance a bar rebuild leaves alive after its `onDisappear` —
+    /// which presented its own cover from outside the window; the live
+    /// instance's cover was then dropped and the flag written back to false:
+    /// the first press after a hub toggle opened nothing (sweep D2, probe
+    /// logs 2026-12-02).
+    @State var showWhatsNew = false
     /// TV en direct → « Chaînes favorites » (tvOS: a full-screen cover; iOS
     /// pushes it from `LiveTvSettingsScreen`).
     @State var showLiveTvFavourites = false
@@ -646,7 +651,7 @@ struct SettingsScreen: View {
         .sheet(isPresented: $showFavoritesScreen) { favoritesSheet }
         .sheet(isPresented: $showServers) { serversSheet }
         .sheet(isPresented: $showOnboarding) { onboardingSheet }
-        .whatsNewPresentation(isPresented: showWhatsNew) { whatsNewSheet }
+        .whatsNewPresentation(isPresented: $showWhatsNew) { whatsNewSheet }
         .sheet(isPresented: $showProfile) { profileSheet }
         #else
         .fullScreenCover(isPresented: $showLicenses) { licensesSheet }
@@ -657,10 +662,17 @@ struct SettingsScreen: View {
         .fullScreenCover(isPresented: $showFavoritesScreen) { favoritesSheet }
         .fullScreenCover(isPresented: $showServers) { serversSheet }
         .fullScreenCover(isPresented: $showOnboarding) { onboardingSheet }
-        .whatsNewPresentation(isPresented: showWhatsNew) { whatsNewSheet }
+        .whatsNewPresentation(isPresented: $showWhatsNew) { whatsNewSheet }
         .fullScreenCover(isPresented: $showProfile) { profileSheet }
         .fullScreenCover(isPresented: $showLiveTvFavourites) { liveTvFavouritesSheet }
         #endif
+        .onChange(of: showWhatsNew) { _, up in whatsNewReplayMirror(up) }
+    }
+
+    /// The replay's open state, mirrored into `settingsNav` for the tvOS bar
+    /// hold — never read back to present anything.
+    private func whatsNewReplayMirror(_ up: Bool) {
+        if up { settingsNav.showsWhatsNewReplay = true } else { settingsNav.endWhatsNewReplay() }
     }
 
     #if os(tvOS)
@@ -743,7 +755,7 @@ struct SettingsScreen: View {
     private var whatsNewSheet: some View {
         WhatsNewScreen(pages: WhatsNewCatalogue.resolvingOffers(
             WhatsNewCatalogue.allPages(), appLanguage: loc.languageCode, preferredLanguages: AppLanguage.deviceLanguages()
-        )) { settingsNav.endWhatsNewReplay() }
+        )) { showWhatsNew = false }
             // Torn down without its binding written back (a UIKit dismiss,
             // the Réglages tab unmounted): the flag must not outlive it.
             .onDisappear { settingsNav.endWhatsNewReplay() }

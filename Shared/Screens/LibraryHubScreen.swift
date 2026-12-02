@@ -48,6 +48,9 @@ struct LibraryHubScreen: View {
                     // row sat mid-screen (y 382–544 instead of 173) until a
                     // ScrollView arrived (seen 2026-12-01).
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // VISUAL only: a mask hides, it does not take a view out
+                    // of the focus geometry — the pages' scroll views clip in
+                    // the hub for that (`scrollClipDisabled(!inHub)`, D1).
                     .mask(alignment: .top) {
                         Rectangle()
                             .padding(.horizontal, -Self.maskBleed)
@@ -62,7 +65,16 @@ struct LibraryHubScreen: View {
             SeasonalTopDecor().ignoresSafeArea()
         }
         #else
-        page(open, profileId: profileId)
+        // The season's backdrop and frost, drawn ONCE here behind every
+        // rubrique, as on Apple TV: Films and Séries drew their own, the
+        // folder pages (Collections, Playlists) none — a plain black page
+        // beside a seasonal one (sweep O4). The screens skip theirs in the hub
+        // (`MediaLibraryScreen.inHub`); the standalone tabs keep their look.
+        ZStack {
+            SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
+            page(open, profileId: profileId)
+            SeasonalTopDecor().ignoresSafeArea()
+        }
             // « Films ⌄ »: the title is the open rubrique (each screen's inline
             // title), its menu the rubriques offered, the open one checked.
             .toolbarTitleMenu {

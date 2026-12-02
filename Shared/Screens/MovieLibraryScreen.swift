@@ -104,15 +104,12 @@ struct MediaLibraryScreen: View {
         return itemType == .series ? loc.localized("tvShows.title") : loc.localized("movies.title")
     }
 
-    /// The season's backdrop and frost — drawn by the hub instead on Apple TV
-    /// (see `inHub`), so the page under the pinned pill row is not cut at the
-    /// row's edge and the ambiance does not run twice.
+    /// The season's backdrop and frost — drawn by the hub instead (see
+    /// `inHub`), on both platforms: once behind all four rubriques, so the
+    /// folder pages share it (sweep O4), and on Apple TV the page under the
+    /// pinned pill row is not cut at the row's edge.
     private var drawsSeasonalBackdrop: Bool {
-        #if os(tvOS)
         !inHub
-        #else
-        true
-        #endif
     }
 
     var body: some View {
@@ -342,7 +339,14 @@ struct MediaLibraryScreen: View {
             ScrollView {
                 browseStack
             }
-            .scrollClipDisabled()
+            // Clipped in the « Bibliothèque » hub: rows scrolled up under the
+            // pinned pill row were hidden by the hub's mask only, and stayed
+            // focus CANDIDATES there — Down from the tab bar and Up from the
+            // pills landed on them instead of the row (sweep D1, 2026-12-02:
+            // « Film 792 » at y 63 under the pills). The page's frame is the
+            // full width and runs to the bottom of the screen, so the clip
+            // costs a focused card no growth.
+            .scrollClipDisabled(!inHub)
             // No `.refreshable` — a remote has no pull gesture, so the
             // modifier only reads as if a refresh were on offer. Settings →
             // "Refresh catalogue" is the single trigger on tvOS.
@@ -553,7 +557,8 @@ struct MediaLibraryScreen: View {
                 .padding(.top, CinemaSpacing.spacing3)
             }
             #if os(tvOS)
-            .scrollClipDisabled()
+            // Clipped in the hub, as `browseView` (sweep D1).
+            .scrollClipDisabled(!inHub)
             #else
             .refreshable {
                 await viewModel.reload(using: appState, loc: loc)

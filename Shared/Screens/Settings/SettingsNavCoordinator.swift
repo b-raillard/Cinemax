@@ -36,12 +36,13 @@ final class SettingsNavCoordinator {
     /// user's page and before the category; iOS pushes the page instead.
     var requestsPage: RequestsPage?
 
-    /// Réglages → Serveur → « Nouveautés »: the replay is up. Here rather than
-    /// in `SettingsScreen` because its tvOS cover is hosted by the Réglages
-    /// tab, and a menu offer accepted in it (the hub) shifts the bar — UIKit
-    /// then recreates that tab's hosting controller and the cover went with
-    /// it. `MainTabView` holds the tvOS bar while this is true and catches up
-    /// when the replay closes.
+    /// Réglages → Serveur → « Nouveautés »: the replay is up — a MIRROR of
+    /// the visible `SettingsScreen`'s own `showWhatsNew`, never what presents
+    /// the replay (an outgoing `SettingsScreen` read it too, sweep D2). Its
+    /// tvOS cover is hosted by the Réglages tab, and a menu offer accepted in
+    /// it (the hub) shifts the bar — UIKit would recreate that tab's hosting
+    /// controller and the cover would go with it, so `MainTabView` holds the
+    /// tvOS bar while this is true and catches up when the replay closes.
     var showsWhatsNewReplay = false
 
     /// Closes every Réglages sub-page — Interface sub-page, app-icon page,

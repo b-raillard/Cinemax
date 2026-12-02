@@ -222,7 +222,10 @@ struct LibraryFolderBrowseScreen: View {
             .padding(.top, CinemaSpacing.spacing3)
         }
         #if os(tvOS)
-        .scrollClipDisabled()
+        // Clipped in the « Bibliothèque » hub: a row scrolled up under the
+        // pinned pills, hidden by the hub's mask only, stayed a focus
+        // candidate above them (sweep D1 — `MediaLibraryScreen.browseView`).
+        .scrollClipDisabled(!inHub)
         #else
         // Pull-to-refresh has no gesture on a remote — the modifier is inert
         // on tvOS and only reads as if a refresh were available.

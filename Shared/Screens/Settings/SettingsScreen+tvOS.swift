@@ -718,7 +718,7 @@ extension SettingsScreen {
                 icon: "wand.and.stars",
                 label: loc.localized("settings.whatsNew"),
                 showsChevron: true,
-                action: { settingsNav.showsWhatsNewReplay = true }
+                action: { showWhatsNew = true }
             )
         }
     }
