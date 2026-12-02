@@ -44,6 +44,14 @@ final class SettingsNavCoordinator {
     /// when the replay closes.
     var showsWhatsNewReplay = false
 
+    /// The replay is gone — closed, its presenter torn down, or the account /
+    /// sign-in state changed under it. Idempotent. Without it a replay torn
+    /// down without its binding written back would hold the tvOS bar for the
+    /// rest of the process and re-open by itself at the next Réglages.
+    func endWhatsNewReplay() {
+        if showsWhatsNewReplay { showsWhatsNewReplay = false }
+    }
+
     #if os(tvOS)
     /// tvOS: TV en direct → the sources page (`.list`), then its add form
     /// (`.add`), drawn in place. Closed by Menu or the « ‹ TV en direct » row

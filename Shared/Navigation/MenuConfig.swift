@@ -720,6 +720,20 @@ final class MenuConfigStore {
         }
     }
 
+    /// « Quoi de neuf »'s answer to one of its menu offers — the pager's only
+    /// way into the menu. « Activer » (`accepted`) switches the offer on: the
+    /// hub (`setLibraryHub(true)`) or « TV » (`acceptLiveTvOffer()`). « Non
+    /// merci » changes nothing at all: an offer never switches anything on by
+    /// itself (owner, 02/12).
+    func answerWhatsNewOffer(_ offer: WhatsNewOffer, accepted: Bool) {
+        guard accepted else { return }
+        switch offer {
+        case .libraryHub: setLibraryHub(true)
+        case .liveTvTab: acceptLiveTvOffer()
+        case .seasonalTheme, .deviceLanguage, .appLanguage: break
+        }
+    }
+
     /// Switches the « Bibliothèque » hub tab on or off for the active account.
     /// On: the `library` entry is re-placed where the first of Films / Séries
     /// is, enabled if either is (`MenuTabPolicy.placeLibraryHubEntry`). Off:

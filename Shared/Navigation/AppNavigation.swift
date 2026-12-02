@@ -120,6 +120,9 @@ struct AppNavigation: View {
     /// The « Quoi de neuf » pages this launch owes the user; empty when it owes
     /// none. Filled once by the `.task` below, cleared by `finishWhatsNew()`.
     @State private var whatsNewPages: [WhatsNewPage] = []
+    /// `isFirstRun` of a launch whose reel waits for « Qui regarde ? »
+    /// (tvOS): decided by `decidePendingWhatsNew` once a profile is chosen.
+    @State private var pendingWhatsNewFirstRun: Bool?
     /// Empty string = never stamped. See the key's own note: absent is NOT
     /// "first run" — it is also every install upgrading from a build that
     /// predates the reel, which is exactly who it exists for.
@@ -197,6 +200,65 @@ struct AppNavigation: View {
         #if os(iOS)
         _ = Self.registerMetricKit
         #endif
+    }
+
+    /// Decides the launch reel. Its menu pages read the account's menu and
+    /// Live TV, so it waits — bounded (`WhatsNewLaunchWait.timeout`) — for
+    /// the account's menu to be the one loaded and, when a « TV » page is a
+    /// candidate, for Live TV's first answer: unknown is never read as « no
+    /// Live TV ». On a timeout (offline, slow server) it decides as it can,
+    /// and the pager still adds the « TV » page if the answer lands while
+    /// the reel is open. A method, not `body` (type-checker limit).
+    private func decideWhatsNew(isFirstRun: Bool) async {
+        let installedVersion = AppUpdateChecker.installedVersion
+        let lastSeen = whatsNewLastSeen.isEmpty ? nil : whatsNewLastSeen
+        if !isFirstRun, let installedVersion {
+            let candidates = WhatsNewCatalogue.pages(since: lastSeen.flatMap(ServerVersion.init), upTo: installedVersion)
+            let deadline = ContinuousClock.now + WhatsNewLaunchWait.timeout
+            while ContinuousClock.now < deadline, !WhatsNewLaunchWait.isReady(
+                pages: candidates, isAuthenticated: appState.isAuthenticated,
+                menuProfileMatches: menuConfig.activeProfileId == (appState.activeAccountKey ?? appState.activeServerId),
+                liveTvStatus: liveTv.status
+            ) {
+                try? await Task.sleep(for: WhatsNewLaunchWait.pollInterval)
+            }
+        }
+        // The menu pages are kept UNRESOLVED for the pager, which reads the
+        // menu live; the strict reading only decides whether there is a reel
+        // at all, so it is never empty.
+        var reelPages: [WhatsNewPage] = []
+        switch WhatsNewPolicy.decide(
+            lastSeenVersion: lastSeen,
+            installed: installedVersion,
+            isFirstRun: isFirstRun,
+            resolve: { [loc, menuConfig] pages in
+                reelPages = WhatsNewCatalogue.resolvingOffers(
+                    pages, appLanguage: loc.languageCode, preferredLanguages: AppLanguage.deviceLanguages()
+                )
+                return WhatsNewMenuOffers.resolving(reelPages, menu: menuConfig.whatsNewSnapshot)
+            }
+        ) {
+        case .nothing:
+            break
+        case .stampOnly:
+            // A genuine first run, or a version shipping no pages at all.
+            // Moving the stamp is what stops the NEXT version's launch
+            // handing the user everything accumulated since — including
+            // announcements for a version they started on.
+            if let stamp = WhatsNewPolicy.stamp(installed: installedVersion) {
+                whatsNewLastSeen = stamp
+            }
+        case .show:
+            whatsNewPages = reelPages
+        }
+    }
+
+    /// The reel held back by « Qui regarde ? » is decided for the profile
+    /// chosen, once.
+    private func decidePendingWhatsNew() {
+        guard let isFirstRun = pendingWhatsNewFirstRun else { return }
+        pendingWhatsNewFirstRun = nil
+        Task { await decideWhatsNew(isFirstRun: isFirstRun) }
     }
 
     /// Records that this build's « Quoi de neuf » has been seen, and closes it.
@@ -427,49 +489,25 @@ struct AppNavigation: View {
         // restored. `AppUpdatePolicy` owns every rule about whether it
         // speaks at all, and its answer to any uncertainty is silence.
         Task { await updateChecker.refresh() }
-        // « Quoi de neuf » — decided here, in the same main-actor slice as
-        // the onboarding stamp above, because the two answer ONE question
-        // between them and must never both speak. `isFirstRun` is computed
-        // from the very inputs the branch in `body` reads, so the screen
-        // the user is about to see and the decision taken here cannot
-        // disagree. Note `onboardingSeen` has already been latched above
-        // for an upgraded install, which is what makes that user « not a
-        // first run » and therefore the audience for the reel.
-        let installedVersion = AppUpdateChecker.installedVersion
+        // « Quoi de neuf » — `isFirstRun` is taken here, in the same
+        // main-actor slice as the onboarding stamp above, because the two
+        // answer ONE question between them and must never both speak; it is
+        // computed from the very inputs the branch in `body` reads. Note
+        // `onboardingSeen` has already been latched above for an upgraded
+        // install, which is what makes that user « not a first run » and
+        // therefore the audience for the reel. The reel itself is decided
+        // for the account actually chosen — after « Qui regarde ? » when it
+        // is up — once Live TV has answered (`decideWhatsNew`).
         let isFirstRun = OnboardingPolicy.shouldShow(
             seen: onboardingSeen,
             hasRegisteredServer: !appState.servers.isEmpty,
             hasServer: appState.hasServer,
             isAddingServer: appState.isAddingServer
         )
-        // The menu pages (2.9.0) are kept UNRESOLVED for the pager, which
-        // reads the menu live: Live TV has not answered yet, and its « TV »
-        // page joins the reel when it does. The strict reading below only
-        // decides whether there is a reel at all, so it is never empty.
-        var reelPages: [WhatsNewPage] = []
-        switch WhatsNewPolicy.decide(
-            lastSeenVersion: whatsNewLastSeen.isEmpty ? nil : whatsNewLastSeen,
-            installed: installedVersion,
-            isFirstRun: isFirstRun,
-            resolve: { [loc, menuConfig] pages in
-                reelPages = WhatsNewCatalogue.resolvingOffers(
-                    pages, appLanguage: loc.languageCode, preferredLanguages: AppLanguage.deviceLanguages()
-                )
-                return WhatsNewMenuOffers.resolving(reelPages, menu: menuConfig.whatsNewSnapshot)
-            }
-        ) {
-        case .nothing:
-            break
-        case .stampOnly:
-            // A genuine first run, or a version shipping no pages at all.
-            // Moving the stamp is what stops the NEXT version's launch
-            // handing the user everything accumulated since — including
-            // announcements for a version they started on.
-            if let stamp = WhatsNewPolicy.stamp(installed: installedVersion) {
-                whatsNewLastSeen = stamp
-            }
-        case .show:
-            whatsNewPages = reelPages
+        if picksProfile {
+            pendingWhatsNewFirstRun = isFirstRun
+        } else {
+            Task { await decideWhatsNew(isFirstRun: isFirstRun) }
         }
         #if os(iOS)
         // The rating request's launch moment, for whoever never closes a
@@ -608,6 +646,8 @@ struct AppNavigation: View {
             // profile kept; a switch also runs its own, the seen set
             // keeps them from announcing twice).
             releaseArrivals()
+            // …and the reel, for the account chosen (M4).
+            decidePendingWhatsNew()
         }
             .environment(appState)
             .environment(themeManager)
@@ -675,6 +715,8 @@ struct AppNavigation: View {
         // the early close, not the only one.
         seerr.accountDidChange(to: newKey)
         seerrRequests.reset()
+        // A Réglages « Nouveautés » replay belonged to the account left.
+        settingsNav.endWhatsNewReplay()
         // Live TV belongs to the account: hidden at once, the session's
         // confirmation forgotten, any answer in flight dropped — then asked
         // again for the account now on (this also repairs a reset that lands
@@ -776,6 +818,8 @@ struct AppNavigation: View {
         // and heard no invitation until the next trip to the foreground.
         // Idempotent: `apply` no-ops on an unchanged state.
         remoteControl.apply(appState: appState, toasts: toasts, loc: loc, enabled: remoteControlEnabled)
+        // Signed out or back in: no Réglages replay survives it.
+        settingsNav.endWhatsNewReplay()
     }
 
     private func applyRemoteControl(enabled: Bool) {

@@ -71,3 +71,25 @@ enum WhatsNewPolicy {
         installed?.description
     }
 }
+
+/// When the launch may decide its reel (`AppNavigation.decideWhatsNew`).
+/// Pure; the caller polls it until it is true or `timeout` has passed.
+///
+/// Owner's ruling (02/12): an unknown Live TV status is never read as « no
+/// Live TV » — so while a « TV » page is a candidate, the launch waits for
+/// Live TV's first answer for the account actually on (its menu loaded: a
+/// previous account's « par bibliothèque » must not silence the next one's
+/// reel). Signed out, there is no account to wait for.
+enum WhatsNewLaunchWait {
+    /// Long enough for a LAN or tunnel answer, short enough to stay a launch.
+    static let timeout: Duration = .seconds(4)
+    static let pollInterval: Duration = .milliseconds(100)
+
+    static func isReady(
+        pages: [WhatsNewPage], isAuthenticated: Bool, menuProfileMatches: Bool, liveTvStatus: LiveTvStatus
+    ) -> Bool {
+        guard isAuthenticated else { return true }
+        guard menuProfileMatches else { return false }
+        return !pages.contains { $0.offer == .liveTvTab } || liveTvStatus != .unknown
+    }
+}

@@ -158,6 +158,17 @@ struct WhatsNewScreen: View {
         #endif
         .detectsIPhoneDuo($isDuo)
         .onAppear { if currentID == nil { currentID = shownPages.first?.id } }
+        // The page on screen left (Live TV's status flipped while it was
+        // open): hold the page now at its place, so its return cannot move
+        // the pager by itself.
+        .onChange(of: shownPages.map(\.id)) { _, ids in
+            guard let id = currentID, !ids.contains(id), let current = page else { return }
+            currentID = current.id
+        }
+        // A cover does not inherit the root's `.preferredColorScheme`: under
+        // a seasonal accent the app's light accent landed on a dark surface
+        // (navy on navy). Same fix as `WhoIsWatchingScreen`.
+        .preferredColorScheme(themeManager.colorScheme)
     }
 
     // MARK: - Header (iOS)
@@ -372,6 +383,10 @@ struct WhatsNewScreen: View {
         .padding(.bottom, footerBottomPadding)
         #if os(tvOS)
         .focusSection()
+        // A cover raised from a focused Réglages row (the replay) let the
+        // engine pick the leading control, « Non merci »: the accent CTA is
+        // the default, as in the launch reel.
+        .defaultFocus($focusedControl, .primary)
         #endif
         // Same reason as the onboarding's: without this the focus engine lands
         // on whichever control comes first, which on a page carrying
@@ -386,7 +401,7 @@ struct WhatsNewScreen: View {
     }
 
     private var declineButton: some View {
-        CinemaButton(title: loc.localized("whatsNew.offer.decline"), style: .ghost) { advance() }
+        CinemaButton(title: loc.localized("whatsNew.offer.decline"), style: .ghost) { declineOffer() }
             .frame(maxWidth: ctaWidth)
             .focused($focusedControl, equals: .decline)
     }
@@ -446,7 +461,7 @@ struct WhatsNewScreen: View {
         // The menu offers: the bar changes behind the sheet. Never anything
         // more than what the page offered (« Non merci » is `advance` alone).
         if let menu, let offer = page?.offer, WhatsNewMenuOffers.isMenuOffer(offer) {
-            if offer == .libraryHub { menu.setLibraryHub(true) } else { menu.acceptLiveTvOffer() }
+            menu.answerWhatsNewOffer(offer, accepted: true)
             advance()
             return
         }
@@ -465,6 +480,15 @@ struct WhatsNewScreen: View {
                 loc.localized("whatsNew.offer.accepted"),
                 message: loc.localized("whatsNew.offer.startsOn", SeasonalSettingsText.dayMonth(start, locale: loc.locale))
             )
+        }
+        advance()
+    }
+
+    /// « Non merci »: the menu hears the refusal (which changes nothing,
+    /// `MenuConfigStore.answerWhatsNewOffer`) and the reel moves on.
+    private func declineOffer() {
+        if let menu, let offer = page?.offer, WhatsNewMenuOffers.isMenuOffer(offer) {
+            menu.answerWhatsNewOffer(offer, accepted: false)
         }
         advance()
     }

@@ -743,7 +743,10 @@ struct SettingsScreen: View {
     private var whatsNewSheet: some View {
         WhatsNewScreen(pages: WhatsNewCatalogue.resolvingOffers(
             WhatsNewCatalogue.allPages(), appLanguage: loc.languageCode, preferredLanguages: AppLanguage.deviceLanguages()
-        )) { settingsNav.showsWhatsNewReplay = false }
+        )) { settingsNav.endWhatsNewReplay() }
+            // Torn down without its binding written back (a UIKit dismiss,
+            // the Réglages tab unmounted): the flag must not outlive it.
+            .onDisappear { settingsNav.endWhatsNewReplay() }
             .environment(appState)
             .environment(themeManager)
             .environment(loc)

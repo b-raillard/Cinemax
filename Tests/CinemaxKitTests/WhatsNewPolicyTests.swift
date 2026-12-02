@@ -648,16 +648,70 @@ struct WhatsNewMenuOfferTests {
         #expect(WhatsNewMenuOffers.resolving(frozen, menu: answered) == frozen)
     }
 
-    /// The launch decides whether there is a reel at all on the strict
-    /// reading: a version whose only page is a « TV » page still unknown is a
-    /// silent stamp, never an empty reel.
-    @Test("Au lancement, une version dont la seule page est « TV » encore inconnue est un tampon silencieux")
-    func onlyUnknownTvPageStamps() {
-        let catalogue = [WhatsNewRelease(version: ServerVersion(9, 0, 0), pages: [tvPage])]
+    /// Owner (02/12): unknown is not absent. While a « TV » page is a
+    /// candidate, the launch waits — bounded — for Live TV's first answer.
+    @Test("Le lancement attend la première réponse de la TV en direct quand une page « TV » est en jeu")
+    func launchWaitsForLiveTv() {
+        let pages = [hubPage, tvPage]
+        #expect(!WhatsNewLaunchWait.isReady(pages: pages, isAuthenticated: true, menuProfileMatches: true,
+                                            liveTvStatus: .unknown))
+        for status in [LiveTvStatus.available, .absent, .capped] {
+            #expect(WhatsNewLaunchWait.isReady(pages: pages, isAuthenticated: true, menuProfileMatches: true,
+                                               liveTvStatus: status), "\(status)")
+        }
+        // No « TV » page among the candidates: nothing to wait for.
+        #expect(WhatsNewLaunchWait.isReady(pages: [hubPage, plainA], isAuthenticated: true, menuProfileMatches: true,
+                                           liveTvStatus: .unknown))
+        // Signed out: no account to wait for.
+        #expect(WhatsNewLaunchWait.isReady(pages: pages, isAuthenticated: false, menuProfileMatches: false,
+                                           liveTvStatus: .unknown))
+        #expect(WhatsNewLaunchWait.timeout == .seconds(4))
+    }
+
+    /// « Qui regarde ? » (tvOS): the reel is decided for the account chosen,
+    /// once its menu is the one loaded — never on the previous account's.
+    @Test("Le lancement attend que le menu chargé soit celui du compte choisi")
+    func launchWaitsForTheChosenAccountsMenu() {
+        #expect(!WhatsNewLaunchWait.isReady(pages: [hubPage], isAuthenticated: true, menuProfileMatches: false,
+                                            liveTvStatus: .available))
+        #expect(WhatsNewLaunchWait.isReady(pages: [hubPage], isAuthenticated: true, menuProfileMatches: true,
+                                           liveTvStatus: .unknown))
+    }
+
+    /// The case the review found: a « par bibliothèque » menu on a server
+    /// WITH Live TV. Once Live TV has answered, the reel shows the « TV »
+    /// page; 2.9.0 is no longer stamped silently.
+    @Test("Menu « par bibliothèque », serveur avec TV en direct : la page « TV » est montrée")
+    func libraryModeWithLiveTvShowsTvPage() {
+        let catalogue = [WhatsNewRelease(version: ServerVersion(9, 0, 0), pages: [hubPage, tvPage])]
+        let answered = snap(mode: .custom, kind: .library, available: true, slotFree: true)
         let outcome = WhatsNewPolicy.decide(
             lastSeenVersion: "8.0.0", installed: ServerVersion(9, 0, 0), isFirstRun: false, catalogue: catalogue,
-            resolve: { WhatsNewMenuOffers.resolving($0, menu: snap(available: false)) })
+            resolve: { WhatsNewMenuOffers.resolving($0, menu: answered) })
+        #expect(outcome == .show([tvPage]))
+    }
+
+    /// What remains: Live TV did not answer within the wait (offline, a
+    /// slow server). The launch then reads what it knows — the one case
+    /// where such a reel is still a silent stamp.
+    @Test("Seul cas restant : sans réponse à temps, « par bibliothèque » reste un tampon silencieux")
+    func timeoutWithoutAnswerStamps() {
+        let catalogue = [WhatsNewRelease(version: ServerVersion(9, 0, 0), pages: [hubPage, tvPage])]
+        let unanswered = snap(mode: .custom, kind: .library, available: false)
+        let outcome = WhatsNewPolicy.decide(
+            lastSeenVersion: "8.0.0", installed: ServerVersion(9, 0, 0), isFirstRun: false, catalogue: catalogue,
+            resolve: { WhatsNewMenuOffers.resolving($0, menu: unanswered) })
         #expect(outcome == .stampOnly)
+    }
+
+    @MainActor @Test("La relecture des Réglages ne survit pas à sa fermeture ni à un changement de session")
+    func replayFlagEnds() {
+        let nav = SettingsNavCoordinator()
+        nav.showsWhatsNewReplay = true
+        nav.endWhatsNewReplay()
+        #expect(!nav.showsWhatsNewReplay)
+        nav.endWhatsNewReplay()
+        #expect(!nav.showsWhatsNewReplay)
     }
 
     @Test("Le pager suit la page affichée par son identifiant, même quand la liste change")
@@ -697,19 +751,27 @@ struct WhatsNewMenuOfferTests {
         #expect(store.resolvedTabs.map(\.id) == ["home", MenuEntry.libraryHubID, MenuEntry.liveTvID, "search", "settings"])
     }
 
-    /// « Non merci » only moves the reel on: reading the offers changes
-    /// nothing in the menu.
-    @MainActor @Test("« Non merci » ne change rien au menu")
+    /// « Non merci » goes through the pager's only route into the menu,
+    /// `answerWhatsNewOffer(_:accepted: false)` — and changes nothing, saved
+    /// profile included. The same route with « Activer » does.
+    @MainActor @Test("« Non merci » ne change rien au menu ; « Activer », par le même chemin, si")
     func declineChangesNothing() {
-        let store = menu(capacity: 5)
+        let defaults = UserDefaults.isolatedForTesting()
+        let store = MenuConfigStore(capacity: 5, defaults: defaults)
+        store.activate(serverId: "s", knownServerIds: ["s"])
+        store.setLiveTvAvailable(true)
         let before = store.whatsNewSnapshot
         let tabs = store.resolvedTabs
-        _ = WhatsNewMenuOffers.state(for: .libraryHub, menu: before)
-        _ = WhatsNewMenuOffers.state(for: .liveTvTab, menu: before)
-        _ = WhatsNewMenuOffers.resolving([hubPage, tvPage], menu: before)
+        let saved = defaults.data(forKey: SettingsKey.menuProfiles)
+        store.answerWhatsNewOffer(.libraryHub, accepted: false)
+        store.answerWhatsNewOffer(.liveTvTab, accepted: false)
         #expect(store.whatsNewSnapshot == before)
         #expect(store.resolvedTabs == tabs)
-        #expect(!tvShown(store) && !store.libraryHub)
+        #expect(defaults.data(forKey: SettingsKey.menuProfiles) == saved)
+        store.answerWhatsNewOffer(.libraryHub, accepted: true)
+        #expect(store.libraryHub)
+        store.answerWhatsNewOffer(.liveTvTab, accepted: true)
+        #expect(tvShown(store))
     }
 
     @MainActor @Test("Barre par défaut sans fusion, « TV » demandée autrefois : pas de « ✓ Activé »")

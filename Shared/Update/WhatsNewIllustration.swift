@@ -129,9 +129,15 @@ struct WhatsNewIllustrationView: View {
             case .language:      language(u)
             case .everyScreen, .smoothSpeed, .server, .quickConnect, .personalize, .accounts, .resumeHere, .appIcon:
                 MotifCanvas(kind: kind, ink: ink)
-            case .localAddress, .episodeQuality, .seerrRequests, .missingEpisodes, .rememberedTracks, .requestFiche,
-                 .libraryHub, .liveTvTab:
+            case .localAddress, .episodeQuality, .seerrRequests, .missingEpisodes, .rememberedTracks, .requestFiche:
                 WhatsNewAnimatedMotif(kind: kind, ink: ink)
+            case .libraryHub, .liveTvTab:
+                // The 2.9.0 bars run edge to edge of the mock-up's motif box,
+                // its halo 18 % beyond: drawn in that box (`side`), so the
+                // bar starts on the title's leading edge instead of the
+                // halo's.
+                WhatsNewAnimatedMotif(kind: kind, ink: ink)
+                    .frame(width: side, height: side)
             case .halloweenNight, .christmasFrost, .duoTable: EmptyView()   // drawn by `body` as scenes
             }
         }

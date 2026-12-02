@@ -330,6 +330,8 @@ struct MainTabView: View {
                 displayedTabs = menuConfig.resolvedTabs
             }
         }
+        // Not held under the « Nouveautés » replay (`isReplayingWhatsNew`): no
+        // offer changes mode, kind or profile — guard them if one ever does.
         .onChange(of: menuConfig.mode) { _, _ in
             // Mode change (default ↔ custom, including Reset which forces
             // back to default) is a *structural* edit — refresh the bar
