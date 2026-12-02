@@ -88,6 +88,20 @@ struct WhatsNewIllustrationView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.self) private var environment
 
+    /// The height this view takes for `kind`, from its known size — what the
+    /// pager reads to let the illustration give way (`WhatsNewScreen`): the
+    /// motif square, the Duo scene's box, or a season scene fitted by its
+    /// aspect ratio to the text column (`columnWidth`).
+    static func height(of kind: WhatsNewIllustration, baseSize: CGFloat, columnWidth: CGFloat) -> CGFloat {
+        let side = CinemaScale.pt(baseSize)
+        switch kind {
+        case .halloweenNight: return columnWidth / WhatsNewHalloweenScene.aspectRatio
+        case .christmasFrost: return columnWidth / WhatsNewFrostScene.aspectRatio
+        case .duoTable: return WhatsNewDuoScene.boxHeight(side: side)
+        default: return side
+        }
+    }
+
     var body: some View {
         switch kind {
         case .halloweenNight: WhatsNewHalloweenScene()

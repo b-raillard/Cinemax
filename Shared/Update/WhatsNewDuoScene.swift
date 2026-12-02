@@ -25,12 +25,19 @@ struct WhatsNewDuoScene: View {
 
     /// The device's width — the mockup's 78 % of the motif square (72 % on
     /// the television).
-    private var w: CGFloat {
+    private var w: CGFloat { Self.width(side: side) }
+
+    private static func width(side: CGFloat) -> CGFloat {
         #if os(tvOS)
         side * 0.72
         #else
         side * 0.78
         #endif
+    }
+
+    /// The scene's height for a motif square of `side` — its frame below.
+    static func boxHeight(side: CGFloat) -> CGFloat {
+        width(side: side) * DuoFoldProjection.boxRatio
     }
     private var h: CGFloat { w * DuoFoldProjection.halfRatio }
     private var bezel: CGFloat { w * 0.035 }

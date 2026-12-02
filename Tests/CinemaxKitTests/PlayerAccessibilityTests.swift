@@ -402,6 +402,8 @@ struct PluralRuleTests {
                     "home.remainingTime.minutes", "movies.count", "movies.titles", "tvShows.count",
                     "person.titleCount", "syncplay.participants", "syncplay.session.more",
                     "settings.appIcon.proBanner",
+                    // The library's « Trier et filtrer » value (fix round 3b).
+                    "library.filter.activeCount",
                     // Seerr activation (Settings → Demandes).
                     "seerr.activation.summary.enabled", "seerr.activation.summary.refused",
                     "seerr.activation.summary.failed", "seerr.activation.summary.disableFailed",

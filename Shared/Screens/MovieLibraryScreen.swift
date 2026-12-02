@@ -744,6 +744,7 @@ struct MediaLibraryScreen: View {
     @ViewBuilder
     private var filterButton: some View {
         let compact = filterIsCompact
+        let filterCount = filterBadgeCount
         let button = Button {
             viewModel.isSortFilterPresented = true
         } label: {
@@ -755,10 +756,6 @@ struct MediaLibraryScreen: View {
                         .font(.system(size: filterLabelSize, weight: .semibold))
                 }
                 if viewModel.sortFilter.isFiltered {
-                    let filterCount =
-                        viewModel.sortFilter.selectedGenres.count
-                        + viewModel.sortFilter.selectedDecades.count
-                        + (viewModel.sortFilter.showUnwatchedOnly ? 1 : 0)
                     ZStack {
                         Circle()
                             .fill(CinemaColor.onSurface.opacity(0.25))
@@ -766,17 +763,39 @@ struct MediaLibraryScreen: View {
                             .font(.system(size: CinemaScale.pt(11), weight: .bold))
                     }
                     .frame(width: 20, height: 20)
+                    // Spoken as the button's value instead, in both forms.
+                    .accessibilityHidden(true)
                 }
             }
         }
+        // The active filters, spoken in BOTH forms (« 2 filtres actifs »);
+        // an empty value is not read.
+        .accessibilityValue(viewModel.sortFilter.isFiltered
+                            ? loc.counted("library.filter.activeCount", filterCount) : "")
 
+        // The label only where the text is gone (the icon alone would read
+        // as its symbol): the full form keeps its own combined label.
+        if compact {
+            filterTinted(button.accessibilityLabel(loc.localized("movies.sortFilter")))
+        } else {
+            filterTinted(button)
+        }
+    }
+
+    @ViewBuilder
+    private func filterTinted(_ button: some View) -> some View {
         if viewModel.sortFilter.isNonDefault {
             button.tint(themeManager.accent)
-                .accessibilityLabel(loc.localized("movies.sortFilter"))
         } else {
             button
-                .accessibilityLabel(loc.localized("movies.sortFilter"))
         }
+    }
+
+    /// The filter badge's count (genres, decades, « non vus »).
+    private var filterBadgeCount: Int {
+        viewModel.sortFilter.selectedGenres.count
+            + viewModel.sortFilter.selectedDecades.count
+            + (viewModel.sortFilter.showUnwatchedOnly ? 1 : 0)
     }
 
     /// Whether « Trier et filtrer » drops its text for its icon (fix round 3,
@@ -786,13 +805,18 @@ struct MediaLibraryScreen: View {
     /// item would always get its ideal width, so the choice is made here from
     /// the screen's width and the measured title and label (`filterFitProbes`),
     /// plus the bar's own furniture: the margins and the avatar, and an iPad
-    /// window's controls (●●●) on the leading side.
+    /// window's controls (●●●) on the leading side, and the filter badge when
+    /// filters are on. The furniture constants were MEASURED on one case only
+    /// — an iPad window at about 372 pt (sweep 2, 2026-12-02) — so 8 pt of
+    /// safety margin ride on top: in doubt, the icon.
     private var filterIsCompact: Bool {
         guard barWidth > 0, titleTextWidth > 0, filterLabelTextWidth > 0 else { return false }
         let leading: CGFloat = 78 + (UIDevice.current.userInterfaceIdiom == .pad ? 60 : 0)
         let title = titleTextWidth + (inHub ? 26 : 0)
-        let trailing = filterIconSize + 6 + filterLabelTextWidth + 24 + 28
-        return barWidth < leading + title + trailing
+        let badge: CGFloat = viewModel.sortFilter.isFiltered ? 6 + 20 : 0
+        let trailing = filterIconSize + 6 + filterLabelTextWidth + badge + 24 + 28
+        let safety: CGFloat = 8
+        return barWidth < leading + title + trailing + safety
     }
 
     /// The title and the label at their natural widths, hidden.

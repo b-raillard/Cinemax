@@ -60,11 +60,17 @@ struct WhatsNewScreen: View {
     /// Height of the scrolling page area, so a short page can be centred in it
     /// while a long one (large Dynamic Type) still scrolls.
     @State private var pageViewportHeight: CGFloat = 0
-    /// The page's text (badges, title, body, the offer's line) and the
-    /// illustration, measured APART so the illustration can give way without
-    /// changing what decides it (`showsIllustration`).
-    @State private var pageTextHeight: CGFloat = 0
-    @State private var illustrationHeight: CGFloat = 0
+    @State private var pageViewportWidth: CGFloat = 0
+    /// The page's text (badges, title, body, the offer's line), measured
+    /// WITHOUT the illustration so the illustration can give way without
+    /// changing what decides it (`showsIllustration`). Keyed by the page it
+    /// was measured on: another page's height never decides (fix round 3b).
+    @State private var pageTextMeasure: PageTextMeasure?
+
+    private struct PageTextMeasure: Equatable {
+        let pageID: String
+        let height: CGFloat
+    }
     #endif
 
     private enum Control: Hashable { case primary, back, skip, decline, rate }
@@ -251,7 +257,10 @@ struct WhatsNewScreen: View {
                     .frame(height: pageOverflows ? Self.overflowFadeHeight : 0)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageViewportHeight = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: {
+            pageViewportHeight = $0.height
+            pageViewportWidth = $0.width
+        }
         #endif
     }
 
@@ -266,15 +275,36 @@ struct WhatsNewScreen: View {
     /// Even without its illustration the page's text is taller than the
     /// visible area (large Dynamic Type): it scrolls, with the fade as cue.
     private var pageOverflows: Bool {
-        pageViewportHeight > 0 && pageTextHeight + 2 * CinemaSpacing.spacing4 > pageViewportHeight
+        guard let text = currentPageTextHeight else { return false }
+        return pageViewportHeight > 0 && text + 2 * CinemaSpacing.spacing4 > pageViewportHeight
+    }
+
+    /// The current page's text height, or `nil` until it has been measured
+    /// on THIS page.
+    private var currentPageTextHeight: CGFloat? {
+        guard let measure = pageTextMeasure, measure.pageID == page?.id else { return nil }
+        return measure.height
+    }
+
+    /// The illustration's height, COMPUTED from its known size (never
+    /// measured: a dropped illustration has no height to read, and a measure
+    /// would be the last page's): the motif square, the Duo scene's box, or a
+    /// season scene fitted to the text column's width.
+    private func illustrationHeight(of kind: WhatsNewIllustration) -> CGFloat {
+        let column = min(proseWidth, max(pageViewportWidth - 2 * pagePadding, 0))
+        return WhatsNewIllustrationView.height(of: kind, baseSize: illustrationSize, columnWidth: column)
     }
     #endif
 
     private var showsIllustration: Bool {
         #if os(iOS)
-        guard pageViewportHeight > 0, pageTextHeight > 0 else { return true }
+        // Unknown (the first layout of a page, before its text is measured):
+        // SHOWN, deliberately — the layout every page had before, so a page
+        // that fits (the common case) never moves; a long page's first frame
+        // falls inside the page crossfade.
+        guard pageViewportHeight > 0, let page, let text = currentPageTextHeight else { return true }
         let room = pageViewportHeight - 2 * CinemaSpacing.spacing4
-        return pageTextHeight + CinemaSpacing.spacing5 + illustrationHeight <= room
+        return text + CinemaSpacing.spacing5 + illustrationHeight(of: page.illustration) <= room
         #else
         return true
         #endif
@@ -286,9 +316,6 @@ struct WhatsNewScreen: View {
             VStack(alignment: .leading, spacing: CinemaSpacing.spacing5) {
                 if showsIllustration {
                     WhatsNewIllustrationView(kind: page.illustration, baseSize: illustrationSize)
-                        #if os(iOS)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { illustrationHeight = $0 }
-                        #endif
                 }
                 pageText(page)
             }
@@ -334,7 +361,9 @@ struct WhatsNewScreen: View {
             }
         }
         #if os(iOS)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageTextHeight = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+            pageTextMeasure = PageTextMeasure(pageID: page.id, height: $0)
+        }
         #endif
     }
 

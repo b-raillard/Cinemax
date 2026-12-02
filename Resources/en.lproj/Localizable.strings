@@ -67,6 +67,8 @@
 "movies.title" = "Movies";
 "movies.sortFilter" = "Sort & Filter";
 "library.filter.button" = "Filters";
+"library.filter.activeCount" = "%d active filters";
+"library.filter.activeCount.one" = "%d active filter";
 "movies.count" = "%d Movies";
 "movies.count.one" = "%d Movie";
 "movies.titles" = "%d titles";
