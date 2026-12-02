@@ -23,13 +23,6 @@ struct MediaLibraryScreen: View {
     /// `onAdminAction:` — we bind the resulting `AdminMenuPushIntent`
     /// here and host the destination on the body's outer ZStack.
     @State private var adminPushIntent: AdminMenuPushIntent?
-    #if os(iOS)
-    /// The screen's width and the title / « Trier et filtrer » at their
-    /// natural widths — what `filterIsCompact` reads.
-    @State private var barWidth: CGFloat = 0
-    @State private var titleTextWidth: CGFloat = 0
-    @State private var filterLabelTextWidth: CGFloat = 0
-    #endif
     #endif
     /// In-flight A–Z re-anchor. Both platforms: on iOS a finger sliding down
     /// the bar must cancel the previous letter's fetch instead of racing it
@@ -162,8 +155,6 @@ struct MediaLibraryScreen: View {
                 filterButton
             }
         }
-        .background(alignment: .topLeading) { filterFitProbes }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .sheet(isPresented: $viewModel.isSortFilterPresented) {
             makeSortFilterSheet()
         }
@@ -741,9 +732,17 @@ struct MediaLibraryScreen: View {
     /// automatically — adding `.buttonStyle(.glass)` here would nest a glass
     /// capsule inside the toolbar's own glass container. Active-state signal
     /// is the `.fill` icon variant + accent tint on the label.
+    ///
+    /// ICON ONLY, at every width and text size (owner, 2026-12-02: « supprimer
+    /// le texte dans le bouton, l'icône garde la taille »): with « Trier et
+    /// filtrer » written out, UIKit could no longer keep the inline title
+    /// centred on an iPhone at 100 % (it pushes a centred title to the
+    /// leading side when it does not fit centred beside the wider bar item),
+    /// so the hub's « Films ⌄ » jumped between 95 % and 100 %, and between
+    /// rubriques. VoiceOver keeps the label « Trier et filtrer », and the
+    /// active filters are the button's value (the badge number is hidden).
     @ViewBuilder
     private var filterButton: some View {
-        let compact = filterIsCompact
         let filterCount = filterBadgeCount
         let button = Button {
             viewModel.isSortFilterPresented = true
@@ -751,10 +750,6 @@ struct MediaLibraryScreen: View {
             HStack(spacing: 6) {
                 Image(systemName: "line.3.horizontal.decrease.circle\(viewModel.sortFilter.isNonDefault ? ".fill" : "")")
                     .font(.system(size: filterIconSize, weight: .semibold))
-                if !compact {
-                    Text(loc.localized("movies.sortFilter"))
-                        .font(.system(size: filterLabelSize, weight: .semibold))
-                }
                 if viewModel.sortFilter.isFiltered {
                     ZStack {
                         Circle()
@@ -763,27 +758,16 @@ struct MediaLibraryScreen: View {
                             .font(.system(size: CinemaScale.pt(11), weight: .bold))
                     }
                     .frame(width: 20, height: 20)
-                    // Spoken as the button's value instead, in both forms.
+                    // Spoken as the button's value instead.
                     .accessibilityHidden(true)
                 }
             }
         }
-        // The active filters, spoken in BOTH forms (« 2 filtres actifs »);
-        // an empty value is not read.
+        .accessibilityLabel(loc.localized("movies.sortFilter"))
+        // « 2 filtres actifs »; an empty value is not read.
         .accessibilityValue(viewModel.sortFilter.isFiltered
                             ? loc.counted("library.filter.activeCount", filterCount) : "")
 
-        // The label only where the text is gone (the icon alone would read
-        // as its symbol): the full form keeps its own combined label.
-        if compact {
-            filterTinted(button.accessibilityLabel(loc.localized("movies.sortFilter")))
-        } else {
-            filterTinted(button)
-        }
-    }
-
-    @ViewBuilder
-    private func filterTinted(_ button: some View) -> some View {
         if viewModel.sortFilter.isNonDefault {
             button.tint(themeManager.accent)
         } else {
@@ -796,43 +780,6 @@ struct MediaLibraryScreen: View {
         viewModel.sortFilter.selectedGenres.count
             + viewModel.sortFilter.selectedDecades.count
             + (viewModel.sortFilter.showUnwatchedOnly ? 1 : 0)
-    }
-
-    /// Whether « Trier et filtrer » drops its text for its icon (fix round 3,
-    /// D1, owner: a short label rather than a truncation): the bar is laid
-    /// out by UIKit, which squeezes the TITLE — at about 372 pt (an iPad
-    /// window) the hub's « Films ⌄ » read « Movi… ». A `ViewThatFits` in the
-    /// item would always get its ideal width, so the choice is made here from
-    /// the screen's width and the measured title and label (`filterFitProbes`),
-    /// plus the bar's own furniture: the margins and the avatar, and an iPad
-    /// window's controls (●●●) on the leading side, and the filter badge when
-    /// filters are on. The furniture constants were MEASURED on one case only
-    /// — an iPad window at about 372 pt (sweep 2, 2026-12-02) — so 8 pt of
-    /// safety margin ride on top: in doubt, the icon.
-    private var filterIsCompact: Bool {
-        guard barWidth > 0, titleTextWidth > 0, filterLabelTextWidth > 0 else { return false }
-        let leading: CGFloat = 78 + (UIDevice.current.userInterfaceIdiom == .pad ? 60 : 0)
-        let title = titleTextWidth + (inHub ? 26 : 0)
-        let badge: CGFloat = viewModel.sortFilter.isFiltered ? 6 + 20 : 0
-        let trailing = filterIconSize + 6 + filterLabelTextWidth + badge + 24 + 28
-        let safety: CGFloat = 8
-        return barWidth < leading + title + trailing + safety
-    }
-
-    /// The title and the label at their natural widths, hidden.
-    private var filterFitProbes: some View {
-        ZStack(alignment: .topLeading) {
-            Text(screenTitle)
-                .font(.headline)
-                .fixedSize()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { titleTextWidth = $0 }
-            Text(loc.localized("movies.sortFilter"))
-                .font(.system(size: filterLabelSize, weight: .semibold))
-                .fixedSize()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { filterLabelTextWidth = $0 }
-        }
-        .hidden()
-        .accessibilityHidden(true)
     }
     #endif
 
@@ -1049,7 +996,6 @@ struct MediaLibraryScreen: View {
 
     #if os(iOS)
     private var filterIconSize: CGFloat { CinemaScale.pt(16) }
-    private var filterLabelSize: CGFloat { CinemaScale.pt(14) }
     #endif
 
     private var genreCardHeight: CGFloat {
