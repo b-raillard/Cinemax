@@ -1498,6 +1498,8 @@
 "whatsNew.offer.decline" = "Non merci";
 "whatsNew.offer.accepted" = "Thème éphémère activé";
 "whatsNew.offer.startsOn" = "Il arrive le %@.";
+"whatsNew.offer.liveTvTab.full" = "Pour lui faire une place, activez l'onglet « Bibliothèque » dans %1$@ → %2$@ → %3$@.";
+"whatsNew.offer.liveTvTab.full.custom" = "La barre est pleine : faites de la place dans %1$@ → %2$@ → %3$@.";
 "whatsNew.accessibility.title" = "Plus accessible";
 "whatsNew.accessibility.body" = "VoiceOver annonce si un titre est vu ou en cours, et nomme la série, la saison et l'épisode des cartes « Reprendre » et « À suivre ». Les sous-titres des cartes sont plus lisibles, et les panneaux translucides suivent Réduire la transparence et Augmenter le contraste.";
 "whatsNew.underTheHood.title" = "Sous le capot";

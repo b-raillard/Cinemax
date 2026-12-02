@@ -270,6 +270,9 @@ struct SettingsScreen: View {
     /// Whether « TV en direct » is listed (both platforms) and, on tvOS, what
     /// its page shows — read at render, so the row follows availability.
     @Environment(LiveTvStore.self) var liveTv
+    /// Handed to the « Nouveautés » replay, whose two menu offers act on it.
+    /// Optional: without it the replay shows those pages as plain pages.
+    @Environment(MenuConfigStore.self) private var menuConfig: MenuConfigStore?
     @State var showLogOutAlert = false
     @State var showLicenses = false
     @State var showUserSwitch = false
@@ -743,6 +746,7 @@ struct SettingsScreen: View {
             .environment(loc)
             .environment(toasts)
             .environment(seasonal)
+            .environment(menuConfig)
     }
 
     private var serversSheet: some View {

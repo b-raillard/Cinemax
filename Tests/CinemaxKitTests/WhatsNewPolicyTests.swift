@@ -526,3 +526,249 @@ struct WhatsNew280Tests {
         #expect(FrostSceneMotion.stars.count == 46 && FrostSceneMotion.flakes.count == 30)
     }
 }
+
+/// The two MENU offers of « Quoi de neuf » (2.9.0): the « Bibliothèque » hub
+/// and « TV ». Their state is read live from the menu, so the rules are pure
+/// over a snapshot — and checked against a real store: « Activer » must put
+/// « TV » in the bar, « ✓ Activé » must be true.
+@Suite("Offres du menu")
+struct WhatsNewMenuOfferTests {
+    private let hubPage = WhatsNewPage(id: "hub", illustration: .playOn, offer: .libraryHub)
+    private let tvPage = WhatsNewPage(id: "tv", illustration: .playOn, offer: .liveTvTab)
+    private let plainA = WhatsNewPage(id: "a", illustration: .playOn)
+    private let plainB = WhatsNewPage(id: "b", illustration: .playOn, offer: .seasonalTheme(id: "christmas"))
+
+    // swiftlint:disable:next function_parameter_count
+    private func snap(sixSlot: Bool = false, mode: MenuConfigStore.Mode = .default,
+                      kind: MenuConfigStore.CustomKind = .contentType, hub: Bool = false,
+                      available: Bool = true, capped: Bool = false, requested: Bool = false,
+                      slotFree: Bool = false, manager: Bool = false, shown: Bool = false) -> WhatsNewMenuSnapshot {
+        WhatsNewMenuSnapshot(isSixSlot: sixSlot, mode: mode, customKind: kind, libraryHub: hub,
+                             liveTvAvailable: available, liveTvCapped: capped, liveTvRequested: requested,
+                             liveTvSlotFree: slotFree, liveTvCanManage: manager, liveTvShown: shown)
+    }
+
+    /// A signed-in menu on an isolated store, Live TV inputs as given.
+    @MainActor
+    private func menu(capacity: Int, mode: MenuConfigStore.Mode = .default, hub: Bool = false,
+                      available: Bool = true, manager: Bool = false, capped: Bool = false) -> MenuConfigStore {
+        let store = MenuConfigStore(capacity: capacity, defaults: .isolatedForTesting())
+        store.activate(serverId: "s", knownServerIds: ["s"])
+        if mode == .custom { store.setMode(.custom) }
+        store.setLibraryHub(hub)
+        store.setLiveTvAvailable(available)
+        store.setLiveTvCanManage(manager)
+        store.setLiveTvCapped(capped)
+        return store
+    }
+
+    @MainActor
+    private func tvShown(_ store: MenuConfigStore) -> Bool {
+        store.resolvedTabs.contains { $0.destination == .liveTv }
+    }
+
+    // MARK: The hub
+
+    @Test("Fusion : proposée tant qu'elle est éteinte, « ✓ Activé » ensuite")
+    func hubPendingThenEnabled() {
+        #expect(WhatsNewMenuOffers.state(for: .libraryHub, menu: snap()) == .pending)
+        #expect(WhatsNewMenuOffers.state(for: .libraryHub, menu: snap(hub: true)) == .enabled)
+        #expect(WhatsNewMenuOffers.state(for: .libraryHub, menu: snap(sixSlot: true)) == .pending)
+        #expect(WhatsNewMenuOffers.state(for: .libraryHub, menu: snap(mode: .custom)) == .pending)
+    }
+
+    @Test("Menu « par bibliothèque » : pas de page de fusion")
+    func hubDroppedInLibraryMode() {
+        let library = snap(mode: .custom, kind: .library)
+        #expect(WhatsNewMenuOffers.state(for: .libraryHub, menu: library) == nil)
+        #expect(WhatsNewMenuOffers.resolving([hubPage, plainA], menu: library) == [plainA])
+    }
+
+    // MARK: « TV »
+
+    @Test("Profil à limite d'âge : jamais la page « TV »")
+    func tvDroppedWhenCapped() {
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(capped: true)) == nil)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(sixSlot: true, capped: true, manager: true)) == nil)
+    }
+
+    /// Owner, 01/12: without Live TV on the server, the « TV » page goes to
+    /// whoever can set it up, and to nobody else.
+    @Test("Sans TV en direct : la page « TV » ne va qu'à qui peut la configurer")
+    func tvWithoutLiveTvIsForManagers() {
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(hub: true, available: false, slotFree: true)) == nil)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(available: false)) == nil)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab,
+                                         menu: snap(hub: true, available: false, slotFree: true, manager: true)) == .pending)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(available: false, manager: true))
+                == .blocked(noteKey: WhatsNewMenuOffers.fullNoteKey))
+        // Asked for already: kept, whoever asks.
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(hub: true, available: false, requested: true, shown: true))
+                == .enabled)
+    }
+
+    @Test("Apple TV, menu par défaut : « TV » y arrive seule, la page est une annonce")
+    func tvAnnouncementOnSixSlotDefault() {
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(sixSlot: true, shown: true)) == .announcement)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(sixSlot: true, available: false, manager: true))
+                == .announcement)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(sixSlot: true, mode: .custom, slotFree: true)) == .pending)
+    }
+
+    @Test("Barre pleine : pas de bouton, la ligne nomme la fusion ou l'éditeur")
+    func tvBlockedWhenFull() {
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap()) == .blocked(noteKey: WhatsNewMenuOffers.fullNoteKey))
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(mode: .custom))
+                == .blocked(noteKey: WhatsNewMenuOffers.fullCustomNoteKey))
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(mode: .custom, hub: true))
+                == .blocked(noteKey: WhatsNewMenuOffers.fullCustomNoteKey))
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: snap(hub: true, slotFree: true)) == .pending)
+    }
+
+    @Test("Les pages sans offre de menu ne sont jamais touchées")
+    func otherPagesKept() {
+        let none = snap(mode: .custom, kind: .library, capped: true)
+        #expect(WhatsNewMenuOffers.resolving([plainA, hubPage, tvPage, plainB], menu: none) == [plainA, plainB])
+        #expect(WhatsNewMenuOffers.state(for: .seasonalTheme(id: "christmas"), menu: snap()) == nil)
+        #expect(WhatsNewMenuOffers.state(for: .appLanguage(code: "de"), menu: snap()) == nil)
+    }
+
+    // MARK: Unknown is not absent
+
+    /// The reel opens at launch, before Live TV's first answer, while the
+    /// account still reads as « no Live TV, no manager ». The pager keeps the
+    /// pages FROZEN and filters them live: the same pages read again once
+    /// Live TV answers show the « TV » page.
+    @Test("La page « TV » apparaît quand la réponse de la TV en direct arrive")
+    func tvPageAppearsOnAnswer() {
+        let frozen = [hubPage, tvPage, plainA]
+        let atLaunch = snap(available: false)
+        #expect(WhatsNewMenuOffers.resolving(frozen, menu: atLaunch) == [hubPage, plainA])
+        let answered = snap(available: true)
+        #expect(WhatsNewMenuOffers.resolving(frozen, menu: answered) == frozen)
+    }
+
+    /// The launch decides whether there is a reel at all on the strict
+    /// reading: a version whose only page is a « TV » page still unknown is a
+    /// silent stamp, never an empty reel.
+    @Test("Au lancement, une version dont la seule page est « TV » encore inconnue est un tampon silencieux")
+    func onlyUnknownTvPageStamps() {
+        let catalogue = [WhatsNewRelease(version: ServerVersion(9, 0, 0), pages: [tvPage])]
+        let outcome = WhatsNewPolicy.decide(
+            lastSeenVersion: "8.0.0", installed: ServerVersion(9, 0, 0), isFirstRun: false, catalogue: catalogue,
+            resolve: { WhatsNewMenuOffers.resolving($0, menu: snap(available: false)) })
+        #expect(outcome == .stampOnly)
+    }
+
+    @Test("Le pager suit la page affichée par son identifiant, même quand la liste change")
+    func pagerAnchorsById() {
+        let pages = [hubPage, tvPage, plainA]
+        #expect(WhatsNewPager.position(of: "a", in: pages, fallback: 0) == 2)
+        #expect(WhatsNewPager.position(of: "a", in: [hubPage, plainA], fallback: 2) == 1)
+        #expect(WhatsNewPager.position(of: "tv", in: [hubPage, plainA], fallback: 1) == 1)
+        #expect(WhatsNewPager.position(of: "tv", in: [hubPage], fallback: 1) == 0)
+        #expect(WhatsNewPager.position(of: nil, in: pages, fallback: 0) == 0)
+        #expect(WhatsNewPager.position(of: "x", in: [], fallback: 3) == 0)
+    }
+
+    @Test("Les deux lignes « barre pleine » existent dans chaque langue, avec leurs trois places")
+    func blockedNotesLocalized() {
+        for code in AppLanguage.supported {
+            let bundle = Bundle.localizedBundle(for: code)
+            for key in [WhatsNewMenuOffers.fullNoteKey, WhatsNewMenuOffers.fullCustomNoteKey] {
+                let text = bundle.localizedString(forKey: key, value: nil, table: nil)
+                #expect(text != key, "\(code) \(key)")
+                #expect(text.contains("%1$@") && text.contains("%2$@") && text.contains("%3$@"), "\(code) \(key)")
+            }
+        }
+    }
+
+    // MARK: Against a real store
+
+    @MainActor @Test("Accepter la fusion en page 1 rend la page « TV » acceptable aussitôt")
+    func acceptingHubFreesTvSlot() {
+        let store = menu(capacity: 5)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot)
+                == .blocked(noteKey: WhatsNewMenuOffers.fullNoteKey))
+        store.setLibraryHub(true)
+        #expect(WhatsNewMenuOffers.state(for: .libraryHub, menu: store.whatsNewSnapshot) == .enabled)
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) == .pending)
+        store.acceptLiveTvOffer()
+        #expect(store.resolvedTabs.map(\.id) == ["home", MenuEntry.libraryHubID, MenuEntry.liveTvID, "search", "settings"])
+    }
+
+    /// « Non merci » only moves the reel on: reading the offers changes
+    /// nothing in the menu.
+    @MainActor @Test("« Non merci » ne change rien au menu")
+    func declineChangesNothing() {
+        let store = menu(capacity: 5)
+        let before = store.whatsNewSnapshot
+        let tabs = store.resolvedTabs
+        _ = WhatsNewMenuOffers.state(for: .libraryHub, menu: before)
+        _ = WhatsNewMenuOffers.state(for: .liveTvTab, menu: before)
+        _ = WhatsNewMenuOffers.resolving([hubPage, tvPage], menu: before)
+        #expect(store.whatsNewSnapshot == before)
+        #expect(store.resolvedTabs == tabs)
+        #expect(!tvShown(store) && !store.libraryHub)
+    }
+
+    @MainActor @Test("Barre par défaut sans fusion, « TV » demandée autrefois : pas de « ✓ Activé »")
+    func requestWithoutHubIsNotEnabled() {
+        let store = menu(capacity: 5, hub: true)
+        store.setLiveTvInBar(true)
+        store.setLibraryHub(false)
+        #expect(!tvShown(store))
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot)
+                == .blocked(noteKey: WhatsNewMenuOffers.fullNoteKey))
+    }
+
+    @MainActor @Test("Menu personnalisé : « Activer » coche « TV » dans la liste active, l'autre intacte")
+    func acceptInCustomTicksActiveList() {
+        let store = menu(capacity: 5, mode: .custom)
+        #expect(store.toggle(MenuEntry.seriesID) == .disabled)
+        let library = store.libraryEntries
+        #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) == .pending)
+        store.acceptLiveTvOffer()
+        #expect(store.contentTypeEntries.contains { $0.id == MenuEntry.liveTvID && $0.enabled })
+        #expect(store.libraryEntries == library)
+        #expect(tvShown(store))
+        store.acceptLiveTvOffer()   // already on: nothing toggles it back off
+        #expect(tvShown(store))
+    }
+
+    /// The invariant over every arrangement: `.pending` means « Activer » puts
+    /// « TV » in the bar, `.enabled` that it is there, `.blocked` that it is
+    /// not, `.announcement` only on Apple TV's default bar, `nil` only without
+    /// Live TV for a non-manager.
+    @MainActor @Test("« Activer » met « TV » dans la barre, « ✓ Activé » dit vrai", arguments: [5, 6])
+    func stateMatchesTheBar(capacity: Int) {
+        for mode in [MenuConfigStore.Mode.default, .custom] {
+            for hub in [false, true] {
+                for available in [false, true] {
+                    for manager in [false, true] {
+                        for seriesOff in [false, true] where mode == .custom || !seriesOff {
+                            let store = menu(capacity: capacity, mode: mode, hub: hub, available: available, manager: manager)
+                            if seriesOff { store.toggle(MenuEntry.seriesID) }
+                            let label = "\(capacity) \(mode) hub:\(hub) live:\(available) manager:\(manager) seriesOff:\(seriesOff)"
+                            switch WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) {
+                            case .pending?:
+                                store.acceptLiveTvOffer()
+                                #expect(tvShown(store), "\(label)")
+                                #expect(WhatsNewMenuOffers.state(for: .liveTvTab, menu: store.whatsNewSnapshot) == .enabled,
+                                        "\(label)")
+                            case .enabled?:
+                                #expect(tvShown(store), "\(label)")
+                            case .blocked?:
+                                #expect(!tvShown(store), "\(label)")
+                            case .announcement?:
+                                #expect(capacity == 6 && mode == .default, "\(label)")
+                            case nil:
+                                #expect(!available && !manager, "\(label)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

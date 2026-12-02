@@ -442,14 +442,20 @@ struct AppNavigation: View {
             hasServer: appState.hasServer,
             isAddingServer: appState.isAddingServer
         )
+        // The menu pages (2.9.0) are kept UNRESOLVED for the pager, which
+        // reads the menu live: Live TV has not answered yet, and its « TV »
+        // page joins the reel when it does. The strict reading below only
+        // decides whether there is a reel at all, so it is never empty.
+        var reelPages: [WhatsNewPage] = []
         switch WhatsNewPolicy.decide(
             lastSeenVersion: whatsNewLastSeen.isEmpty ? nil : whatsNewLastSeen,
             installed: installedVersion,
             isFirstRun: isFirstRun,
-            resolve: { [loc] in
-                WhatsNewCatalogue.resolvingOffers(
-                    $0, appLanguage: loc.languageCode, preferredLanguages: AppLanguage.deviceLanguages()
+            resolve: { [loc, menuConfig] pages in
+                reelPages = WhatsNewCatalogue.resolvingOffers(
+                    pages, appLanguage: loc.languageCode, preferredLanguages: AppLanguage.deviceLanguages()
                 )
+                return WhatsNewMenuOffers.resolving(reelPages, menu: menuConfig.whatsNewSnapshot)
             }
         ) {
         case .nothing:
@@ -462,8 +468,8 @@ struct AppNavigation: View {
             if let stamp = WhatsNewPolicy.stamp(installed: installedVersion) {
                 whatsNewLastSeen = stamp
             }
-        case .show(let pages):
-            whatsNewPages = pages
+        case .show:
+            whatsNewPages = reelPages
         }
         #if os(iOS)
         // The rating request's launch moment, for whoever never closes a
@@ -586,6 +592,7 @@ struct AppNavigation: View {
             .environment(loc)
             .environment(seasonal)
             .environment(toasts)
+            .environment(menuConfig)
             .environment(\.motionEffectsEnabled, MotionEffects.isEnabled(
                 appToggle: motionEffects,
                 systemReduceMotion: systemReduceMotion

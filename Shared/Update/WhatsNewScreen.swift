@@ -38,7 +38,15 @@ struct WhatsNewScreen: View {
     @Environment(\.motionEffectsEnabled) private var motionEffects
     @Environment(SeasonalThemeController.self) private var seasonal
     @Environment(ToastCenter.self) private var toasts
+    /// The menu the two menu offers act on (`WhatsNewOffer.libraryHub` /
+    /// `.liveTvTab`). OPTIONAL: a host that forgets to inject it costs those
+    /// offers — their pages read as plain pages — never a crash.
+    @Environment(MenuConfigStore.self) private var menu: MenuConfigStore?
 
+    /// The page on screen, held by its id: the shown pages can change under
+    /// the user (`shownPages`). `index` is its last known position, the
+    /// fallback when it leaves (`WhatsNewPager`).
+    @State private var currentID: String?
     @State private var index = 0
     /// A page with a Duo variant speaks to an iPhone Duo's owner (`detectsIPhoneDuo`).
     @State private var isDuo = false
@@ -57,11 +65,33 @@ struct WhatsNewScreen: View {
     @State private var rateURL: URL? = AppUpdateChecker.rateAppURL()
     #endif
 
-    private var page: WhatsNewPage? {
-        pages.indices.contains(index) ? pages[index] : pages.first
+    /// The frozen pages without the menu pages this menu is not shown, read
+    /// LIVE: the reel opens at launch before Live TV's first answer, and the
+    /// « TV » page joins the reel when that answer lands
+    /// (`WhatsNewMenuOffers.resolving`). Without the menu store, every page.
+    private var shownPages: [WhatsNewPage] {
+        guard let menu else { return pages }
+        return WhatsNewMenuOffers.resolving(pages, menu: menu.whatsNewSnapshot)
     }
 
-    private var isLast: Bool { index >= pages.count - 1 }
+    private var position: Int {
+        WhatsNewPager.position(of: currentID, in: shownPages, fallback: index)
+    }
+
+    private var page: WhatsNewPage? {
+        let shown = shownPages
+        let at = position
+        return shown.indices.contains(at) ? shown[at] : nil
+    }
+
+    private var isLast: Bool { position >= shownPages.count - 1 }
+
+    /// Where the page's menu offer stands, read live — `nil` for any other
+    /// page, and without the menu store.
+    private var menuOfferState: WhatsNewMenuOfferState? {
+        guard let menu, let offer = page?.offer, WhatsNewMenuOffers.isMenuOffer(offer) else { return nil }
+        return WhatsNewMenuOffers.state(for: offer, menu: menu.whatsNewSnapshot)
+    }
 
     /// The season this page offers, if it offers one.
     private var offeredSeason: SeasonalTheme? {
@@ -90,7 +120,7 @@ struct WhatsNewScreen: View {
         // A forced Halloween (lot C) has accepted it too: never re-offered.
         if offeredSeason != nil { return !seasonal.setting.isOptedIn }
         if let code = offeredLanguage { return loc.languageCode != code }
-        return false
+        return menuOfferState == .pending
     }
 
     /// Title and body of a page. The language offer is the exception to the
@@ -127,6 +157,7 @@ struct WhatsNewScreen: View {
         .presentationDragIndicator(.visible)
         #endif
         .detectsIPhoneDuo($isDuo)
+        .onAppear { if currentID == nil { currentID = shownPages.first?.id } }
     }
 
     // MARK: - Header (iOS)
@@ -192,6 +223,9 @@ struct WhatsNewScreen: View {
 
                 if let season = offeredSeason { offerBadges(for: season) }
                 if let code = offeredLanguage { languageBadges(for: code) }
+                if menuOfferState == .enabled {
+                    badge(loc.localized("whatsNew.offer.enabled"), systemImage: "checkmark", tint: themeManager.accent)
+                }
 
                 Text(texts(for: page).title)
                     .font(offeredSeason.flatMap { SeasonalTypography.titleFont(for: $0, size: CinemaScale.pt(titleFaceSize)) }
@@ -203,12 +237,19 @@ struct WhatsNewScreen: View {
                     .font(CinemaFont.dynamicBody)
                     .foregroundStyle(CinemaColor.onSurfaceVariant)
                     .fixedSize(horizontal: false, vertical: true)
+
+                if case .blocked(let noteKey)? = menuOfferState {
+                    Text(blockedNote(noteKey))
+                        .font(CinemaFont.dynamicLabel(.medium))
+                        .foregroundStyle(CinemaColor.onSurface)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: proseWidth, alignment: .leading)
             .padding(.horizontal, pagePadding)
             .id(page.id)
             .transition(.opacity)
-            .animation(motionEffects ? .easeInOut(duration: 0.25) : nil, value: index)
+            .animation(motionEffects ? .easeInOut(duration: 0.25) : nil, value: currentID)
         }
     }
 
@@ -288,7 +329,7 @@ struct WhatsNewScreen: View {
             // pushed the whole screen past both edges.
             HStack(spacing: CinemaSpacing.spacing4) {
                 #if os(tvOS)
-                if index > 0 { backButton }
+                if position > 0 { backButton }
                 Spacer(minLength: CinemaSpacing.spacing4)
                 if offerPending {
                     declineButton
@@ -310,7 +351,7 @@ struct WhatsNewScreen: View {
                 if offerPending {
                     declineButton
                 } else {
-                    backButton.slotVisible(index > 0)
+                    backButton.slotVisible(position > 0)
                 }
                 #endif
                 // ONE button whose title and action switch: two views swapped
@@ -336,7 +377,7 @@ struct WhatsNewScreen: View {
         // on whichever control comes first, which on a page carrying
         // « Précédent » is the one going backwards.
         .onAppear { focusedControl = .primary }
-        .onChange(of: index) { focusedControl = .primary }
+        .onChange(of: currentID) { focusedControl = .primary }
     }
 
     private var primaryTitle: String {
@@ -376,15 +417,24 @@ struct WhatsNewScreen: View {
     /// One accessibility element for the whole pager, so VoiceOver says
     /// « Page 2 sur 4 » once instead of reading four circles.
     private var dots: some View {
-        HStack(spacing: CinemaSpacing.spacing2) {
-            ForEach(pages) { candidate in
+        let shown = shownPages
+        return HStack(spacing: CinemaSpacing.spacing2) {
+            ForEach(shown) { candidate in
                 Circle()
                     .fill(candidate.id == page?.id ? themeManager.accent : CinemaColor.onSurfaceVariant.opacity(0.3))
                     .frame(width: CinemaScale.pt(8), height: CinemaScale.pt(8))
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(loc.localized("whatsNew.page", index + 1, pages.count))
+        .accessibilityLabel(loc.localized("whatsNew.page", position + 1, shown.count))
+    }
+
+    /// The « barre pleine » line: where to make room, Réglages → Interface →
+    /// Menu principal, named with the app's own labels (as the « TV » page's
+    /// removal message does).
+    private func blockedNote(_ key: String) -> String {
+        loc.localized(key, loc.localized("tab.settings"), loc.localized("settings.interface"),
+                      loc.localized("settings.interface.menu"))
     }
 
     // MARK: - Actions
@@ -393,6 +443,13 @@ struct WhatsNewScreen: View {
     /// moves on. In season the app turns over at once, behind the sheet; out
     /// of season nothing would show, so a toast names the day it starts.
     private func acceptOffer() {
+        // The menu offers: the bar changes behind the sheet. Never anything
+        // more than what the page offered (« Non merci » is `advance` alone).
+        if let menu, let offer = page?.offer, WhatsNewMenuOffers.isMenuOffer(offer) {
+            if offer == .libraryHub { menu.setLibraryHub(true) } else { menu.acceptLiveTvOffer() }
+            advance()
+            return
+        }
         if let code = offeredLanguage {
             // The whole reel turns over at once, this page included — which
             // is how the user sees that it worked.
@@ -413,16 +470,22 @@ struct WhatsNewScreen: View {
     }
 
     private func advance() {
-        guard !isLast else { onFinish(); return }
-        index += 1
+        let shown = shownPages
+        let next = position + 1
+        guard shown.indices.contains(next) else { onFinish(); return }
+        index = next
+        currentID = shown[next].id
     }
 
     private func goBack(orFinish: Bool = false) {
-        guard index > 0 else {
+        let shown = shownPages
+        let previous = position - 1
+        guard shown.indices.contains(previous) else {
             if orFinish { onFinish() }
             return
         }
-        index -= 1
+        index = previous
+        currentID = shown[previous].id
     }
 
     // MARK: - Metrics

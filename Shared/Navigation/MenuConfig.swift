@@ -683,6 +683,43 @@ final class MenuConfigStore {
         }
     }
 
+    /// What « Quoi de neuf »'s two menu offers read (`WhatsNewMenuOffers`),
+    /// live — the pager re-reads it on every render.
+    var whatsNewSnapshot: WhatsNewMenuSnapshot {
+        let slotFree: Bool
+        switch mode {
+        case .default:
+            slotFree = MenuTabPolicy.offersLiveTvInBar(
+                capacity: capacity, mode: mode, libraryHub: libraryHub, available: liveTvAvailable,
+                capped: liveTvCapped, inBar: liveTvInBar, canManage: liveTvCanManage)
+        case .custom:
+            let entries = customKind == .contentType ? contentTypeEntries : libraryEntries
+            slotFree = entries.contains { $0.id == MenuEntry.liveTvID }
+                && MenuTabPolicy.enabledCount(entries, hidden: hiddenIDs(in: entries, kind: customKind))
+                    < enableLimit(for: MenuEntry.liveTvID)
+        }
+        return WhatsNewMenuSnapshot(
+            isSixSlot: MenuTabPolicy.hasLiveTvSlot(capacity: capacity), mode: mode, customKind: customKind,
+            libraryHub: libraryHub, liveTvAvailable: liveTvAvailable, liveTvCapped: liveTvCapped,
+            liveTvRequested: liveTvRequested, liveTvSlotFree: slotFree, liveTvCanManage: liveTvCanManage,
+            liveTvShown: resolvedTabs.contains { $0.destination == .liveTv })
+    }
+
+    /// « Quoi de neuf »'s « Activer » on the « TV » page: the default bar's
+    /// request (`setLiveTvInBar(true)`), or « TV » ticked in the active custom
+    /// list through `toggle` — its cap check, not a second one. Nothing when
+    /// already asked for.
+    func acceptLiveTvOffer() {
+        switch mode {
+        case .default:
+            setLiveTvInBar(true)
+        case .custom:
+            let entries = customKind == .contentType ? contentTypeEntries : libraryEntries
+            guard entries.contains(where: { $0.id == MenuEntry.liveTvID && !$0.enabled }) else { return }
+            toggle(MenuEntry.liveTvID)
+        }
+    }
+
     /// Switches the « Bibliothèque » hub tab on or off for the active account.
     /// On: the `library` entry is re-placed where the first of Films / Séries
     /// is, enabled if either is (`MenuTabPolicy.placeLibraryHubEntry`). Off:

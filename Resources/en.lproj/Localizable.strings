@@ -1496,6 +1496,8 @@
 "whatsNew.offer.decline" = "No thanks";
 "whatsNew.offer.accepted" = "Limited-time theme on";
 "whatsNew.offer.startsOn" = "It starts on %@.";
+"whatsNew.offer.liveTvTab.full" = "To make room for it, turn on the “Library” tab in %1$@ → %2$@ → %3$@.";
+"whatsNew.offer.liveTvTab.full.custom" = "The bar is full: make room in %1$@ → %2$@ → %3$@.";
 "whatsNew.accessibility.title" = "More accessible";
 "whatsNew.accessibility.body" = "VoiceOver tells you whether a title is watched or in progress, and names the series, season and episode on Continue Watching and Next Up cards. Card subtitles are easier to read, and translucent panels follow Reduce Transparency and Increase Contrast.";
 "whatsNew.underTheHood.title" = "Under the hood";

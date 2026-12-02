@@ -1496,6 +1496,8 @@
 "whatsNew.offer.decline" = "Nein danke";
 "whatsNew.offer.accepted" = "Saisonales Design aktiviert";
 "whatsNew.offer.startsOn" = "Es beginnt am %@.";
+"whatsNew.offer.liveTvTab.full" = "Um Platz dafür zu schaffen, aktiviere den Tab „Mediathek“ unter %1$@ → %2$@ → %3$@.";
+"whatsNew.offer.liveTvTab.full.custom" = "Die Leiste ist voll: Schaffe Platz unter %1$@ → %2$@ → %3$@.";
 "whatsNew.accessibility.title" = "Barrierefreier";
 "whatsNew.accessibility.body" = "VoiceOver sagt an, ob ein Titel gesehen oder angefangen ist, und nennt Serie, Staffel und Folge auf den Karten „Weiterschauen“ und „Als Nächstes“. Die Beschriftungen der Karten sind besser lesbar, und durchscheinende Bereiche berücksichtigen „Transparenz reduzieren“ und „Kontrast erhöhen“.";
 "whatsNew.underTheHood.title" = "Unter der Haube";
