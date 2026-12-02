@@ -653,29 +653,60 @@ struct WhatsNewMenuOfferTests {
     @Test("Le lancement attend la première réponse de la TV en direct quand une page « TV » est en jeu")
     func launchWaitsForLiveTv() {
         let pages = [hubPage, tvPage]
-        #expect(!WhatsNewLaunchWait.isReady(pages: pages, isAuthenticated: true, menuProfileMatches: true,
-                                            liveTvStatus: .unknown))
+        #expect(WhatsNewLaunchWait.step(pages: pages, isAuthenticated: true, menuProfileMatches: true,
+                                        liveTvStatus: .unknown) == .wait)
         for status in [LiveTvStatus.available, .absent, .capped] {
-            #expect(WhatsNewLaunchWait.isReady(pages: pages, isAuthenticated: true, menuProfileMatches: true,
-                                               liveTvStatus: status), "\(status)")
+            #expect(WhatsNewLaunchWait.step(pages: pages, isAuthenticated: true, menuProfileMatches: true,
+                                            liveTvStatus: status) == .decide, "\(status)")
         }
         // No « TV » page among the candidates: nothing to wait for.
-        #expect(WhatsNewLaunchWait.isReady(pages: [hubPage, plainA], isAuthenticated: true, menuProfileMatches: true,
-                                           liveTvStatus: .unknown))
-        // Signed out: no account to wait for.
-        #expect(WhatsNewLaunchWait.isReady(pages: pages, isAuthenticated: false, menuProfileMatches: false,
-                                           liveTvStatus: .unknown))
+        #expect(WhatsNewLaunchWait.step(pages: [hubPage, plainA], isAuthenticated: true, menuProfileMatches: true,
+                                        liveTvStatus: .unknown) == .decide)
         #expect(WhatsNewLaunchWait.timeout == .seconds(4))
     }
 
-    /// « Qui regarde ? » (tvOS): the reel is decided for the account chosen,
-    /// once its menu is the one loaded — never on the previous account's.
+    /// « Qui regarde ? » (tvOS), a sign-in: the reel is decided for the
+    /// account on, once its menu is the one loaded — never on another's.
     @Test("Le lancement attend que le menu chargé soit celui du compte choisi")
     func launchWaitsForTheChosenAccountsMenu() {
-        #expect(!WhatsNewLaunchWait.isReady(pages: [hubPage], isAuthenticated: true, menuProfileMatches: false,
-                                            liveTvStatus: .available))
-        #expect(WhatsNewLaunchWait.isReady(pages: [hubPage], isAuthenticated: true, menuProfileMatches: true,
-                                           liveTvStatus: .unknown))
+        #expect(WhatsNewLaunchWait.step(pages: [hubPage], isAuthenticated: true, menuProfileMatches: false,
+                                        liveTvStatus: .available) == .wait)
+        #expect(WhatsNewLaunchWait.step(pages: [hubPage], isAuthenticated: true, menuProfileMatches: true,
+                                        liveTvStatus: .unknown) == .decide)
+    }
+
+    /// Signed out — at launch, or by a sign-out / session expiry during the
+    /// wait — there is no account: nothing is decided, nothing stamped; the
+    /// decision is owed to the sign-in. This is also what closes the empty
+    /// reel the re-review found (pages decided against a signed-out menu,
+    /// shown under the profile signed into): no decision is ever taken
+    /// without the signed-in account's menu.
+    @Test("Déconnecté : aucune décision, aucun tampon — reportée à la connexion")
+    func signedOutDefers() {
+        for status in [LiveTvStatus.unknown, .available, .absent] {
+            for matches in [false, true] {
+                #expect(WhatsNewLaunchWait.step(pages: [hubPage, tvPage], isAuthenticated: false,
+                                                menuProfileMatches: matches, liveTvStatus: status) == .defer)
+            }
+        }
+        #expect(WhatsNewLaunchWait.step(pages: [], isAuthenticated: false, menuProfileMatches: true,
+                                        liveTvStatus: .available) == .defer)
+    }
+
+    /// N1: a reel decided while a player, another modal or the update alert
+    /// is up is not presented over it — owed to the next foreground.
+    @Test("Une nouveauté décidée sous un lecteur, une feuille ou l'alerte de mise à jour attend")
+    func reelWaitsForAFreeWindow() {
+        #expect(WhatsNewLaunchWait.mayPresent(otherPresentationUp: false, updateAlertUp: false))
+        #expect(!WhatsNewLaunchWait.mayPresent(otherPresentationUp: true, updateAlertUp: false))
+        #expect(!WhatsNewLaunchWait.mayPresent(otherPresentationUp: false, updateAlertUp: true))
+    }
+
+    /// m1: the rating request's launch moment is withdrawn only if the reel
+    /// is already up, so the wait (plus one poll) must end before it.
+    @Test("L'attente finit avant la demande de note du lancement")
+    func waitEndsBeforeTheRatingRequest() {
+        #expect(WhatsNewLaunchWait.timeout + WhatsNewLaunchWait.pollInterval < ReviewPromptPolicy.afterLaunchDelay)
     }
 
     /// The case the review found: a « par bibliothèque » menu on a server

@@ -24,6 +24,14 @@ enum PlayerPresentation {
         return top
     }
 
+    /// Something is presented over the main window — a sheet, a cover, a
+    /// popover, an alert, a player — or a player's presentation is on its
+    /// way. The launch « Quoi de neuf » waits for a free window rather than
+    /// land over it (`AppNavigation.decideWhatsNew`).
+    static var isPresentingOverMainWindow: Bool {
+        mainRootViewController()?.presentedViewController != nil || hasPendingPlayer()
+    }
+
     /// Whether UIKit will accept a presentation from `presenter`: its view must
     /// be in a window (a popover on its way out is not). A presentation
     /// requested during another transition is DEFERRED by UIKit, not refused,

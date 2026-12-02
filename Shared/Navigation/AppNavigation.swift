@@ -202,27 +202,51 @@ struct AppNavigation: View {
         #endif
     }
 
-    /// Decides the launch reel. Its menu pages read the account's menu and
-    /// Live TV, so it waits — bounded (`WhatsNewLaunchWait.timeout`) — for
-    /// the account's menu to be the one loaded and, when a « TV » page is a
-    /// candidate, for Live TV's first answer: unknown is never read as « no
-    /// Live TV ». On a timeout (offline, slow server) it decides as it can,
-    /// and the pager still adds the « TV » page if the answer lands while
-    /// the reel is open. A method, not `body` (type-checker limit).
+    /// Decides the launch reel — only for a signed-in session whose menu is
+    /// loaded. Its menu pages read the account's menu and Live TV, so it
+    /// waits — bounded (`WhatsNewLaunchWait.timeout`) — for that menu and,
+    /// when a « TV » page is a candidate, for Live TV's first answer: unknown
+    /// is never read as « no Live TV ». Signed out (at launch or during the
+    /// wait) it decides nothing and stamps nothing: the decision is owed
+    /// (`pendingWhatsNewFirstRun`) and runs again at sign-in. On a timeout
+    /// (offline, slow server) it decides as it can; the pager still adds the
+    /// « TV » page if the answer lands while the reel is open. A reel decided
+    /// while a player, another modal or the update alert is up is not shown
+    /// over it: owed again, to the next foreground or launch, never stamped.
+    /// A method, not `body` (type-checker limit).
     private func decideWhatsNew(isFirstRun: Bool) async {
         let installedVersion = AppUpdateChecker.installedVersion
-        let lastSeen = whatsNewLastSeen.isEmpty ? nil : whatsNewLastSeen
-        if !isFirstRun, let installedVersion {
-            let candidates = WhatsNewCatalogue.pages(since: lastSeen.flatMap(ServerVersion.init), upTo: installedVersion)
-            let deadline = ContinuousClock.now + WhatsNewLaunchWait.timeout
-            while ContinuousClock.now < deadline, !WhatsNewLaunchWait.isReady(
-                pages: candidates, isAuthenticated: appState.isAuthenticated,
-                menuProfileMatches: menuConfig.activeProfileId == (appState.activeAccountKey ?? appState.activeServerId),
-                liveTvStatus: liveTv.status
+        let candidates = WhatsNewCatalogue.pages(
+            since: (whatsNewLastSeen.isEmpty ? nil : whatsNewLastSeen).flatMap(ServerVersion.init),
+            upTo: installedVersion ?? ServerVersion(0, 0, 0))
+        let deadline = ContinuousClock.now + WhatsNewLaunchWait.timeout
+        waiting: while true {
+            let menuMatches = menuConfig.activeProfileId == (appState.activeAccountKey ?? appState.activeServerId)
+            switch WhatsNewLaunchWait.step(
+                pages: isFirstRun ? [] : candidates, isAuthenticated: appState.isAuthenticated,
+                menuProfileMatches: menuMatches, liveTvStatus: liveTv.status
             ) {
-                try? await Task.sleep(for: WhatsNewLaunchWait.pollInterval)
+            case .defer:
+                pendingWhatsNewFirstRun = isFirstRun
+                return
+            case .decide:
+                break waiting
+            case .wait:
+                guard ContinuousClock.now < deadline else {
+                    // Never decided against a menu that is not the account's.
+                    if !menuMatches { pendingWhatsNewFirstRun = isFirstRun; return }
+                    break waiting
+                }
+                do {
+                    try await Task.sleep(for: WhatsNewLaunchWait.pollInterval)
+                } catch {
+                    // Cancelled: no spin, no decision — still owed.
+                    pendingWhatsNewFirstRun = isFirstRun
+                    return
+                }
             }
         }
+        let lastSeen = whatsNewLastSeen.isEmpty ? nil : whatsNewLastSeen
         // The menu pages are kept UNRESOLVED for the pager, which reads the
         // menu live; the strict reading only decides whether there is a reel
         // at all, so it is never empty.
@@ -249,14 +273,24 @@ struct AppNavigation: View {
                 whatsNewLastSeen = stamp
             }
         case .show:
+            guard WhatsNewLaunchWait.mayPresent(
+                otherPresentationUp: PlayerPresentation.isPresentingOverMainWindow,
+                updateAlertUp: updateChecker.decision != .none
+            ) else {
+                // Not over a player, a sheet or the update alert, and not
+                // dropped: owed to the next foreground (or launch).
+                pendingWhatsNewFirstRun = isFirstRun
+                return
+            }
             whatsNewPages = reelPages
         }
     }
 
-    /// The reel held back by « Qui regarde ? » is decided for the profile
-    /// chosen, once.
+    /// A reel decision still owed — held back by « Qui regarde ? », a
+    /// signed-out launch or a presentation in the way — runs now, once: from
+    /// the picker's completion, a sign-in and a return to the foreground.
     private func decidePendingWhatsNew() {
-        guard let isFirstRun = pendingWhatsNewFirstRun else { return }
+        guard !showWhoIsWatching, let isFirstRun = pendingWhatsNewFirstRun else { return }
         pendingWhatsNewFirstRun = nil
         Task { await decideWhatsNew(isFirstRun: isFirstRun) }
     }
@@ -820,6 +854,8 @@ struct AppNavigation: View {
         remoteControl.apply(appState: appState, toasts: toasts, loc: loc, enabled: remoteControlEnabled)
         // Signed out or back in: no Réglages replay survives it.
         settingsNav.endWhatsNewReplay()
+        // Signed in: a reel decision owed since a signed-out launch runs.
+        if appState.isAuthenticated { decidePendingWhatsNew() }
     }
 
     private func applyRemoteControl(enabled: Bool) {
@@ -839,6 +875,8 @@ struct AppNavigation: View {
         }
         if newPhase == .active {
             seasonal.reevaluate()
+            // A reel that found a player or a sheet in its way comes now.
+            decidePendingWhatsNew()
             // Synchronize the iCloud key-value store on every return to
             // the foreground (the launch one is the store's `init`).
             entitlements.refresh()
