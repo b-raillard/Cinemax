@@ -1558,16 +1558,25 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         liveRestartStartedAt = Date()
         // The new media re-selects its defaults: carry the tracks on screen
         // over (as a rebuild does — `applyServerTrackDefaultsIfNeeded`), and
-        // invalidate a picker opened on the old media's track objects.
+        // invalidate a picker opened on the old media's track objects. The
+        // subtitle is the HELD decision (`SubtitleHoldPolicy.keptOrdinal`),
+        // as on a wake: libVLC may show its own default-flagged pick, or none
+        // while a held track is still on its way.
         if didApplyServerTrackDefaults, !player.audioTracks.isEmpty {
             trackRestore = (audio: player.selectedAudioTrack.flatMap { player.audioTracks.firstIndex(of: $0) },
-                            subtitle: player.selectedSubtitleTrack.flatMap { player.subtitleTracks.firstIndex(of: $0) })
+                            subtitle: SubtitleHoldPolicy.keptOrdinal(
+                                held: heldSubtitle,
+                                engineSelected: player.selectedSubtitleTrack.flatMap { player.subtitleTracks.firstIndex(of: $0) }
+                            ))
         }
         didApplyServerTrackDefaults = false
         requestedAudioTrackId = nil // a fresh media: its track ids are its own
         requestedAudioTrackDeadline = nil
         lastEngineRateTarget = nil
         pendingRememberedSubtitleOrdinal = nil
+        // A fresh media, on which libVLC re-picks its own default: the hold
+        // gets its whole budget back (the decision itself is carried above).
+        subtitleCorrections = 0
         mediaToken += 1
         beginOpenLoading()
         cancelOpenWatchdog()
@@ -7909,6 +7918,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.lastEngineRateTarget = nil
             self.trackRestore = nil
             self.pendingRememberedSubtitleOrdinal = nil
+            // A fresh session: the cascade decides again, and the hold gets
+            // its whole budget back (as at a zap, `navigateToEpisode`).
+            self.heldSubtitle = nil
+            self.heldSubtitleIsPick = false
+            self.subtitleCorrections = 0
             self.mediaLengthMs = 0
             self.recoverFromErrorIfNeeded()
             let (url, viaProxy) = self.streamOpenURL(
