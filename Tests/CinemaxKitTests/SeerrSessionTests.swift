@@ -147,7 +147,7 @@ private final class RoutedSeerrTransport: SeerrTransport, @unchecked Sendable {
 /// REAL shared Keychain item the widget and the Top Shelf read. Put it back
 /// (root CLAUDE.md test RULE, T4 — same as `sharedSessionRoundTrips`).
 @MainActor
-private func preservingSharedSession(_ body: () async -> Void) async {
+func preservingSharedSession(_ body: () async -> Void) async {
     let keychain = KeychainService()
     let original = keychain.readSharedSession()
     await body()
