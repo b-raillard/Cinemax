@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import JellyfinAPI
 @testable import CinemaxKit
 @testable import Cinemax
 
@@ -129,5 +130,33 @@ struct UnauthorizedClassifierTests {
         #expect(!JellyfinAPIClient.isUnauthorized(
             NSError(domain: "x", code: 500, userInfo: [NSLocalizedDescriptionKey: "weird (401) in text"])))
         #expect(!JellyfinAPIClient.isUnauthorized(URLError(.notConnectedToInternet)))
+    }
+}
+
+/// Sweep D-2: the account re-ask after a launch with the server down. The
+/// paths that DO re-ask go through `refreshCurrentUser`, which publishes the
+/// session to the real shared Keychain — only the no-op paths run the method
+/// here; the in-flight branch is locked on the pure guard.
+@MainActor
+@Suite("Current user recovery")
+struct CurrentUserRecoveryTests {
+
+    @Test("Re-asks only a signed-in session with no account and no refresh out")
+    func guardDecision() {
+        #expect(AppState.needsCurrentUserRecovery(signedIn: true, userKnown: false, refreshInFlight: false))
+        #expect(!AppState.needsCurrentUserRecovery(signedIn: true, userKnown: true, refreshInFlight: false))
+        #expect(!AppState.needsCurrentUserRecovery(signedIn: false, userKnown: false, refreshInFlight: false))
+        #expect(!AppState.needsCurrentUserRecovery(signedIn: true, userKnown: false, refreshInFlight: true))
+    }
+
+    @Test("A known account or a signed-out state starts nothing")
+    func noOpPaths() {
+        let app = AppState(apiClient: MockAPIClient(), keychain: MockKeychain())
+        #expect(app.ensureCurrentUserKnown() == nil, "signed out")
+        app.isAuthenticated = true
+        #expect(app.ensureCurrentUserKnown() == nil, "no user id")
+        app.currentUserId = "user1"
+        app.currentUser = UserDto(id: "user1", name: "U")
+        #expect(app.ensureCurrentUserKnown() == nil, "account known")
     }
 }

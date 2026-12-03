@@ -553,7 +553,7 @@ struct HomeScreen: View {
                 // itself says the server could not be reached.
                 illustration: loc.userFacingMessage(for: failure) == loc.localized("error.network") ? .offline : nil
             ) {
-                Task { await retryAfterFailure() }
+                Task { await viewModel.reload(using: appState) }
             }
             .padding(.top, CinemaSpacing.spacing20)
         }
@@ -562,23 +562,9 @@ struct HomeScreen: View {
             // Playlist covers / counts too — a pull-to-refresh is how a change
             // made on another device reaches this screen.
             PlaylistPreviewStore.shared.invalidate()
-            await retryAfterFailure()
+            await viewModel.reload(using: appState)
         }
         #endif
-    }
-
-    /// The error state's retry — and the account's, when it is still unknown:
-    /// `restoreSession`'s one user refresh failed with the server down at
-    /// launch, and nothing re-ran it short of a background / foreground cycle,
-    /// so Home came back with the avatar on « ? » until a relaunch (sweep
-    /// D-2). Only once the reload got through (no second timeout into a
-    /// server still down), and on a task of its own: SwiftUI cancels a
-    /// pull-to-refresh's task almost at once (see `HomeViewModel.reload`).
-    private func retryAfterFailure() async {
-        await viewModel.reload(using: appState)
-        if viewModel.loadFailure == nil, appState.currentUser == nil {
-            Task { await appState.refreshCurrentUser() }
-        }
     }
 
     private var content: some View {

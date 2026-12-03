@@ -348,6 +348,8 @@ final class MediaLibraryViewModel {
             // land with the hero anyway (146 ms against 144 on the LAN).
             isLoading = false
             hasPresentedContent = true
+            // The server answered: the account too, if the launch never got it.
+            appState.ensureCurrentUserKnown()
         } catch {
             if Self.isCancellation(error) {
                 logger.debug("Library load cancelled — leaving state for the superseding load")

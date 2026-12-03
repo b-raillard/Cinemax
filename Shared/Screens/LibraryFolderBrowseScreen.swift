@@ -417,6 +417,8 @@ final class FolderBrowseViewModel {
             }
             guard generation == loadGeneration else { return }
             state = folders.isEmpty ? .empty : .loaded(folders)
+            // The server answered: the account too, if the launch never got it.
+            appState.ensureCurrentUserKnown()
         } catch {
             guard generation == loadGeneration else { return }
             isStale = true // the next attach retries
