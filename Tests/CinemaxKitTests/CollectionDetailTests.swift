@@ -192,4 +192,25 @@ struct LibraryHubCollectionsTests {
             return
         }
     }
+
+    /// Sweep D-1: with the server down, Films said « Serveur injoignable… »
+    /// and Collections / Playlists, in the same hub, the generic « Une erreur
+    /// est survenue » — the folder model dropped the error it caught.
+    @Test("an unreachable server is the network message on Collections and Playlists, like Films",
+          arguments: [LibraryFolderBrowseScreen.Source.collections, .playlists])
+    func unreachableServerIsTheNetworkMessage(source: LibraryFolderBrowseScreen.Source) async throws {
+        let api = MockAPIClient()
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        let model = FolderBrowseViewModel()
+
+        await model.load(source: source, using: makeAppState(api: api))
+
+        guard case .failed(let failure) = model.state else {
+            Issue.record("expected the error state, got \(model.state)")
+            return
+        }
+        let loc = LocalizationManager()
+        #expect(loc.userFacingMessage(for: try #require(failure)) == loc.localized("error.network"))
+    }
 }

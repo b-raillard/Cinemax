@@ -143,9 +143,12 @@ struct LibraryFolderBrowseScreen: View {
         switch viewModel.state {
         case .loading:
             LoadingStateView()
-        case .failed:
+        case .failed(let failure):
+            // Mapped like Films (`MediaLibraryViewModel`): an unreachable
+            // server reads « Serveur injoignable… » here too, not the generic
+            // line it used to show beside Films in the same hub (sweep D-1).
             ErrorStateView(
-                message: loc.localized("error.generic"),
+                message: failure.map { loc.userFacingMessage(for: $0) } ?? loc.localized("error.generic"),
                 retryTitle: loc.localized("action.retry")
             ) {
                 Task { await viewModel.load(source: source, using: appState) }
@@ -329,7 +332,9 @@ final class FolderBrowseViewModel {
         case loading
         case loaded([BaseItemDto])
         case empty
-        case failed
+        /// The error the read threw, for `userFacingMessage`; `nil` when no
+        /// read was made (no signed-in user).
+        case failed((any Error)?)
     }
 
     private(set) var state: State = .loading
@@ -377,7 +382,7 @@ final class FolderBrowseViewModel {
         // meanwhile does not start a parallel load.
         isStale = false
         guard let userId = appState.currentUserId else {
-            state = .failed
+            state = .failed(nil)
             isStale = true
             return
         }
@@ -419,7 +424,7 @@ final class FolderBrowseViewModel {
             // error state with « Réessayer » stayed on screen after a pick
             // from the iPad sidebar's menu (2026-12-01). The next attach loads.
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
-            state = .failed
+            state = .failed(error)
         }
     }
 }
