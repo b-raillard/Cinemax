@@ -5,35 +5,36 @@ import CinemaxKit
 ///
 /// Jellyfin hands us a default (`MediaSourceInfo.defaultAudioStreamIndex`),
 /// derived from the file's own `IsDefault` flag and the account's audio-language
-/// preference, and `VLCStreamPresenter` used to apply it verbatim. That is right
-/// for every codec but one: **libVLC on Apple cannot output Dolby TrueHD**, so a
-/// file whose default track is TrueHD opens silent — picture, HUD and playhead
-/// all normal, no error anywhere.
+/// preference. This policy can steer the default away from codecs listed in
+/// `silentCodecs` — a list that is EMPTY since 2026-11-30.
 ///
-/// Measured on the simulator 2026-08-31, « Hunger Games : La Révolte - partie 2 »
-/// (the exact media source the report came from):
-///
-///     want=2
-///     jellyfin: [0] id=1 « TrueFrench DTS-HD Master 7.1 »
-///               [1] id=2 « English Dolby-TrueHD Atmos 7.1 » — Par défaut
-///     selected ordinal=1 « English Dolby-TrueHD Atmos 7.1 »
-///
-/// — i.e. the app faithfully picked the one track that cannot be heard, while a
-/// working DTS-HD track sat next to it. Apple exposes no TrueHD passthrough
-/// route and libVLC's S/PDIF encapsulator only covers A/52 and DTS, so this is a
-/// platform limit, not a decoding bug to fix elsewhere.
+/// History: libVLC on Apple played TrueHD silent, and applying the server's
+/// default verbatim opened « Hunger Games : La Révolte - partie 2 » on its
+/// English TrueHD Atmos track while a working French DTS-HD track sat next to
+/// it (measured 2026-08-31), so `truehd` / `mlp` were refused as the default.
+/// Since 2026-11-30 a TrueHD track is audible — the engine plays it at
+/// 48001/48000 so `scaletempo` regroups its 40-frame blocks
+/// (`TrueHDTempoPolicy`) — and the owner made it an ordinary track again,
+/// eligible as the default through the language cascade (`TrackDefaultsPolicy`).
+/// With the account not yet loaded the cascade keeps the server's pick, which
+/// can now be a TrueHD track where this policy used to replace it.
+/// The mechanism stays, empty, for a codec that would ever again be known to
+/// play silent.
 ///
 /// Pure and unit-tested (`AudioTrackPolicyTests`), like `SeekCoalescer` and
 /// `PlaybackEndPolicy` — the presenter keeps ownership of the engine call.
 enum AudioTrackPolicy {
 
-    /// Codecs that reach the user as silence on this engine + platform pair.
-    /// `mlp` is TrueHD's own core codec name, which some muxes report instead.
+    /// Codecs known to play SILENT on this engine, never chosen as the default
+    /// while another track exists. Empty: TrueHD / MLP left it on 2026-11-30
+    /// when they became audible (`TrueHDTempoPolicy`).
     ///
-    /// Deliberately **not** a general "codecs we dislike" list: every entry here
-    /// must be one that cannot produce sound at all. DTS-HD, EAC3 and AC3 all
-    /// decode fine and must never be added.
-    static let silentCodecs: Set<String> = ["truehd", "mlp"]
+    /// Deliberately **not** a general "codecs we dislike" list: only a codec
+    /// that cannot produce sound belongs here. DTS-HD, EAC3 and AC3 decode fine
+    /// and must never be added.
+    /// With the set empty, `isAudible` is always true and the replacement code
+    /// below never runs (kept, untested — delete it next time this file moves).
+    static let silentCodecs: Set<String> = []
 
     /// A track we have no reason to believe is silent. An unknown or absent
     /// codec counts as audible: the server not reporting one is not evidence of
@@ -73,10 +74,8 @@ enum AudioTrackPolicy {
     /// where an audible track shares it, else falls through to the first
     /// audible one.
     ///
-    /// Single-sourced on purpose: the automatic default (`defaultOrdinal`) and
-    /// the suggestion a hand-picked silent track gets (`manualPickVerdict`) both
-    /// go through here, so the player can never open on one track and then
-    /// recommend a different one.
+    /// Shared by `defaultOrdinal` and `TrackDefaultsPolicy`'s file-default step,
+    /// so both steer the default away from the same track the same way.
     static func audibleReplacementOrdinal(for ordinal: Int, in tracks: [MediaTrackInfo]) -> Int? {
         guard tracks.indices.contains(ordinal) else { return nil }
         if let wanted = normalized(tracks[ordinal].language),
@@ -86,31 +85,6 @@ enum AudioTrackPolicy {
             return sameLanguage
         }
         return tracks.indices.first(where: { $0 != ordinal && isAudible(tracks[$0]) })
-    }
-
-    /// Whether the Jellyfin track at `ordinal` is one this engine renders as
-    /// silence. An ordinal the server did not describe (libVLC can list more
-    /// tracks than Jellyfin reported) is not known to be silent, so it is not.
-    static func isSilent(ordinal: Int, in tracks: [MediaTrackInfo]) -> Bool {
-        tracks.indices.contains(ordinal) && !isAudible(tracks[ordinal])
-    }
-
-    /// What the player says after the user picks a track BY HAND.
-    enum ManualPickVerdict: Equatable {
-        /// Nothing to explain.
-        case audible
-        /// The pick will play silent. `suggestedOrdinal` is the audible track
-        /// to point at instead, `nil` when the source offers none.
-        case silent(suggestedOrdinal: Int?)
-    }
-
-    /// A manual pick is explained, never refused: some sources are mis-tagged
-    /// (a track reported as TrueHD that is not), and the user may know better
-    /// than the metadata. The picker tags silent tracks up front; this is the
-    /// explanation that follows the choice.
-    static func manualPickVerdict(ordinal: Int, tracks: [MediaTrackInfo]) -> ManualPickVerdict {
-        guard isSilent(ordinal: ordinal, in: tracks) else { return .audible }
-        return .silent(suggestedOrdinal: audibleReplacementOrdinal(for: ordinal, in: tracks))
     }
 
     /// Primary subtag, lowercased — servers report `fre`, `fr`, `fr-FR` for the

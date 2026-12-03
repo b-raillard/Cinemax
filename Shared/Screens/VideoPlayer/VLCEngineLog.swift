@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import os
 import SwiftVLC
 
 private let logger = Logger(subsystem: "com.cinemax", category: "libVLC")
@@ -42,6 +43,12 @@ enum VLCEngineLog {
         Task.detached(priority: .utility) {
             for await entry in VLCInstance.shared.logStream(minimumLevel: .debug) {
                 if entry.level >= .warning {
+                    // Recorded synchronously, under a lock: these lines come by
+                    // the hundred on a damaged cluster, and the stop they explain
+                    // is judged on the main actor moments later.
+                    if let marker = containerDamageMarker(entry.message) {
+                        ContainerDamageLog.shared.record(marker)
+                    }
                     let module = entry.module ?? "?"
                     let message = LogScrubber.scrubbed(entry.message)
                     if entry.level == .error {
@@ -116,6 +123,25 @@ enum VLCEngineLog {
     /// policy's "until `readBytes` grows again" absorbs that. Pure + static.
     static func isInputEndOfStream(message: String) -> Bool {
         message == "end of stream"
+    }
+
+    /// The Matroska demuxer's « this container is broken here » lines, as a
+    /// short label, or nil. They are what libVLC wrote on the owner's Apple TV
+    /// (Wakfu S1E5, 2026-11-30) and on the bench fixture « Abime » (a Cluster
+    /// header overwritten) right before its reads jumped to the end of the file
+    /// and playback stopped at the same place three times. ERROR / WARNING
+    /// level (measured: `E` and `Df` in the simulator's log), so they reach the
+    /// callback above without verbose diagnostics. Deliberately NOT « Dummy
+    /// element found … skipping it »: an element id libVLC does not know is
+    /// also what a valid file with a newer element looks like. Matched on the
+    /// text alone — every message comes under the module `"libvlc"` (see
+    /// `isInputEndOfStream`). Read by `DamagedFilePolicy` through
+    /// `ContainerDamageLog`. Pure + static.
+    static func containerDamageMarker(_ message: String) -> String? {
+        if message.hasPrefix("Dummy Element at unexpected position") { return "unexpected-element" }
+        if message.hasPrefix("Dummy element too large or misplaced") { return "misplaced-element" }
+        if message.hasPrefix("This element is outside its known parent") { return "outside-parent" }
+        return nil
     }
 
     /// Which capabilities are worth surfacing. Video-side selections plus the
@@ -196,5 +222,36 @@ final class VLCEngineFacts {
         return (ordered + rest)
             .map { "\(VLCEngineLog.shortLabel(for: $0.0)) \($0.1)" }
             .joined(separator: " · ")
+    }
+}
+
+/// When libVLC last reported each container-damage marker
+/// (`VLCEngineLog.containerDamageMarker`). Written from the log stream's
+/// detached task, read on the main actor by the give-up branch of
+/// `VLCStreamPresenter.handlePlaybackError` — hence a lock rather than a hop
+/// per line (they arrive by the hundred). Never reset: the reader asks for the
+/// markers seen SINCE the failed attempt's `play()`, so a marker from another
+/// media or an earlier attempt cannot be mistaken for this one's.
+final class ContainerDamageLog: Sendable {
+    static let shared = ContainerDamageLog()
+
+    /// What the reader gets: the markers seen in the period, and the latest.
+    struct Seen: Equatable {
+        /// Marker labels, sorted — for the diagnostics line.
+        var markers: [String]
+        var lastAt: Date
+    }
+
+    private let lastSeen = OSAllocatedUnfairLock<[String: Date]>(initialState: [:])
+
+    func record(_ marker: String, at date: Date = Date()) {
+        lastSeen.withLock { $0[marker] = date }
+    }
+
+    /// The markers last reported at or after `start`; nil when none was.
+    func seen(since start: Date) -> Seen? {
+        let recent = lastSeen.withLock { $0.filter { $0.value >= start } }
+        guard let lastAt = recent.values.max() else { return nil }
+        return Seen(markers: recent.keys.sorted(), lastAt: lastAt)
     }
 }

@@ -146,6 +146,9 @@
 "playback.error.network" = "Die Verbindung zum Server wurde unterbrochen. Prüfe dein Netzwerk und versuche es erneut.";
 "playback.error.transcode" = "Der Server konnte diese Datei nicht transkodieren. Prüfe die Transkodierungseinstellungen.";
 "playback.error.close" = "Schließen";
+"playback.error.damaged.title" = "Datei beschädigt";
+"playback.error.damaged.message" = "Diese Datei scheint bei %@ beschädigt zu sein: Die Wiedergabe bricht immer an dieser Stelle ab. Setze sie etwas weiter hinten fort oder ersetze die Datei auf dem Server.";
+"playback.error.damaged.resume" = "Weiter hinten fortsetzen";
 "player.episodeNav.failed" = "Folge nicht verfügbar";
 "player.episodeNav.failed.message" = "Diese Folge konnte nicht geladen werden. Prüfe deine Verbindung und versuche es erneut.";
 "player.live.unresponsive.title" = "Der Sender antwortet nicht mehr";
@@ -1032,10 +1035,6 @@
 "player.tabletop.speed" = "Tempo";
 "player.tabletop.pip" = "PiP";
 "player.audioDelay" = "Audioverzögerung";
-"player.audio.silentSuffix" = "(auf Apple-Geräten stumm)";
-"player.audio.silent.title" = "Auf Apple-Geräten stumm";
-"player.audio.silent.suggestion" = "Apple bietet keine Dolby-TrueHD-Ausgabe, daher bleibt diese Tonspur stumm. Versuche „%@“.";
-"player.audio.silent.noAlternative" = "Apple bietet keine Dolby-TrueHD-Ausgabe, daher bleibt diese Tonspur stumm.";
 "player.subtitleDelay" = "Untertitelverzögerung";
 "player.delay.reset" = "Zurücksetzen (0 ms)";
 "player.stats" = "Statistiken";
@@ -1460,9 +1459,9 @@
 "whatsNew.missingEpisodes.title" = "Fehlende Folgen*";
 "whatsNew.missingEpisodes.body" = "In einer unvollständigen Staffel erscheinen die fehlenden Folgen an ihrem Platz, mit ihrem Bild. Ein Knopf meldet sie deinem Admin, der sie in Seerr wiederfindet.";
 "whatsNew.christmasFrost.title" = "Weihnachten im Frost";
-"whatsNew.christmasFrost.body" = "Bis zum 6. Januar überzieht sich die App mit Frost: Nachtblau, gravierte Titel, Eisblumen in den Bildschirmecken und fallender Schnee. Auf der Startseite eine Reihe „Weihnachten mit der Familie“ und Filme, die du dir zu Weihnachten wünschen kannst*. Nach den Feiertagen ist alles wieder wie vorher.";
+"whatsNew.christmasFrost.body" = "Bis zum 6. Januar überzieht sich die App mit Frost: Nachtblau, gravierte Titel, Eisblumen in den Bildschirmecken und fallender Schnee. Auf der Startseite eine Reihe „Weihnachtsfilme“ und Filme, die du dir zu Weihnachten wünschen kannst*. Nach den Feiertagen ist alles wieder wie vorher.";
 "whatsNew.christmasFrostTV.title" = "Weihnachten im Frost";
-"whatsNew.christmasFrostTV.body" = "Bis zum 6. Januar überzieht sich die App mit Frost: Nachtblau, gravierte Titel, Eisblumen in den Bildschirmecken und fallender Schnee, dazu eine Reihe „Weihnachten mit der Familie“ auf der Startseite. Nach den Feiertagen ist alles wieder wie vorher.";
+"whatsNew.christmasFrostTV.body" = "Bis zum 6. Januar überzieht sich die App mit Frost: Nachtblau, gravierte Titel, Eisblumen in den Bildschirmecken und fallender Schnee, dazu eine Reihe „Weihnachtsfilme“ auf der Startseite. Nach den Feiertagen ist alles wieder wie vorher.";
 "whatsNew.rememberedTracks.title" = "Deine Sprachen folgen der Serie";
 "whatsNew.rememberedTracks.body" = "Wähl Ton und Untertitel einmal: JellyGlass behält sie für die ganze Serie, und ein fortgesetzter Film startet in den gewählten Sprachen, auf all deinen Geräten. Deine bevorzugten Sprachen stellst du unter Einstellungen → Wiedergabe → Sprachen ein.";
 "whatsNew.requestFiche.title" = "Erst ansehen, dann anfragen*";
@@ -1556,7 +1555,7 @@
 "settings.seasonal.choice.halloween" = "Halloween";
 "settings.seasonal.choice.halloween.detail" = "Das ganze Jahr";
 "season.christmas.name" = "Raureif";
-"season.christmas.row" = "Weihnachten mit der Familie";
+"season.christmas.row" = "Weihnachtsfilme";
 "season.christmas.requestRow" = "Weihnachtsfilme zum Anfragen";
 "settings.seasonal.choice.christmas" = "Raureif";
 "settings.seasonal.choice.christmas.detail" = "Das ganze Jahr";
