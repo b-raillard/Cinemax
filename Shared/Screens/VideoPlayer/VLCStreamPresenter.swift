@@ -5275,7 +5275,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             jellyfinCodecs: info.audioTracks.map(\.codec),
             isTranscode: info.playMethod == .transcode
         )
-        // No live playback on this branch: a live input would pass `true`.
+        // A live channel keeps the engine at 1.0 (`isLive`): it is always a
+        // forced HLS transcode, whose profile lists no TrueHD to compensate.
         let target = TrueHDTempoPolicy.engineRate(audioCodecs: codecs, userRate: playbackRate, isLive: isLive)
         guard TrueHDTempoPolicy.needsApply(current: player.rate, target: target) else { return }
         // libVLC's `set_rate` always succeeds and `player.rate` follows only
