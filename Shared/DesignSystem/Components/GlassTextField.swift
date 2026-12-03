@@ -55,13 +55,18 @@ struct GlassTextField: View {
                     )
             }
 
+            // The caption above is a separate text: without its own label
+            // the tvOS field reached VoiceOver with an EMPTY one, announced by
+            // its placeholder or content only (sweep B-2, Live TV add form).
             if isSecure {
                 SecureField(placeholder, text: $text)
                     .focused($isFocused)
+                    .captionAccessibilityLabel(label)
             } else {
                 TextField(placeholder, text: $text)
                     .focused($isFocused)
                     .autocorrectionDisabled()
+                    .captionAccessibilityLabel(label)
             }
         }
         .padding(.horizontal, 24)
@@ -138,6 +143,22 @@ struct GlassTextField: View {
         #endif
     }
 }
+
+#if os(tvOS)
+private extension View {
+    /// The field's caption as its spoken label, in natural case (the caption
+    /// is drawn in capitals). None without a caption: a caller that passes
+    /// `label: ""` labels the field itself, from outside.
+    @ViewBuilder
+    func captionAccessibilityLabel(_ caption: String) -> some View {
+        if caption.isEmpty {
+            self
+        } else {
+            accessibilityLabel(caption)
+        }
+    }
+}
+#endif
 
 /// What a form field holds, for AutoFill and the Return key.
 enum CredentialFieldKind {
