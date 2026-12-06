@@ -232,7 +232,12 @@ struct SearchScreen: View {
                 .focused($searchFieldFocused)
                 .font(.system(size: searchFontSize))
                 .foregroundStyle(CinemaColor.onSurface)
-                .autocorrectionDisabled()
+                // No `.autocorrectionDisabled()` on this field (drawn on tvOS
+                // only — iOS searches through `.searchable`): holding the
+                // remote's Siri button over its keyboard did nothing on the
+                // owner's Apple TV, while the App Store's search dictates.
+                // Removing the one non-default trait is a TRIAL, not an
+                // established cause — docs/rules/search.md, « tvOS dictation ».
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
                 #endif
