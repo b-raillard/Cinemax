@@ -8,7 +8,12 @@ import CinemaxKit
 /// and the same button pair as Home's hero, so the tab reads as a neighbour of
 /// Accueil and the libraries.
 ///
-/// Text block: logo, « EN DIRECT » (accent), the programme's title (the
+/// Backdrop (`LiveTvHeroBackdrop`, owner 10/12): the programme's image, else
+/// the CHANNEL — its logo (or its name) on a plate centred above the text
+/// (`LiveChannelHeroPlate`, on the fallback's ground without its film glyph).
+///
+/// Text block: logo (over a programme's image only — otherwise the plate
+/// already shows it), « EN DIRECT » (accent), the programme's title (the
 /// channel's name without a guide), « 20:30 – 22:05 » + progress (nothing
 /// without a guide); ONE VoiceOver header. Buttons: « Regarder » (a
 /// `PlayLink`), « Programme de la chaîne » (« Programme » when it does not
@@ -24,6 +29,9 @@ struct LiveTvHeroSection: View {
     #if os(tvOS)
     @FocusState private var watchFocused: Bool
     #endif
+    /// The text column's height (padding included): the plate gets the room
+    /// above it.
+    @State private var textHeight: CGFloat = 0
 
     let tile: LiveTvTile
     let navigation: LiveChannelNavigationResult
@@ -44,39 +52,66 @@ struct LiveTvHeroSection: View {
         heroBody.layoutBoundDynamicType()
     }
 
+    /// The hero is AT LEAST its clamped height (iOS: a fraction of the
+    /// viewport — a short window keeps the rows below reachable) and grows to
+    /// hold its text: the text column is laid out IN the hero, not in an
+    /// overlay. As an overlay taller than a landscape iPhone's hero (a
+    /// programme adds the « 14:30 – 15:00 » line), the column grew past the
+    /// hero's top and « EN DIRECT » landed in the navigation bar, under the
+    /// avatar. The channel's plate (no programme image) takes only the room
+    /// the column leaves above it (`textHeight`), so it can never push the
+    /// text out either.
     private var heroBody: some View {
-        Color.clear
-            .frame(maxWidth: .infinity)
-            #if os(tvOS)
-            .frame(height: CinemaTVLayout.heroHeight)
-            #else
-            .containerRelativeFrame(.vertical) { length, _ in
-                min(heroHeight, length * 0.62)
-            }
-            #endif
-            .overlay {
+        ZStack(alignment: .bottomLeading) {
+            Color.clear
+                .frame(maxWidth: .infinity)
+                #if os(tvOS)
+                .frame(height: CinemaTVLayout.heroHeight)
+                #else
+                .containerRelativeFrame(.vertical) { length, _ in
+                    min(heroHeight, length * 0.62)
+                }
+                #endif
+            textColumn
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
+        }
+        .background {
+            ZStack {
                 Group {
                     if let url = imageURL {
                         HeroBackdropImage(url: url)
                             .accessibilityHidden(true)
                     } else {
-                        BackdropFallbackView()
+                        // The channel is drawn above the text instead
+                        // (`channelPlate`): the film glyph said nothing.
+                        BackdropFallbackView(showsGlyph: false)
                     }
                 }
                 .heroBackdropBleed(clearInLightMode: true)
+                SeasonalHeroFrost()
             }
-            .overlay { SeasonalHeroFrost() }
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: contentSpacing) {
-                    infoBlock
-                    buttons
-                }
-                .padding(.horizontal, heroPadding)
-                .padding(.bottom, heroPadding + CinemaSpacing.spacing6)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                .clipped()
-                .heroAdaptiveText(backdropURL: imageURL)
+        }
+        .overlay(alignment: .bottomLeading) {
+            if !backdrop.showsLogoTile {
+                channelPlate
+                    .padding(.horizontal, heroPadding)
+                    .padding(.bottom, textHeight)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
+        }
+    }
+
+    /// « EN DIRECT », the title, the time line and the buttons, padded.
+    private var textColumn: some View {
+        VStack(alignment: .leading, spacing: contentSpacing) {
+            infoBlock
+            buttons
+        }
+        .padding(.top, contentSpacing)
+        .padding(.horizontal, heroPadding)
+        .padding(.bottom, heroPadding + CinemaSpacing.spacing6)
+        .frame(maxWidth: .infinity, alignment: .bottomLeading)
+        .heroAdaptiveText(backdropURL: imageURL)
     }
 
     // MARK: - Text
@@ -84,10 +119,12 @@ struct LiveTvHeroSection: View {
     private var infoBlock: some View {
         VStack(alignment: .leading, spacing: contentSpacing) {
             HStack(spacing: CinemaSpacing.spacing3) {
-                LiveChannelLogoTile(name: tile.channel.name, logoURL: logoURL,
-                                    initialsFont: .system(size: logoInitialsSize, weight: .bold),
-                                    cornerRadius: CinemaRadius.medium, logoInset: 0.1)
-                    .frame(width: logoSide)
+                if backdrop.showsLogoTile {
+                    LiveChannelLogoTile(name: tile.channel.name, logoURL: logoURL,
+                                        initialsFont: .system(size: logoInitialsSize, weight: .bold),
+                                        cornerRadius: CinemaRadius.medium, logoInset: 0.1)
+                        .frame(width: logoSide)
+                }
                 liveBadge
             }
 
@@ -134,6 +171,17 @@ struct LiveTvHeroSection: View {
         .padding(.horizontal, CinemaSpacing.spacing2)
         .padding(.vertical, CinemaSpacing.spacing1)
         .background(Capsule().fill(CinemaColor.surfaceContainerLowest.opacity(Self.badgePillOpacity)))
+    }
+
+    /// The channel's logo — or its name — when the programme has no image:
+    /// ABOVE the text column, in the room it leaves (`textHeight`), never
+    /// under it (a short hero — iPhone in landscape — leaves too little and
+    /// shows the ground alone).
+    private var channelPlate: some View {
+        LiveChannelHeroPlate(name: tile.channel.name, logoURL: plateLogoURL,
+                             nameFont: .system(size: plateNameSize, weight: .bold),
+                             maxHeight: plateMaxHeight)
+            .padding(.top, plateTopInset)
     }
 
     // MARK: - Buttons
@@ -245,16 +293,26 @@ struct LiveTvHeroSection: View {
 
     private var title: String { tile.programme?.title ?? tile.channel.name }
 
-    /// The programme's Primary image; nil without one (the fallback is drawn).
+    private var backdrop: LiveTvHeroBackdrop { LiveTvHeroBackdrop.resolve(tile) }
+
+    /// The programme's Primary image; nil without one (the channel's plate is
+    /// drawn).
     private var imageURL: URL? {
-        guard let programme = tile.programme, let tag = programme.imageTag else { return nil }
+        guard backdrop == .programmeImage, let programme = tile.programme,
+              let tag = programme.imageTag else { return nil }
         return appState.imageBuilder.imageURL(itemId: programme.id, imageType: .primary,
                                               maxWidth: ImageURLBuilder.backdropPixelWidth, tag: tag)
     }
 
-    private var logoURL: URL? {
+    private var logoURL: URL? { channelLogoURL(maxWidth: 240) }
+
+    /// The plate's logo: up to ~530 pt wide on Apple TV (@2x), ~355 pt on
+    /// iPad (@2x) — `maxWidth` is a cap, a smaller logo comes as it is.
+    private var plateLogoURL: URL? { channelLogoURL(maxWidth: 1080) }
+
+    private func channelLogoURL(maxWidth: Int) -> URL? {
         tile.channel.logoTag.map {
-            appState.imageBuilder.imageURL(itemId: tile.channel.id, imageType: .primary, maxWidth: 240, tag: $0)
+            appState.imageBuilder.imageURL(itemId: tile.channel.id, imageType: .primary, maxWidth: maxWidth, tag: $0)
         }
     }
 
@@ -334,6 +392,32 @@ struct LiveTvHeroSection: View {
     }
 
     private var badgeDotSide: CGFloat { CinemaScale.pt(8) }
+
+    /// Raw points, like the hero's height: the plate is geometry, not type.
+    private var plateMaxHeight: CGFloat {
+        #if os(tvOS)
+        CinemaTVLayout.liveHeroPlateMaxHeight
+        #else
+        form == .regular ? 200 : 140
+        #endif
+    }
+
+    /// Clear of the tvOS tab bar; a breath under the iOS navigation bar.
+    private var plateTopInset: CGFloat {
+        #if os(tvOS)
+        CinemaTVLayout.liveHeroPlateTop
+        #else
+        CinemaSpacing.spacing4
+        #endif
+    }
+
+    private var plateNameSize: CGFloat {
+        #if os(tvOS)
+        CinemaScale.pt(48)
+        #else
+        CinemaScale.pt(28)
+        #endif
+    }
 
     private var progressWidth: CGFloat {
         #if os(tvOS)

@@ -2,8 +2,9 @@ import SwiftUI
 
 /// A channel's square tile: its logo, or its initials when it has none
 /// (`LiveChannelRow.initials`, the player's own rule). Sized by its parent —
-/// it fills its width at 1:1. Used in « Vos chaînes », as the hero's logo and
-/// as the logo badge of `LiveProgrammeCard`.
+/// it fills its width at 1:1. Used in « Vos chaînes », as the hero's small
+/// logo beside « EN DIRECT » (over a programme's image only) and as the logo
+/// badge of `LiveProgrammeCard`.
 ///
 /// A token fill, not the player's `white.opacity`: the tile sits on the page,
 /// in light mode too. The logo is drawn `.fit` — a channel logo is a mark,
@@ -43,6 +44,61 @@ struct LiveChannelLogoTile: View {
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
             .contentShape(Rectangle())
             .accessibilityHidden(true)
+    }
+}
+
+/// The TV hero's channel when its programme has no image
+/// (`LiveTvHeroBackdrop.channelLogo` / `.channelName`): the logo, `.fit`, on
+/// the `surfaceContainerHigh` plate the logo tile and a guide-less
+/// `LiveProgrammeCard` already use — the same token, so a logo reads here as
+/// it does there (the logo's own colours are not measured) — or the name in
+/// large type without a logo. A 16:9 plate centred in the room its parent
+/// gives it, at most `maxHeight` tall, and not drawn below `minHeight`: the
+/// hero's text block keeps its place, the plate takes what is left above it.
+struct LiveChannelHeroPlate: View {
+    let name: String
+    let logoURL: URL?
+    let nameFont: Font
+    let maxHeight: CGFloat
+    var minHeight: CGFloat = 48
+
+    var body: some View {
+        GeometryReader { proxy in
+            let height = min(maxHeight, proxy.size.height, proxy.size.width * 9 / 16)
+            if height >= minHeight {
+                plate
+                    .frame(width: height * 16 / 9, height: height)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var plate: some View {
+        let shape = RoundedRectangle(cornerRadius: CinemaRadius.large)
+        return shape
+            .fill(CinemaColor.surfaceContainerHigh)
+            .overlay {
+                GeometryReader { box in
+                    Group {
+                        if let logoURL {
+                            CinemaLazyImage(url: logoURL, fallbackIcon: nil,
+                                            fallbackBackground: .clear, contentMode: .fit)
+                                .padding(box.size.height * 0.14)
+                        } else {
+                            Text(name)
+                                .font(nameFont)
+                                .foregroundStyle(CinemaColor.onSurface)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.5)
+                                .padding(box.size.height * 0.12)
+                        }
+                    }
+                    .frame(width: box.size.width, height: box.size.height)
+                }
+            }
+            .clipShape(shape)
     }
 }
 

@@ -287,6 +287,28 @@ struct LiveTvAvailabilityTests {
         await store.refreshAiring(using: app)
         #expect(store.airingLoaded)
         #expect(store.airing.isEmpty)
+        #expect(store.guidePresence == .absent)
+    }
+
+    /// « Ce serveur n'a pas de guide » rests on what the store already holds:
+    /// a channel with a current programme or anything on air is a guide; no
+    /// airing answer yet is an unknown, never « no guide ».
+    @Test func guidePresenceFromWhatTheStoreHolds() {
+        let bare = liveChannel("c1")
+        var withProgramme = BaseItemDto()
+        withProgramme.id = "c2"
+        withProgramme.name = "c2"
+        var current = BaseItemDto()
+        current.name = "Le journal"
+        withProgramme.currentProgram = current
+        let guided = LiveChannel(dto: withProgramme)
+
+        #expect(LiveTvGuidePresence.read(channels: [bare], airingLoaded: false, airing: []) == .unknown)
+        #expect(LiveTvGuidePresence.read(channels: [], airingLoaded: true, airing: []) == .unknown)
+        #expect(LiveTvGuidePresence.read(channels: [bare], airingLoaded: true, airing: []) == .absent)
+        #expect(LiveTvGuidePresence.read(channels: [bare], airingLoaded: true, airing: [liveProgramme("p1")]) == .present)
+        // The channel list's own current programme answers before any airing read.
+        #expect(LiveTvGuidePresence.read(channels: [bare, guided], airingLoaded: false, airing: []) == .present)
     }
 }
 
@@ -425,6 +447,35 @@ struct LiveTvPageTests {
         #expect(solo["only"]?.previous == nil && solo["only"]?.next == nil)
         #expect(solo["only"]?.navigator != nil)
         #expect(LiveChannelNavigation.buildAll([]).isEmpty)
+    }
+
+    /// The hero's backdrop: the programme's image, else the channel's logo,
+    /// else its name — and the small logo tile only over a programme image.
+    @Test func heroBackdropFollowsTheImagesThereAre() {
+        func tile(programmeImage: Bool?, logo: Bool) -> LiveTvTile {
+            var channelDto = BaseItemDto()
+            channelDto.id = "c1"
+            channelDto.name = "Ciné Premier"
+            if logo { channelDto.imageTags = [JellyfinAPI.ImageType.primary.rawValue: "logo"] }
+            let programme = programmeImage.map { hasImage -> LiveProgramme in
+                var dto = BaseItemDto()
+                dto.id = "p1"
+                dto.channelID = "c1"
+                dto.name = "p1"
+                if hasImage { dto.imageTags = [JellyfinAPI.ImageType.primary.rawValue: "img"] }
+                return LiveProgramme(dto: dto)
+            }
+            return LiveTvTile(channel: LiveChannel(dto: channelDto), programme: programme, progress: nil)
+        }
+        #expect(LiveTvHeroBackdrop.resolve(tile(programmeImage: true, logo: true)) == .programmeImage)
+        #expect(LiveTvHeroBackdrop.resolve(tile(programmeImage: true, logo: false)) == .programmeImage)
+        #expect(LiveTvHeroBackdrop.resolve(tile(programmeImage: false, logo: true)) == .channelLogo)
+        #expect(LiveTvHeroBackdrop.resolve(tile(programmeImage: nil, logo: true)) == .channelLogo)
+        #expect(LiveTvHeroBackdrop.resolve(tile(programmeImage: false, logo: false)) == .channelName)
+        #expect(LiveTvHeroBackdrop.resolve(tile(programmeImage: nil, logo: false)) == .channelName)
+        #expect(LiveTvHeroBackdrop.programmeImage.showsLogoTile)
+        #expect(!LiveTvHeroBackdrop.channelLogo.showsLogoTile)
+        #expect(!LiveTvHeroBackdrop.channelName.showsLogoTile)
     }
 }
 

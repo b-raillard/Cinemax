@@ -462,9 +462,9 @@ extension SettingsScreen {
                     } else if category == .requests, settingsNav.requestsPage != nil {
                         settingsNav.requestsPage = nil
                     } else if category == .liveTV, canManageLiveTv, let page = settingsNav.liveTvSourcesPage {
-                        // TV en direct → Sources → its form: closed one
+                        // TV en direct → Sources → its forms: closed one
                         // level at a time, like Menu.
-                        settingsNav.liveTvSourcesPage = page == .add ? .list : nil
+                        settingsNav.liveTvSourcesPage = page.parent
                     } else {
                         selectedCategory = nil
                     }
@@ -756,7 +756,7 @@ extension SettingsScreen {
                     // account: a new account is a new page.
                     .id(appState.activeAccountKey)
                     .tvBackAction { [settingsNav] in
-                        settingsNav.liveTvSourcesPage = settingsNav.liveTvSourcesPage == .add ? .list : nil
+                        settingsNav.liveTvSourcesPage = settingsNav.liveTvSourcesPage?.parent
                     }
             } else {
                 if liveTv.isAvailable {

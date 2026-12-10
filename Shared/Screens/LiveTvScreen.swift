@@ -321,6 +321,13 @@ struct LiveTvScreen: View {
                         Color.clear.frame(height: 0).id(scrollTopID)
                     }
 
+                    // No programme anywhere (no guide, or nothing announced now) says so
+                    // (the channels stay listed below).
+                    if store.guidePresence == .absent {
+                        LiveTvNoGuideNote()
+                            .padding(.bottom, CinemaSpacing.spacing6)
+                    }
+
                     // Each row is its own focus section (tvOS): rows are short
                     // here, and Down from a card past the end of the next row
                     // found nothing in its beam.
@@ -737,6 +744,69 @@ struct LiveTvAbsentState: View {
         if settingsNav.selectedInterfaceSub == .menu { settingsNav.selectedInterfaceSub = nil }
         #endif
         menuConfig.removeLiveTvFromMenu()
+    }
+}
+
+/// « Aucun programme » on the TV page, under the hero (no guide, or a guide
+/// that announces nothing right now — the app cannot tell the two apart): what it
+/// means, and for a manager where guides are managed — on iPhone and iPad with
+/// a button that opens Réglages → « TV en direct » (`LiveTvSettingsRoute`,
+/// the empty state's route). Apple TV: text only, nothing focusable added to
+/// the page. Never on an unknown (`LiveTvGuidePresence`).
+struct LiveTvNoGuideNote: View {
+    @Environment(AppState.self) private var appState
+    @Environment(LocalizationManager.self) private var loc
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(SettingsNavCoordinator.self) private var settingsNav
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
+
+    var body: some View {
+        let canManage = LiveTvSettingsVisibility.canManage(LiveTvStore.currentPolicy(appState))
+        HStack(alignment: .top, spacing: CinemaSpacing.spacing3) {
+            Image(systemName: "calendar.badge.exclamationmark")
+                .font(.system(size: CinemaScale.pt(22), weight: .regular))
+                .foregroundStyle(themeManager.accent)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
+                Text(loc.localized("liveTv.noGuide.title"))
+                    .font(CinemaFont.dynamicLabel(.large))
+                    .fontWeight(.semibold)
+                    .foregroundStyle(CinemaColor.onSurface)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Text(LiveTvNoGuideText.subtitle(canManage: canManage, loc: loc))
+                    .font(CinemaFont.dynamicLabel(.medium))
+                    .foregroundStyle(CinemaColor.onSurfaceVariant)
+                    .fixedSize(horizontal: false, vertical: true)
+                #if os(iOS)
+                if canManage {
+                    CinemaButton(title: loc.localized("liveTv.noGuide.manage"), style: .accent) {
+                        LiveTvSettingsRoute.open(appState: appState, settingsNav: settingsNav)
+                    }
+                    // One line that shrinks (CinemaButton RULE), never wider
+                    // than the note: « Programmführer hinzufügen » is long.
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 300, alignment: .leading)
+                    .padding(.top, CinemaSpacing.spacing2)
+                }
+                #endif
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(CinemaSpacing.spacing4)
+        .background(themeManager.accent.opacity(0.1))
+        .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
+        .padding(.horizontal, horizontalPadding)
+    }
+
+    private var horizontalPadding: CGFloat {
+        #if os(tvOS)
+        CinemaTVLayout.pagePadding
+        #else
+        AdaptiveLayout.horizontalPadding(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
+        #endif
     }
 }
 

@@ -32,6 +32,11 @@ public enum JellyfinError: LocalizedError, Sendable {
     /// 10.11): it reads the list DURING `POST /LiveTv/TunerHosts` and saves
     /// nothing when that fails.
     case liveTvSourceUnreadable
+    /// The server could not read the programme guide it was asked to add: a
+    /// missing file answers 404 to the add itself (`validateListings`), an
+    /// unreachable address is SAVED and only its channel read answers 500
+    /// (measured on 10.11) — the app then removes the guide it just added.
+    case liveTvGuideUnreadable
 
     public var errorDescription: String? {
         switch self {
@@ -43,6 +48,7 @@ public enum JellyfinError: LocalizedError, Sendable {
         case .malformedRecord:         "This entry is missing the identifier the server needs"
         case .contentRestricted:       "This title is above the age limit set on this device"
         case .liveTvSourceUnreadable:  "The server could not read this channel list"
+        case .liveTvGuideUnreadable:   "The server could not read this programme guide"
         }
     }
 }

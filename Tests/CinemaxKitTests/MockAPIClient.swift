@@ -563,6 +563,84 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         }
     }
 
+    // MARK: - Admin Live TV guides
+
+    var stubbedLiveTvGuides: [LiveTvGuide] = []
+    /// Thrown by `getLiveTvGuides` only (the sources still load).
+    var liveTvGuidesError: Error?
+    /// Thrown by `addLiveTvXmltvGuide` only.
+    var addLiveTvGuideError: Error?
+    /// Answered by `getLiveTvGuideChannels`; thrown instead when set.
+    var stubbedGuideChannels = LiveTvGuideChannels(tunerChannels: [], guideChannels: [], mappedTunerChannelIds: [])
+    var guideChannelsError: Error?
+    /// Tuner channel ids whose link POST fails.
+    var failingGuideLinkTunerIds: Set<String> = []
+    private(set) var addedLiveTvGuideURLs: [String] = []
+    private(set) var removedLiveTvGuideIds: [String] = []
+    private(set) var linkedGuideChannels: [(guideId: String, tunerChannelId: String, guideChannelId: String)] = []
+    /// `getScheduledTask` answers these in order, then repeats the last one.
+    var stubbedTaskReads: [TaskInfo] = []
+    private(set) var scheduledTaskReadCount = 0
+    private(set) var liveTvGuideInvalidationCount = 0
+
+    func getLiveTvGuides() async throws -> [LiveTvGuide] {
+        if shouldThrow { throw stubbedError }
+        return try recordLock.withLock {
+            if let liveTvGuidesError { throw liveTvGuidesError }
+            return stubbedLiveTvGuides
+        }
+    }
+    func addLiveTvXmltvGuide(url: String) async throws -> LiveTvGuide {
+        if shouldThrow { throw stubbedError }
+        if let addLiveTvGuideError { throw addLiveTvGuideError }
+        return recordLock.withLock {
+            addedLiveTvGuideURLs.append(url)
+            let guide = LiveTvGuide(id: "guide-\(addedLiveTvGuideURLs.count)", type: "xmltv", path: url)
+            stubbedLiveTvGuides.append(guide)
+            return guide
+        }
+    }
+    /// Thrown by `removeLiveTvGuide` only.
+    var removeLiveTvGuideError: Error?
+
+    func removeLiveTvGuide(id: String) async throws {
+        if shouldThrow { throw stubbedError }
+        if let removeLiveTvGuideError { throw removeLiveTvGuideError }
+        recordLock.withLock {
+            removedLiveTvGuideIds.append(id)
+            stubbedLiveTvGuides.removeAll { $0.id == id }
+        }
+    }
+    func getLiveTvGuideChannels(guideId: String) async throws -> LiveTvGuideChannels {
+        if shouldThrow { throw stubbedError }
+        return try recordLock.withLock {
+            if let guideChannelsError { throw guideChannelsError }
+            return stubbedGuideChannels
+        }
+    }
+    /// Runs at the start of every `linkLiveTvGuideChannel`.
+    var onLinkGuideChannel: (@MainActor @Sendable () -> Void)?
+
+    func linkLiveTvGuideChannel(guideId: String, tunerChannelId: String, guideChannelId: String) async throws {
+        if let hook = recordLock.withLock({ onLinkGuideChannel }) { await hook() }
+        if shouldThrow { throw stubbedError }
+        try recordLock.withLock {
+            if failingGuideLinkTunerIds.contains(tunerChannelId) { throw stubbedError }
+            linkedGuideChannels.append((guideId, tunerChannelId, guideChannelId))
+        }
+    }
+    func getScheduledTask(id: String) async throws -> TaskInfo {
+        if shouldThrow { throw stubbedError }
+        return recordLock.withLock {
+            defer { scheduledTaskReadCount += 1 }
+            guard !stubbedTaskReads.isEmpty else { return TaskInfo(id: id, key: "RefreshGuide", state: .idle) }
+            return stubbedTaskReads[min(scheduledTaskReadCount, stubbedTaskReads.count - 1)]
+        }
+    }
+    func invalidateLiveTvGuide() {
+        recordLock.withLock { liveTvGuideInvalidationCount += 1 }
+    }
+
     // MARK: - Admin P3b (Metadata)
 
     var stubbedRemoteResults: [RemoteSearchResult] = []

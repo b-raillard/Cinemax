@@ -84,6 +84,13 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         }
     }
 
+    /// A shorter name for the iOS landing row when the full one does not fit
+    /// on its line (accessibility text sizes): « TV en direct » without its
+    /// « (bêta) » — a short label, never a truncated one. nil = no other name.
+    @MainActor func shortName(_ loc: LocalizationManager) -> String? {
+        self == .liveTV ? loc.localized("settings.liveTv.short") : nil
+    }
+
     @MainActor func subtitle(_ loc: LocalizationManager, themeManager: ThemeManager) -> String? {
         switch self {
         case .appearance:

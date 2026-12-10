@@ -397,3 +397,640 @@ struct LiveChannelOrderTests {
         #expect(ids(server.reversed()) == ids(server))
     }
 }
+
+// MARK: - Guides
+
+@Suite("Live TV guide channel matcher")
+struct GuideChannelMatcherTests {
+    private func channels(
+        tuner: [(String, String, String?)], guide: [(String, String)], mapped: Set<String> = []
+    ) -> LiveTvGuideChannels {
+        LiveTvGuideChannels(
+            tunerChannels: tuner.map { .init(id: $0.0, name: $0.1, linkedGuideChannelId: $0.2) },
+            guideChannels: guide.map { .init(id: $0.0, name: $0.1) },
+            mappedTunerChannelIds: mapped)
+    }
+
+    private func linked(_ tunerName: String, to guideNames: [String]) -> String? {
+        let options = channels(tuner: [("t", tunerName, nil)],
+                               guide: guideNames.enumerated().map { ("g\($0.offset)", $0.element) })
+        return GuideChannelMatcher.links(for: options).first.flatMap { link in
+            guideNames[Int(link.guideChannelId.dropFirst()) ?? 0]
+        }
+    }
+
+    @Test("the owner's names match their guide's (measured cases)")
+    func ownersCases() {
+        #expect(linked("TF1 (1080p)", to: ["TF1"]) == "TF1")
+        #expect(linked("M6 HD (1080p)", to: ["M6"]) == "M6")
+        #expect(linked("1295685361 13eme Rue (1080p)", to: ["13ème rue"]) == "13ème rue")
+        #expect(linked("Canal J (1080p)", to: ["Canal J"]) == "Canal J")
+        #expect(linked("Cine+ Classic (1080p)", to: ["Ciné+ Classic"]) == "Ciné+ Classic")
+        #expect(linked("Alerte a Malibu", to: ["TF1", "M6"]) == nil)
+        #expect(linked("France 3 (1080p)", to: ["France 3 Lorraine"]) == nil)
+    }
+
+    @Test("the server's channel number: exact name first, then without one leading number")
+    func leadingNumber() {
+        #expect(linked("1 Banc Direct", to: ["Banc Direct (1080p)"]) == "Banc Direct (1080p)")
+        #expect(linked("2 Banc Ciné", to: ["Banc Cine"]) == "Banc Cine")
+        // An exact match wins over the stripped name.
+        #expect(linked("20 Minutes TV", to: ["Minutes TV", "20 Minutes TV"]) == "20 Minutes TV")
+        #expect(linked("20 Minutes TV", to: ["20 Minutes TV"]) == "20 Minutes TV")
+        // Only a number FOLLOWED by whitespace is a prefix.
+        #expect(linked("13eme Rue", to: ["eme Rue"]) == nil)
+        #expect(GuideChannelMatcher.withoutLeadingNumber("1 Banc Direct") == "Banc Direct")
+        #expect(GuideChannelMatcher.withoutLeadingNumber("6ter") == nil)
+        #expect(GuideChannelMatcher.withoutLeadingNumber("12  ") == nil)
+    }
+
+    @Test("several server channels may share one guide channel")
+    func sharedGuideChannel() {
+        let options = channels(tuner: [("hd", "M6 HD (1080p)", nil), ("sd", "M6 SD", nil), ("n", "5 M6", nil)],
+                               guide: [("m6.fr", "M6")])
+        #expect(GuideChannelMatcher.links(for: options).map(\.guideChannelId) == ["m6.fr", "m6.fr", "m6.fr"])
+    }
+
+    @Test("normalization: digits run, brackets, diacritics, hd / sd, kept characters")
+    func normalization() {
+        #expect(GuideChannelMatcher.normalized("1295685361 13eme Rue (1080p)") == "13emerue")
+        #expect(GuideChannelMatcher.normalized("Ciné+ Classic") == "cine+classic")
+        #expect(GuideChannelMatcher.normalized("Arte [FR] HD") == "arte")
+        #expect(GuideChannelMatcher.normalized("SD") == "")
+        // A short number is not the server's prefix: kept (a known limit).
+        #expect(GuideChannelMatcher.normalized("1 Banc Direct") == "1bancdirect")
+        #expect(GuideChannelMatcher.normalized("12345 Chaîne") == "12345chaine")
+    }
+
+    @Test("never an empty name, the first of two equal names, never over a link the server holds")
+    func rules() {
+        let options = channels(
+            tuner: [("a", "(1080p)", nil), ("b", "TF1", nil), ("c", "M6", "m6.fr"), ("d", "Arte", nil)],
+            guide: [("x", "[x]"), ("tf1.fr", "TF1"), ("tf1.be", "TF1 HD"), ("m6.be", "M6"), ("arte.fr", "Arte")],
+            mapped: ["d"])
+        let links = GuideChannelMatcher.links(for: options)
+        #expect(links == [GuideChannelMatcher.Link(tunerChannelId: "b", guideChannelId: "tf1.fr")])
+        #expect(GuideChannelMatcher.alreadyLinkedCount(options) == 2)
+    }
+}
+
+@Suite("Live TV guide refresh reading")
+struct GuideRefreshReadingTests {
+    private let before = Date(timeIntervalSince1970: 1_000)
+    private let after = Date(timeIntervalSince1970: 2_000)
+
+    @Test("idle before it ran is waiting; running; idle after a seen run or a newer end is finished")
+    func phases() {
+        typealias R = LiveTvGuideRefreshReading
+        #expect(R.phase(isRunning: false, percent: nil, last: .init(end: before, result: .completed),
+                        baselineEnd: before, sawRunning: false) == .waiting)
+        #expect(R.phase(isRunning: true, percent: nil, last: .init(end: before, result: .completed),
+                        baselineEnd: before, sawRunning: false) == .running(percent: nil))
+        #expect(R.phase(isRunning: true, percent: 42, last: .init(end: nil, result: nil),
+                        baselineEnd: nil, sawRunning: true) == .running(percent: 42))
+        #expect(R.phase(isRunning: false, percent: nil, last: .init(end: after, result: .completed),
+                        baselineEnd: before, sawRunning: false) == .finished(succeeded: true))
+        #expect(R.phase(isRunning: false, percent: nil, last: .init(end: before, result: .failed),
+                        baselineEnd: before, sawRunning: true) == .finished(succeeded: false))
+        // A cancelled end is a requeue in the making (each link POST does it).
+        #expect(R.phase(isRunning: false, percent: nil, last: .init(end: after, result: .cancelled),
+                        baselineEnd: before, sawRunning: true) == .waiting)
+    }
+}
+
+@Suite("Live TV admin guides")
+@MainActor
+struct AdminLiveTvGuideTests {
+    private let loc = LocalizationManager()
+
+    private func options() -> LiveTvGuideChannels {
+        LiveTvGuideChannels(
+            tunerChannels: [
+                .init(id: "m3u_1", name: "TF1 (1080p)", linkedGuideChannelId: nil),
+                .init(id: "m3u_2", name: "M6 HD (1080p)", linkedGuideChannelId: nil),
+                .init(id: "m3u_3", name: "Arte", linkedGuideChannelId: "arte.fr"),
+                .init(id: "m3u_4", name: "Alerte a Malibu", linkedGuideChannelId: nil)
+            ],
+            guideChannels: [.init(id: "tf1.fr", name: "TF1"), .init(id: "m6.fr", name: "M6"), .init(id: "arte.fr", name: "Arte")],
+            mappedTunerChannelIds: [])
+    }
+
+    @Test("an add links by name, counts the server's own links, then follows the refresh to its end")
+    func addLinksAndFollows() async {
+        let api = MockAPIClient()
+        api.stubbedGuideChannels = options()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", lastExecutionResult: TaskResult(endTimeUtc: Date(timeIntervalSince1970: 1)), state: .idle)]
+        api.stubbedTaskReads = [
+            TaskInfo(id: "guide", key: "RefreshGuide", state: .running),
+            TaskInfo(currentProgressPercentage: 50, id: "guide", key: "RefreshGuide", state: .running),
+            TaskInfo(id: "guide", key: "RefreshGuide",
+                     lastExecutionResult: TaskResult(endTimeUtc: Date(timeIntervalSince1970: 2), status: .completed), state: .idle)
+        ]
+        let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+        let ended = OutcomeBox()
+        vm.onGuideRefreshEnded = { outcome in ended.value = outcome }
+
+        vm.beginAddGuide()
+        vm.draftGuideAddress = "guide.example.com/epg.xml"
+        #expect(await vm.addGuide(using: api, loc: loc) == false)
+        #expect(vm.guideAddressProblem == .unsupported)
+        #expect(api.addedLiveTvGuideURLs.isEmpty)
+
+        vm.draftGuideAddress = "  https://guide.example.com/epg.xml.gz?key=s3cret "
+        #expect(await vm.addGuide(using: api, loc: loc))
+        #expect(api.addedLiveTvGuideURLs == ["https://guide.example.com/epg.xml.gz?key=s3cret"])
+        #expect(api.linkedGuideChannels.map(\.tunerChannelId) == ["m3u_1", "m3u_2"])
+        #expect(api.linkedGuideChannels.map(\.guideChannelId) == ["tf1.fr", "m6.fr"])
+        #expect(vm.guideLinkResult == .init(linked: 3, total: 4))
+        #expect(vm.guides.map(\.displayAddress) == ["https://guide.example.com/epg.xml.gz"])
+        #expect(!vm.showAddGuideSheet)
+        #expect(!vm.isAddingGuide)
+        // Idle when the add ended: started, then watched until it ran and ended.
+        #expect(api.startedTaskIds == ["guide"])
+        await vm.guideRefreshTask?.value
+        #expect(ended.value == .completed)
+        #expect(vm.guideRefresh == nil)
+        #expect(vm.guideLinkResult == .init(linked: 3, total: 4))
+    }
+
+    /// The French table itself (the app's language setting is never touched).
+    private func french(_ key: String) -> String {
+        guard let path = Bundle.main.path(forResource: "Localizable", ofType: "strings", inDirectory: nil,
+                                          forLocalization: "fr"),
+              let table = NSDictionary(contentsOfFile: path) as? [String: String] else { return key }
+        return table[key] ?? key
+    }
+
+    private func frenchNote(_ result: AdminLiveTvViewModel.GuideLinkResult, refreshing: Bool = false) -> String {
+        AdminLiveTvViewModel.guideLinkMessage(result, refreshing: refreshing, languageCode: "fr", table: french)
+    }
+
+    @Test("the link note, in French: nothing matched, one, many, loading, failures")
+    func linkMessage() {
+        #expect(frenchNote(.init(linked: 0, total: 228))
+                == "Aucune chaîne de ce guide ne correspond à vos chaînes.")
+        #expect(frenchNote(.init(linked: 1, total: 228))
+                == "1 chaîne sur 228 reliée au guide.")
+        #expect(frenchNote(.init(linked: 93, total: 228), refreshing: true)
+                == "93 chaînes sur 228 reliées au guide. Le guide se charge, cela peut prendre plusieurs minutes.")
+        #expect(frenchNote(.init(linked: 90, total: 228, failed: 3))
+                == "90 chaînes sur 228 reliées au guide. 3 liaisons ont échoué : « Relier les chaînes » les retente.")
+        // Every link refused is a failure, never « nothing matched ».
+        #expect(frenchNote(.init(linked: 0, total: 228, failed: 93))
+                == "Guide ajouté, mais les chaînes n'ont pas pu être reliées. Réessayez avec « Relier les chaînes ».")
+        #expect(frenchNote(.init(unreadable: true, afterAdd: false))
+                == "Les chaînes n'ont pas pu être reliées au guide. Réessayez avec « Relier les chaînes ».")
+    }
+
+    @Test("the progress line counts from 1 and never past the total")
+    func progressIsOneBased() {
+        let loc = LocalizationManager()
+        let format = loc.localized("admin.liveTv.guide.add.linking")
+        #expect(AdminLiveTvViewModel.guideAddProgress(.linking(done: 1, total: 93), loc: loc)
+                == String(format: format, 1, 93))
+        #expect(AdminLiveTvViewModel.guideAddProgress(.linking(done: 0, total: 93), loc: loc)
+                == String(format: format, 1, 93))
+        #expect(AdminLiveTvViewModel.guideAddProgress(.linking(done: 95, total: 93), loc: loc)
+                == String(format: format, 93, 93))
+        #expect(AdminLiveTvViewModel.guideAddProgress(.adding, loc: loc) == nil)
+        #expect(french("admin.liveTv.guide.add.linking") == "Liaison des chaînes : %1$d sur %2$d")
+    }
+
+    @Test("an add reports link 1 of N first and N of N last")
+    func addReportsOneBasedSteps() async {
+        let api = MockAPIClient()
+        api.stubbedGuideChannels = options()
+        let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+        let steps = StepBox()
+        api.onLinkGuideChannel = { @MainActor in steps.values.append(vm.guideAddStep) }
+        vm.draftGuideAddress = "/config/livetv/guide.xml"
+        #expect(await vm.addGuide(using: api, loc: loc))
+        #expect(steps.values == [.linking(done: 1, total: 2), .linking(done: 2, total: 2)])
+    }
+
+    @Test("a channel read that fails for another reason KEEPS the guide and says the linking failed")
+    func otherFailureKeepsTheGuide() async {
+        let api = MockAPIClient()
+        api.guideChannelsError = URLError(.timedOut)
+        let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+        vm.beginAddGuide()
+        vm.draftGuideAddress = "https://guide.example.com/huge.xml.gz"
+        #expect(await vm.addGuide(using: api, loc: loc))
+        #expect(api.removedLiveTvGuideIds.isEmpty)
+        #expect(vm.guides.map(\.id) == ["guide-1"])
+        #expect(vm.guideLinkResult == .init(unreadable: true, afterAdd: true))
+        #expect(!vm.showAddGuideSheet)
+        #expect(vm.addGuideErrorMessage == nil)
+    }
+
+    @Test("links the server refuses are counted as failed, not as « nothing matched »")
+    func refusedLinksAreFailures() async {
+        let api = MockAPIClient()
+        api.stubbedGuideChannels = options()
+        api.failingGuideLinkTunerIds = ["m3u_1", "m3u_2"]
+        let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+        vm.draftGuideAddress = "/config/livetv/guide.xml"
+        #expect(await vm.addGuide(using: api, loc: loc))
+        // Arte was already linked by the server.
+        #expect(vm.guideLinkResult == .init(linked: 1, total: 4, failed: 2))
+    }
+
+    @Test("« Relier les chaînes » reads the channels again, posts the links and starts the refresh")
+    func relink() async {
+        let api = MockAPIClient()
+        api.stubbedGuideChannels = options()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        api.stubbedTaskReads = [TaskInfo(id: "guide", key: "RefreshGuide", state: .running),
+                                TaskInfo(id: "guide", key: "RefreshGuide",
+                                         lastExecutionResult: TaskResult(status: .completed), state: .idle)]
+        let guide = LiveTvGuide(id: "g", type: "xmltv", path: "/config/livetv/guide.xml")
+        let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+        await vm.relinkGuide(guide, using: api)
+        #expect(api.linkedGuideChannels.map(\.guideId) == ["g", "g"])
+        #expect(vm.guideLinkResult == .init(linked: 3, total: 4, afterAdd: false))
+        #expect(vm.relinkingGuideId == nil)
+        #expect(api.startedTaskIds == ["guide"])
+        await vm.guideRefreshTask?.value
+
+        api.guideChannelsError = JellyfinError.liveTvGuideUnreadable
+        await vm.relinkGuide(guide, using: api)
+        #expect(vm.guideLinkResult == .init(unreadable: true, afterAdd: false))
+        #expect(api.removedLiveTvGuideIds.isEmpty)
+    }
+
+    @Test("nothing matching keeps the guide; a running refresh is not started twice")
+    func noMatchKeepsTheGuide() async {
+        let api = MockAPIClient()
+        api.stubbedGuideChannels = LiveTvGuideChannels(
+            tunerChannels: [.init(id: "m3u_1", name: "Alerte a Malibu", linkedGuideChannelId: nil)],
+            guideChannels: [.init(id: "tf1.fr", name: "TF1")], mappedTunerChannelIds: [])
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .running)]
+        api.stubbedTaskReads = [TaskInfo(id: "guide", key: "RefreshGuide",
+                                         lastExecutionResult: TaskResult(status: .completed), state: .idle)]
+        let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+        vm.draftGuideAddress = "/config/livetv/guide.xml"
+        #expect(await vm.addGuide(using: api, loc: loc))
+        #expect(api.linkedGuideChannels.isEmpty)
+        #expect(vm.guideLinkResult == .init(linked: 0, total: 1))
+        #expect(api.removedLiveTvGuideIds.isEmpty)
+        #expect(api.startedTaskIds.isEmpty)
+        await vm.guideRefreshTask?.value
+        #expect(vm.guideLinkResult == .init(linked: 0, total: 1))
+    }
+
+    @Test("a guide the server cannot read is taken back off and the form keeps its message")
+    func unreadableIsRolledBack() async {
+        let api = MockAPIClient()
+        api.guideChannelsError = JellyfinError.liveTvGuideUnreadable
+        let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+        vm.beginAddGuide()
+        vm.draftGuideAddress = "http://nowhere.example/epg.xml"
+        #expect(await vm.addGuide(using: api, loc: loc) == false)
+        #expect(api.removedLiveTvGuideIds == ["guide-1"])
+        #expect(vm.guides.isEmpty)
+        #expect(vm.addGuideErrorMessage == loc.localized("admin.liveTv.guide.add.unreadable"))
+        #expect(vm.showAddGuideSheet)
+        #expect(vm.guideLinkResult == nil)
+    }
+
+    @Test("a refresh already running is shown when the screen loads; an idle one is not watched")
+    func loadResumesARunningRefresh() async {
+        let api = MockAPIClient()
+        api.stubbedLiveTvSources = [LiveTvSource(id: "a", kind: .m3u, url: "/a.m3u", friendlyName: nil, tunerCount: 0)]
+        api.stubbedLiveTvGuides = [LiveTvGuide(id: "g", type: "xmltv", path: "http://u:p@host/epg.xml?token=x")]
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let idle = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+        await idle.load(using: api, loc: loc)
+        #expect(idle.guideRefreshTask == nil)
+        #expect(idle.guides.map(AdminLiveTvViewModel.guideTitle) == ["http://•••@host/epg.xml"])
+
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .running)]
+        api.stubbedTaskReads = [TaskInfo(id: "guide", key: "RefreshGuide",
+                                         lastExecutionResult: TaskResult(status: .failed), state: .idle)]
+        let running = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+        let ended = OutcomeBox()
+        running.onGuideRefreshEnded = { outcome in ended.value = outcome }
+        await running.load(using: api, loc: loc)
+        await running.guideRefreshTask?.value
+        #expect(ended.value == .failed)
+        #expect(api.startedTaskIds.isEmpty)
+    }
+
+    @Test("a guide list that fails does not blank the sources")
+    func guidesFailureKeepsSources() async {
+        let api = MockAPIClient()
+        api.stubbedLiveTvSources = [LiveTvSource(id: "a", kind: .m3u, url: "/a.m3u", friendlyName: nil, tunerCount: 0)]
+        api.liveTvGuidesError = MockError.genericFailure
+        let vm = AdminLiveTvViewModel()
+        await vm.load(using: api, loc: loc)
+        #expect(vm.sources.count == 1)
+        #expect(vm.errorMessage == nil)
+        #expect(vm.guidesErrorMessage != nil)
+    }
+}
+
+@Suite("Live TV guide payloads")
+struct LiveTvGuidePayloadTests {
+    /// `GET /LiveTv/ChannelMappingOptions?providerId=` as jf-bench (10.11.0)
+    /// answered it on 10/12, plus one explicit mapping and one id-less entry.
+    @Test("mapping options: the server's own link, an explicit mapping, id-less entries dropped")
+    func mappingOptions() throws {
+        let json = #"""
+        {"TunerChannels":[
+          {"Name":"1 Banc Direct","ProviderChannelName":"Banc Direct","ProviderChannelId":"banc.direct",
+           "Id":"m3u_b59059d832006be906755e3c69d49014613ccbf54698d133c19ff402e9674642"},
+          {"Name":"2 Banc Ciné","Id":"m3u_b59059d832006be906755e3c69d49014d8d2f65f1b29814ca867845ec4c081ba"},
+          {"Name":"3 Sans id"}],
+         "ProviderChannels":[{"Name":"Banc Direct","Id":"banc.direct"},{"Name":"Banc Ciné","Id":"banc.cine"},{"Name":"x"}],
+         "Mappings":[{"Name":"m3u_b59059d832006be906755e3c69d49014d8d2f65f1b29814ca867845ec4c081ba","Value":"banc.cine"}],
+         "ProviderName":"XmlTV"}
+        """#
+        let dto = try JSONDecoder().decode(ChannelMappingOptionsDto.self, from: Data(json.utf8))
+        let options = LiveTvGuideChannels(options: dto)
+        #expect(options.tunerChannels.map(\.name) == ["1 Banc Direct", "2 Banc Ciné"])
+        #expect(options.tunerChannels.first?.linkedGuideChannelId == "banc.direct")
+        #expect(options.guideChannels.map(\.id) == ["banc.direct", "banc.cine"])
+        #expect(options.mappedTunerChannelIds == ["m3u_b59059d832006be906755e3c69d49014d8d2f65f1b29814ca867845ec4c081ba"])
+        // Both already fed by the server: nothing is posted.
+        #expect(GuideChannelMatcher.links(for: options).isEmpty)
+        #expect(GuideChannelMatcher.alreadyLinkedCount(options) == 2)
+    }
+
+    @Test("the livetv configuration yields the guides' id, type and path only, whatever the tuners hold")
+    func configuration() throws {
+        let json = #"""
+        {"TunerHosts":[{"Id":5}],
+         "ListingProviders":[
+          {"Id":"8a924c26220a463cb56f86e49870734c","Type":"xmltv","Path":"/config/livetv/guide.xml",
+           "EnabledTuners":[],"EnableAllTuners":true,"ChannelMappings":[]},
+          {"Id":"sd","Type":"SchedulesDirect","Username":"bob","Password":"s3cret"},
+          {"Type":"xmltv","Path":"/no-id.xml"}]}
+        """#
+        let guides = try LiveTvGuide.list(fromLiveTvConfiguration: Data(json.utf8))
+        #expect(guides == [
+            LiveTvGuide(id: "8a924c26220a463cb56f86e49870734c", type: "xmltv", path: "/config/livetv/guide.xml"),
+            LiveTvGuide(id: "sd", type: "SchedulesDirect", path: "")
+        ])
+        #expect(AdminLiveTvViewModel.guideTitle(guides[1]) == "SchedulesDirect")
+    }
+}
+
+@Suite("Live TV admin guide refresh without a guide")
+@MainActor
+struct AdminLiveTvNoGuideRefreshTests {
+    @Test("a source add runs the guide task on a server with no guide: no guide line, a silent end")
+    func sourceAddWithoutGuide() async {
+        let api = MockAPIClient()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .running)]
+        api.stubbedTaskReads = [TaskInfo(id: "guide", key: "RefreshGuide",
+                                         lastExecutionResult: TaskResult(status: .completed), state: .idle)]
+        let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+        let ended = OutcomeBox()
+        vm.onGuideRefreshEnded = { outcome in ended.value = outcome }
+        vm.beginAdd()
+        vm.draftAddress = "/config/livetv/test.m3u"
+        #expect(await vm.add(using: api, loc: LocalizationManager()))
+        #expect(!vm.showsGuideRefresh)
+        await vm.guideRefreshTask?.value
+        #expect(ended.value == .notSeen)
+    }
+
+    @Test("a guide removal's refresh ends — caches dropped — even once the screen's view model is gone")
+    func watchOutlivesTheScreen() async {
+        let api = MockAPIClient()
+        api.stubbedLiveTvGuides = [LiveTvGuide(id: "g", type: "xmltv", path: "/config/livetv/guide.xml")]
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .running)]
+        api.stubbedTaskReads = [TaskInfo(id: "guide", key: "RefreshGuide", state: .running),
+                                TaskInfo(id: "guide", key: "RefreshGuide",
+                                         lastExecutionResult: TaskResult(status: .completed), state: .idle)]
+        let monitor = LiveTvGuideRefreshMonitor(pollInterval: .zero)
+        let ended = OutcomeBox()
+        var screen: AdminLiveTvViewModel? = AdminLiveTvViewModel()
+        screen?.guideMonitor = monitor
+        screen?.onGuideRefreshEnded = { outcome in ended.value = outcome }
+        #expect(await screen?.removeGuide(api.stubbedLiveTvGuides[0], using: api, loc: LocalizationManager()) == true)
+        let watch = monitor.task
+        screen = nil                                      // the admin screen left mid-refresh
+        await watch?.value
+        // The last guide is gone: nothing is announced, but the end ran.
+        #expect(ended.value == .notSeen)
+        #expect(!monitor.isWatching)
+    }
+
+    @Test("a screen shown again joins the watch in progress instead of starting a second one")
+    func secondScreenJoinsTheWatch() async {
+        let api = MockAPIClient()
+        api.stubbedLiveTvSources = [LiveTvSource(id: "a", kind: .m3u, url: "/a.m3u", friendlyName: nil, tunerCount: 0)]
+        api.stubbedLiveTvGuides = [LiveTvGuide(id: "g", type: "xmltv", path: "/g.xml")]
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .running)]
+        api.stubbedTaskReads = [TaskInfo(id: "guide", key: "RefreshGuide", state: .running)]
+        let monitor = LiveTvGuideRefreshMonitor(pollInterval: .seconds(3600))
+        let first = AdminLiveTvViewModel()
+        first.guideMonitor = monitor
+        await first.load(using: api, loc: LocalizationManager())
+        let watch = monitor.task
+        #expect(watch != nil)
+        let second = AdminLiveTvViewModel()
+        second.guideMonitor = monitor
+        await second.load(using: api, loc: LocalizationManager())
+        await second.followGuideRefresh(.start, using: api)
+        #expect(monitor.task == watch)
+        #expect(api.startedTaskIds.isEmpty)
+        watch?.cancel()
+    }
+}
+
+@Suite("Live TV guide refresh watch and the session")
+@MainActor
+struct GuideRefreshSessionTests {
+    private func running() -> TaskInfo { TaskInfo(id: "guide", key: "RefreshGuide", state: .running) }
+
+    @Test("a reset (sign-out, account or server switch) drops the watch: no further read, no end")
+    func resetDropsTheWatch() async {
+        let api = MockAPIClient()
+        api.stubbedTaskReads = [running(),
+                                TaskInfo(id: "guide", key: "RefreshGuide",
+                                         lastExecutionResult: TaskResult(status: .completed), state: .idle)]
+        let store = LiveTvStore()
+        let ended = OutcomeBox()
+        store.guideRefresh.watch(.init(taskId: "guide", baselineEnd: nil, sawRunning: true, announces: true,
+                                       session: "s1|u1"),
+                                 using: api, onEnded: { outcome in ended.value = outcome })
+        let watch = store.guideRefresh.task
+        store.reset()
+        let readsAtReset = api.scheduledTaskReadCount
+        await watch?.value
+        #expect(api.scheduledTaskReadCount == readsAtReset)
+        #expect(ended.value == nil)
+        #expect(!store.guideRefresh.isWatching)
+        #expect(store.guideRefresh.phase == nil)
+
+        // A watch after the reset is a fresh one, not a join of the old.
+        store.guideRefresh.watch(.init(taskId: "guide", baselineEnd: nil, sawRunning: false, announces: false,
+                                       session: "s2|u2"),
+                                 using: api, onEnded: nil)
+        #expect(store.guideRefresh.task != nil)
+        #expect(store.guideRefresh.task != watch)
+        #expect(store.guideRefresh.phase == .waiting)
+        store.reset()
+    }
+
+    @Test("the watch stops by itself, silently, once the session it started in is gone")
+    func sessionChangeStopsTheWatch() async {
+        let api = MockAPIClient()
+        api.stubbedTaskReads = [running()]
+        let monitor = LiveTvGuideRefreshMonitor(pollInterval: .zero)
+        let session = SessionBox()
+        let ended = OutcomeBox()
+        monitor.watch(.init(taskId: "guide", baselineEnd: nil, sawRunning: true, announces: true, session: "s1|u1"),
+                      using: api, currentSession: { session.value }, onEnded: { outcome in ended.value = outcome })
+        let watch = monitor.task
+        session.value = "s1|u2"                          // another account signed in
+        await watch?.value
+        #expect(ended.value == nil)
+        #expect(!monitor.isWatching)
+    }
+
+    @Test("the same task in another session is a new watch, never a join")
+    func anotherSessionDoesNotJoin() {
+        let api = MockAPIClient()
+        api.stubbedTaskReads = [running()]
+        let monitor = LiveTvGuideRefreshMonitor(pollInterval: .seconds(3600))
+        monitor.watch(.init(taskId: "guide", baselineEnd: nil, sawRunning: true, announces: true, session: "a|1"),
+                      using: api, onEnded: nil)
+        let first = monitor.task
+        monitor.watch(.init(taskId: "guide", baselineEnd: nil, sawRunning: true, announces: true, session: "b|1"),
+                      using: api, onEnded: nil)
+        #expect(monitor.task != first)
+        monitor.cancel()
+        #expect(!monitor.isWatching)
+    }
+}
+
+@Suite("Live TV guide add: the server's verdict and the closed form")
+@MainActor
+struct GuideAddVerdictTests {
+    private let loc = LocalizationManager()
+
+    /// jf-bench 10.11.0, 10/12: an address that refuses → 500 in 20 ms; one
+    /// that never answers → 500 after the server's 100 s. The server ANSWERED.
+    @Test("an HTTP error from the mapping-options read is the server's verdict: unreadable (401 excepted)")
+    func statusClassifier() {
+        var notified = 0
+        func unreadable(_ error: Error) -> Bool {
+            if case JellyfinError.liveTvGuideUnreadable = error { true } else { false }
+        }
+        for status in [500, 404, 400] {
+            #expect(unreadable(JellyfinAPIClient.guideChannelsError(status: status) { _ in notified += 1 }), "\(status)")
+        }
+        // A proxy giving up (Cloudflare 524, nginx 504) is no verdict: never « unreadable ».
+        for status in [524, 504, 502, 503, 408, 429, 520, 530, 418] {
+            #expect(!unreadable(JellyfinAPIClient.guideChannelsError(status: status) { _ in notified += 1 }), "\(status)")
+        }
+        #expect(notified == 0)
+        let unauthorized = JellyfinAPIClient.guideChannelsError(status: 401) { _ in notified += 1 }
+        #expect({ if case JellyfinError.unauthorized = unauthorized { true } else { false } }())
+        #expect(notified == 1)
+        // Longer than the server's own 100 s read of an address that hangs.
+        #expect(JellyfinAPIClient.guideChannelsTimeout > 100)
+    }
+
+    @Test("the server answered with an error: the guide is removed and NO refresh is started or watched")
+    func serverVerdictRollsBackWithoutRefresh() async {
+        let api = MockAPIClient()
+        api.guideChannelsError = JellyfinAPIClient.guideChannelsError(status: 500) { _ in }
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .running)]
+        let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+        vm.beginAddGuide()
+        vm.draftGuideAddress = "http://10.255.255.1/x.xml"
+        #expect(await vm.addGuide(using: api, loc: loc) == false)
+        #expect(api.removedLiveTvGuideIds == ["guide-1"])
+        #expect(vm.guides.isEmpty)
+        #expect(vm.guideRefreshTask == nil)
+        #expect(api.startedTaskIds.isEmpty)
+        #expect(vm.guideLinkResult == nil)
+    }
+
+    @Test("the rollback's own removal fails: the form says the guide is STILL listed")
+    func failedRollbackSaysStillListed() async {
+        let api = MockAPIClient()
+        api.guideChannelsError = JellyfinAPIClient.guideChannelsError(status: 500) { _ in }
+        api.removeLiveTvGuideError = MockError.genericFailure
+        let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+        vm.draftGuideAddress = "http://10.255.255.1/x.xml"
+        #expect(await vm.addGuide(using: api, loc: loc) == false)
+        #expect(vm.guides.map(\.id) == ["guide-1"])
+        #expect(vm.addGuideErrorMessage == loc.localized("admin.liveTv.guide.add.unreadableStillListed"))
+    }
+
+    @Test("no verdict (no answer, or a proxy's 524 / 504): the guide is kept, « added but not linked »")
+    func noAnswerKeepsTheGuide() async {
+        let proxyErrors: [Error] = [524, 504].map { JellyfinAPIClient.guideChannelsError(status: $0) { _ in } }
+        let clientErrors: [Error] = [URLError(.networkConnectionLost), URLError(.cancelled), URLError(.timedOut)]
+        for error in proxyErrors + clientErrors {
+            let api = MockAPIClient()
+            api.guideChannelsError = error
+            let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+            vm.draftGuideAddress = "/config/livetv/guide.xml"
+            #expect(await vm.addGuide(using: api, loc: loc), "\(error)")
+            #expect(api.removedLiveTvGuideIds.isEmpty)
+            #expect(vm.guideLinkResult == .init(unreadable: true, afterAdd: true))
+        }
+    }
+
+    @Test("a form closed while its add runs gets EVERY outcome as a toast")
+    func closedFormToastsEveryOutcome() async {
+        // Success, the form closed mid-add (« Annuler » during the links).
+        let api = MockAPIClient()
+        api.stubbedGuideChannels = LiveTvGuideChannels(
+            tunerChannels: [.init(id: "m3u_1", name: "TF1 (1080p)", linkedGuideChannelId: nil)],
+            guideChannels: [.init(id: "tf1.fr", name: "TF1")], mappedTunerChannelIds: [])
+        let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+        api.onLinkGuideChannel = { @MainActor in vm.closeAddGuideForm() }
+        vm.beginAddGuide()
+        vm.draftGuideAddress = "/config/livetv/guide.xml"
+        let ok = await vm.addGuide(using: api, loc: loc)
+        #expect(ok)
+        #expect(vm.addGuideFormClosedEarly)
+        let toasts = ToastCenter()
+        AdminLiveTvViewModel.announceGuideAdd(ok: ok, viewModel: vm, toasts: toasts, loc: loc)
+        #expect(toasts.current?.level == .success)
+        #expect(toasts.current?.title == loc.localized("admin.liveTv.guide.added"))
+        #expect(toasts.current?.message == AdminLiveTvViewModel.guideLinkMessage(.init(linked: 1, total: 1),
+                                                                                 refreshing: false, loc: loc))
+
+        // « Added but not linked » is an error toast, never silent.
+        vm.guideLinkResult = .init(unreadable: true, afterAdd: true)
+        AdminLiveTvViewModel.announceGuideAdd(ok: true, viewModel: vm, toasts: toasts, loc: loc)
+        #expect(toasts.current?.level == .error)
+        #expect(toasts.current?.title == loc.localized("admin.liveTv.guide.linkFailed.added"))
+
+        // A failed add: its error.
+        vm.addGuideErrorMessage = loc.localized("admin.liveTv.guide.add.unreadable")
+        AdminLiveTvViewModel.announceGuideAdd(ok: false, viewModel: vm, toasts: toasts, loc: loc)
+        #expect(toasts.current?.level == .error)
+        #expect(toasts.current?.title == loc.localized("admin.liveTv.guide.add.unreadable"))
+        toasts.dismiss()
+
+        // A form left open is not marked: its outcome shows in the form / list.
+        vm.beginAddGuide()
+        #expect(!vm.addGuideFormClosedEarly)
+    }
+}
+
+@MainActor
+private final class SessionBox {
+    var value: String? = "s1|u1"
+}
+
+/// Collects the refresh's outcome from the view model's closure.
+@MainActor
+private final class OutcomeBox {
+    var value: AdminLiveTvViewModel.GuideRefreshOutcome?
+}
+
+/// Collects the add's progress, one value per link POST.
+@MainActor
+private final class StepBox {
+    var values: [AdminLiveTvViewModel.GuideAddStep?] = []
+}

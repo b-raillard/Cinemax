@@ -3,7 +3,8 @@ import SwiftUI
 import CinemaxKit
 
 /// Réglages → « TV en direct » → Sources on Apple TV: the server's channel
-/// sources (list, add an M3U list, remove one) — the one administration page
+/// sources (list, add an M3U list, remove one) and its programme guides
+/// (list, add an XMLTV guide, remove one) — the one administration page
 /// tvOS has (owner, lot 6), for a Live TV manager only, never Pro-gated. Same
 /// view model as iOS's `AdminLiveTvScreen`, held here as `@State` so the list
 /// and its form (`Page`) share it: the page is ONE view whose `page` changes,
@@ -21,6 +22,11 @@ struct LiveTvSourcesTVPage: View {
     enum Page: Hashable {
         case list
         case add
+        case addGuide
+
+        /// Where Menu (or the « ‹ TV en direct » row) goes from here: a form
+        /// back to the list, the list back to the category's rows.
+        var parent: Self? { self == .list ? nil : .list }
     }
 
     let page: Page
@@ -39,6 +45,10 @@ struct LiveTvSourcesTVPage: View {
     /// The source being removed, for its row's progress (the view model's
     /// `pendingRemoval` is cleared as soon as the dialog closes).
     @State private var removingId: String?
+    /// Same, for a guide.
+    @State private var removingGuideId: String?
+    /// The guide whose actions dialog is open.
+    @State private var pendingGuideActions: LiveTvGuide?
     @FocusState private var focus: Field?
     /// The address field's focus, through `GlassTextField`'s own two-way
     /// mirror (its text field holds the focus, not this page's buttons).
@@ -51,6 +61,9 @@ struct LiveTvSourcesTVPage: View {
         case decrease
         case increase
         case submit
+        case addGuide
+        case guide(String)
+        case guideSubmit
     }
 
     var body: some View {
@@ -58,6 +71,7 @@ struct LiveTvSourcesTVPage: View {
             switch page {
             case .list: list
             case .add: form
+            case .addGuide: guideForm
             }
         }
         // Wired and loaded once for the page, on the OUTER view: switching
@@ -65,15 +79,24 @@ struct LiveTvSourcesTVPage: View {
         .task {
             viewModel.refreshChannels = { [liveTv, appState] in await liveTv.refresh(using: appState) }
             viewModel.invalidateChannels = { [appState] in appState.apiClient.invalidateLiveTvChannels() }
+            viewModel.onGuideRefreshEnded = { [liveTv, appState, toasts, loc] outcome in
+                await AdminLiveTvGuideRefreshEnd.apply(outcome, liveTv: liveTv, appState: appState, toasts: toasts, loc: loc)
+            }
+            // The process's watch: it outlives this page (no stop on
+            // disappear), so leaving mid-refresh still drops the caches.
+            viewModel.guideMonitor = liveTv.guideRefresh
+            viewModel.currentSession = { [appState] in appState.activeAccountKey }
             focusPage(page)
-            if viewModel.sources.isEmpty {
+            if viewModel.sources.isEmpty && viewModel.guides.isEmpty {
                 await viewModel.load(using: appState.apiClient, loc: loc)
+            } else if !viewModel.guideMonitor.isWatching {
+                await viewModel.followGuideRefresh(.resume, using: appState.apiClient)
             }
         }
-        .onChange(of: page) { _, now in
-            // The focused control left with the page: the form opens on the
-            // address, the list comes back on « Ajouter une source ».
-            Task { @MainActor in focusPage(now) }
+        .onChange(of: page) { left, now in
+            // The focused control left with the page: a form opens on its
+            // address, the list comes back on the row that opened the form.
+            Task { @MainActor in focusPage(now, from: left) }
         }
         .confirmationDialog(
             loc.localized("admin.liveTv.remove.title"),
@@ -90,6 +113,32 @@ struct LiveTvSourcesTVPage: View {
             }
         } message: { source in
             Text(AdminLiveTvViewModel.removalMessage(for: source, loc: loc))
+        }
+        // A guide row's press: « Relier les chaînes » or « Retirer le guide »
+        // (the message says what a removal does — this dialog IS its
+        // confirmation), one dialog rather than two chained ones.
+        .confirmationDialog(
+            pendingGuideActions.map(AdminLiveTvViewModel.guideTitle) ?? "",
+            isPresented: Binding(
+                get: { pendingGuideActions != nil },
+                set: { if !$0 { pendingGuideActions = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingGuideActions
+        ) { guide in
+            Button(loc.localized("admin.liveTv.guide.relink")) {
+                pendingGuideActions = nil
+                Task { await viewModel.relinkGuide(guide, using: appState.apiClient) }
+            }
+            Button(loc.localized("admin.liveTv.guide.remove.confirm"), role: .destructive) {
+                pendingGuideActions = nil
+                removeGuide(guide)
+            }
+            Button(loc.localized("action.cancel"), role: .cancel) {
+                pendingGuideActions = nil
+            }
+        } message: { guide in
+            Text(AdminLiveTvViewModel.guideRemovalMessage(guide, loc: loc))
         }
     }
 
@@ -142,24 +191,193 @@ struct LiveTvSourcesTVPage: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, CinemaSpacing.spacing2)
         } else {
+            if viewModel.sources.isEmpty {
+                // A guide left without a source: listed below, removable.
+                Text(loc.localized("admin.liveTv.empty.subtitle"))
+                    .font(.system(size: CinemaScale.pt(18), weight: .regular))
+                    .foregroundStyle(CinemaColor.onSurfaceVariant)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(viewModel.sources) { source in
                 sourceRow(source)
             }
+            guides
+        }
+    }
+
+    // MARK: - Guides
+
+    /// « Guide »: « Ajouter un guide » first (the section's focus anchor,
+    /// like « Ajouter une source »), the refresh in progress, what the last
+    /// add linked, then the guides — a press asks to remove one.
+    @ViewBuilder
+    private var guides: some View {
+        sectionLabel(loc.localized("admin.liveTv.guides"))
+            .padding(.top, CinemaSpacing.spacing3)
+        actionRow(field: .addGuide, icon: "plus", label: loc.localized("admin.liveTv.guide.add"),
+                  inFlight: viewModel.isAddingGuide) {
+            guard !viewModel.isGuideBusy else { return }
+            viewModel.beginAddGuide()
+            settingsNav.liveTvSourcesPage = .addGuide
+        }
+        if viewModel.showsGuideRefresh, let phase = viewModel.guideRefresh {
+            HStack(spacing: CinemaSpacing.spacing3) {
+                ProgressView()
+                Text(AdminLiveTvViewModel.guideRefreshLabel(phase, loc: loc))
+                    .font(.system(size: CinemaScale.pt(18), weight: .regular))
+                    .foregroundStyle(CinemaColor.onSurface)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, CinemaSpacing.spacing4)
+            .accessibilityElement(children: .combine)
+        }
+        if let result = viewModel.guideLinkResult {
+            note(icon: result.linked > 0 && result.failed == 0 ? "link" : "info.circle",
+                 text: AdminLiveTvViewModel.guideLinkMessage(result, refreshing: viewModel.showsGuideRefresh, loc: loc))
+        }
+        if let message = viewModel.guidesErrorMessage {
+            // Already mapped through `userFacingMessage`.
+            Text(message)
+                .font(.system(size: CinemaScale.pt(18), weight: .regular))
+                .foregroundStyle(CinemaColor.onSurfaceVariant)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if viewModel.guides.isEmpty {
+            Text(loc.localized("admin.liveTv.guides.empty"))
+                .font(.system(size: CinemaScale.pt(18), weight: .regular))
+                .foregroundStyle(CinemaColor.onSurfaceVariant)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        ForEach(viewModel.guides) { guide in
+            guideRow(guide)
+        }
+    }
+
+    /// One guide: its SHOWN address (no query, no credentials), whole and
+    /// wrapped, then its type (or the re-link's progress). A press opens its
+    /// actions: « Relier les chaînes », « Retirer le guide ».
+    private func guideRow(_ guide: LiveTvGuide) -> some View {
+        let field = Field.guide(guide.id)
+        let relinking = viewModel.relinkingGuideId == guide.id
+        let inFlight = (removingGuideId == guide.id && viewModel.isRemovingGuide) || relinking
+        return Button {
+            guard !viewModel.isRemovingGuide, !viewModel.isGuideBusy else { return }
+            pendingGuideActions = guide
+        } label: {
+            HStack(alignment: .center, spacing: CinemaSpacing.spacing3) {
+                Image(systemName: "calendar")
+                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
+                    .foregroundStyle(themeManager.accent)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(AdminLiveTvViewModel.guideTitle(guide))
+                        .font(.system(size: CinemaScale.pt(20), weight: .medium))
+                        .foregroundStyle(CinemaColor.onSurface)
+                    Text((relinking ? AdminLiveTvViewModel.guideAddProgress(viewModel.relinkStep, loc: loc) : nil)
+                         ?? AdminLiveTvViewModel.guideTypeLabel(guide, loc: loc))
+                        .font(.system(size: CinemaScale.pt(16), weight: .regular))
+                        .foregroundStyle(CinemaColor.onSurfaceVariant)
+                        .monospacedDigit()
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: CinemaSpacing.spacing3)
+                if inFlight {
+                    ProgressView()
+                } else {
+                    Image(systemName: "ellipsis")
+                        .font(CinemaFont.label(.medium))
+                        .foregroundStyle(CinemaColor.onSurfaceVariant)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, CinemaSpacing.spacing4)
+            .padding(.vertical, CinemaSpacing.spacing3)
+            .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
+            .tvSettingsFocusable(isFocused: focus == field, accent: themeManager.accent, colorScheme: colorScheme)
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .hoverEffectDisabled()
+        .focused($focus, equals: field)
+        .accessibilityHint(loc.localized("admin.liveTv.guide.actions.hint"))
+    }
+
+    /// « Ajouter un guide »: the XMLTV guide's address (URL or server path).
+    /// While it runs the button shows its progress, then the link count
+    /// (« Liaison des chaînes : n sur N »). Menu leaves it (the add goes on;
+    /// its result lands on the list).
+    private var guideForm: some View {
+        VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
+            sectionLabel(loc.localized("admin.liveTv.guide.add"))
+
+            VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
+                GlassTextField(
+                    label: loc.localized("admin.liveTv.guide.add.address"),
+                    text: $viewModel.draftGuideAddress,
+                    placeholder: loc.localized("admin.liveTv.guide.add.addressPlaceholder"),
+                    focusRequest: $addressFocusRequest
+                )
+                .onChange(of: viewModel.draftGuideAddress) {
+                    viewModel.guideAddressProblem = nil
+                    viewModel.addGuideErrorMessage = nil
+                }
+                if let problem = viewModel.guideAddressProblem {
+                    Text(loc.localized(problem == .empty ? "admin.liveTv.guide.add.addressEmpty"
+                                                         : "admin.liveTv.add.addressInvalid"))
+                        .font(.system(size: CinemaScale.pt(18), weight: .medium))
+                        .foregroundStyle(CinemaColor.error)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    hint(loc.localized("admin.liveTv.guide.add.addressHint"))
+                }
+            }
+
+            if let message = viewModel.addGuideErrorMessage {
+                Text(message)
+                    .font(.system(size: CinemaScale.pt(18), weight: .medium))
+                    .foregroundStyle(CinemaColor.error)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: CinemaSpacing.spacing4) {
+                CinemaButton(
+                    title: loc.localized("admin.liveTv.add.submit"),
+                    style: .accent,
+                    isLoading: viewModel.isAddingGuide
+                ) {
+                    submitGuide()
+                }
+                .frame(width: CinemaTVLayout.ctaWidth)
+                .focused($focus, equals: .guideSubmit)
+                if let progress = AdminLiveTvViewModel.guideAddProgress(viewModel.guideAddStep, loc: loc) {
+                    Text(progress)
+                        .font(.system(size: CinemaScale.pt(18), weight: .regular))
+                        .foregroundStyle(CinemaColor.onSurfaceVariant)
+                        .monospacedDigit()
+                }
+                Spacer(minLength: 0)
+            }
+            .focusSection()
+            .padding(.top, CinemaSpacing.spacing2)
         }
     }
 
     /// Where the new channels show up: the « TV » tab when the bar holds it,
     /// else the custom menu (`AdminLiveTvViewModel.addedNotePlace`).
     private var addedNote: some View {
+        note(icon: "clock.arrow.circlepath", text: loc.localized(
+            "admin.liveTv.add.note",
+            AdminLiveTvViewModel.addedNotePlace(tabIDs: menuConfig.resolvedTabs.map(\.id), loc: loc)
+        ))
+    }
+
+    /// An accent-tinted information block (not focusable).
+    private func note(icon: String, text: String) -> some View {
         HStack(alignment: .top, spacing: CinemaSpacing.spacing3) {
-            Image(systemName: "clock.arrow.circlepath")
+            Image(systemName: icon)
                 .font(.system(size: CinemaScale.pt(20)))
                 .foregroundStyle(themeManager.accent)
                 .accessibilityHidden(true)
-            Text(loc.localized(
-                "admin.liveTv.add.note",
-                AdminLiveTvViewModel.addedNotePlace(tabIDs: menuConfig.resolvedTabs.map(\.id), loc: loc)
-            ))
+            Text(text)
                 .font(.system(size: CinemaScale.pt(18), weight: .regular))
                 .foregroundStyle(CinemaColor.onSurface)
                 .fixedSize(horizontal: false, vertical: true)
@@ -372,6 +590,43 @@ struct LiveTvSourcesTVPage: View {
         }
     }
 
+    /// Adds the drafted guide; on success back to the list (if the form is
+    /// still the page) — the link count is the list's note, the refresh its
+    /// progress line. A failure keeps the form and its message, or comes as
+    /// an error toast once Menu has left the form.
+    private func submitGuide() {
+        guard !viewModel.isAddingGuide else { return }
+        Task {
+            let ok = await viewModel.addGuide(using: appState.apiClient, loc: loc)
+            let formShown = settingsNav.liveTvSourcesPage == .addGuide
+            if !formShown {
+                // Menu left the form while it ran: EVERY outcome as a toast.
+                AdminLiveTvViewModel.announceGuideAdd(ok: ok, viewModel: viewModel, toasts: toasts, loc: loc)
+            } else if ok {
+                settingsNav.liveTvSourcesPage = .list
+            }
+        }
+    }
+
+    /// The guide dialog's confirmation; focus back on « Ajouter un guide ».
+    private func removeGuide(_ guide: LiveTvGuide) {
+        removingGuideId = guide.id
+        Task {
+            let ok = await viewModel.removeGuide(guide, using: appState.apiClient, loc: loc)
+            removingGuideId = nil
+            viewModel.pendingGuideRemoval = nil
+            if ok {
+                toasts.success(loc.localized("admin.liveTv.guide.remove.success"))
+                switch focus {
+                case .guide, nil: focus = .addGuide
+                default: break
+                }
+            } else if let message = viewModel.removeGuideErrorMessage {
+                toasts.error(message)
+            }
+        }
+    }
+
     /// The dialog's confirmation: the row shows its progress, then the
     /// focus goes back to « Ajouter une source » (the removed row is gone).
     private func remove(_ source: LiveTvSource) {
@@ -397,14 +652,14 @@ struct LiveTvSourcesTVPage: View {
 
     // MARK: - Pieces
 
-    private func focusPage(_ page: Page) {
+    private func focusPage(_ page: Page, from left: Page? = nil) {
         switch page {
-        case .add:
+        case .add, .addGuide:
             // Re-armed from false: a request left true by an earlier visit
             // would not change, and the field would not take the focus.
             addressFocusRequest = false
             Task { @MainActor in addressFocusRequest = true }
-        case .list: focus = .add
+        case .list: focus = left == .addGuide ? .addGuide : .add
         }
     }
 

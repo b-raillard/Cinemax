@@ -3,8 +3,10 @@ import SwiftUI
 import CinemaxKit
 
 /// Administration → « TV en direct »: the sources the server takes its
-/// channels from. Lists every source (M3U and HDHomeRun), adds an M3U list,
-/// removes one after a confirmation. Reached only when
+/// channels from, then its programme guides. Lists every source (M3U and
+/// HDHomeRun), adds an M3U list, removes one after a confirmation; lists the
+/// guides, adds an XMLTV guide (its channels linked by name, then the guide
+/// refresh followed while the screen is up), removes one. Reached only when
 /// `AdminLiveTvViewModel.canManage` passes.
 struct AdminLiveTvScreen: View {
     @Environment(AppState.self) private var appState
@@ -50,14 +52,26 @@ struct AdminLiveTvScreen: View {
         .task {
             viewModel.refreshChannels = { [liveTv, appState] in await liveTv.refresh(using: appState) }
             viewModel.invalidateChannels = { [appState] in appState.apiClient.invalidateLiveTvChannels() }
-            if viewModel.sources.isEmpty {
+            viewModel.onGuideRefreshEnded = { [liveTv, appState, toasts, loc] outcome in
+                await AdminLiveTvGuideRefreshEnd.apply(outcome, liveTv: liveTv, appState: appState, toasts: toasts, loc: loc)
+            }
+            // The process's watch: it outlives this screen (no stop on
+            // disappear), so leaving mid-refresh still drops the caches.
+            viewModel.guideMonitor = liveTv.guideRefresh
+            viewModel.currentSession = { [appState] in appState.activeAccountKey }
+            if viewModel.sources.isEmpty && viewModel.guides.isEmpty {
                 await viewModel.load(using: appState.apiClient, loc: loc)
+            } else if !viewModel.guideMonitor.isWatching {
+                await viewModel.followGuideRefresh(.resume, using: appState.apiClient)
             }
         }
         .sheet(isPresented: $viewModel.showAddSheet) {
             AdminLiveTvAddSheet(viewModel: viewModel) {
                 toasts.success(loc.localized("admin.liveTv.add.success"))
             }
+        }
+        .sheet(isPresented: $viewModel.showAddGuideSheet) {
+            AdminLiveTvAddGuideSheet(viewModel: viewModel)
         }
         .confirmationDialog(
             loc.localized("admin.liveTv.remove.title"),
@@ -96,6 +110,11 @@ struct AdminLiveTvScreen: View {
                     addedNote
                 }
                 AdminSectionGroup(loc.localized("admin.liveTv.sources")) {
+                    if viewModel.sources.isEmpty {
+                        // A guide left without a source: the guides stay
+                        // listed below so it can be removed.
+                        guideInfoRow(loc.localized("admin.liveTv.empty.subtitle"), color: CinemaColor.onSurfaceVariant)
+                    }
                     ForEach(viewModel.sources) { source in
                         sourceRow(source)
                         if source.id != viewModel.sources.last?.id {
@@ -103,6 +122,7 @@ struct AdminLiveTvScreen: View {
                         }
                     }
                 }
+                guidesSection
             }
             .padding(.horizontal, CinemaSpacing.spacing3)
             .padding(.top, CinemaSpacing.spacing4)
@@ -134,6 +154,176 @@ struct AdminLiveTvScreen: View {
         .background(themeManager.accent.opacity(0.1))
         .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
         .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Guides
+
+    /// « Guide »: the server's guides, the refresh in progress, « Ajouter un
+    /// guide », then what the last add linked.
+    private var guidesSection: some View {
+        VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
+            AdminSectionGroup(loc.localized("admin.liveTv.guides")) {
+                if let message = viewModel.guidesErrorMessage {
+                    // Already mapped through `userFacingMessage`.
+                    guideInfoRow(message, color: CinemaColor.error)
+                    iOSSettingsDivider
+                } else if viewModel.guides.isEmpty {
+                    guideInfoRow(loc.localized("admin.liveTv.guides.empty"), color: CinemaColor.onSurfaceVariant)
+                    iOSSettingsDivider
+                }
+                ForEach(viewModel.guides) { guide in
+                    guideRow(guide)
+                    iOSSettingsDivider
+                }
+                if viewModel.showsGuideRefresh, let phase = viewModel.guideRefresh {
+                    iOSSettingsRow {
+                        HStack(spacing: CinemaSpacing.spacing3) {
+                            ProgressView()
+                                .tint(themeManager.accent)
+                            Text(AdminLiveTvViewModel.guideRefreshLabel(phase, loc: loc))
+                                .font(CinemaFont.dynamicLabel(.medium))
+                                .foregroundStyle(CinemaColor.onSurface)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    iOSSettingsDivider
+                }
+                Button {
+                    viewModel.beginAddGuide()
+                } label: {
+                    iOSSettingsRow {
+                        HStack(spacing: CinemaSpacing.spacing3) {
+                            iOSRowIcon(systemName: "plus", color: themeManager.accent)
+                            Text(loc.localized("admin.liveTv.guide.add"))
+                                .font(CinemaFont.dynamicLabel(.large))
+                                .foregroundStyle(CinemaColor.onSurface)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            if viewModel.isAddingGuide {
+                                ProgressView()
+                            }
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isGuideBusy)
+            }
+            if let result = viewModel.guideLinkResult {
+                HStack(alignment: .top, spacing: CinemaSpacing.spacing3) {
+                    Image(systemName: result.linked > 0 && result.failed == 0 ? "link" : "info.circle")
+                        .font(.system(size: CinemaScale.pt(18)))
+                        .foregroundStyle(themeManager.accent)
+                        .accessibilityHidden(true)
+                    Text(AdminLiveTvViewModel.guideLinkMessage(result, refreshing: viewModel.showsGuideRefresh, loc: loc))
+                        .font(CinemaFont.dynamicLabel(.medium))
+                        .foregroundStyle(CinemaColor.onSurface)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(CinemaSpacing.spacing4)
+                .background(themeManager.accent.opacity(0.1))
+                .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    private func guideInfoRow(_ text: String, color: Color) -> some View {
+        iOSSettingsRow {
+            Text(text)
+                .font(CinemaFont.dynamicLabel(.medium))
+                .foregroundStyle(color)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// One guide: its SHOWN address (no query, no credentials), wrapped,
+    /// then its type; « … » → remove.
+    private func guideRow(_ guide: LiveTvGuide) -> some View {
+        let title = AdminLiveTvViewModel.guideTitle(guide)
+        return iOSSettingsRow {
+            HStack(alignment: .top, spacing: CinemaSpacing.spacing3) {
+                iOSRowIcon(systemName: "calendar", color: themeManager.accent)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(CinemaFont.dynamicLabel(.large))
+                        .foregroundStyle(CinemaColor.onSurface)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    Text(AdminLiveTvViewModel.guideTypeLabel(guide, loc: loc))
+                        .font(CinemaFont.dynamicLabel(.small))
+                        .foregroundStyle(CinemaColor.onSurfaceVariant)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if viewModel.relinkingGuideId == guide.id {
+                        HStack(spacing: CinemaSpacing.spacing2) {
+                            ProgressView()
+                            Text(AdminLiveTvViewModel.guideAddProgress(viewModel.relinkStep, loc: loc)
+                                 ?? loc.localized("admin.liveTv.guide.relink"))
+                                .font(CinemaFont.dynamicLabel(.small))
+                                .foregroundStyle(CinemaColor.onSurfaceVariant)
+                                .monospacedDigit()
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                Menu {
+                    Button {
+                        Task { await viewModel.relinkGuide(guide, using: appState.apiClient) }
+                    } label: {
+                        Label(loc.localized("admin.liveTv.guide.relink"), systemImage: "link")
+                    }
+                    .disabled(viewModel.isGuideBusy)
+                    Button(role: .destructive) {
+                        viewModel.pendingGuideRemoval = guide
+                    } label: {
+                        Label(loc.localized("admin.liveTv.remove"), systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: CinemaScale.pt(15), weight: .semibold))
+                        .foregroundStyle(CinemaColor.onSurfaceVariant)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(loc.localized("admin.liveTv.actions", title))
+                .disabled(viewModel.isRemovingGuide)
+                // On the guide's own « … »: iPad draws the dialog as a
+                // popover pointing at what opened it.
+                .confirmationDialog(
+                    loc.localized("admin.liveTv.guide.remove.title"),
+                    isPresented: Binding(
+                        get: { viewModel.pendingGuideRemoval?.id == guide.id },
+                        set: { if !$0 { viewModel.pendingGuideRemoval = nil } }
+                    ),
+                    titleVisibility: .visible
+                ) {
+                    Button(loc.localized("admin.liveTv.guide.remove.confirm"), role: .destructive) {
+                        removeGuide(guide)
+                    }
+                    Button(loc.localized("action.cancel"), role: .cancel) {
+                        viewModel.pendingGuideRemoval = nil
+                    }
+                } message: {
+                    Text(AdminLiveTvViewModel.guideRemovalMessage(guide, loc: loc))
+                }
+            }
+        }
+    }
+
+    private func removeGuide(_ guide: LiveTvGuide) {
+        Task {
+            let ok = await viewModel.removeGuide(guide, using: appState.apiClient, loc: loc)
+            if ok {
+                toasts.success(loc.localized("admin.liveTv.guide.remove.success"))
+            } else if let message = viewModel.removeGuideErrorMessage {
+                toasts.error(message)
+            }
+            viewModel.pendingGuideRemoval = nil
+        }
     }
 
     // MARK: - Row
@@ -177,6 +367,105 @@ struct AdminLiveTvScreen: View {
                 }
                 .accessibilityLabel(loc.localized("admin.liveTv.actions", source.displayName))
                 .disabled(viewModel.isRemoving)
+            }
+        }
+    }
+}
+
+// MARK: - Add guide sheet
+
+/// « Ajouter un guide »: one field, the XMLTV guide's address (URL or server
+/// path). While it runs: the server reads the guide, then the channels are
+/// linked one by one (« Liaison des chaînes : n sur N »).
+private struct AdminLiveTvAddGuideSheet: View {
+    @Bindable var viewModel: AdminLiveTvViewModel
+
+    @Environment(AppState.self) private var appState
+    @Environment(LocalizationManager.self) private var loc
+    @Environment(ToastCenter.self) private var toasts
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
+                    VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
+                        GlassTextField(
+                            label: loc.localized("admin.liveTv.guide.add.address"),
+                            text: $viewModel.draftGuideAddress,
+                            placeholder: loc.localized("admin.liveTv.guide.add.addressPlaceholder"),
+                            keyboardType: .URL
+                        )
+                        .onChange(of: viewModel.draftGuideAddress) {
+                            viewModel.guideAddressProblem = nil
+                            viewModel.addGuideErrorMessage = nil
+                        }
+                        if let problem = viewModel.guideAddressProblem {
+                            Text(loc.localized(problem == .empty ? "admin.liveTv.guide.add.addressEmpty"
+                                                                 : "admin.liveTv.add.addressInvalid"))
+                                .font(CinemaFont.dynamicLabel(.medium))
+                                .foregroundStyle(CinemaColor.error)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text(loc.localized("admin.liveTv.guide.add.addressHint"))
+                                .font(CinemaFont.dynamicLabel(.small))
+                                .foregroundStyle(CinemaColor.onSurfaceVariant)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    if let message = viewModel.addGuideErrorMessage {
+                        Text(message)
+                            .font(CinemaFont.dynamicLabel(.medium))
+                            .foregroundStyle(CinemaColor.error)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    CinemaButton(
+                        title: loc.localized("admin.liveTv.add.submit"),
+                        style: .accent,
+                        isLoading: viewModel.isAddingGuide
+                    ) {
+                        submit()
+                    }
+                    .disabled(viewModel.isAddingGuide)
+                    .padding(.top, CinemaSpacing.spacing3)
+
+                    if let progress = AdminLiveTvViewModel.guideAddProgress(viewModel.guideAddStep, loc: loc) {
+                        Text(progress)
+                            .font(CinemaFont.dynamicLabel(.medium))
+                            .foregroundStyle(CinemaColor.onSurfaceVariant)
+                            .monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(CinemaSpacing.spacing4)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(CinemaColor.surface.ignoresSafeArea())
+            .navigationTitle(loc.localized("admin.liveTv.guide.add"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(loc.localized("action.cancel")) { viewModel.closeAddGuideForm() }
+                        .foregroundStyle(CinemaColor.onSurfaceVariant)
+                }
+            }
+        }
+        .presentationDetents([.large])
+        // Same rule as the source form: a typed address is never thrown
+        // away by a swipe. An add in flight keeps running if « Annuler »
+        // closes the form; its result lands under the guides.
+        .interactiveDismissDisabled(viewModel.isAddingGuide || !viewModel.draftGuideAddress.isEmpty)
+    }
+
+    /// « Annuler » stays enabled during an add, like the source form's: the
+    /// add goes on, and once the form is closed EVERY outcome comes as a
+    /// toast (`announceGuideAdd`) — success, « added but not linked », error.
+    private func submit() {
+        Task {
+            let ok = await viewModel.addGuide(using: appState.apiClient, loc: loc)
+            if viewModel.addGuideFormClosedEarly {
+                AdminLiveTvViewModel.announceGuideAdd(ok: ok, viewModel: viewModel, toasts: toasts, loc: loc)
             }
         }
     }

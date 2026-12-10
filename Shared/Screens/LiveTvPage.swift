@@ -11,6 +11,25 @@ struct LiveTvTile: Identifiable, Equatable {
     var id: String { channel.id }
 }
 
+/// What the TV hero draws behind its text (owner, 10/12): the programme's
+/// image when it has one, else the CHANNEL — its logo, large on a plate, or
+/// its name when it has no logo either. The film-strip placeholder said
+/// nothing on a server with channels and no guide.
+enum LiveTvHeroBackdrop: Equatable {
+    case programmeImage
+    case channelLogo
+    case channelName
+
+    static func resolve(_ tile: LiveTvTile) -> Self {
+        if tile.programme?.imageTag != nil { return .programmeImage }
+        return tile.channel.logoTag != nil ? .channelLogo : .channelName
+    }
+
+    /// The small logo tile beside « EN DIRECT »: over a programme's image
+    /// only — otherwise the backdrop already shows the channel.
+    var showsLogoTile: Bool { self == .programmeImage }
+}
+
 /// What the TV tab shows, decided from the channel list (the ONE order,
 /// favourites first) and the programmes airing now. Pure: no view, no clock.
 struct LiveTvPage: Equatable {

@@ -14,6 +14,14 @@ extension JellyfinAPIClient: LiveTvAPI {
         cache.invalidate(prefix: Self.liveTvChannelsCachePrefix)
     }
 
+    /// The airing list's and the schedules' cache key prefixes.
+    static let liveTvGuideCachePrefixes = ["livetv-airing-", "livetv-programs-"]
+
+    public func invalidateLiveTvGuide() {
+        cache.invalidate(prefix: Self.liveTvChannelsCachePrefix)
+        for prefix in Self.liveTvGuideCachePrefixes { cache.invalidate(prefix: prefix) }
+    }
+
     /// The ONE channel order of the app, built HERE on the device (`LiveChannelOrder`):
     /// favourites first, then every other channel, each group by channel number,
     /// then name. `enableFavoriteSorting` is deliberately NOT sent: Jellyfin's

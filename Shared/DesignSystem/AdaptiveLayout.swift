@@ -165,6 +165,11 @@ enum CinemaTVLayout {
     static let detailBackdropHeight: CGFloat = 760
     /// Caps the hero synopsis so it reads as a teaser, not a paragraph.
     static let heroOverviewMaxWidth: CGFloat = 600
+    /// The TV hero's channel plate (`LiveChannelHeroPlate`, a programme
+    /// without an image): its tallest, and its top — clear of the tab bar
+    /// (the account avatar ends at `accountAvatarTop` + its 64 pt).
+    static let liveHeroPlateMaxHeight: CGFloat = 300
+    static let liveHeroPlateTop: CGFloat = 120
 
     // MARK: Cards
 

@@ -53,6 +53,25 @@ enum LiveTvAvailability {
     }
 }
 
+/// Whether the server has a programme guide at all, read from what the store
+/// already holds — never a request of its own, never one per channel. Pure.
+///
+/// A channel carrying a current programme (the list asks for it) or any
+/// programme on air = a guide. No channel with one AND an airing answer that
+/// is empty = no guide. Anything short of that (no list, no airing answer
+/// yet) is unknown, which never reads as « no guide ». Known limit: a guide
+/// with nothing on air on any channel at this minute reads as none.
+enum LiveTvGuidePresence: Equatable {
+    case unknown, present, absent
+
+    static func read(channels: [LiveChannel], airingLoaded: Bool, airing: [LiveProgramme]) -> Self {
+        if !airing.isEmpty || channels.contains(where: { $0.programTitle != nil || $0.programEnd != nil }) {
+            return .present
+        }
+        return airingLoaded && !channels.isEmpty ? .absent : .unknown
+    }
+}
+
 /// The active account's Live TV: whether the « TV » tab shows, the channel
 /// list (the ONE channel order, `getLiveTvChannels`) and what is on air now.
 /// A process singleton (`AppNavigation.sharedLiveTv`), refreshed by the root
@@ -80,12 +99,21 @@ final class LiveTvStore {
     private(set) var airing: [LiveProgramme] = []
     /// A guide answer exists (an empty one = the server has no guide).
     private(set) var airingLoaded = false
+    /// Whether the server has a guide (`LiveTvGuidePresence`): the TV page's
+    /// and the schedule's « Aucun programme » (no guide, or nothing announced now).
+    var guidePresence: LiveTvGuidePresence {
+        LiveTvGuidePresence.read(channels: channels, airingLoaded: airingLoaded, airing: airing)
+    }
 
     /// The ONE owner of the channels' pending favourite state: every surface
     /// that shows or changes a channel's star reads and writes through it
     /// (the list, the player, the tiles' menus), never a toggle of its own —
     /// which is why `LiveFavouriteToggle`'s init is fileprivate.
     let favourites: LiveFavouriteToggle
+    /// The server's guide refresh, watched for the whole process (the admin
+    /// screens start it; its end drops the Live TV caches and re-reads this
+    /// store even after they are gone).
+    let guideRefresh = LiveTvGuideRefreshMonitor()
 
     /// Called on every real flip of `isAvailable` (never for an equal write).
     /// Wired to the menu by the root (`LiveTvMenuLink.connect`).
@@ -184,6 +212,9 @@ final class LiveTvStore {
     /// follow-up `refresh` is on its way.
     func reset(using appState: AppState? = nil) {
         generation &+= 1
+        // The guide-refresh watch belonged to the session left: dropped
+        // whole — no read, no end action, no toast on the next session.
+        guideRefresh.cancel()
         confirmedThisSession = false
         lastKnownStatus = .unknown
         let capped = appState.map(Self.knownCap) ?? false

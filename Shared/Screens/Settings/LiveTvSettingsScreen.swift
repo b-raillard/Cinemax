@@ -52,6 +52,19 @@ enum LiveTvSettingsRoute {
     }
 }
 
+/// « Aucun programme » — the TV page's note and the schedule's
+/// empty state (`LiveTvGuidePresence.absent`). A manager is told where a
+/// guide is added (Réglages → TV en direct → Sources et guide, from the
+/// labels' own keys); anyone else only what it means.
+enum LiveTvNoGuideText {
+    @MainActor
+    static func subtitle(canManage: Bool, loc: LocalizationManager) -> String {
+        guard canManage else { return loc.localized("liveTv.noGuide.subtitle") }
+        return loc.localized("liveTv.noGuide.subtitle.manager", loc.localized("tab.settings"),
+                             loc.localized("settings.liveTv.short"), loc.localized("settings.liveTv.sources"))
+    }
+}
+
 // MARK: - iOS page
 
 #if os(iOS)

@@ -258,10 +258,17 @@ struct LiveChannelScheduleScreen: View {
                 #endif
                 channelHeader
                 if sections.isEmpty {
+                    // No guide on the server at all says so; « Pas de
+                    // programme » is for a channel the guide has nothing on.
+                    // Text only, on both platforms: the page also sits inside
+                    // Réglages (favourites) and Apple TV's cover.
+                    let noGuide = store.guidePresence == .absent
                     EmptyStateView(
-                        systemImage: "calendar",
-                        title: loc.localized("liveTv.schedule.empty.title"),
-                        subtitle: loc.localized("liveTv.schedule.empty.subtitle")
+                        systemImage: noGuide ? "calendar.badge.exclamationmark" : "calendar",
+                        title: loc.localized(noGuide ? "liveTv.noGuide.title" : "liveTv.schedule.empty.title"),
+                        subtitle: noGuide
+                            ? LiveTvNoGuideText.subtitle(canManage: canManageLiveTv, loc: loc)
+                            : loc.localized("liveTv.schedule.empty.subtitle")
                     )
                     .frame(maxWidth: .infinity)
                     .padding(.top, CinemaSpacing.spacing8)
@@ -548,6 +555,12 @@ struct LiveChannelScheduleScreen: View {
             let fresh = try await LiveSchedule.load(
                 channelId: channel.id, userId: userId, api: appState.apiClient, now: Date(), calendar: .current)
             if programmes != fresh { programmes = fresh }
+            // An empty schedule says « no guide » only once the store knows:
+            // reached from Réglages, the airing list may not be read yet —
+            // ONE read of it (never one per channel).
+            if fresh.isEmpty, store.guidePresence == .unknown {
+                await store.refreshAiring(using: appState)
+            }
             phase = .loaded
         } catch let error where LiveSchedule.isCancellation(error) {
             return
@@ -582,6 +595,13 @@ struct LiveChannelScheduleScreen: View {
         let reference = Date()
         return reference.addingTimeInterval(
             max(1, LiveSchedule.nextReadDelay(programmes, now: reference, calendar: .current)))
+    }
+
+    /// Whether the account manages Live TV — the no-guide subtitle then says
+    /// where a guide is added. Read from the account itself, not the menu
+    /// store: Apple TV's favourites cover does not carry that one.
+    private var canManageLiveTv: Bool {
+        LiveTvSettingsVisibility.canManage(LiveTvStore.currentPolicy(appState))
     }
 
     // MARK: - Metrics

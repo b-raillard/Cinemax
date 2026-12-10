@@ -8,11 +8,14 @@ import CinemaxKit
 /// legible — same visual contract as a real backdrop). A season whose light
 /// mode stands on a winter sky (« Givre ») paints that sky here instead: its
 /// `surfaceContainerLow` is snow, and a hero of snow read as a white page
-/// (recette 2026-11-21, C2).
+/// (recette 2026-11-21, C2). `showsGlyph: false` keeps the ground alone — the
+/// TV hero draws its channel on it instead (`LiveChannelHeroPlate`).
 struct BackdropFallbackView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.seasonID) private var seasonID
+
+    var showsGlyph = true
 
     var body: some View {
         GeometryReader { proxy in
@@ -37,16 +40,18 @@ struct BackdropFallbackView: View {
                 // for the title VStack + heroOverlay's opaque surface fade, so
                 // anchoring at 35% of the height puts the icon in the upper-middle
                 // of what the user actually sees on every form factor.
-                Image(systemName: "film")
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .foregroundStyle(iconColor)
-                    .opacity(iconOpacity)
-                    .frame(
-                        width: min(proxy.size.width, proxy.size.height) * 0.42,
-                        height: min(proxy.size.width, proxy.size.height) * 0.42
-                    )
-                    .position(x: proxy.size.width / 2, y: proxy.size.height * 0.35)
+                if showsGlyph {
+                    Image(systemName: "film")
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .foregroundStyle(iconColor)
+                        .opacity(iconOpacity)
+                        .frame(
+                            width: min(proxy.size.width, proxy.size.height) * 0.42,
+                            height: min(proxy.size.width, proxy.size.height) * 0.42
+                        )
+                        .position(x: proxy.size.width / 2, y: proxy.size.height * 0.35)
+                }
             }
         }
         .accessibilityHidden(true)

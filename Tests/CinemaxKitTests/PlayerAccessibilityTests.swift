@@ -402,6 +402,8 @@ struct PluralRuleTests {
                     "home.remainingTime.minutes", "movies.count", "movies.titles", "tvShows.count",
                     "person.titleCount", "syncplay.participants", "syncplay.session.more",
                     "settings.appIcon.proBanner",
+                    // Live TV guide: « N chaînes sur M reliées au guide ».
+                    "admin.liveTv.guide.linked", "admin.liveTv.guide.someFailed",
                     // The library's « Trier et filtrer » value (fix round 3b).
                     "library.filter.activeCount",
                     // Seerr activation (Settings → Demandes).
