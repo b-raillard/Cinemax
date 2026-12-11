@@ -2062,4 +2062,125 @@ struct GuideCoverageRefreshEndTests {
         #expect(toasts.current?.title == loc.localized("admin.liveTv.guide.refreshed"))
         #expect(LiveTvGuideCoverage.read(channels: store.channels, airing: store.airing) == .init(airing: 2, total: 2))
     }
+
+    private func ended() -> TaskInfo {
+        TaskInfo(id: "guide", key: "RefreshGuide",
+                 lastExecutionResult: TaskResult(endTimeUtc: Date(), status: .completed), state: .idle)
+    }
+
+    /// The bench, fix round 3: the watch's loop cancelled ITS OWN task before
+    /// running the end action, so the end's channel and airing reads failed
+    /// at once (-999, « unreadable, last known kept ») and the status line
+    /// kept the old count under the « guide chargé » toast. The mock's reads
+    /// honour cancellation like a real request; both lists must follow the
+    /// end, in both directions (programmes arriving, programmes gone).
+    @Test(arguments: [true, false])
+    func theEndReadsBothListsInATaskThatIsNotCancelled(programmesArrive: Bool) async {
+        let (app, api) = signedInApp()
+        let store = LiveTvStore()
+        let before = programmesArrive ? [liveChannel("c1"), liveChannel("c2")] : [guided("c1"), guided("c2")]
+        let after = programmesArrive ? [guided("c1"), guided("c2")] : [liveChannel("c1"), liveChannel("c2")]
+        let onAir = [liveProgramme("p1", channel: "c1"), liveProgramme("p2", channel: "c2")]
+        api.stubbedLiveChannels = before
+        api.stubbedAiringPrograms = programmesArrive ? [] : onAir
+        await store.refresh(using: app)
+        await store.refreshAiring(using: app)
+        #expect(store.airing.count == (programmesArrive ? 0 : 2))
+
+        let monitor = LiveTvGuideRefreshMonitor(pollInterval: .seconds(3600))
+        let toasts = ToastCenter()
+        let loc = LocalizationManager()
+        let cancelledAtEnd = FlagBox()
+        api.stubbedLiveChannels = after
+        api.stubbedAiringPrograms = programmesArrive ? onAir : []
+        api.stubbedTaskReads = [ended()]
+        monitor.watch(.init(taskId: "guide", baselineEnd: nil, sawRunning: true, announces: true, session: "s1|u1"),
+                      using: api, onEnded: { [store, app, toasts, loc] outcome in
+                          cancelledAtEnd.value = Task.isCancelled
+                          await AdminLiveTvGuideRefreshEnd.apply(outcome, liveTv: store, appState: app,
+                                                                 toasts: toasts, loc: loc)
+                      })
+        await monitor.task?.value
+        #expect(cancelledAtEnd.value == false)
+        #expect(store.channels == after)
+        #expect(store.airing == (programmesArrive ? onAir : []))
+        #expect(LiveTvGuideCoverage.read(channels: store.channels, airing: store.airing)
+                == .init(airing: programmesArrive ? 2 : 0, total: 2))
+        #expect(toasts.current?.title == loc.localized("admin.liveTv.guide.refreshed"))
+        #expect(!monitor.isWatching)
+    }
+
+    /// The end clears the watch BEFORE its action runs: a watch of the same
+    /// task and session started from inside that action is a new one (never
+    /// a join of the run that just ended) and keeps going after it.
+    @Test
+    func aWatchStartedFromTheEndActionIsANewOne() async {
+        let api = MockAPIClient()
+        api.stubbedTaskReads = [ended(), TaskInfo(id: "guide", key: "RefreshGuide", state: .running)]
+        let monitor = LiveTvGuideRefreshMonitor(pollInterval: .seconds(3600))
+        let start = LiveTvGuideRefreshMonitor.Start(taskId: "guide", baselineEnd: nil, sawRunning: true,
+                                                    announces: true, session: "s1|u1")
+        let second = OutcomeRecorder()
+        monitor.watch(start, using: api, onEnded: { [monitor] _ in
+            monitor.watch(start, using: api, onEnded: { outcome in second.value = outcome })
+        })
+        let first = monitor.task
+        await first?.value
+        #expect(monitor.isWatching)
+        #expect(monitor.task != first)
+        #expect(await eventually { api.scheduledTaskReadCount == 2 })
+        #expect(await eventually { monitor.phase == .running(percent: nil) })
+        #expect(second.value == nil)
+        monitor.cancel()
+    }
+
+    /// A reset (sign-out, account or server switch) landing while the end
+    /// action is under way: the action is no longer the monitor's to cancel
+    /// (it was already running before, too), the STORE's session check drops
+    /// what the old session's reads bring back, and nothing new is watched.
+    @Test
+    func aResetDuringTheEndActionKeepsTheOldSessionOut() async {
+        let (app, api) = signedInApp()
+        let store = LiveTvStore()
+        api.stubbedLiveChannels = [liveChannel("c1"), liveChannel("c2")]
+        await store.refresh(using: app)
+        #expect(store.channels.count == 2)
+
+        let latch = TestLatch()
+        api.onGetLiveTvChannels = { await latch.wait() }
+        api.stubbedLiveChannels = [guided("c1"), guided("c2")]
+        api.stubbedAiringPrograms = [liveProgramme("p1", channel: "c1")]
+        api.stubbedTaskReads = [ended()]
+        let reads = api.liveChannelsCallCount
+        let toasts = ToastCenter()
+        let loc = LocalizationManager()
+        store.guideRefresh.watch(
+            .init(taskId: "guide", baselineEnd: nil, sawRunning: true, announces: true, session: "s1|u1"),
+            using: api, onEnded: { [store, app, toasts, loc] outcome in
+                await AdminLiveTvGuideRefreshEnd.apply(outcome, liveTv: store, appState: app, toasts: toasts, loc: loc)
+            })
+        let watch = store.guideRefresh.task
+        #expect(await eventually { api.liveChannelsCallCount == reads + 1 })   // the end's read, held open
+        store.reset(using: app)
+        latch.open()
+        await watch?.value
+        // The reset emptied the store; the old session's answer stays out.
+        #expect(store.channels.isEmpty)
+        #expect(store.airing.isEmpty)
+        #expect(!store.isAvailable)
+        #expect(!store.guideRefresh.isWatching)
+        #expect(store.guideRefresh.phase == nil)
+    }
+}
+
+/// What the end action saw of its own task.
+@MainActor
+private final class FlagBox {
+    var value: Bool?
+}
+
+/// The outcome a watch's end action was handed.
+@MainActor
+private final class OutcomeRecorder {
+    var value: AdminLiveTvViewModel.GuideRefreshOutcome?
 }

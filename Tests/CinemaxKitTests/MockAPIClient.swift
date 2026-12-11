@@ -488,12 +488,17 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     /// answers, so a test can hold the read open with a `TestLatch`.
     var onGetLiveTvChannels: (@Sendable () async -> Void)?
 
+    /// Honours cancellation like a real request (NSURLErrorDomain -999), on
+    /// entry and once the held read lets go: a read made from a cancelled
+    /// task must fail here as it does against a server.
     func getLiveTvChannels(userId: String) async throws -> [LiveChannel] {
         let hook = recordLock.withLock {
             liveChannelsCallCount += 1
             return onGetLiveTvChannels
         }
+        try Task.checkCancellation()
         if let hook { await hook() }
+        try Task.checkCancellation()
         return try recordLock.withLock {
             if let liveChannelsError { throw liveChannelsError }
             return stubbedLiveChannels
@@ -511,9 +516,11 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         }
         hook?()
     }
+    /// Honours cancellation like a real request (see `getLiveTvChannels`).
     func getAiringPrograms(userId: String) async throws -> [LiveProgramme] {
-        try recordLock.withLock {
-            airingProgramsCallCount += 1
+        recordLock.withLock { airingProgramsCallCount += 1 }
+        try Task.checkCancellation()
+        return try recordLock.withLock {
             if let airingProgramsError { throw airingProgramsError }
             return stubbedAiringPrograms
         }

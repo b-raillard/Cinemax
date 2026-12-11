@@ -996,8 +996,16 @@ final class LiveTvGuideRefreshMonitor {
     /// dropped whole — no further read, no end action, no toast, no cache
     /// work on the next session; a later watch starts fresh.
     func cancel() {
-        run &+= 1
         task?.cancel()
+        finish()
+    }
+
+    /// The watch cleared — what `cancel` does WITHOUT cancelling the task —
+    /// for the loop's own end: `cancel()` there cancelled the very task about
+    /// to run the end action, whose channel and airing reads then failed at
+    /// once (-999, the status line left on its old count; bench, fix round 3).
+    private func finish() {
+        run &+= 1
         task = nil
         taskId = nil
         session = nil
@@ -1057,7 +1065,9 @@ final class LiveTvGuideRefreshMonitor {
                 if let outcome {
                     let action = self.onEnded
                     let said = self.announces ? outcome : .notSeen
-                    self.cancel()
+                    // Cleared first (a watch started by the action is a new
+                    // one), never cancelled: the action runs in this task.
+                    self.finish()
                     await action?(said)
                     return
                 }
