@@ -290,10 +290,15 @@ enum CinemaBloom {
 // MARK: - Gradients
 
 enum CinemaGradient {
+    /// The hero shade's two stops, also the opening screen's B layer
+    /// (`OpeningLoaderStyle`): one definition, so the two cannot drift.
+    static let heroOverlayTopOpacity: Double = 0.4
+    static let heroOverlayBottomOpacity: Double = 1.0
+
     static let heroOverlay = LinearGradient(
         colors: [
-            CinemaColor.surface.opacity(0.4),
-            CinemaColor.surface
+            CinemaColor.surface.opacity(heroOverlayTopOpacity),
+            CinemaColor.surface.opacity(heroOverlayBottomOpacity)
         ],
         startPoint: .top,
         endPoint: .bottom

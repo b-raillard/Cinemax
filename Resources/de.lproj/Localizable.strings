@@ -159,6 +159,7 @@
 "player.live.loader.now" = "JETZT LÄUFT";
 "player.live.loader.opening" = "Wird geöffnet …";
 "player.live.loader.slow" = "Langsame Verbindung, der Sender kommt gleich …";
+"player.loader.slow.media" = "Langsame Verbindung, die Wiedergabe startet gleich …";
 "player.live.zapFailed" = "%@ konnte nicht geöffnet werden";
 "player.live.badge.a11y" = "Live";
 "player.live.previousChannel" = "Vorheriger Sender";

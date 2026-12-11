@@ -244,7 +244,8 @@ extension JellyfinAPIClient {
                     liveStreamId: mediaSource.liveStreamID,
                     seriesId: item.seriesID,
                     isLive: mediaSource.isInfiniteStream == true,
-                    isChannel: item.type == .tvChannel
+                    isChannel: item.type == .tvChannel,
+                item: item
                 )
             }
         }
@@ -301,7 +302,8 @@ extension JellyfinAPIClient {
             sourceSizeBytes: mediaSource.size.map(Int64.init),
             seriesId: item.seriesID,
             isLive: mediaSource.isInfiniteStream == true,
-            isChannel: item.type == .tvChannel
+            isChannel: item.type == .tvChannel,
+            item: item
         )
     }
 

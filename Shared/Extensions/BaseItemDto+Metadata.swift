@@ -45,14 +45,18 @@ extension BaseItemDto {
     /// about what someone is watching as the rails say about what you are.
     var episodeLabel: String? {
         guard type == .episode else { return nil }
-        var label = ""
-        if let season = parentIndexNumber, let ep = indexNumber {
-            label = String(format: "S%02d:E%02d", season, ep)
-        }
+        var label = seasonEpisodeCode ?? ""
         if let name, !name.isEmpty {
             label = label.isEmpty ? name : "\(label) - \(name)"
         }
         return label.isEmpty ? nil : label
+    }
+
+    /// « S01:E02 » alone — `episodeLabel`'s code, also the opening screen's
+    /// eyebrow beside the series. `nil` without both numbers.
+    var seasonEpisodeCode: String? {
+        guard type == .episode, let season = parentIndexNumber, let ep = indexNumber else { return nil }
+        return String(format: "S%02d:E%02d", season, ep)
     }
 
     /// What VoiceOver says for a card of the « Reprendre » / « À suivre » rails:

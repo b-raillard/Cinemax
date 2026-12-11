@@ -15,7 +15,7 @@ public struct LiveChannel: Sendable, Identifiable, Equatable {
     public let programStart: Date?
     public let programEnd: Date?
     /// The current programme's id and `Primary` image tag — the opening
-    /// screen's « Affiche du programme » (`LiveOpeningLoaderPolicy`). Carried
+    /// screen's « Affiche du programme » (`OpeningLoaderPolicy`). Carried
     /// by `/LiveTv/Channels` itself (`isAddCurrentProgram`, images enabled),
     /// so the image rides the list every player entry point already holds.
     public let programId: String?

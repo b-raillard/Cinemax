@@ -1,4 +1,5 @@
 import Foundation
+import JellyfinAPI
 
 /// Which client-side playback engine will consume the stream. Drives the
 /// `DeviceProfile` sent in the PlaybackInfo negotiation:
@@ -60,6 +61,11 @@ public struct PlaybackInfo: Sendable {
     /// channel's stream is a live stream on the server: one close, by the
     /// reporter); the player's live MODE stays `isLive`.
     public let isChannel: Bool
+    /// The item the negotiation fetched (resolved to the episode a series or
+    /// season plays) — what a film's / an episode's opening screen prints,
+    /// already in memory: no request of its own. Nil for the fallbacks that
+    /// never negotiate and for hand-built infos.
+    public let item: BaseItemDto?
 
     public init(
         url: URL,
@@ -76,7 +82,8 @@ public struct PlaybackInfo: Sendable {
         sourceSizeBytes: Int64? = nil,
         seriesId: String? = nil,
         isLive: Bool = false,
-        isChannel: Bool = false
+        isChannel: Bool = false,
+        item: BaseItemDto? = nil
     ) {
         self.url = url
         self.playSessionId = playSessionId
@@ -93,5 +100,6 @@ public struct PlaybackInfo: Sendable {
         self.seriesId = seriesId
         self.isLive = isLive
         self.isChannel = isChannel
+        self.item = item
     }
 }

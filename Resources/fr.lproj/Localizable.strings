@@ -159,6 +159,7 @@
 "player.live.loader.now" = "EN CE MOMENT";
 "player.live.loader.opening" = "Ouverture…";
 "player.live.loader.slow" = "Connexion lente, la chaîne arrive…";
+"player.loader.slow.media" = "Connexion lente, la lecture démarre bientôt…";
 "player.live.zapFailed" = "Impossible d'ouvrir %@";
 "player.live.badge.a11y" = "En direct";
 "player.live.previousChannel" = "Chaîne précédente";

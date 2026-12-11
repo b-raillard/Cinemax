@@ -1,6 +1,7 @@
 import UIKit
 import SwiftUI
 import CinemaxKit
+import JellyfinAPI
 
 // MARK: - What the opening screen shows (pure)
 
@@ -13,38 +14,118 @@ struct LiveOpeningProgramme: Equatable, Sendable {
     let imageTag: String?
 }
 
-/// The channel an open is heading to, read from what the player ALREADY
-/// holds (its channel list, else the « TV » store's) — never a request of
-/// its own on the open's path.
-struct LiveOpeningContent: Equatable, Sendable {
-    let channelId: String
-    /// « 4 · Canal Ciné » (`LiveChannelNavigation.title`), the zap's own
-    /// title while the list does not know the channel.
+/// What the screen is opening: a Live TV channel or a film / an episode.
+enum OpeningKind: Equatable, Sendable {
+    case channel
+    case media
+}
+
+/// A film or an episode, as its opening screen prints it — read from the
+/// item the negotiation already fetched (`PlaybackInfo.item`), never a
+/// request of its own.
+struct OpeningMedia: Equatable, Sendable {
+    let title: String
+    let seriesName: String?
+    /// « S02:E05 » (`BaseItemDto.seasonEpisodeCode`, the rails' own form).
+    let seasonEpisode: String?
+    let year: Int?
+    let runtimeMinutes: Int?
+    /// Minutes left from the resume point; nil for an open from the start.
+    let resumeMinutesLeft: Int?
+}
+
+/// What an open is heading to, read from what the player ALREADY holds — a
+/// channel from its channel list (else the « TV » store's), a film or an
+/// episode from the negotiated item — never a request on the open's path.
+/// Two builders: `content(channelId:…)` and `mediaContent(item:…)`.
+struct OpeningContent: Equatable, Sendable {
+    var kind: OpeningKind = .channel
+    /// The channel's or the item's id.
+    let id: String
+    /// A's title: « 4 · Canal Ciné » (`LiveChannelNavigation.title`, the
+    /// zap's own title while the list does not know the channel), or the
+    /// film / episode title.
     let title: String
     /// The channel's name alone — its initials when it has no logo.
     let name: String
     let logoTag: String?
     let programme: LiveOpeningProgramme?
+    var media: OpeningMedia?
+    /// A film's / an episode's backdrop (the fiche's own URL).
+    var mediaImage: OpeningLoaderPolicy.ImageKey?
 }
 
-/// The viewer's wait for one channel: what « Connexion lente… » is measured
+/// The hold over a CONFIRMED open (a length, a moving clock — up to 1.0 s
+/// before the first frame on the bench): the screen stays until libVLC has
+/// displayed a picture NEWER than its counter at the moment the open settled
+/// — the confirm, or for a resume the start seek's settle (frames of the
+/// media's beginning, counted before, never pass for the resume position).
+/// Bounds: `resumeFallback` while a resume seek has not settled, then
+/// `pictureFallback` from the settle (an audio-only item); a user pause lets
+/// go at once. The presenter samples it every 50 ms and logs the reason.
+struct OpeningPictureHold: Equatable, Sendable {
+    enum Release: Equatable, Sendable { case picture, paused, seekNeverSettled, noPicture }
+    let confirmedAt: Date
+    let resuming: Bool
+    private(set) var settledAt: Date?
+    private(set) var baseline: UInt64?
+
+    init(confirmedAt: Date, resuming: Bool, counterNow: UInt64) {
+        self.confirmedAt = confirmedAt
+        self.resuming = resuming
+        if !resuming {
+            settledAt = confirmedAt
+            baseline = counterNow
+        }
+    }
+
+    /// `settled`: the resume seek has settled (ignored from the start);
+    /// `counter`: libVLC's displayed pictures now. Nil = keep holding.
+    mutating func sample(settled: Bool, counter: UInt64, paused: Bool, now: Date) -> Release? {
+        if paused { return .paused }
+        if settledAt == nil {
+            guard settled else {
+                return now.timeIntervalSince(confirmedAt) >= OpeningLoaderPolicy.resumeFallback ? .seekNeverSettled : nil
+            }
+            settledAt = now
+            baseline = counter
+        }
+        if let baseline, counter > baseline { return .picture }
+        if let settledAt, now.timeIntervalSince(settledAt) >= OpeningLoaderPolicy.pictureFallback { return .noPicture }
+        return nil
+    }
+}
+
+/// The open the screen announces: its kind, its id, the title it was opened
+/// with (used while the list or the item says nothing better).
+struct OpeningRequest: Equatable, Sendable {
+    let kind: OpeningKind
+    let id: String
+    let fallbackName: String
+}
+
+/// The viewer's wait for one open: what « Connexion lente… » is measured
 /// against.
-struct LiveOpeningWait: Equatable, Sendable {
-    let channelId: String
+struct OpeningWait: Equatable, Sendable {
+    let id: String
     let since: Date
 }
 
-/// The decisions of the live opening screen (owner, 11/12): B « Affiche du
-/// programme » once the airing programme's image has landed, else A « Carte
-/// de chaîne »; an image of an overtaken zap is dropped; « Connexion lente… »
-/// past `slowAfter`. Pure — `VLCStreamPresenter` applies it, locked by
-/// `LiveOpeningLoaderTests`.
-enum LiveOpeningLoaderPolicy {
-    /// What an image request is for: the channel, its programme, the tag.
+/// The decisions of the opening screen (owner, 11/12) — a channel's, a
+/// film's, an episode's: B (the programme's image, the backdrop) once its
+/// image has landed, else A (the card); an image of an overtaken open is
+/// dropped; « Connexion lente… » past `slowAfter`. Pure — `VLCStreamPresenter` applies it, locked by
+/// `OpeningLoaderTests`.
+enum OpeningLoaderPolicy {
+    /// What an image request is for: the open it dresses (`ownerId`, the
+    /// channel or the item), the image's own item (the programme, or the
+    /// backdrop's item — a series for an episode), its tag, and whether it
+    /// is a backdrop (a programme's is its Primary).
     struct ImageKey: Hashable, Sendable {
-        let channelId: String
-        let programmeId: String
+        let ownerId: String
+        let imageItemId: String
         let tag: String
+        var isBackdrop = false
     }
 
     enum Variant: Equatable, Sendable {
@@ -54,7 +135,8 @@ enum LiveOpeningLoaderPolicy {
         case programmePoster
     }
 
-    /// « Connexion lente… » from 15 s of waiting for one channel: above every
+    /// « Connexion lente… » from 15 s of waiting for one open (measured on
+    /// channels; films open in 0.0–0.7 s on the bench): above every
     /// normal open measured (≤ 6.9 s from the tap on the 2 s-GOP bench
     /// channels, 12.0–14.2 s on a 5 s-GOP channel, `docs/rules/live-tv.md`),
     /// and 10 s before the live open watchdog's first, silent re-negotiation
@@ -62,36 +144,42 @@ enum LiveOpeningLoaderPolicy {
     /// répond plus » comes only after a second one.
     static let slowAfter: TimeInterval = 15
 
-    /// The screen is up exactly while a CHANNEL's open is pending: the
-    /// spinner on, no media confirmed, an opening announced (`liveOpening` —
-    /// a timeshift restart announces none), no alert. A film (`isLive`
-    /// false) never shows it: it keeps the bare spinner.
-    static func isWaiting(loading: Bool, isLive: Bool, mediaConfirmedOpen: Bool,
-                          openingChannelId: String?, alertShowing: Bool) -> Bool {
-        loading && isLive && !mediaConfirmedOpen && openingChannelId != nil && !alertShowing
+    /// The screen is up exactly while an open that ANNOUNCED it is pending
+    /// (`currentOpening` — a channel's, a film's): the spinner on, no media
+    /// confirmed, no alert. An open that announces none (a timeshift restart,
+    /// a rebuild, a seek, a Watch Together open) keeps the bare spinner.
+    static func isWaiting(loading: Bool, mediaConfirmedOpen: Bool, openingId: String?, alertShowing: Bool) -> Bool {
+        loading && !mediaConfirmedOpen && openingId != nil && !alertShowing
+    }
+
+    /// A confirm (a length, a moving clock) counts only once THIS open has
+    /// called `play()`: during a live swap or an episode change the media
+    /// being replaced still ticks, and its tick confirmed the new open —
+    /// the screen faded before the new episode had opened.
+    static func acceptsConfirm(liveSwapInFlight: Bool, mediaSwapAwaitingPlay: Bool) -> Bool {
+        !liveSwapInFlight && !mediaSwapAwaitingPlay
+    }
+
+    /// No tvOS user seek (hidden-HUD ±10 s, the scrub bar's commit) while the
+    /// screen is up, nor while the resume's start seek is still to be sent (a
+    /// pause during the open lets the screen go before it): built from ~0, it
+    /// overrode the resume position. Select, play / pause and Menu untouched.
+    static func acceptsUserSeek(screenUp: Bool, startSeekPending: Bool) -> Bool {
+        !screenUp && !startSeekPending
     }
 
     /// How long the screen may stay over a confirmed open with no picture
     /// yet — an audio-only channel never gets one.
     static let pictureFallback: TimeInterval = 1.5
 
-    /// The open is confirmed (a length, a moving clock — up to 1.0 s BEFORE
-    /// the first frame on the bench) but no picture is up yet: the screen
-    /// stays, so its fade never plays over black. `pictureShown` is libVLC's
-    /// displayed-picture counter grown past its value at the confirm (the
-    /// presenter's 50 ms poll, `holdOpeningScreenUntilPicture`, asks here).
-    static func holdsUntilPicture(confirmedAt: Date?, pictureShown: Bool, now: Date) -> Bool {
-        guard let confirmedAt, !pictureShown else { return false }
-        return now.timeIntervalSince(confirmedAt) < pictureFallback
-    }
-
-    /// A channel's FIRST open starts with the overlay HUD hidden, so the
-    /// screen is what the viewer sees (any tap / press reveals it as ever);
+    /// A FIRST open with the screen (a channel's, a film's — not a Watch
+    /// Together open) starts with the overlay HUD hidden, so the screen is
+    /// what the viewer sees (any tap / press reveals it as ever);
     /// under VoiceOver the HUD starts up, as it never auto-hides there; in
     /// table mode the deck sits beside the picture's zone and covers nothing,
     /// so it shows for its 4 s as before.
-    static func startsWithHUDHidden(isLive: Bool, voiceOverRunning: Bool, tableMode: Bool) -> Bool {
-        isLive && !voiceOverRunning && !tableMode
+    static func startsWithHUDHidden(withScreen: Bool, voiceOverRunning: Bool, tableMode: Bool) -> Bool {
+        withScreen && !voiceOverRunning && !tableMode
     }
 
     /// tvOS names the channel in a pill when a hidden-HUD open shows its
@@ -109,8 +197,8 @@ enum LiveOpeningLoaderPolicy {
 
     /// « Ouverture de … » once per wait: the watchdog's silent re-negotiation
     /// of the channel already waited for says nothing again.
-    static func announcesOpening(of channelId: String, waiting: LiveOpeningWait?) -> Bool {
-        waiting?.channelId != channelId
+    static func announcesOpening(of channelId: String, waiting: OpeningWait?) -> Bool {
+        waiting?.id != channelId
     }
 
     /// B's image is asked for while the open is pending and no alert is up,
@@ -123,11 +211,75 @@ enum LiveOpeningLoaderPolicy {
         return key != shown && key != inFlight
     }
 
-    static func content(channelId: String, fallbackTitle: String, channel: LiveChannel?, now: Date) -> LiveOpeningContent {
+    /// A RESUME holds the screen longer: the start seek is sent on the first
+    /// time update with a known length and settles only once the playhead
+    /// moves again (`SeekMachine`), seconds on a transcode.
+    static let resumeFallback: TimeInterval = 10
+
+    /// The two opens that announce a film's / an episode's screen. Every
+    /// other open (a seek, a stall or wake rebuild, a PiP restore, a timeshift
+    /// restart) announces nothing and keeps the spinner; a retry while the
+    /// open is pending keeps the screen it already has.
+    enum OpeningTrigger: Sendable {
+        /// The first open: fiche, card menu, inbound « Lire sur… ».
+        case firstOpen
+        /// Previous / next, Next Up autoplay.
+        case episodeChange
+    }
+
+    /// Never inside a Watch Together group: its waiting overlay owns the open.
+    static func showsMediaScreen(_ trigger: OpeningTrigger, inSyncPlayGroup: Bool) -> Bool {
+        !inSyncPlayGroup
+    }
+
+    /// A film never says « la chaîne arrive ».
+    static func slowMessageKey(_ kind: OpeningKind) -> String {
+        kind == .channel ? "player.live.loader.slow" : "player.loader.slow.media"
+    }
+
+    /// A film's or an episode's content, from the negotiated item: its title,
+    /// its series and « S02:E05 », its year, its runtime and what is left
+    /// from the resume point, and its backdrop — the fiche's own resolution
+    /// (`backdropItemID`: an episode's parent, then its series), so the URL
+    /// is the fiche's and comes from Nuke's disk cache.
+    static func mediaContent(itemId: String, item: BaseItemDto?, fallbackTitle: String,
+                             startSeconds: Double?) -> OpeningContent {
+        guard let item else {
+            return OpeningContent(kind: .media, id: itemId, title: fallbackTitle, name: fallbackTitle, logoTag: nil,
+                                  programme: nil,
+                                  media: OpeningMedia(title: fallbackTitle, seriesName: nil, seasonEpisode: nil,
+                                                      year: nil, runtimeMinutes: nil, resumeMinutesLeft: nil),
+                                  mediaImage: nil)
+        }
+        let title = item.name.flatMap { $0.isEmpty ? nil : $0 } ?? fallbackTitle
+        let runtimeSeconds = item.runTimeTicks.map { Double($0) / 10_000_000 }
+        let resumeLeft: Int? = {
+            guard let start = startSeconds, start > 0, let runtimeSeconds, runtimeSeconds > start else { return nil }
+            return max(1, Int(((runtimeSeconds - start) / 60).rounded(.up)))
+        }()
+        // A resume at or past the end: no time line rather than a wrong one.
+        let resumesPastEnd = (startSeconds ?? 0) > 0 && resumeLeft == nil
+        let isEpisode = item.type == .episode
+        let image: ImageKey? = {
+            guard item.hasBackdropImage, let imageItem = item.backdropItemID else { return nil }
+            return ImageKey(ownerId: itemId, imageItemId: imageItem, tag: item.backdropImageTagValue ?? "", isBackdrop: true)
+        }()
+        let media = OpeningMedia(
+            title: title,
+            seriesName: isEpisode ? item.seriesName : nil,
+            seasonEpisode: isEpisode ? item.seasonEpisodeCode : nil,
+            year: isEpisode ? nil : item.productionYear,
+            runtimeMinutes: resumesPastEnd ? nil : runtimeSeconds.map { Int(($0 / 60).rounded()) },
+            resumeMinutesLeft: resumeLeft)
+        return OpeningContent(kind: .media, id: itemId, title: title, name: title, logoTag: nil, programme: nil,
+                              media: media, mediaImage: image)
+    }
+
+    static func content(channelId: String, fallbackTitle: String, channel: LiveChannel?, now: Date) -> OpeningContent {
         guard let channel, channel.id == channelId, !channel.name.isEmpty else {
             // « 4 · Canal Ciné » → « Canal Ciné » for the initials.
             let name = fallbackTitle.components(separatedBy: " · ").last ?? fallbackTitle
-            return LiveOpeningContent(channelId: channelId, title: fallbackTitle, name: name,
+            return OpeningContent(id: channelId, title: fallbackTitle, name: name,
                                       logoTag: channel?.id == channelId ? channel?.logoTag : nil, programme: nil)
         }
         // A list up to 60 s stale may still carry an ended programme: never
@@ -135,21 +287,22 @@ enum LiveOpeningLoaderPolicy {
         let programme = LivePlaybackPolicy.programmeTitle(channel.programTitle, end: channel.programEnd, now: now)
             .map { LiveOpeningProgramme(id: channel.programId, title: $0, start: channel.programStart,
                                         end: channel.programEnd, imageTag: channel.programImageTag) }
-        return LiveOpeningContent(channelId: channelId, title: LiveChannelNavigation.title(for: channel),
+        return OpeningContent(id: channelId, title: LiveChannelNavigation.title(for: channel),
                                   name: channel.name, logoTag: channel.logoTag, programme: programme)
     }
 
     /// The programme image this content may show; nil without one (A only).
-    static func imageKey(_ content: LiveOpeningContent?) -> ImageKey? {
+    static func imageKey(_ content: OpeningContent?) -> ImageKey? {
+        if content?.kind == .media { return content?.mediaImage }
         guard let content, let programme = content.programme,
               let id = programme.id, !id.isEmpty,
               let tag = programme.imageTag, !tag.isEmpty else { return nil }
-        return ImageKey(channelId: content.channelId, programmeId: id, tag: tag)
+        return ImageKey(ownerId: content.id, imageItemId: id, tag: tag)
     }
 
     /// B only once THIS content's own image is on screen; A otherwise — at
     /// once, and for good when there is no image.
-    static func variant(content: LiveOpeningContent?, shownImage: ImageKey?) -> Variant {
+    static func variant(content: OpeningContent?, shownImage: ImageKey?) -> Variant {
         guard let key = imageKey(content), key == shownImage else { return .channelCard }
         return .programmePoster
     }
@@ -159,7 +312,7 @@ enum LiveOpeningLoaderPolicy {
     /// image of an overtaken zap (a 5-press burst) is dropped here — never
     /// trusted to a cancellation (Nuke's `data(for:)` honouring it is not
     /// verified).
-    static func acceptsImage(_ landed: ImageKey, current: LiveOpeningContent?, openPending: Bool) -> Bool {
+    static func acceptsImage(_ landed: ImageKey, current: OpeningContent?, openPending: Bool) -> Bool {
         openPending && imageKey(current) == landed
     }
 
@@ -179,10 +332,10 @@ enum LiveOpeningLoaderPolicy {
     /// the watchdog's silent re-negotiation included, so the message does
     /// not blink at 25 s —, restarted for another channel, dropped once the
     /// wait is over (picture, alert, release).
-    static func waitStart(previous: LiveOpeningWait?, waiting: Bool, channelId: String?, now: Date) -> LiveOpeningWait? {
-        guard waiting, let channelId else { return nil }
-        if let previous, previous.channelId == channelId { return previous }
-        return LiveOpeningWait(channelId: channelId, since: now)
+    static func waitStart(previous: OpeningWait?, waiting: Bool, openingId: String?, now: Date) -> OpeningWait? {
+        guard waiting, let openingId else { return nil }
+        if let previous, previous.id == openingId { return previous }
+        return OpeningWait(id: openingId, since: now)
     }
 
     /// Whole minutes left, rounded up (« 1 min » until the end); nil once ended.
@@ -207,11 +360,23 @@ enum LiveOpeningLoaderPolicy {
 }
 
 /// The numbers the opening screen's text contrast rests on — checked on a
-/// WHITE programme image for every accent (`LiveOpeningLoaderContrastTests`).
-enum LiveOpeningLoaderStyle {
-    /// B: a local black scrim under the text block, over the poster's own
-    /// shade (white image → #383838: white text 11:1).
-    static let textScrimAlpha: Double = 0.78
+/// WHITE programme image for every accent (`OpeningLoaderContrastTests`).
+enum OpeningLoaderStyle {
+    /// B's layer over the image: the HEROES' dark-mode treatment
+    /// (`CinemaGradient.heroOverlay`: `surface` at 0.4 at the top to `surface`
+    /// at 1.0 at the bottom, linear, full frame — no edge anywhere), so the
+    /// screen reads as the heroes' family. Not strengthened: with the words
+    /// kept below `wordsTopFraction` and the status line below
+    /// `statusTopFraction` (layout guarantees), every line passes on white.
+    static let layerTopAlpha: Double = CinemaGradient.heroOverlayTopOpacity
+    static let layerBottomAlpha: Double = CinemaGradient.heroOverlayBottomOpacity
+    static let wordsTopFraction: Double = 0.4
+    static let statusTopFraction: Double = 0.55
+
+    /// The layer's opacity at a fraction of the screen's height (0 = top).
+    static func layerAlpha(atFraction fraction: Double) -> Double {
+        layerTopAlpha + (layerBottomAlpha - layerTopAlpha) * min(max(fraction, 0), 1)
+    }
     /// B's eyebrow sits in a dark pill (the HUD's « EN DIRECT » precedent):
     /// every accent then reads as on the app's dark surfaces.
     static let eyebrowPillAlpha: Double = 0.8
@@ -226,9 +391,12 @@ enum LiveOpeningLoaderStyle {
 // MARK: - The view
 
 /// The loader's words, localized by the presenter.
-struct LiveOpeningLoaderTexts {
-    /// B's eyebrow, « EN CE MOMENT · 4 · Canal Ciné ».
-    let eyebrow: String
+struct OpeningLoaderTexts {
+    /// B's eyebrow, « EN CE MOMENT · 4 · Canal Ciné », « Andor · S02:E05 »,
+    /// a film's year; nil hides its pill.
+    let eyebrow: String?
+    /// B's title: the programme's, the film's or the episode's.
+    let posterTitle: String?
     /// A's programme line, « Le Grand Voyage · 20:15 – 21:50 ».
     let programmeLine: String?
     /// B's times, « 20:15 – 21:50 · 52 min restantes ».
@@ -241,8 +409,8 @@ struct LiveOpeningLoaderTexts {
     let accessibilityLabel: String
 }
 
-/// The live opening screen (`VLCStreamPresenter`, a channel's open only — a
-/// film keeps the spinner). UIKit, sitting above the video and below the HUD,
+/// The opening screen (`VLCStreamPresenter`: a channel's, a film's, an
+/// episode's open; every other open keeps the spinner). UIKit, sitting above the video and below the HUD,
 /// constrained to `videoArea` (table mode follows). Inert: no touch, no focus
 /// — the tvOS up / down zap and Menu reach the presenter through it.
 ///
@@ -252,7 +420,7 @@ struct LiveOpeningLoaderTexts {
 /// 11/12), so the line is an honest indeterminate sweep — still under
 /// Reduce Motion, where the poster does not zoom either.
 @MainActor
-final class LiveOpeningLoaderView: UIView {
+final class OpeningLoaderView: UIView {
     private enum Phase { case hidden, shown, fading }
     private var phase: Phase = .hidden
     /// Drawn (shown or fading out).
@@ -260,10 +428,10 @@ final class LiveOpeningLoaderView: UIView {
     /// The fade-out finished (the spinner may come back).
     var onHidden: (() -> Void)?
 
-    private(set) var shownPosterKey: LiveOpeningLoaderPolicy.ImageKey?
-    private var content: LiveOpeningContent?
+    private(set) var shownPosterKey: OpeningLoaderPolicy.ImageKey?
+    private var content: OpeningContent?
     private var isSlow = false
-    private var texts: LiveOpeningLoaderTexts?
+    private var texts: OpeningLoaderTexts?
     /// The overlay HUD is up: the words step aside (it names the channel and
     /// the programme in its own title), the ground and the edge line stay.
     private var yieldsToHUD = false
@@ -289,14 +457,13 @@ final class LiveOpeningLoaderView: UIView {
     private let plateInitials = UILabel()
     private let cardTitle = UILabel()
     private let cardProgramme = UILabel()
-    private let cardLine: LiveOpeningProgressLine
+    private let cardLine: OpeningProgressLine
     private let cardStatus = UILabel()
 
     // B — the programme poster.
     private let poster = UIView()
     private let posterImage = UIImageView()
-    private let posterShade = LiveOpeningShadeView()
-    private let textScrim = LiveOpeningScrimView()
+    private let posterShade = OpeningShadeView()
     private let eyebrowPill = UIView()
     private let chip = UIView()
     private let chipLogo = UIImageView()
@@ -306,8 +473,10 @@ final class LiveOpeningLoaderView: UIView {
     private let posterTimes = UILabel()
     private let posterStatus = UILabel()
     private let posterBlock = UIStackView()
+    private let wordsFloor = UILayoutGuide()
+    private let statusFloor = UILayoutGuide()
     /// The line along the bottom edge: B's, and A's while the HUD covers the card.
-    private let edgeLine: LiveOpeningProgressLine
+    private let edgeLine: OpeningProgressLine
     /// « Connexion lente… » where the old label sat, under the spinner,
     /// while the HUD covers the words. The presenter hosts it ABOVE the HUD
     /// (`hostYieldedStatus`): under the HUD's 45 % dim it lost its contrast.
@@ -330,8 +499,8 @@ final class LiveOpeningLoaderView: UIView {
 
     init(accent: UIColor) {
         self.accent = accent
-        cardLine = LiveOpeningProgressLine(accent: accent)
-        edgeLine = LiveOpeningProgressLine(accent: accent)
+        cardLine = OpeningProgressLine(accent: accent)
+        edgeLine = OpeningProgressLine(accent: accent)
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         isHidden = true
@@ -360,13 +529,13 @@ final class LiveOpeningLoaderView: UIView {
 
     // MARK: Content
 
-    func apply(content: LiveOpeningContent, texts: LiveOpeningLoaderTexts) {
-        if LiveOpeningLoaderPolicy.imageKey(content) != shownPosterKey {
+    func apply(content: OpeningContent, texts: OpeningLoaderTexts) {
+        if OpeningLoaderPolicy.imageKey(content) != shownPosterKey {
             // Another channel or programme: its own image or none — the card
             // at once, never the previous channel's poster.
             releasePoster()
         }
-        if content.channelId != self.content?.channelId || content.logoTag != self.content?.logoTag {
+        if content.id != self.content?.id || content.logoTag != self.content?.logoTag {
             setLogo(nil)
         }
         self.content = content
@@ -378,7 +547,11 @@ final class LiveOpeningLoaderView: UIView {
         cardProgramme.text = texts.programmeLine
         cardProgramme.isHidden = texts.programmeLine == nil
         eyebrow.text = texts.eyebrow
-        posterTitle.text = content.programme?.title
+        eyebrowPill.isHidden = texts.eyebrow == nil
+        posterTitle.text = texts.posterTitle
+        // A film or an episode has no logo in memory: no plate, no chip.
+        plate.isHidden = content.kind == .media
+        chip.isHidden = content.kind == .media
         posterTimes.text = texts.timesLine
         posterTimes.isHidden = texts.timesLine == nil
         accessibilityLabel = texts.accessibilityLabel
@@ -386,9 +559,9 @@ final class LiveOpeningLoaderView: UIView {
         renderVariant()
     }
 
-    /// A or B, as `LiveOpeningLoaderPolicy.variant` says for what is shown.
+    /// A or B, as `OpeningLoaderPolicy.variant` says for what is shown.
     private func renderVariant() {
-        let poster = LiveOpeningLoaderPolicy.variant(content: content, shownImage: shownPosterKey) == .programmePoster
+        let poster = OpeningLoaderPolicy.variant(content: content, shownImage: shownPosterKey) == .programmePoster
         self.poster.alpha = poster ? 1 : 0
         cardHolder.alpha = poster ? 0 : 1
         renderYield()
@@ -409,7 +582,7 @@ final class LiveOpeningLoaderView: UIView {
     }
 
     /// B: the programme's image, crossfaded over the card.
-    func showPoster(_ image: UIImage, key: LiveOpeningLoaderPolicy.ImageKey) {
+    func showPoster(_ image: UIImage, key: OpeningLoaderPolicy.ImageKey) {
         // Not stored behind a hidden screen (the alert, a teardown): it
         // would be kept for nothing.
         guard phase == .shown else { return }
@@ -441,10 +614,13 @@ final class LiveOpeningLoaderView: UIView {
         let wordsAlpha: CGFloat = yieldsToHUD ? 0 : 1
         cardStack.alpha = wordsAlpha
         posterBlock.alpha = wordsAlpha
-        textScrim.alpha = wordsAlpha
         edgeLine.alpha = (yieldsToHUD || shownPosterKey != nil) ? 1 : 0
         yieldedStatusPill.alpha = phase == .shown && yieldsToHUD && isSlow ? 1 : 0
     }
+
+    /// The « Connexion lente… » words drawn for this open: VoiceOver
+    /// announces exactly these (a film's wording, not the channel's).
+    var slowText: String? { texts?.slow }
 
     func setSlow(_ slow: Bool) {
         guard slow != isSlow else { return }
@@ -457,7 +633,7 @@ final class LiveOpeningLoaderView: UIView {
         for label in [cardStatus, posterStatus] {
             label.text = isSlow ? texts.slow : texts.opening
             label.textColor = isSlow ? Self.warning
-                : UIColor.white.withAlphaComponent(LiveOpeningLoaderStyle.statusTextAlpha)
+                : UIColor.white.withAlphaComponent(OpeningLoaderStyle.statusTextAlpha)
         }
         yieldedStatus.text = texts.slow
         renderYield()
@@ -545,7 +721,7 @@ final class LiveOpeningLoaderView: UIView {
         // behind the logo — no programme image by definition (owner's brief:
         // « a dark Cinema Glass background tinted from the accent »).
         cardLayer.type = .radial
-        cardLayer.colors = [accent.withAlphaComponent(LiveOpeningLoaderStyle.cardWashAlpha).cgColor,
+        cardLayer.colors = [accent.withAlphaComponent(OpeningLoaderStyle.cardWashAlpha).cgColor,
                             accent.withAlphaComponent(0.08).cgColor,
                             UIColor.clear.cgColor]
         cardLayer.locations = [0, 0.45, 1]
@@ -569,11 +745,11 @@ final class LiveOpeningLoaderView: UIView {
         cardTitle.adjustsFontSizeToFitWidth = true
         cardTitle.minimumScaleFactor = 0.6
         Self.style(cardProgramme, size: tv(30, ios: 15), weight: .regular, style: .subheadline,
-                   alpha: LiveOpeningLoaderStyle.secondaryTextAlpha)
+                   alpha: OpeningLoaderStyle.secondaryTextAlpha)
         cardProgramme.textAlignment = .center
         cardProgramme.numberOfLines = 2
         Self.style(cardStatus, size: tv(24, ios: 13), weight: .medium, style: .footnote,
-                   alpha: LiveOpeningLoaderStyle.statusTextAlpha)
+                   alpha: OpeningLoaderStyle.statusTextAlpha)
         cardStatus.textAlignment = .center
         cardStatus.numberOfLines = 2
 
@@ -621,10 +797,8 @@ final class LiveOpeningLoaderView: UIView {
         posterImage.contentMode = .scaleAspectFill
         posterImage.clipsToBounds = true
         posterShade.translatesAutoresizingMaskIntoConstraints = false
-        textScrim.translatesAutoresizingMaskIntoConstraints = false
         poster.addSubview(posterImage)
         poster.addSubview(posterShade)
-        poster.addSubview(textScrim)
         addSubview(poster)
 
         chip.translatesAutoresizingMaskIntoConstraints = false
@@ -640,17 +814,17 @@ final class LiveOpeningLoaderView: UIView {
         // The channel's name is never cut: the eyebrow wraps.
         eyebrow.numberOfLines = 0
         eyebrow.layer.shadowOpacity = 0
-        Self.pill(eyebrowPill, around: eyebrow, alpha: LiveOpeningLoaderStyle.eyebrowPillAlpha,
+        Self.pill(eyebrowPill, around: eyebrow, alpha: OpeningLoaderStyle.eyebrowPillAlpha,
                   padding: UIEdgeInsets(top: tv(6, ios: 3), left: tv(14, ios: 8), bottom: tv(6, ios: 3), right: tv(14, ios: 8)))
         Self.style(posterTitle, size: tv(64, ios: 28), weight: .bold, style: .title1, alpha: 1)
         posterTitle.numberOfLines = 2
         Self.style(posterTimes, size: tv(30, ios: 15), weight: .regular, style: .subheadline,
-                   alpha: LiveOpeningLoaderStyle.secondaryTextAlpha)
+                   alpha: OpeningLoaderStyle.secondaryTextAlpha)
         posterTimes.numberOfLines = 1
         posterTimes.adjustsFontSizeToFitWidth = true
         posterTimes.minimumScaleFactor = 0.8
         Self.style(posterStatus, size: tv(24, ios: 13), weight: .medium, style: .footnote,
-                   alpha: LiveOpeningLoaderStyle.statusTextAlpha)
+                   alpha: OpeningLoaderStyle.statusTextAlpha)
         posterStatus.numberOfLines = 2
 
         let texts = UIStackView(arrangedSubviews: [eyebrowPill, posterTitle, posterTimes, posterStatus])
@@ -665,6 +839,8 @@ final class LiveOpeningLoaderView: UIView {
         block.spacing = tv(28, ios: 14)
         block.translatesAutoresizingMaskIntoConstraints = false
         poster.addSubview(block)
+        addLayoutGuide(wordsFloor)
+        addLayoutGuide(statusFloor)
 
         let safe = safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -686,11 +862,17 @@ final class LiveOpeningLoaderView: UIView {
             block.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -Self.blockInset),
             block.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -tv(72, ios: 24)),
             block.topAnchor.constraint(greaterThanOrEqualTo: safe.topAnchor, constant: 8),
-            // The scrim runs from a feather above the block to the bottom.
-            textScrim.leadingAnchor.constraint(equalTo: poster.leadingAnchor),
-            textScrim.trailingAnchor.constraint(equalTo: poster.trailingAnchor),
-            textScrim.bottomAnchor.constraint(equalTo: poster.bottomAnchor),
-            textScrim.topAnchor.constraint(equalTo: block.topAnchor, constant: -LiveOpeningScrimView.feather - 8)
+            // The contrast guarantees (`OpeningLoaderStyle`): the words start
+            // below `wordsTopFraction` of the height, the status line below
+            // `statusTopFraction`, where the layer is dark enough on white.
+            wordsFloor.topAnchor.constraint(equalTo: topAnchor),
+            wordsFloor.heightAnchor.constraint(equalTo: heightAnchor,
+                                               multiplier: CGFloat(OpeningLoaderStyle.wordsTopFraction)),
+            statusFloor.topAnchor.constraint(equalTo: topAnchor),
+            statusFloor.heightAnchor.constraint(equalTo: heightAnchor,
+                                                multiplier: CGFloat(OpeningLoaderStyle.statusTopFraction)),
+            block.topAnchor.constraint(greaterThanOrEqualTo: wordsFloor.bottomAnchor),
+            posterStatus.topAnchor.constraint(greaterThanOrEqualTo: statusFloor.bottomAnchor)
         ])
     }
 
@@ -700,7 +882,7 @@ final class LiveOpeningLoaderView: UIView {
         yieldedStatus.textAlignment = .center
         yieldedStatus.numberOfLines = 0
         yieldedStatus.layer.shadowOpacity = 0
-        Self.pill(yieldedStatusPill, around: yieldedStatus, alpha: LiveOpeningLoaderStyle.yieldedStatusPillAlpha,
+        Self.pill(yieldedStatusPill, around: yieldedStatus, alpha: OpeningLoaderStyle.yieldedStatusPillAlpha,
                   padding: UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12))
         yieldedStatusPill.alpha = 0
         yieldedStatusPill.isUserInteractionEnabled = false
@@ -819,48 +1001,26 @@ final class LiveOpeningLoaderView: UIView {
 
 /// B's shade: a light veil at the top, clear through the middle, dark at
 /// the bottom where the text sits.
-private final class LiveOpeningShadeView: UIView {
+private final class OpeningShadeView: UIView {
     override static var layerClass: AnyClass { CAGradientLayer.self }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         guard let gradient = layer as? CAGradientLayer else { return }
-        gradient.colors = [UIColor.black.withAlphaComponent(0.25).cgColor, UIColor.clear.cgColor,
-                           UIColor.black.withAlphaComponent(0.86).cgColor]
-        gradient.locations = [0, 0.35, 1]
+        let surface = UIColor(CinemaColor.surface).resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+        gradient.colors = [surface.withAlphaComponent(OpeningLoaderStyle.layerTopAlpha).cgColor,
+                           surface.withAlphaComponent(OpeningLoaderStyle.layerBottomAlpha).cgColor]
+        gradient.locations = [0, 1]
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not used") }
-}
-
-/// B's local scrim: clear for `feather` points, then black at
-/// `LiveOpeningLoaderStyle.textScrimAlpha` under the words, to the bottom.
-private final class LiveOpeningScrimView: UIView {
-    static let feather: CGFloat = 48
-
-    override static var layerClass: AnyClass { CAGradientLayer.self }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        let dark = UIColor.black.withAlphaComponent(LiveOpeningLoaderStyle.textScrimAlpha).cgColor
-        (layer as? CAGradientLayer)?.colors = [UIColor.clear.cgColor, dark, dark]
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) not used") }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let stop = bounds.height > 0 ? min(1, Self.feather / bounds.height) : 0
-        (layer as? CAGradientLayer)?.locations = [0, NSNumber(value: Double(stop)), 1]
-    }
 }
 
 /// The honest « something is happening » line: an accent segment sweeping a
 /// faint track, with no percentage (nothing measurable splits the wait).
 /// Under Reduce Motion it stands still, the status text saying the rest.
-private final class LiveOpeningProgressLine: UIView {
+private final class OpeningProgressLine: UIView {
     private let segment = UIView()
     private var running = false
     private var sweptWidth: CGFloat = 0
