@@ -430,8 +430,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     // in table mode, alpha 0, the film bar showing them); on iOS the badge,
     // the programme bar and its two times take the scrub bar's row in the
     // regular set and the scrub block in the table set; on tvOS the badge
-    // follows the title and the bar takes `tvScrub`'s row. `openingLabel`
-    // hangs from the spinner, which follows `videoArea` everywhere.
+    // follows the title and the bar takes `tvScrub`'s row. `openingLoader`
+    // (a channel's opening screen) covers `videoArea`, as the spinner follows it.
     private let liveBadge = LiveBadgeLabel()
     private let liveProgress = UIProgressView(progressViewStyle: .default)
     private let liveStartLabel = UILabel()
@@ -445,7 +445,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     #endif
     private let channelLogoView = UIImageView()
     private let programmeLabel = UILabel()
-    private let openingLabel = UILabel()
+    /// A channel's opening screen (`LiveOpeningLoaderView`): replaces the
+    /// spinner while a channel opens; a film keeps the spinner.
+    private lazy var openingLoader = LiveOpeningLoaderView(accent: Self.accentColor())
     /// 0 until a logo lands, with the gap after it (tvOS `contextArtwork` pattern).
     private var channelLogoWidth: NSLayoutConstraint?
     private var channelLogoGap: NSLayoutConstraint?
@@ -978,8 +980,24 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private var liveChannelListLoaded = false
     /// The programme read in flight, then its sleep until the next read.
     private var liveProgrammeTask: Task<Void, Never>?
-    /// The channel an open of which `openingLabel` announces (nil: none).
+    /// The channel an open of which `openingLoader` shows (nil: none).
     private var liveOpening: (id: String, fallbackName: String)?
+    /// What `openingLoader` shows, the viewer's wait it measures, and its
+    /// image / logo / slow-message work — none of it on the open's path.
+    private var openingContent: LiveOpeningContent?
+    private var openingWait: LiveOpeningWait?
+    private var openingSlowAnnounced = false
+    /// The open was confirmed while the screen was up and no picture is
+    /// shown yet: the screen holds until one is (`holdsUntilPicture`).
+    private var openingConfirmedAt: Date?
+    /// Polls libVLC's displayed-picture counter from the confirm on.
+    private var openingHoldTask: Task<Void, Never>?
+    private var openingSlowTask: Task<Void, Never>?
+    /// The programme image being fetched (nil once it landed or failed).
+    private var openingImageInFlight: LiveOpeningLoaderPolicy.ImageKey?
+    private var openingImageTask: Task<Void, Never>?
+    private var openingLogoKey: String?
+    private var openingLogoTask: Task<Void, Never>?
 
     /// Our slot in `RemotePlaystateRouter` (inbound pause / seek / stop from
     /// another Jellyfin session). Handed back on teardown; the router ignores a
@@ -1111,6 +1129,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         defer { installHingeObserver() }
         #endif
         setupSkipButton()
+        // Above every HUD view: the slow line must not sit under its dim.
+        openingLoader.hostYieldedStatus(in: view)
         setupGestures()
         setupReporter()
         startPlayback()
@@ -1119,7 +1139,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             showLiveOpening(of: itemId, fallbackName: titleText)
             refreshLiveProgramme()
         }
-        scheduleHideControls()
+        // A channel's first open shows its opening screen, not the HUD over
+        // it (any tap / press reveals the HUD as ever); VoiceOver keeps it.
+        if LiveOpeningLoaderPolicy.startsWithHUDHidden(isLive: isLive,
+                                                       voiceOverRunning: UIAccessibility.isVoiceOverRunning) {
+            UIView.performWithoutAnimation { hideControlsImmediately() }
+        } else {
+            scheduleHideControls()
+        }
         setupLifecycleObservers()
         // VoiceOver: the player is the whole screen, so the app still drawn
         // behind the `.overFullScreen` presentation must not be reachable by
@@ -1283,6 +1310,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         chapterFetchTask?.cancel()
         liveProgrammeTask?.cancel()
         liveProgrammeTask = nil
+        openingSlowTask?.cancel()
+        openingLogoTask?.cancel()
+        cancelOpeningArtwork()
+        endOpeningHold()
+        openingLoader.hideAtOnce()
         channelLogoTask?.cancel()
         channelLogoTask = nil
         chapterThumbTasks.forEach { $0.cancel() }
@@ -1739,7 +1771,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// off), and the post-seek settle window (`SeekMachine.showSpinner`); also
     /// force-cleared once real frames flow.
     private func setLoading(_ loading: Bool) {
-        updateOpeningLabelVisibility(loading: loading)
+        updateOpeningLoader(loading: loading)
         // `clearLoadingIfOpen` rides the ~4×/s engine tick for the whole film, so
         // without this guard `stopAnimating()` is re-sent thousands of times to an
         // indicator that is already stopped and hidden.
@@ -2953,7 +2985,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             loadingIndicator.centerXAnchor.constraint(equalTo: videoArea.centerXAnchor),
             loadingIndicator.centerYAnchor.constraint(equalTo: videoArea.centerYAnchor)
         ])
-        setupOpeningLabel()
+        setupOpeningLoader()
 
         skipGlyph.translatesAutoresizingMaskIntoConstraints = false
         skipGlyph.tintColor = .white
@@ -4487,6 +4519,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         }
         layoutModePending = false
         layoutMode = mode
+        refreshOpeningLoaderYield()
         let tabletop = mode == .tabletop
         NSLayoutConstraint.deactivate(regularHUDConstraints + tabletopHUDConstraints)
         videoAreaBottom?.isActive = false
@@ -6759,20 +6792,28 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #endif
     }
 
-    /// `openingLabel` announces the open of `channelId` (zap, re-open, first open).
+    /// `openingLoader` shows the open of `channelId` (zap, re-open, first open).
     private func showLiveOpening(of channelId: String, fallbackName: String) {
+        // Said once per wait: the watchdog's silent re-negotiation of the
+        // channel already waited for does not say « Ouverture de … » again.
+        let announces = LiveOpeningLoaderPolicy.announcesOpening(of: channelId, waiting: openingWait)
         liveOpening = (channelId, fallbackName)
-        renderOpeningLabel()
-        // The label is not an element anyone swipes to: say it.
-        announceLive(loc.localized("player.live.opening", liveOpeningTitle((channelId, fallbackName))))
+        endOpeningHold()
+        renderOpeningLoader()
+        // The screen is not an element anyone swipes to: say it.
+        if announces {
+            announceLive(loc.localized("player.live.opening", liveOpeningTitle((channelId, fallbackName))))
+        }
     }
 
     /// The channel an open announces, « number · name » as everywhere else
     /// (`LiveChannelNavigation.title`); the zap's own title while the list
     /// does not know it.
     private func liveOpeningTitle(_ opening: (id: String, fallbackName: String)) -> String {
-        guard let channel = liveChannel(opening.id), !channel.name.isEmpty else { return opening.fallbackName }
-        return LiveChannelNavigation.title(for: channel)
+        // The same source as the screen's own title (`liveOpeningChannel`):
+        // what is said and what is shown never name two channels.
+        LiveOpeningLoaderPolicy.content(channelId: opening.id, fallbackTitle: opening.fallbackName,
+                                        channel: liveOpeningChannel(opening.id), now: Date()).title
     }
 
     /// A live announcement for VoiceOver, QUEUED behind the one being
@@ -6784,15 +6825,61 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             string: text, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
     }
 
-    /// An open has shown its media: nothing left to announce.
+    /// An open has shown its media: nothing left to announce — the opening
+    /// screen fades out over the picture.
     private func endLiveOpening() {
         guard liveOpening != nil else { return }
         liveOpening = nil
-        openingLabel.isHidden = true
+        cancelOpeningArtwork()
+        // The confirm can come up to 1 s before the first frame: the screen
+        // stays until a picture is really up (or a bounded fallback).
+        if openingLoader.isOnScreen { holdOpeningScreenUntilPicture() }
+        updateOpeningLoader(loading: loadingIndicator.isAnimating)
     }
 
     private func liveChannel(_ id: String) -> LiveChannel? {
         liveChannelList.first { $0.id == id }
+    }
+
+    /// Keeps the screen up from the confirm until libVLC has DISPLAYED a
+    /// picture of this media — its counter grown past its value at the
+    /// confirm (a stale count of the previous media cannot pass for it) —
+    /// polled every 50 ms; `voutChanged` was tried first and let the screen
+    /// go one black frame early with Reduce Motion (no fade to hide it).
+    /// Bounded by `pictureFallback`: an audio-only channel never displays one.
+    private func holdOpeningScreenUntilPicture() {
+        let confirmedAt = Date()
+        openingConfirmedAt = confirmedAt
+        openingHoldTask?.cancel()
+        let baseline = player.statistics?.displayedPictures ?? 0
+        openingHoldTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, !self.isTearingDown, self.openingConfirmedAt == confirmedAt else { return }
+                let shown = (self.player.statistics?.displayedPictures ?? 0) > baseline
+                if !LiveOpeningLoaderPolicy.holdsUntilPicture(confirmedAt: confirmedAt, pictureShown: shown, now: Date()) {
+                    if !shown {
+                        logger.info("opening screen: no picture \(LiveOpeningLoaderPolicy.pictureFallback, privacy: .public) s after the open — let go")
+                    }
+                    self.endOpeningHold()
+                    self.updateOpeningLoader(loading: self.loadingIndicator.isAnimating)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+    }
+
+    private func endOpeningHold() {
+        openingConfirmedAt = nil
+        openingHoldTask?.cancel()
+        openingHoldTask = nil
+    }
+
+    /// The channel an open shows: the player's own list, else — a first
+    /// open, before that list's read lands — the « TV » store's, already in
+    /// memory. Never a request.
+    private func liveOpeningChannel(_ id: String) -> LiveChannel? {
+        liveChannel(id) ?? liveFavourites?.store.channels.first { $0.id == id }
     }
 
     // MARK: - Live TV: the channel's favourite star
@@ -7115,7 +7202,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         channelStrip.isHidden = false
         channelStripGuide.isEnabled = true
         renderChannelStrip()
-        renderOpeningLabel()
+        renderOpeningLoader()
         controlsContainer.layoutIfNeeded()
         // A fresh read at each opening (60 s client cache), the list held
         // meanwhile on screen.
@@ -7128,7 +7215,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         channelStripWantsFocus = false
         channelStrip.isHidden = true
         channelStripGuide.isEnabled = false
-        renderOpeningLabel()
+        renderOpeningLoader()
         setNeedsFocusUpdate()
         updateFocusIfNeeded()
     }
@@ -7255,7 +7342,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         liveProgrammeBarHasProgress = progress != nil
         applyLiveProgrammeBarVisibility()
         updateChannelLogo(for: channel)
-        renderOpeningLabel()
+        renderOpeningLoader()
         #if os(iOS)
         refreshTabletopValues()
         #endif
@@ -7331,24 +7418,179 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
     #endif
 
-    private func renderOpeningLabel() {
+    /// Fills the opening screen for the channel being opened from what the
+    /// player holds (`liveOpeningChannel`), then starts — un-awaited, off the
+    /// open's path — its logo and its programme image. Re-run when a list
+    /// read lands (a first open learns its programme then).
+    private func renderOpeningLoader() {
         if let opening = liveOpening {
-            openingLabel.text = loc.localized("player.live.opening", liveOpeningTitle(opening))
+            let now = Date()
+            let content = LiveOpeningLoaderPolicy.content(
+                channelId: opening.id, fallbackTitle: opening.fallbackName,
+                channel: liveOpeningChannel(opening.id), now: now)
+            openingContent = content
+            openingLoader.apply(content: content, texts: openingTexts(for: content, now: now))
+            loadOpeningLogo(content)
+            loadOpeningImage(content)
         }
-        updateOpeningLabelVisibility(loading: loadingIndicator.isAnimating)
+        updateOpeningLoader(loading: loadingIndicator.isAnimating)
     }
 
-    /// Up exactly while a channel opens: the spinner on, nothing shown yet.
-    /// Derived where the spinner is driven (`setLoading`), so no path that
-    /// takes the spinner down — the give-up, the paused release, the
-    /// teardown — can leave the announcement behind.
-    private func updateOpeningLabelVisibility(loading: Bool) {
-        var visible = loading && isLive && !mediaConfirmedOpen && liveOpening != nil
-        #if os(tvOS)
-        // Not over the « Chaînes » strip: it comes back when the strip goes.
-        visible = visible && !channelStripVisible
+    private func openingTexts(for content: LiveOpeningContent, now: Date) -> LiveOpeningLoaderTexts {
+        // The app's language, the device's region (`loc.locale`).
+        let style = Date.FormatStyle(date: .omitted, time: .shortened).locale(loc.locale)
+        let time: (Date) -> String = { $0.formatted(style) }
+        let programme = content.programme
+        let slot = programme.flatMap { LiveOpeningLoaderPolicy.slot($0, time: time) }
+        return LiveOpeningLoaderTexts(
+            eyebrow: "\(loc.localized("player.live.loader.now")) · \(content.title)",
+            programmeLine: programme.map { [$0.title, slot].compactMap { $0 }.joined(separator: " · ") },
+            timesLine: programme.flatMap {
+                LiveOpeningLoaderPolicy.timesLine($0, now: now, time: time, remaining: { [loc] in loc.remainingTime(minutes: $0) })
+            },
+            opening: loc.localized("player.live.loader.opening"),
+            slow: loc.localized("player.live.loader.slow"),
+            accessibilityLabel: loc.localized("player.live.opening", content.title)
+        )
+    }
+
+    /// Up exactly while a channel opens: the spinner on, nothing shown yet,
+    /// no alert. Derived where the spinner is driven (`setLoading`), so no
+    /// path that takes the spinner down — the give-up, the paused release,
+    /// the teardown — can leave the screen behind; the timeshift restart
+    /// (`liveOpening` nil) keeps the bare spinner, as a film does.
+    private func updateOpeningLoader(loading: Bool) {
+        // A film never has the screen: nothing to do on its ~4 ticks a second.
+        guard isLive || openingLoader.isOnScreen || openingWait != nil else { return }
+        let waiting = LiveOpeningLoaderPolicy.isWaiting(
+            loading: loading, isLive: isLive, mediaConfirmedOpen: mediaConfirmedOpen,
+            openingChannelId: liveOpening?.id, alertShowing: errorAlert != nil)
+        let now = Date()
+        // The « Chaînes » strip lives in the HUD: under it the words yield
+        // like under the rest of the HUD — the screen is never taken down
+        // and put back (it popped back at full alpha, its zoom from 1.0).
+        // The hold is cleared by `holdOpeningScreenUntilPicture` once a picture
+        // is up; here it only keeps the screen while it runs.
+        let visible = waiting || (isLive && errorAlert == nil && LiveOpeningLoaderPolicy.holdsUntilPicture(
+            confirmedAt: openingConfirmedAt, pictureShown: false, now: now))
+        let wait = LiveOpeningLoaderPolicy.waitStart(previous: openingWait, waiting: waiting,
+                                                     channelId: liveOpening?.id, now: now)
+        if wait != openingWait {
+            openingWait = wait
+            openingSlowAnnounced = false
+            scheduleOpeningSlowCheck()
+        }
+        let slow = LiveOpeningLoaderPolicy.isSlow(waitingSince: wait?.since, now: now, alertShowing: errorAlert != nil)
+        openingLoader.setSlow(slow)
+        if slow, visible, !openingSlowAnnounced {
+            openingSlowAnnounced = true
+            logger.notice("live open of \(self.liveOpening?.id ?? "?", privacy: .public) slow — « connexion lente » shown")
+            announceLive(loc.localized("player.live.loader.slow"))
+        }
+        if visible { refreshOpeningLoaderYield() }
+        openingLoader.setShown(visible)
+        refreshSpinnerVisibility()
+    }
+
+    /// The opening screen's words step aside under the OVERLAY HUD (its
+    /// transport row and bars ran over the card and the poster's block); the
+    /// table mode's deck sits below the picture's zone and covers nothing.
+    private func refreshOpeningLoaderYield() {
+        var overlayHUD = controlsVisible
+        #if os(iOS)
+        overlayHUD = overlayHUD && layoutMode != .tabletop
         #endif
-        openingLabel.isHidden = !visible
+        openingLoader.setYieldsToHUD(overlayHUD)
+        refreshSpinnerVisibility()
+    }
+
+    /// The spinner hides exactly while the screen's WORDS are drawn (their
+    /// line is the sign then); yielded to the HUD, or gone, the spinner is.
+    private func refreshSpinnerVisibility() {
+        let hidden = LiveOpeningLoaderPolicy.coversSpinner(drawn: openingLoader.isOnScreen,
+                                                           yieldsToHUD: openingLoader.wordsYielded)
+        let alpha: CGFloat = hidden ? 0 : 1
+        if loadingIndicator.alpha != alpha { loadingIndicator.alpha = alpha }
+    }
+
+    /// Re-reads the wait when it turns slow (one timer per wait).
+    private func scheduleOpeningSlowCheck() {
+        openingSlowTask?.cancel()
+        openingSlowTask = nil
+        guard let delay = LiveOpeningLoaderPolicy.slowCheckDelay(waitingSince: openingWait?.since, now: Date()) else { return }
+        openingSlowTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay + 0.05))
+            guard !Task.isCancelled, let self, !self.isTearingDown else { return }
+            self.updateOpeningLoader(loading: self.loadingIndicator.isAnimating)
+        }
+    }
+
+    /// B's image: the airing programme's Primary, at the TV hero's size (so a
+    /// programme the « TV » page showed comes from Nuke's disk cache). Started
+    /// un-awaited; a landing is applied only if it is still this open's
+    /// (`LiveOpeningLoaderPolicy.acceptsImage`) — an overtaken zap's is
+    /// dropped whatever the cancellation did.
+    private func loadOpeningImage(_ content: LiveOpeningContent) {
+        let key = LiveOpeningLoaderPolicy.imageKey(content)
+        guard LiveOpeningLoaderPolicy.requestsImage(
+            key, shown: openingLoader.shownPosterKey, inFlight: openingImageInFlight,
+            openPending: liveOpening != nil && !mediaConfirmedOpen, alertShowing: errorAlert != nil),
+              let key else { return }
+        openingImageTask?.cancel()
+        openingImageInFlight = key
+        let url = imageBuilder.imageURL(itemId: key.programmeId, imageType: .primary,
+                                        maxWidth: ImageURLBuilder.backdropPixelWidth, tag: key.tag)
+        let token = info.authToken
+        openingImageTask = Task { [weak self] in
+            let image = await Self.loadOpeningArtwork(url: url, token: token)
+            guard let self else { return }
+            // Landed or failed: a failure is asked for again at the next render.
+            if self.openingImageInFlight == key { self.openingImageInFlight = nil }
+            guard let image else { return }
+            let pending = self.liveOpening != nil && !self.mediaConfirmedOpen
+            guard LiveOpeningLoaderPolicy.acceptsImage(key, current: self.openingContent, openPending: pending) else {
+                logger.info("opening image of \(key.channelId, privacy: .public) dropped — not this open's any more")
+                return
+            }
+            logger.info("opening image of \(key.channelId, privacy: .public) shown")
+            self.openingLoader.showPoster(image, key: key)
+        }
+    }
+
+    /// The channel's logo for the card and the chip (or its initials).
+    private func loadOpeningLogo(_ content: LiveOpeningContent) {
+        let key = content.logoTag.map { "\(content.channelId)|\($0)" }
+        guard key != openingLogoKey else { return }
+        openingLogoKey = key
+        openingLogoTask?.cancel()
+        openingLogoTask = nil
+        openingLoader.setLogo(nil)
+        guard let key, let tag = content.logoTag else { return }
+        // The HUD's own logo URL (`updateChannelLogo`), byte for byte: one
+        // request for both, the second from Nuke's cache.
+        let url = imageBuilder.imageURL(itemId: content.channelId, imageType: .primary, maxWidth: 120, tag: tag)
+        let token = info.authToken
+        openingLogoTask = Task { [weak self] in
+            let image = await Self.loadOpeningArtwork(url: url, token: token)
+            guard let self, let image, self.openingLogoKey == key else { return }
+            self.openingLoader.setLogo(image)
+        }
+    }
+
+    /// Fetched through Nuke's disk cache and DECODED off the main actor
+    /// (`TrickplayController.loadTile`'s pattern).
+    nonisolated private static func loadOpeningArtwork(url: URL, token: String?) async -> UIImage? {
+        guard let data = await AuthenticatedImageFetch.data(from: url, token: token),
+              let image = UIImage(data: data) else { return nil }
+        return image.preparingForDisplay() ?? image
+    }
+
+    /// The open is over (picture, film, teardown): its artwork work stops.
+    /// The logo key is kept — the next open of the same channel reuses it.
+    private func cancelOpeningArtwork() {
+        openingImageTask?.cancel()
+        openingImageTask = nil
+        openingImageInFlight = nil
     }
 
     /// The view half of `applyLiveMode`. Chapters, « Passer » and the next-up
@@ -7411,7 +7653,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // A film never keeps the « Chaînes » panel / strip.
             closeChannelsSurface()
             liveOpening = nil
-            openingLabel.isHidden = true
+            cancelOpeningArtwork()
+            endOpeningHold()
+            openingLoader.hideAtOnce()
+            refreshSpinnerVisibility()
             liveProgrammeBarHasProgress = false
             for view in [liveProgress, liveStartLabel, liveEndLabel] as [UIView] { view.isHidden = true }
             programmeLabel.text = nil
@@ -7517,32 +7762,20 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
     #endif
 
-    /// « Ouverture de … » under the spinner — which follows `videoArea`, so
-    /// the announcement sits on the picture in every layout. On tvOS it is
-    /// the only word of a zap made with the HUD hidden.
-    private func setupOpeningLabel() {
-        openingLabel.translatesAutoresizingMaskIntoConstraints = false
-        #if os(tvOS)
-        openingLabel.font = .systemFont(ofSize: 26, weight: .semibold)
-        #else
-        openingLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-        #endif
-        openingLabel.textColor = .white
-        openingLabel.textAlignment = .center
-        openingLabel.numberOfLines = 2
-        openingLabel.layer.shadowColor = UIColor.black.cgColor
-        openingLabel.layer.shadowOpacity = 0.6
-        openingLabel.layer.shadowRadius = 6
-        openingLabel.layer.shadowOffset = .zero
-        // An overlay on `view`: never a dead zone for the HUD tap or the pan.
-        openingLabel.isUserInteractionEnabled = false
-        openingLabel.accessibilityTraits = .updatesFrequently
-        openingLabel.isHidden = true
-        view.addSubview(openingLabel)
+    /// A channel's opening screen covers `videoArea` (the picture's zone in
+    /// every layout — table mode's upper half included), right above the
+    /// video and below the HUD, which stays usable over it. Inert to touch
+    /// and focus: an overlay on `view` must never be a dead zone for the HUD
+    /// tap, the pan, or the tvOS up / down zap and Menu.
+    private func setupOpeningLoader() {
+        openingLoader.translatesAutoresizingMaskIntoConstraints = false
+        openingLoader.onHidden = { [weak self] in self?.refreshSpinnerVisibility() }
+        view.insertSubview(openingLoader, aboveSubview: videoView)
         NSLayoutConstraint.activate([
-            openingLabel.topAnchor.constraint(equalTo: loadingIndicator.bottomAnchor, constant: 14),
-            openingLabel.centerXAnchor.constraint(equalTo: videoArea.centerXAnchor),
-            openingLabel.widthAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.widthAnchor, constant: -48)
+            openingLoader.leadingAnchor.constraint(equalTo: videoArea.leadingAnchor),
+            openingLoader.trailingAnchor.constraint(equalTo: videoArea.trailingAnchor),
+            openingLoader.topAnchor.constraint(equalTo: videoArea.topAnchor),
+            openingLoader.bottomAnchor.constraint(equalTo: videoArea.bottomAnchor)
         ])
     }
 
@@ -8474,6 +8707,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         controlsVisible = false
         UIView.animate(withDuration: 0.25) { self.controlsContainer.alpha = 0 }
         controlsContainer.isUserInteractionEnabled = false
+        refreshOpeningLoaderYield()
         #if os(tvOS)
         // The strip lives in the HUD: it goes with it.
         hideChannelStrip()
@@ -8495,6 +8729,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         refreshTimeUI()
         UIView.animate(withDuration: 0.2) { self.controlsContainer.alpha = 1 }
         controlsContainer.isUserInteractionEnabled = true
+        refreshOpeningLoaderYield()
         #if os(tvOS)
         setNeedsFocusUpdate()
         updateFocusIfNeeded()
@@ -9231,6 +9466,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func handleDidBecomeActive() {
+        resumeOpeningScreenAfterBackground()
         guard didBackgroundWhilePlaying else { return }
         didBackgroundWhilePlaying = false
         defer { backgroundedAt = nil }
@@ -9253,6 +9489,18 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             }
             #endif
         }
+    }
+
+    /// Back from the background with the opening screen up (an open spanning
+    /// the trip — a tvOS zap in flight at Home, an iOS open): its sweep and
+    /// zoom start again, and the wait clock restarts (the suspended time is
+    /// not « slow » waiting).
+    private func resumeOpeningScreenAfterBackground() {
+        guard openingLoader.isOnScreen || openingWait != nil else { return }
+        openingLoader.resumeMotion()
+        openingWait = nil
+        openingLoader.setSlow(false)
+        updateOpeningLoader(loading: loadingIndicator.isAnimating)
     }
 
     /// Re-negotiates a FRESH PlaybackInfo (new `ApiKey` + `playSessionId`) for

@@ -156,6 +156,9 @@
 "player.live.close" = "Schließen";
 "player.live.badge" = "LIVE";
 "player.live.opening" = "%@ wird geöffnet …";
+"player.live.loader.now" = "JETZT LÄUFT";
+"player.live.loader.opening" = "Wird geöffnet …";
+"player.live.loader.slow" = "Langsame Verbindung, der Sender kommt gleich …";
 "player.live.zapFailed" = "%@ konnte nicht geöffnet werden";
 "player.live.badge.a11y" = "Live";
 "player.live.previousChannel" = "Vorheriger Sender";

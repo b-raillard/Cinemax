@@ -1,5 +1,7 @@
 import Testing
 import Foundation
+import SwiftUI
+import UIKit
 import JellyfinAPI
 @testable import CinemaxKit
 @testable import Cinemax
@@ -39,6 +41,26 @@ struct LiveChannelTests {
         #expect(mapped.programTitle == "Journal")
         #expect(mapped.programStart == start)
         #expect(mapped.programEnd == end)
+    }
+
+    /// The loader's programme image rides the channel list the player
+    /// already holds: `/LiveTv/Channels` carries the current programme's id
+    /// and Primary tag (bench, 10.11, 11/12).
+    @Test func mapsCurrentProgrammeImage() {
+        var program = BaseItemDto()
+        program.id = "p1"
+        program.name = "Le Grand Voyage"
+        program.imageTags = ["Primary": "ptag"]
+        var dto = BaseItemDto()
+        dto.id = "c1"
+        dto.name = "Banc Direct"
+        dto.currentProgram = program
+        let mapped = LiveChannel(dto: dto)
+        #expect(mapped.programId == "p1")
+        #expect(mapped.programImageTag == "ptag")
+        let bare = channel("c2")
+        #expect(bare.programId == nil)
+        #expect(bare.programImageTag == nil)
     }
 
     @Test func mapsChannelWithoutGuide() {
@@ -1442,4 +1464,307 @@ private final class OutcomeBox {
 @MainActor
 private final class StepBox {
     var values: [AdminLiveTvViewModel.GuideAddStep?] = []
+}
+
+/// The opening screen of a channel (« Carte de chaîne » / « Affiche du
+/// programme »): which variant, which image may still land, when the wait is
+/// slow. Pure — the presenter only applies it.
+@Suite("Live opening loader")
+struct LiveOpeningLoaderTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func channel(
+        _ id: String, name: String = "Canal Ciné", number: String? = "4", logo: String? = nil,
+        programme: String? = "Le Grand Voyage", programmeId: String? = "p-\(UUID().uuidString)",
+        image: String? = "img", start: TimeInterval = -600, end: TimeInterval = 3_000
+    ) -> LiveChannel {
+        var dto = BaseItemDto()
+        dto.id = id
+        dto.name = name
+        dto.channelNumber = number
+        if let logo { dto.imageTags = ["Primary": logo] }
+        if let programme {
+            var program = BaseItemDto()
+            program.id = programmeId
+            program.name = programme
+            program.startDate = now.addingTimeInterval(start)
+            program.endDate = now.addingTimeInterval(end)
+            if let image { program.imageTags = ["Primary": image] }
+            dto.currentProgram = program
+        }
+        return LiveChannel(dto: dto)
+    }
+
+    private func content(_ channel: LiveChannel?, id: String = "c1", at date: Date? = nil) -> LiveOpeningContent {
+        LiveOpeningLoaderPolicy.content(channelId: id, fallbackTitle: "fallback", channel: channel, now: date ?? now)
+    }
+
+    @Test func contentCarriesTheChannelAndItsProgramme() throws {
+        let built = content(channel("c1", logo: "logo1", programmeId: "p1"))
+        #expect(built.channelId == "c1")
+        #expect(built.title == "4 · Canal Ciné")
+        #expect(built.name == "Canal Ciné")
+        #expect(built.logoTag == "logo1")
+        let programme = try #require(built.programme)
+        #expect(programme.id == "p1")
+        #expect(programme.title == "Le Grand Voyage")
+        #expect(programme.imageTag == "img")
+    }
+
+    /// The list can be 60 s stale: an ended programme is never shown, its
+    /// image never asked for — the channel card stands alone.
+    @Test func anEndedProgrammeIsNotShown() {
+        let ended = content(channel("c1", end: -1))
+        #expect(ended.programme == nil)
+        #expect(LiveOpeningLoaderPolicy.imageKey(ended) == nil)
+        #expect(LiveOpeningLoaderPolicy.variant(content: ended, shownImage: nil) == .channelCard)
+    }
+
+    /// Unknown channel (the list not read yet): the zap's own title.
+    @Test func unknownChannelFallsBackToTheTitleItWasOpenedWith() {
+        let built = content(nil, id: "c9")
+        #expect(built.channelId == "c9")
+        #expect(built.title == "fallback")
+        #expect(built.programme == nil)
+        #expect(built.logoTag == nil)
+    }
+
+    @Test func variantIsTheCardUntilTheProgrammesOwnImageHasLanded() throws {
+        let withImage = content(channel("c1", programmeId: "p1"))
+        let key = try #require(LiveOpeningLoaderPolicy.imageKey(withImage))
+        #expect(key == .init(channelId: "c1", programmeId: "p1", tag: "img"))
+        #expect(LiveOpeningLoaderPolicy.variant(content: withImage, shownImage: nil) == .channelCard)
+        #expect(LiveOpeningLoaderPolicy.variant(content: withImage, shownImage: key) == .programmePoster)
+        // A programme without an image, or no programme: the card, always.
+        let noImage = content(channel("c1", image: nil))
+        #expect(LiveOpeningLoaderPolicy.imageKey(noImage) == nil)
+        #expect(LiveOpeningLoaderPolicy.variant(content: noImage, shownImage: key) == .channelCard)
+        let noProgramme = content(channel("c1", programme: nil))
+        #expect(LiveOpeningLoaderPolicy.variant(content: noProgramme, shownImage: key) == .channelCard)
+        // Another channel's image never dresses this one.
+        let other = content(channel("c2", programmeId: "p2"), id: "c2")
+        #expect(LiveOpeningLoaderPolicy.variant(content: other, shownImage: key) == .channelCard)
+    }
+
+    /// A 5-press zap burst: each press opens another channel; only the image
+    /// of the channel FINALLY headed to may land — the four overtaken ones
+    /// arrive late and are dropped.
+    @Test func aBurstKeepsOnlyTheFinalChannelsImage() throws {
+        let contents = (1...5).map { index in
+            content(channel("c\(index)", programmeId: "p\(index)", image: "i\(index)"), id: "c\(index)")
+        }
+        let keys = try contents.map { try #require(LiveOpeningLoaderPolicy.imageKey($0)) }
+        let final = contents[4]
+        for key in keys.dropLast() {
+            #expect(!LiveOpeningLoaderPolicy.acceptsImage(key, current: final, openPending: true))
+        }
+        #expect(LiveOpeningLoaderPolicy.acceptsImage(keys[4], current: final, openPending: true))
+    }
+
+    @Test func anImageLandingAfterThePictureIsDropped() throws {
+        let opening = content(channel("c1", programmeId: "p1"))
+        let key = try #require(LiveOpeningLoaderPolicy.imageKey(opening))
+        #expect(!LiveOpeningLoaderPolicy.acceptsImage(key, current: opening, openPending: false))
+        #expect(!LiveOpeningLoaderPolicy.acceptsImage(key, current: nil, openPending: true))
+    }
+
+    /// The programme changed on the channel while its old image was loading
+    /// (a re-read at the boundary): the old programme's picture is dropped.
+    @Test func anImageOfTheProgrammeThatEndedIsDropped() throws {
+        let before = content(channel("c1", programmeId: "p1", image: "i1"))
+        let after = content(channel("c1", programmeId: "p2", image: "i2"))
+        let oldKey = try #require(LiveOpeningLoaderPolicy.imageKey(before))
+        #expect(!LiveOpeningLoaderPolicy.acceptsImage(oldKey, current: after, openPending: true))
+    }
+
+    /// « Connexion lente… »: above every normal open (≤ 6.9 s from the tap on
+    /// the bench, 12–14 s on a 5 s-GOP channel), long before « La chaîne ne
+    /// répond plus » (two 25 s watchdogs), and never beside the alert.
+    @Test func slowMessageAppearsOnlyPastTheThreshold() {
+        #expect(LiveOpeningLoaderPolicy.slowAfter == 15)
+        #expect(LiveOpeningLoaderPolicy.slowAfter < LivePlaybackPolicy.liveFirstOpenTimeout)
+        let since = now
+        #expect(!LiveOpeningLoaderPolicy.isSlow(waitingSince: since, now: now.addingTimeInterval(7), alertShowing: false))
+        #expect(!LiveOpeningLoaderPolicy.isSlow(waitingSince: since, now: now.addingTimeInterval(14.9), alertShowing: false))
+        #expect(LiveOpeningLoaderPolicy.isSlow(waitingSince: since, now: now.addingTimeInterval(15), alertShowing: false))
+        #expect(LiveOpeningLoaderPolicy.isSlow(waitingSince: since, now: now.addingTimeInterval(40), alertShowing: false))
+        #expect(!LiveOpeningLoaderPolicy.isSlow(waitingSince: since, now: now.addingTimeInterval(40), alertShowing: true))
+        #expect(!LiveOpeningLoaderPolicy.isSlow(waitingSince: nil, now: now, alertShowing: false))
+        #expect(LiveOpeningLoaderPolicy.slowCheckDelay(waitingSince: since, now: now.addingTimeInterval(5)) == 10)
+        #expect(LiveOpeningLoaderPolicy.slowCheckDelay(waitingSince: since, now: now.addingTimeInterval(20)) == nil)
+    }
+
+    /// The slow clock is the VIEWER's wait for one channel: the watchdog's
+    /// silent re-negotiation of the same channel keeps it (no blink at 25 s);
+    /// another channel, or the loader coming down (picture, alert), restarts it.
+    @Test func theWaitClockFollowsTheViewersWait() {
+        let first = LiveOpeningLoaderPolicy.waitStart(previous: nil, waiting: true, channelId: "c1", now: now)
+        #expect(first == LiveOpeningWait(channelId: "c1", since: now))
+        let later = now.addingTimeInterval(26)
+        #expect(LiveOpeningLoaderPolicy.waitStart(previous: first, waiting: true, channelId: "c1", now: later) == first)
+        #expect(LiveOpeningLoaderPolicy.waitStart(previous: first, waiting: true, channelId: "c2", now: later)
+                == LiveOpeningWait(channelId: "c2", since: later))
+        #expect(LiveOpeningLoaderPolicy.waitStart(previous: first, waiting: false, channelId: "c1", now: later) == nil)
+        #expect(LiveOpeningLoaderPolicy.waitStart(previous: first, waiting: true, channelId: nil, now: later) == nil)
+    }
+
+    /// A film keeps today's spinner: the opening screen is a CHANNEL's, and
+    /// only while its open is pending — not a timeshift restart (no opening
+    /// announced), not once the media is confirmed, not beside the alert.
+    @Test func onlyAPendingChannelOpenShowsTheScreen() {
+        func waiting(loading: Bool = true, live: Bool = true, open: Bool = false,
+                     channel: String? = "c1", alert: Bool = false) -> Bool {
+            LiveOpeningLoaderPolicy.isWaiting(loading: loading, isLive: live, mediaConfirmedOpen: open,
+                                              openingChannelId: channel, alertShowing: alert)
+        }
+        #expect(waiting())
+        #expect(!waiting(live: false))
+        #expect(!waiting(live: false, channel: nil))
+        #expect(!waiting(channel: nil))
+        #expect(!waiting(open: true))
+        #expect(!waiting(loading: false))
+        #expect(!waiting(alert: true))
+    }
+
+    /// The screen fades only over a REAL picture: the confirm (a length, a
+    /// moving clock) can come up to 1 s before the first frame. An audio-only
+    /// channel never gets a picture: a bounded fallback lets the screen go.
+    @Test func theScreenHoldsUntilAPictureIsShown() {
+        let confirmed = now
+        #expect(LiveOpeningLoaderPolicy.pictureFallback == 1.5)
+        #expect(LiveOpeningLoaderPolicy.holdsUntilPicture(confirmedAt: confirmed, pictureShown: false,
+                                                          now: confirmed.addingTimeInterval(0.4)))
+        #expect(!LiveOpeningLoaderPolicy.holdsUntilPicture(confirmedAt: confirmed, pictureShown: true,
+                                                           now: confirmed.addingTimeInterval(0.4)))
+        #expect(!LiveOpeningLoaderPolicy.holdsUntilPicture(confirmedAt: confirmed, pictureShown: false,
+                                                           now: confirmed.addingTimeInterval(1.5)))
+        #expect(!LiveOpeningLoaderPolicy.holdsUntilPicture(confirmedAt: nil, pictureShown: false, now: confirmed))
+    }
+
+    /// A channel's first open starts with the HUD hidden so the screen is
+    /// what the viewer sees; VoiceOver keeps it up (it never auto-hides
+    /// there); a film is unchanged.
+    @Test func aChannelsFirstOpenStartsWithTheHUDHidden() {
+        #expect(LiveOpeningLoaderPolicy.startsWithHUDHidden(isLive: true, voiceOverRunning: false))
+        #expect(!LiveOpeningLoaderPolicy.startsWithHUDHidden(isLive: true, voiceOverRunning: true))
+        #expect(!LiveOpeningLoaderPolicy.startsWithHUDHidden(isLive: false, voiceOverRunning: false))
+    }
+
+    /// The spinner is hidden exactly while the screen's words are on screen;
+    /// yielded to the HUD (or gone), the spinner is the activity sign.
+    @Test func theSpinnerHidesOnlyBehindTheWords() {
+        #expect(LiveOpeningLoaderPolicy.coversSpinner(drawn: true, yieldsToHUD: false))
+        #expect(!LiveOpeningLoaderPolicy.coversSpinner(drawn: true, yieldsToHUD: true))
+        #expect(!LiveOpeningLoaderPolicy.coversSpinner(drawn: false, yieldsToHUD: false))
+    }
+
+    /// One « Ouverture de … » per wait: the watchdog's silent re-negotiation
+    /// of the channel already waited for says nothing again.
+    @Test func theOpeningIsAnnouncedOncePerWait() {
+        let wait = LiveOpeningWait(channelId: "c1", since: now)
+        #expect(LiveOpeningLoaderPolicy.announcesOpening(of: "c1", waiting: nil))
+        #expect(!LiveOpeningLoaderPolicy.announcesOpening(of: "c1", waiting: wait))
+        #expect(LiveOpeningLoaderPolicy.announcesOpening(of: "c2", waiting: wait))
+    }
+
+    /// An image is asked for once per key, never while it is shown or in
+    /// flight, never once the open is over or behind the alert; a failed
+    /// fetch (nothing shown, nothing in flight) is asked for again.
+    @Test func theProgrammeImageIsRequestedOnlyWhenUseful() {
+        let key = LiveOpeningLoaderPolicy.ImageKey(channelId: "c1", programmeId: "p1", tag: "t")
+        func asks(shown: LiveOpeningLoaderPolicy.ImageKey? = nil, inFlight: LiveOpeningLoaderPolicy.ImageKey? = nil,
+                  pending: Bool = true, alert: Bool = false, key requested: LiveOpeningLoaderPolicy.ImageKey? = nil) -> Bool {
+            LiveOpeningLoaderPolicy.requestsImage(requested ?? key, shown: shown, inFlight: inFlight,
+                                                  openPending: pending, alertShowing: alert)
+        }
+        #expect(asks())
+        #expect(!asks(shown: key))
+        #expect(!asks(inFlight: key))
+        #expect(!asks(pending: false))
+        #expect(!asks(alert: true))
+        #expect(!LiveOpeningLoaderPolicy.requestsImage(nil, shown: nil, inFlight: nil, openPending: true, alertShowing: false))
+        let other = LiveOpeningLoaderPolicy.ImageKey(channelId: "c2", programmeId: "p2", tag: "t")
+        #expect(asks(inFlight: other, key: key))
+    }
+
+    @Test func timesLineReadsTheSlotAndWhatIsLeft() {
+        let programme = LiveOpeningProgramme(id: "p", title: "T", start: now.addingTimeInterval(-600),
+                                             end: now.addingTimeInterval(3_090), imageTag: nil)
+        let line = LiveOpeningLoaderPolicy.timesLine(programme, now: now, time: { $0 == programme.start ? "20:15" : "21:50" },
+                                                     remaining: { "\($0) min" })
+        #expect(line == "20:15 – 21:50 · 52 min")
+        let open = LiveOpeningProgramme(id: "p", title: "T", start: nil, end: nil, imageTag: nil)
+        #expect(LiveOpeningLoaderPolicy.timesLine(open, now: now, time: { _ in "x" }, remaining: { "\($0)" }) == nil)
+        let lastSeconds = LiveOpeningProgramme(id: "p", title: "T", start: now.addingTimeInterval(-60),
+                                               end: now.addingTimeInterval(20), imageTag: nil)
+        #expect(LiveOpeningLoaderPolicy.remainingMinutes(until: lastSeconds.end, now: now) == 1)
+        #expect(LiveOpeningLoaderPolicy.remainingMinutes(until: now.addingTimeInterval(-1), now: now) == nil)
+    }
+}
+
+/// The opening screen's words on the WORST image — pure white — for every
+/// accent: 4.5:1 for iOS's small text (tvOS needs 3:1 at its sizes, so the
+/// same bar covers it). Reads the real tokens (`AccentOption.palette`,
+/// `CinemaColor.warning`) and the screen's own numbers
+/// (`LiveOpeningLoaderStyle`), so an edit of either is what fails.
+@MainActor
+@Suite("Live opening loader contrast")
+struct LiveOpeningLoaderContrastTests {
+    private func darkHex(_ color: Color) -> UInt {
+        let resolved = UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        resolved.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        func byte(_ v: CGFloat) -> UInt { UInt((min(max(v, 0), 1) * 255).rounded()) }
+        return byte(red) << 16 | byte(green) << 8 | byte(blue)
+    }
+
+    /// `top` at `opacity` composited over an opaque `bottom`.
+    private func over(_ top: UInt, _ opacity: Double, on bottom: UInt) -> UInt {
+        [16, 8, 0].reduce(0) { result, shift in
+            let t = Double((top >> UInt(shift)) & 0xFF), b = Double((bottom >> UInt(shift)) & 0xFF)
+            return result | UInt((t * opacity + b * (1 - opacity)).rounded()) << UInt(shift)
+        }
+    }
+
+    private func ratio(_ a: UInt, _ b: UInt) -> Double {
+        AccentLabelContrast.contrast(AccentLabelContrast.luminance(hex: a), AccentLabelContrast.luminance(hex: b))
+    }
+
+    @Test("B's words read on a white programme image, every accent")
+    func posterWordsReadOnWhite() {
+        let style = LiveOpeningLoaderStyle.self
+        let ground = over(0x000000, style.textScrimAlpha, on: 0xFFFFFF)
+        let white: UInt = 0xFFFFFF
+        #expect(ratio(white, ground) >= 4.5, "title: \(ratio(white, ground))")
+        let secondary = over(white, style.secondaryTextAlpha, on: ground)
+        #expect(ratio(secondary, ground) >= 4.5, "times: \(ratio(secondary, ground))")
+        let status = over(white, style.statusTextAlpha, on: ground)
+        #expect(ratio(status, ground) >= 4.5, "status: \(ratio(status, ground))")
+        let warning = darkHex(CinemaColor.warning)
+        #expect(ratio(warning, ground) >= 4.5, "slow: \(ratio(warning, ground))")
+        let pill = over(0x000000, style.eyebrowPillAlpha, on: ground)
+        for option in AccentOption.cyclingCases {
+            let accent = option.palette.accentDark
+            #expect(ratio(accent, pill) >= 4.5, "eyebrow \(option): \(ratio(accent, pill))")
+        }
+    }
+
+    @Test("the slow line beside the spinner reads on a white image")
+    func yieldedSlowLineReadsOnWhite() {
+        let pill = over(0x000000, LiveOpeningLoaderStyle.yieldedStatusPillAlpha, on: 0xFFFFFF)
+        let warning = darkHex(CinemaColor.warning)
+        #expect(ratio(warning, pill) >= 4.5, "\(ratio(warning, pill))")
+    }
+
+    @Test("A's words read on the accent wash, every accent")
+    func cardWordsReadOnTheWash() {
+        let style = LiveOpeningLoaderStyle.self
+        let warning = darkHex(CinemaColor.warning)
+        for option in AccentOption.cyclingCases {
+            let ground = over(option.palette.accentDark, style.cardWashAlpha, on: 0x0E0E0E)
+            let status = over(0xFFFFFF, style.statusTextAlpha, on: ground)
+            #expect(ratio(status, ground) >= 4.5, "status \(option): \(ratio(status, ground))")
+            #expect(ratio(warning, ground) >= 4.5, "slow \(option): \(ratio(warning, ground))")
+        }
+    }
 }

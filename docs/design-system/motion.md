@@ -99,6 +99,7 @@ Added 2026-11-14 (spec `docs/superpowers/specs/2026-11-14-interface-animations-d
 | `overlaySlide` / `overlaySlideOut` / `overlaySlideDistance` | 0.3 s / 0.2 s / 26 pt | the player's skip button |
 | `glyphCrossfade` | 0.2 s | iOS HUD play/pause |
 | `countdownTick` | 0.25 s | next-up countdown number |
+| `loaderFadeOut` / `loaderCrossfade` / `loaderPosterZoom` (+ `loaderPosterZoomScale`) / `loaderSweep` | 0.45 s / 0.5 s / 16 s to 1.08× / 1.4 s | a channel's opening screen (`LiveOpeningLoaderView`): fade over the first picture, card → poster, the poster's slow zoom (off under Reduce Motion), the indeterminate line (still under Reduce Motion) |
 
 Don't invent new durations unless you have a specific reason. Match what's next to you on the screen.
 
