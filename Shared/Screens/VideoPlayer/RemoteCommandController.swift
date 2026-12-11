@@ -3,7 +3,7 @@ import MediaPlayer
 /// Drives the system's prev/next track and play/pause buttons in the native
 /// HUD (Lock Screen, Control Center, Siri Remote on tvOS). Mirrors the
 /// sub-controller pattern already used by `PlaybackReporter` /
-/// `SkipSegmentController` / `SleepTimerController`: presenter retains a
+/// `NowPlayingInfoController`: presenter retains a
 /// single instance per session, `attach` on play / episode-nav,
 /// `detach` on cleanup.
 ///

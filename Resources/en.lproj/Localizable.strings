@@ -133,7 +133,6 @@
 "sleep.45" = "45 minutes";
 "sleep.60" = "1 hour";
 "sleep.90" = "1 hour 30 minutes";
-"sleep.indicator" = "Sleep in %@";
 "sleep.prompt.title" = "Still watching?";
 "sleep.prompt.subtitle" = "Your sleep timer ended.";
 "sleep.prompt.keepWatching" = "Keep watching";
@@ -143,8 +142,6 @@
 
 "playback.error.title" = "Couldn't play this video";
 "playback.error.generic" = "Something went wrong while loading the stream. Try again or check your Jellyfin server.";
-"playback.error.network" = "The connection to your server was lost. Check your network and retry.";
-"playback.error.transcode" = "The server couldn't transcode this file. Check your server's transcoding settings.";
 "playback.error.close" = "Close";
 "playback.error.damaged.title" = "Damaged file";
 "playback.error.damaged.message" = "This file seems damaged around %@: playback always stops at that point. Try resuming a little further on, or replace the file on the server.";
@@ -866,7 +863,6 @@
 
 "settings.debug" = "Debug";
 "settings.debug.fastSleepTimer" = "Fast sleep timer (15 s)";
-"settings.debug.skipToEnd" = "Skip-to-end button";
 "settings.debug.simulateTabletop" = "Simulate table mode (iPhone Duo)";
 "settings.debug.exportDiagnostics" = "Export diagnostics";
 "settings.debug.exportDiagnostics.subtitle" = "Last 30 minutes of this session's log, tokens removed";
@@ -879,7 +875,6 @@
 "settings.debug.metricKit.summary" = "Crashes: %d · Hangs: %d · Metrics: %d";
 "settings.debug.metricKit.none" = "No report received yet";
 "settings.debug.diagnostics.footer" = "The report holds this session's log and the MetricKit reports, with access tokens removed. Nothing leaves the device unless you share it. MetricKit delivers its reports to TestFlight and App Store builds only, at most once every 24 hours.";
-"debug.skipToEnd" = "⏭ Skip to end (Debug)";
 "settings.interface" = "Interface";
 "settings.playback" = "Playback";
 "settings.liveTv" = "Live TV (beta)";
@@ -926,7 +921,6 @@
 "settings.autoPlayNextEpisode" = "Auto-play Next Episode";
 "settings.autoSkipIntro" = "Auto-skip Intro";
 "settings.autoSkipCredits" = "Auto-skip Credits";
-"settings.forceNativeAVPlayer" = "Use Native Player";
 "settings.systemSettings" = "System Settings";
 "settings.version" = "Version %@";
 "settings.deviceName" = "Device Name";
@@ -1106,8 +1100,6 @@
 "accessibility.clearRecentSearches" = "Clear recent searches";
 "accessibility.searchAgainFor" = "Search again for %@";
 "accessibility.stopVoiceSearch" = "Stop voice search";
-"accessibility.previousEpisode" = "Previous episode";
-"accessibility.nextEpisode" = "Next episode";
 
 // MARK: - Easter eggs
 
@@ -1234,8 +1226,6 @@
 "syncplay.leaveConfirm.message" = "Closing the player takes you out of the session. The other participants will carry on without you.";
 "syncplay.leaveConfirm.leave" = "Leave session";
 "syncplay.lobby.leaveConfirm.message" = "Going back takes you out of the session. The other participants will carry on without you.";
-"syncplay.needsVLC" = "Watch Together only works with the VLC player. Turn off \"Native player\" in Settings → Playback.";
-"syncplay.needsVLC.footnote" = "\"Native player\" is on: to join a session, turn it off in Settings → Playback.";
 
 // MARK: - Continue Watching & detail UX
 "home.continueWatching.remove" = "Remove from Continue Watching";

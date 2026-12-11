@@ -11,7 +11,7 @@ import JellyfinAPI
 /// reads it.
 ///
 /// Both toggles are OPT-IN (default off, Settings → Playback): with them off
-/// every input maps to `.none` and the presenters behave exactly as before.
+/// every input maps to `.none` and the player behaves exactly as before.
 ///
 /// Three refusals are load-bearing:
 /// - **paused**: a paused playhead sitting in the intro is not "watching the
@@ -31,8 +31,8 @@ import JellyfinAPI
 /// before the end (measured 2026-09-04); handing off there left those minutes
 /// unwatched and reported the stop at the outro's start. Outside the cap, and
 /// without a next episode, it seeks to the segment's end like an intro — what
-/// the engine does with auto-play off, and what the native player always does
-/// — and the ordinary end-of-playback path takes over.
+/// the engine does with auto-play off — and the ordinary end-of-playback path
+/// takes over.
 nonisolated enum AutoSkipPolicy {
     enum Action: Equatable {
         case none
@@ -83,7 +83,7 @@ nonisolated enum AutoSkipPolicy {
     }
 }
 
-/// The two toggles, read once per media open by each presenter.
+/// The two toggles, read once per media open by the player.
 ///
 /// Read through `object(forKey:)`, not `bool(forKey:)`: an absent key must
 /// resolve to the documented default, and `bool(forKey:)` reads absent as

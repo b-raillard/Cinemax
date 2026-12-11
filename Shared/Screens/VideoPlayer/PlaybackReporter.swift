@@ -1,4 +1,4 @@
-import AVFoundation
+import Foundation
 import CinemaxKit
 
 /// Owns the Jellyfin playback-reporting contract:
@@ -28,13 +28,11 @@ final class PlaybackReporter {
     struct Context {
         let itemId: String
         let info: PlaybackInfo
-        let player: AVPlayer?
     }
 
     typealias ContextProvider = @MainActor () -> Context?
-    /// Engine-agnostic playback position. `AVPlayer` path leaves this nil and
-    /// the reporter reads `Context.player`; the VLC path injects this closure
-    /// so the same reporter works without an `AVPlayer`.
+    /// The engine's playback position, injected by the player (VLC). With
+    /// none, the reporter has no position to report (`currentState` is nil).
     typealias TimeSource = @MainActor () -> (seconds: Double, isPaused: Bool)
     /// A resume position that was asked for and that the engine has not
     /// reached yet (`nil` once it has, or when there is none).
@@ -138,17 +136,12 @@ final class PlaybackReporter {
         self.pendingResume = pendingResume
     }
 
-    /// Current (positionSeconds, isPaused) from the injected time source if
-    /// present, else from the AVPlayer in `Context` — with a pending resume
-    /// position taking precedence over the engine (see `reportableSeconds`).
+    /// Current (positionSeconds, isPaused) from the injected time source, or
+    /// nil without one — with a pending resume position taking precedence over
+    /// the engine (see `reportableSeconds`).
     private func currentState(_ ctx: Context) -> (seconds: Double, isPaused: Bool)? {
-        let engine: (seconds: Double, isPaused: Bool)
-        if let timeSource {
-            engine = timeSource()
-        } else {
-            guard let player = ctx.player else { return nil }
-            engine = (player.currentTime().seconds, player.rate == 0)
-        }
+        guard let timeSource else { return nil }
+        let engine = timeSource()
         return (Self.reportableSeconds(engineSeconds: engine.seconds, pendingResumeSeconds: pendingResume?()),
                 engine.isPaused)
     }
@@ -157,8 +150,8 @@ final class PlaybackReporter {
     ///
     /// **Until the engine has reached the resume position it was asked for, the
     /// report carries THAT position, never the engine's.** Before the media is
-    /// open — or before the resume seek has landed — the engine reads 0 (or NaN
-    /// on AVPlayer, which `positionTicks` also maps to 0), and Jellyfin persists
+    /// open — or before the resume seek has landed — the engine reads 0, and
+    /// Jellyfin persists
     /// `PositionTicks` from every progress AND stop report. So closing the
     /// player during the loading spinner, or on « Lecture impossible », used to
     /// write 0 over a resume point at 1 h 20: the film went back to the start
@@ -201,13 +194,10 @@ final class PlaybackReporter {
     ///
     /// `Int(seconds * 10_000_000)` **traps** ("Double value cannot be converted
     /// to Int because it is either infinite or NaN") the moment the source
-    /// isn't finite — and `AVPlayer.currentTime()` is exactly that whenever no
-    /// item is attached: `NativeVideoPresenter.present` builds
-    /// `AVPlayer(playerItem: nil)` and only hands it the item after an async
-    /// audio-session hop, so a dismiss (`reportStop`) or a background
-    /// (`reportBackgroundProgress`) inside that window crashed. Same trap class
-    /// as the `Int32(clamping:)` conversions in `VLCStreamPresenter`:
-    /// non-finite ⇒ 0, out of `Int` range ⇒ clamped, negative ⇒ 0.
+    /// isn't finite (the removed AVPlayer engine read NaN before its item was
+    /// attached, and a dismiss in that window crashed). Same trap class as the
+    /// `Int32(clamping:)` conversions in `VLCStreamPresenter`: non-finite ⇒ 0,
+    /// out of `Int` range ⇒ clamped, negative ⇒ 0.
     nonisolated static func positionTicks(fromSeconds seconds: Double) -> Int {
         guard seconds.isFinite else { return 0 }
         let ticks = (seconds * 10_000_000).rounded()
@@ -396,7 +386,7 @@ final class PlaybackReporter {
 
     /// Background entry: app moved to background. Always reports `isPaused: true`
     /// regardless of player rate, so the server shows a paused state even if the
-    /// AVPlayer is still technically playing audio.
+    /// engine is still technically playing audio.
     func reportBackgroundProgress() {
         guard let ctx = context(), let state = currentState(ctx) else { return }
         lastReportedPaused = true

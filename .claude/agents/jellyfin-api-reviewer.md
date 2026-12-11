@@ -12,14 +12,14 @@ You are a Jellyfin API reviewer for the Cinemax codebase. The API layer has a de
 2. The protocol family lives at `Packages/CinemaxKit/Sources/CinemaxKit/Networking/APIClientProtocol.swift`:
    `APIClientProtocol = ServerAPI & AuthAPI & LibraryAPI & PlaybackAPI & AdminAPI & SyncPlayAPI`.
 3. `JellyfinAPIClient` is wrapped with `NSLock` + `nonisolated(unsafe)` for Sendable. All Jellyfin SDK calls go through the locked methods on `JellyfinAPIClient` and its `+Admin` / `+Library` / `+Playback` extensions — never via `apiClient.client.*` from outside.
-4. Device profiles are split: `.vlc` → `buildVLCDeviceProfile` (broad DirectPlay, no transcode), `.native` → `buildAppleDeviceProfile` (AVKit-safe). API default is `.native`.
+4. One engine, VLC (the native AVPlayer one was removed, 2026-12): `getPlaybackInfo` takes no `engine:`; it negotiates `buildVLCDeviceProfile` (broad DirectPlay, no transcode), or `buildVLCTranscodeProfile` when `PlaybackNegotiationPolicy` forces a transcode.
 
 ## Rules to enforce
 
 ### Protocol slicing
 
 - Leaf controllers must take **the narrowest slice they need**:
-  - `PlaybackReporter`, `SkipSegmentController`, `ChapterController` → `any PlaybackAPI`
+  - `PlaybackReporter` → `any PlaybackAPI`; `NowPlayingInfoController` → `any LibraryAPI`
   - `SyncPlayController` → `any SyncPlayAPI`
   - Screen view models needing multiple domains → `APIClientProtocol`
 - Flag a controller that takes the full `APIClientProtocol` when it touches only one domain — that broadens the surface, complicates mocking, and obscures intent.
@@ -40,8 +40,8 @@ You are a Jellyfin API reviewer for the Cinemax codebase. The API layer has a de
 
 ### DeviceProfile + PlaybackInfo
 
-- `getPlaybackInfo(... engine:)` API default is `.native`. Changing the default is a behavior change across every call site — flag it unless the PR description justifies it.
-- `buildAppleDeviceProfile` HLS transcode targets: **must NOT include `mpeg4`** (Jellyfin injects `mpeg4-*` URL params AVFoundation rejects → `-12881`). Allowed: `hevc,h264`.
+- Flag any re-introduced engine choice (an `engine:` parameter, a second device profile, a setting read at negotiation): VLC is the only engine.
+- The VLC transcode targets: **must NOT include `mpeg4`** (locked by `DeviceProfileTests`; the AVFoundation reason first written for it went with the native engine — a change needs a libVLC measurement). Allowed: `hevc,h264`.
 - `buildVLCDeviceProfile`: single broad `DirectPlayProfile`, **no container restriction** (yields `/Videos/{id}/stream?static=true`). Flag a VLC profile that adds container filtering or a transcode profile — that defeats the MKV/DV fix.
 
 ### 401 / session expiry
@@ -70,7 +70,7 @@ You are a Jellyfin API reviewer for the Cinemax codebase. The API layer has a de
    grep -rnE 'any APIClientProtocol|any (Server|Auth|Library|Playback|Admin|SyncPlay)API' Shared Packages
    grep -rnE 'apiClient\.client\.' Shared
    grep -rnE 'AdminAPI|isAdministrator' Shared
-   grep -rnE 'getPlaybackInfo|buildAppleDeviceProfile|buildVLCDeviceProfile' Shared Packages
+   grep -rnE 'getPlaybackInfo|buildVLCDeviceProfile|buildVLCTranscodeProfile' Shared Packages
    grep -rnE 'mpeg4' Packages/CinemaxKit
    ```
 4. For each candidate, classify: slicing OK / privilege OK / lock OK, or violation.

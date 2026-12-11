@@ -208,12 +208,16 @@ struct AppNavigation: View {
     /// Once per process — see `AppLanguage.settleStoredLanguage`.
     private static let settleLanguage: Void = AppLanguage.settleStoredLanguage()
 
+    /// Once per process — see `RetiredSettings`.
+    private static let clearRetiredSettings: Void = RetiredSettings.clear(in: .standard)
+
     init() {
         _ = Self.configurePipeline
         // Before anything renders: a fresh install takes the device's
         // language, an upgraded one keeps the French it has been reading
         // (offered its device's language in « Quoi de neuf » instead).
         _ = Self.settleLanguage
+        _ = Self.clearRetiredSettings
         #if os(iOS)
         _ = Self.registerMetricKit
         #endif

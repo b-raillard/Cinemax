@@ -137,12 +137,12 @@ struct EpisodeNavigationTests {
     /// type, not by this test: `EpisodeNavigator` is non-`async` and
     /// `buildEpisodeNavigation` takes no API client, so no negotiation can
     /// happen here even by accident. It used to negotiate `PlaybackInfo` with
-    /// the default (`.native`) device profile, which can only ever be right for
-    /// one engine — the VLC path discarded that result and re-negotiated,
+    /// the native AVPlayer engine's device profile (that engine is gone) — the
+    /// VLC path discarded that result and re-negotiated,
     /// paying an extra `getItem` + PlaybackInfo round-trip on every episode
     /// transition AND orphaning the live stream that negotiation opened
     /// (`isAutoOpenLiveStream`, never referenced by any stop report). Each
-    /// presenter owns its own negotiation now.
+    /// player owns its own negotiation now.
     @Test("navigator resolves a target's neighbors, nil for unknown ids")
     func navigatorResolvesTarget() {
         let nav = buildEpisodeNavigation(for: "ep-1", in: episodes).navigator

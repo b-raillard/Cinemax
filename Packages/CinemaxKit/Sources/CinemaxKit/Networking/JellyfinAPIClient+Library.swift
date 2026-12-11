@@ -1023,7 +1023,7 @@ extension JellyfinAPIClient {
     /// Returns `[]` — without touching the network — below
     /// `ServerVersion.mediaSegments` and while the version hasn't been learned
     /// yet, the same shape as `getItemUserData`. An empty list is already what
-    /// the sole consumer (`SkipSegmentController`) treats as "no skip buttons",
+    /// the sole consumer (`VLCStreamPresenter`'s skip button) treats as "no skip buttons",
     /// which is also what a 10.9 server's 404 produced: the gate removes a
     /// failed request and a log line per playback, and changes nothing the user
     /// can see. The Intro Skipper plugin is a separate precondition — a 12.0

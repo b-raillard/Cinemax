@@ -1,17 +1,6 @@
 import Foundation
 import JellyfinAPI
 
-/// Which client-side playback engine will consume the stream. Drives the
-/// `DeviceProfile` sent in the PlaybackInfo negotiation:
-/// - `.vlc` advertises broad DirectPlay (any container) so Jellyfin serves the
-///   raw file with **no transcode** — VLC decodes MKV/HEVC/Dolby Vision natively.
-/// - `.native` advertises the AVFoundation-safe profile (mp4/mov + HLS
-///   transcode fallback) for `AVPlayer`/AVKit.
-public enum VideoPlaybackEngine: String, Sendable {
-    case vlc
-    case native
-}
-
 /// Playback info returned after negotiating streaming parameters with the Jellyfin server.
 public struct PlaybackInfo: Sendable {
     public let url: URL
@@ -22,8 +11,8 @@ public struct PlaybackInfo: Sendable {
     public let subtitleTracks: [MediaTrackInfo]
     public let selectedAudioIndex: Int?    // default or caller-requested audio stream index
     public let selectedSubtitleIndex: Int? // default or caller-requested subtitle index (-1 = off)
-    /// Access token for Authorization header injection (AVURLAsset, the VLC
-    /// loopback proxy). Never part of `url`: the VLC path appends it as `ApiKey`
+    /// Access token for Authorization header injection (the VLC loopback
+    /// proxy). Never part of `url`: the VLC path appends it as `ApiKey`
     /// only on a direct retry (`VLCStreamPresenter.streamURL`).
     /// Nil for transcoding URLs where Jellyfin already embeds the token in the path.
     public let authToken: String?
@@ -56,10 +45,9 @@ public struct PlaybackInfo: Sendable {
     public let isLive: Bool
     /// True when the negotiated item IS a Live TV channel (its kind, as the
     /// negotiation plan read it) — whatever its source says about
-    /// `isInfiniteStream`. Picks the presenter (a channel always opens in VLC,
-    /// `PlayerEngineChoice`) and, with `isLive`, decides the RELEASE (a
-    /// channel's stream is a live stream on the server: one close, by the
-    /// reporter); the player's live MODE stays `isLive`.
+    /// `isInfiniteStream`. With `isLive`, decides the RELEASE (a channel's
+    /// stream is a live stream on the server: one close, by the reporter);
+    /// the player's live MODE stays `isLive`.
     public let isChannel: Bool
     /// The item the negotiation fetched (resolved to the episode a series or
     /// season plays) — what a film's / an episode's opening screen prints,

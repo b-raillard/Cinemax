@@ -1,5 +1,4 @@
 import SwiftUI
-import AVKit
 import OSLog
 import UIKit
 import CinemaxKit
@@ -9,7 +8,7 @@ private let logger = Logger(subsystem: "com.cinemax", category: "Playback")
 // MARK: - Video Player Coordinator (tvOS)
 
 /// Coordinates playback on tvOS. Fetches the stream URL via the API client,
-/// then presents the native AVPlayerViewController via NativeVideoPresenter.
+/// then presents the VLC player (`VLCStreamPresenter`).
 #if os(tvOS)
 @MainActor @Observable
 final class VideoPlayerCoordinator {
@@ -17,8 +16,6 @@ final class VideoPlayerCoordinator {
     @AppStorage(SettingsKey.render4K) private var render4K: Bool = SettingsKey.Default.render4K
     @ObservationIgnored
     @AppStorage(SettingsKey.autoPlayNextEpisode) private var autoPlayNextEpisode: Bool = SettingsKey.Default.autoPlayNextEpisode
-    @ObservationIgnored
-    @AppStorage(SettingsKey.forceNativeAVPlayer) private var forceNativeAVPlayer: Bool = SettingsKey.Default.forceNativeAVPlayer
 
     var localizationManager: LocalizationManager?
     /// The favourites' ONE owner and the toast center its toggle reports
@@ -27,8 +24,6 @@ final class VideoPlayerCoordinator {
     var liveTv: LiveTvStore?
     var toasts: ToastCenter?
     /// Retained so the presenter isn't deallocated during playback.
-    private var presenter: NativeVideoPresenter?
-    /// VLC engine presenter (default online path). Same lifetime contract.
     private var vlcPresenter: VLCStreamPresenter?
     private var playTask: Task<Void, Never>?
     /// Monotonic counter used to identify the current play session. Incremented each
@@ -66,8 +61,7 @@ final class VideoPlayerCoordinator {
         /// confirmed open) — « Reprendre ici » stops the other device then.
         onPlaybackStarted: (@MainActor () -> Void)? = nil,
         /// A live TV channel's list, re-fetched on demand — `nil` for anything
-        /// else. Its presence alone sends the playback to the VLC presenter
-        /// (`PlayerEngineChoice.presenterEngine(… openedAsChannel:)`).
+        /// else.
         liveChannels: LiveChannelProvider? = nil,
         using appState: AppState
     ) {
@@ -85,11 +79,7 @@ final class VideoPlayerCoordinator {
         // Drop any previous presenter reference before starting a new session, so a
         // stuck presenter (onDismiss never fired — crash, hardware back, edge cases)
         // doesn't linger on the coordinator indefinitely.
-        presenter = nil
         vlcPresenter = nil
-        let forceNative = forceNativeAVPlayer
-        let engine = PlayerEngineChoice.negotiationEngine(forceNative: forceNative)
-        let useVLC = engine == .vlc
         currentGeneration &+= 1
         let generation = currentGeneration
         playTask = Task { [self] in
@@ -107,10 +97,9 @@ final class VideoPlayerCoordinator {
                 guard self.currentGeneration == generation else { return }
                 // The account's track choices, merged in while the stream
                 // negotiates (bounded) — the player reads the device's copy.
-                // VLC only: the native engine keeps the server's picks.
-                async let tracksSynced: Void = useVLC
-                    ? TrackPreferenceSync.pull(api: apiClient, userId: userId, store: TrackPreferenceStore(defaults: .standard))
-                    : ()
+                async let tracksSynced: Void = TrackPreferenceSync.pull(
+                    api: apiClient, userId: userId, store: TrackPreferenceStore(defaults: .standard)
+                )
                 // In an unstructured task whose value is awaited, as iOS's
                 // `VideoPlayerView.negotiate` does: a second `play()` cancels
                 // this one, and a cancelled POST threw after the server had
@@ -121,60 +110,27 @@ final class VideoPlayerCoordinator {
                 )
                 let info = try await Task {
                     try await apiClient.getPlaybackInfo(
-                        itemId: itemId, userId: userId, maxBitrate: bitrate, engine: engine,
+                        itemId: itemId, userId: userId, maxBitrate: bitrate,
                         mediaSourceId: sourceToOpen
                     )
                 }.value
                 await tracksSynced
-                // The presenter is chosen once the server has answered: a live
-                // TV channel always opens in VLC, whatever engine negotiated
-                // it — the native presenter knows no live stream.
-                let presenterEngine = PlayerEngineChoice.presenterEngine(
-                    forceNative: forceNative, isLive: info.isLive, openedAsChannel: liveChannels != nil || info.isChannel
-                )
                 #if DEBUG
-                logger.info("tvOS play: engine=\(engine.rawValue), presenter=\(presenterEngine.rawValue), method=\(info.playMethod.rawValue), url=\(redactedURL(info.url))")
+                logger.info("tvOS play: method=\(info.playMethod.rawValue), url=\(redactedURL(info.url))")
                 #endif
-                if presenterEngine == .vlc {
-                    let v = VLCStreamPresenter(
-                        itemId: itemId, title: title, startTime: startTime,
-                        previousEpisode: previousEpisode, nextEpisode: nextEpisode,
-                        episodeNavigator: episodeNavigator,
-                        apiClient: apiClient, userId: userId,
-                        autoPlayNext: autoPlayNextEpisode, maxBitrate: bitrate,
-                        imageBuilder: appState.imageBuilder, loc: loc,
-                        accountPreferences: UserPlaybackPreferences(configuration: appState.currentUser?.configuration),
-                        liveChannels: liveChannels,
-                        liveFavourites: liveFavourites,
-                        onDismiss: { [weak self] in
-                            guard let self, self.currentGeneration == generation else { return }
-                            self.vlcPresenter = nil
-                            self.playerDismissals &+= 1
-                        }
-                    )
-                    guard self.currentGeneration == generation else {
-                        self.releaseSupersededNegotiation(info, apiClient: apiClient)
-                        return
-                    }
-                    v.onPlaybackStarted = onPlaybackStarted
-                    // Re-asked if the present has to wait behind another
-                    // player's: a newer `play()` wins (review M-1).
-                    v.isStillWanted = { [weak self] in self?.currentGeneration == generation }
-                    self.vlcPresenter = v
-                    v.present(info: info)
-                    return
-                }
-                let p = NativeVideoPresenter(
+                let v = VLCStreamPresenter(
                     itemId: itemId, title: title, startTime: startTime,
                     previousEpisode: previousEpisode, nextEpisode: nextEpisode,
                     episodeNavigator: episodeNavigator,
                     apiClient: apiClient, userId: userId,
-                    maxBitrate: bitrate, loc: loc,
-                    autoPlayNextEpisode: autoPlayNextEpisode,
-                    imageBuilder: appState.imageBuilder,
+                    autoPlayNext: autoPlayNextEpisode, maxBitrate: bitrate,
+                    imageBuilder: appState.imageBuilder, loc: loc,
+                    accountPreferences: UserPlaybackPreferences(configuration: appState.currentUser?.configuration),
+                    liveChannels: liveChannels,
+                    liveFavourites: liveFavourites,
                     onDismiss: { [weak self] in
                         guard let self, self.currentGeneration == generation else { return }
-                        self.presenter = nil
+                        self.vlcPresenter = nil
                         self.playerDismissals &+= 1
                     }
                 )
@@ -182,10 +138,12 @@ final class VideoPlayerCoordinator {
                     self.releaseSupersededNegotiation(info, apiClient: apiClient)
                     return
                 }
-                p.onPlaybackStarted = onPlaybackStarted
-                p.isStillWanted = { [weak self] in self?.currentGeneration == generation }
-                self.presenter = p
-                p.present(info: info)
+                v.onPlaybackStarted = onPlaybackStarted
+                // Re-asked if the present has to wait behind another
+                // player's: a newer `play()` wins (review M-1).
+                v.isStillWanted = { [weak self] in self?.currentGeneration == generation }
+                self.vlcPresenter = v
+                v.present(info: info)
             } catch {
                 // Surface the failure to the user. Without this, a thrown
                 // getPlaybackInfo (no playable media, server 500, network drop,

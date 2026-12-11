@@ -1197,7 +1197,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     func getPlaybackInfo(
         itemId: String, userId: String, maxBitrate: Int,
         audioStreamIndex: Int?, subtitleStreamIndex: Int?,
-        engine: VideoPlaybackEngine, mediaSourceId: String?
+        mediaSourceId: String?
     ) async throws -> PlaybackInfo {
         if shouldThrow { throw stubbedError }
         return PlaybackInfo(

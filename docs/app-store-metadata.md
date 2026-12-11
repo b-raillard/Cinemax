@@ -50,7 +50,7 @@ JellyGlass est un client moderne pour vos serveurs Jellyfin, conçu spécifiquem
 • Police et taille d'affichage ajustables (de 80 % à 130 %)
 
 — LECTURE VIDÉO PROFESSIONNELLE
-• Moteur VLC intégré par défaut : lecture native des fichiers MKV, Dolby Vision, HDR10+, HDR10
+• Moteur VLC intégré : lecture native des fichiers MKV, Dolby Vision, HDR10+, HDR10
 • Picture-in-Picture sur iPhone et iPad, même pour les conteneurs MKV
 • Sélection des pistes audio et sous-titres avec les vrais noms de votre serveur
 • Skip Intro et Skip Crédits compatibles avec le plugin Intro Skipper
@@ -121,7 +121,7 @@ JellyGlass is a modern client for your Jellyfin media servers, designed specific
 • Adjustable font and display size (80% to 130%)
 
 — PROFESSIONAL VIDEO PLAYBACK
-• Built-in VLC engine by default: native playback of MKV, Dolby Vision, HDR10+, HDR10
+• Built-in VLC engine: native playback of MKV, Dolby Vision, HDR10+, HDR10
 • Picture-in-Picture on iPhone and iPad, even for MKV containers
 • Audio and subtitle track selection with your server's real track names
 • Skip Intro and Skip Credits compatible with the Intro Skipper plugin
@@ -194,7 +194,7 @@ JellyGlass ist ein moderner Client für deine Jellyfin-Medienserver, gemacht fü
 • Einstellbare Schrift- und Anzeigegröße (80 % bis 130 %)
 
 — PROFESSIONELLE VIDEOWIEDERGABE
-• Integrierte VLC-Engine als Standard: native Wiedergabe von MKV, Dolby Vision, HDR10+, HDR10
+• Integrierte VLC-Engine: native Wiedergabe von MKV, Dolby Vision, HDR10+, HDR10
 • Bild-in-Bild auf iPhone und iPad, auch für MKV
 • Auswahl von Tonspur und Untertiteln mit den echten Spurnamen deines Servers
 • „Intro überspringen“ und „Abspann überspringen“, kompatibel mit dem Intro-Skipper-Plugin
@@ -273,9 +273,6 @@ The app itself contains no media content, and provides no downloading or offline
 saving of any kind — it is exclusively a streaming client.
 
 For tvOS: same flow, server URL is entered via the on-screen keyboard.
-
-VLC playback engine is used by default. To test the native AVPlayer fallback:
-Settings → Playback → enable "Use Native Player".
 ```
 
 ---

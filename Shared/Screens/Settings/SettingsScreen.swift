@@ -419,7 +419,6 @@ struct SettingsScreen: View {
     @AppStorage(SettingsKey.autoPlayNextEpisode) var autoPlayNextEpisode: Bool = SettingsKey.Default.autoPlayNextEpisode
     @AppStorage(SettingsKey.autoSkipIntro) var autoSkipIntro: Bool = SettingsKey.Default.autoSkipIntro
     @AppStorage(SettingsKey.autoSkipCredits) var autoSkipCredits: Bool = SettingsKey.Default.autoSkipCredits
-    @AppStorage(SettingsKey.forceNativeAVPlayer) var forceNativeAVPlayer: Bool = SettingsKey.Default.forceNativeAVPlayer
     @AppStorage(SettingsKey.remoteControlEnabled) var remoteControlEnabled: Bool = SettingsKey.Default.remoteControlEnabled
     @AppStorage(SettingsKey.homeShowContinueWatching) var showContinueWatching: Bool = SettingsKey.Default.homeShowContinueWatching
     @AppStorage(SettingsKey.homeShowNextUp) var showNextUp: Bool = SettingsKey.Default.homeShowNextUp
@@ -437,7 +436,6 @@ struct SettingsScreen: View {
     @AppStorage(SettingsKey.dimUnfocusedPosters) var dimUnfocusedPosters: Bool = SettingsKey.Default.dimUnfocusedPosters
     @AppStorage(SettingsKey.sleepTimerDefaultMinutes) var sleepTimerMinutes: Int = SettingsKey.Default.sleepTimerDefaultMinutes
     @AppStorage(SettingsKey.debugFastSleepTimer) var debugFastSleepTimer: Bool = SettingsKey.Default.debugFastSleepTimer
-    @AppStorage(SettingsKey.debugShowSkipToEnd) var debugShowSkipToEnd: Bool = SettingsKey.Default.debugShowSkipToEnd
     @AppStorage(SettingsKey.debugSimulateTabletop) var debugSimulateTabletop: Bool = SettingsKey.Default.debugSimulateTabletop
     /// READ through `@AppStorage`, written through `seasonal.setForcedSeason`: the
     /// Debug rows live in a pushed destination, which re-renders on an
@@ -511,7 +509,7 @@ struct SettingsScreen: View {
     // consume these arrays via `iOSToggleRowsJoined` / inline `ForEach`.
     // Adding or renaming a toggle is now a single-file change.
 
-    /// Playback toggles (4K rendering, auto-play next, native player, remote
+    /// Playback toggles (4K rendering, auto-play next, auto-skip, remote
     /// control). The sleep timer picker is a non-boolean row appended per
     /// platform.
     var playbackToggleRows: [SettingsToggleRow] {
@@ -522,7 +520,6 @@ struct SettingsScreen: View {
             // press itself (once per segment — see `AutoSkipPolicy`).
             .init(id: "autoSkipIntro", icon: "forward.frame", label: loc.localized("settings.autoSkipIntro"), value: $autoSkipIntro),
             .init(id: "autoSkipCredits", icon: "forward.end.alt", label: loc.localized("settings.autoSkipCredits"), value: $autoSkipCredits),
-            .init(id: "nativePlayer", icon: "play.rectangle.on.rectangle", label: loc.localized("settings.forceNativeAVPlayer"), value: $forceNativeAVPlayer),
             // Both platforms: an iPhone is a legitimate (if rarer) target too,
             // and the opt-out has to exist wherever the capability is published.
             .init(id: "remoteControl", icon: "tv.badge.wifi", label: loc.localized("settings.playback.remoteControl"), value: $remoteControlEnabled)
@@ -584,8 +581,7 @@ struct SettingsScreen: View {
 
     var debugToggleRows: [SettingsToggleRow] {
         [
-            .init(id: "debugFastSleep", icon: "moon.zzz.fill", label: loc.localized("settings.debug.fastSleepTimer"), value: $debugFastSleepTimer, tint: .orange),
-            .init(id: "debugSkipToEnd", icon: "forward.end.fill", label: loc.localized("settings.debug.skipToEnd"), value: $debugShowSkipToEnd, tint: .orange)
+            .init(id: "debugFastSleep", icon: "moon.zzz.fill", label: loc.localized("settings.debug.fastSleepTimer"), value: $debugFastSleepTimer, tint: .orange)
         ] + debugTabletopRows + SeasonalThemeCatalogue.all.map { theme in
             .init(
                 id: "debugSeason.\(theme.id)",

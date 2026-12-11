@@ -4,7 +4,7 @@ import CinemaxKit
 
 private let logger = Logger(subsystem: "com.cinemax", category: "Playback")
 
-/// What both players (and the tvOS coordinator, and `VideoPlayerView`) did in
+/// What the players (and the tvOS coordinator, and `VideoPlayerView`) did in
 /// their own copies (audit 2026-09-22, Q4): find the view controller to
 /// present from, and hand back a negotiated stream no stop report will close.
 @MainActor
@@ -70,8 +70,9 @@ enum PlayerPresentation {
     /// no chain, so nothing could take it off. Its teardown stopped it, its
     /// dead screen stayed under the next player and came back at the final
     /// `/Stop`; ✕ and swipe, which dismiss, did nothing (UNI-01/02/03/06,
-    /// 28/11, seen in the window with lldb). A full-screen (native) player is
-    /// not waited for, as above.
+    /// 28/11, seen in the window with lldb). A full-screen player is not
+    /// waited for, as above (none since the native AVPlayer engine went,
+    /// 2026-12: VLC presents `.overFullScreen`; the guard stays).
     static func dismissPresentations(waits: Int = 0, pendingWaits: Int = 0, then: @escaping @MainActor () -> Void) {
         guard let root = mainRootViewController() else {
             then()
@@ -103,8 +104,8 @@ enum PlayerPresentation {
         var chain: [UIViewController] = []
         var top = root
         while let presented = top.presentedViewController { chain.append(presented); top = presented }
-        // Never for a FULL-screen player sliding in (the native
-        // `AVPlayerViewController`): letting it finish first removes the
+        // Never for a FULL-screen player sliding in (the removed native
+        // `AVPlayerViewController` was one): letting it finish first removes the
         // inbound fiche's cover from the window under SwiftUI, which then
         // crashed re-reading that fiche (« No Observable object of type
         // AppState », Apple TV simulator, native film + film pairs, 28/11).
@@ -150,9 +151,7 @@ enum PlayerPresentation {
 
     /// The players on screen, each with the teardown a REPLACEMENT runs once
     /// the dismissal has completed — weak keys: a player gone is gone from
-    /// here too. Registered by both presenters (`VLCStreamViewController`, the
-    /// native presenter's iOS host and its bare tvOS `AVPlayerViewController`,
-    /// which no protocol can mark).
+    /// here too. Registered by the player (`VLCStreamViewController`).
     private static let players = NSMapTable<UIViewController, ReplacedTeardown>.weakToStrongObjects()
 
     private final class ReplacedTeardown {
@@ -379,8 +378,8 @@ enum PlayerPresentation {
     /// 100 ms steps of the wait behind a pending presentation: the deadline.
     nonisolated static let pendingWaitLimit = Int(presentationDeadline * 10)
 
-    /// `overlayOnly`: an `.overFullScreen` player (VLC), never the full-screen
-    /// native one — see `dismissPresentations`.
+    /// `overlayOnly`: an `.overFullScreen` player (VLC), never a full-screen
+    /// one — see `dismissPresentations`.
     private static func hasPendingPlayer(overlayOnly: Bool = false) -> Bool {
         let registered = (players.keyEnumerator().allObjects as? [UIViewController]) ?? []
         return registered.contains {

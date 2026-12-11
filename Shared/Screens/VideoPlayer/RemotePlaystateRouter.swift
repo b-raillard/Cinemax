@@ -8,19 +8,19 @@ private let logger = Logger(subsystem: "com.cinemax", category: "RemoteControl")
 /// previous, sent by another Jellyfin session — to whichever player is on
 /// screen right now.
 ///
-/// **Why a registry and not a path through the SwiftUI layer.** Both presenters
-/// are UIKit modals raised from different hosts (`VideoPlayerCoordinator` on
+/// **Why a registry and not a path through the SwiftUI layer.** The player is
+/// a UIKit modal raised from different hosts (`VideoPlayerCoordinator` on
 /// tvOS, `VideoPlayerView` / `CardActionPresenter` on iOS), and neither is
 /// reachable from `RemoteControlListener` without threading a reference through
 /// every one of those hosts. The player itself knows when it exists, so it
 /// registers here on open and unregisters on teardown — the smallest shape that
-/// reaches both engines through one door.
+/// reaches it through one door.
 ///
 /// **One slot, guarded by a token.** At most one player is ever on screen, so
 /// the latest registration wins. `unregister` only clears the slot when the
 /// token it is handed is still the current one: a teardown that runs AFTER the
-/// next player has registered (an episode swap on the native path, a player
-/// closed while another opens) must not take the new player's slot with it.
+/// next player has registered (a player closed while another opens) must not
+/// take the new player's slot with it.
 /// And a command arriving after the teardown finds an empty slot and is
 /// dropped — which is the generation guard the feature needs: nothing can be
 /// applied to a player that has gone.

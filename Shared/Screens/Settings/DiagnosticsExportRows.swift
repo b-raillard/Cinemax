@@ -21,7 +21,6 @@ private let logger = Logger(subsystem: "com.cinemax", category: "Diagnostics")
 struct DiagnosticsExportRows: View {
     @Environment(AppState.self) private var appState
     @Environment(LocalizationManager.self) private var loc
-    @AppStorage(SettingsKey.forceNativeAVPlayer) private var forceNativeAVPlayer: Bool = SettingsKey.Default.forceNativeAVPlayer
 
     private enum Phase: Equatable {
         case idle
@@ -129,7 +128,7 @@ struct DiagnosticsExportRows: View {
         phase = .preparing
         var facts = DiagnosticsFacts.current(
             serverVersion: appState.apiClient.knownServerVersion()?.description,
-            engine: forceNativeAVPlayer ? "native" : "vlc",
+            engine: "vlc",
             lastPlayback: PlaybackDiagnostics.last
         )
         facts.serverRoute = ServerRouteController.shared.route.rawValue

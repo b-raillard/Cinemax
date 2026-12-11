@@ -92,7 +92,7 @@ struct ServerCompatibilityTests {
     /// The gate must sit BEFORE the client lookup, exactly like
     /// `getItemUserData`: with no version learned the call answers `[]` without
     /// touching the network — which is byte-identical to what a 10.9 server's
-    /// 404 produced for `SkipSegmentController`, minus a failed request and a
+    /// 404 produced for the player's skip buttons, minus a failed request and a
     /// log line per playback.
     @Test("getMediaSegments answers [] on an unknown version without hitting the network")
     func mediaSegmentsUnknownVersionIsSilent() async throws {

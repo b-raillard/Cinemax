@@ -84,37 +84,18 @@ struct MediaDetailScreen: View {
     /// `playlists`: a host without them loses the row, never crashes.
     @Environment(SeerrSession.self) private var seerr: SeerrSession?
     @Environment(SeerrRequestPresenter.self) private var seerrRequests: SeerrRequestPresenter?
-    /// Read through `@AppStorage`, not `SyncPlayController.isEngineSupported`,
-    /// so flipping « Lecteur natif » re-renders the action row.
-    @AppStorage(SettingsKey.forceNativeAVPlayer) private var forceNativeAVPlayer: Bool = SettingsKey.Default.forceNativeAVPlayer
-
-    /// Opens the Watch Together sheet, or explains why it cannot work.
-    ///
-    /// The entry is no longer drawn when the native player is forced (see
-    /// `watchTogetherEnabled`), so this refusal is a BACKSTOP: only the VLC
-    /// path binds a `PlaybackBridge`, and a group formed with the native player
-    /// would sit server-side with nothing ever moving.
+    /// Opens the Watch Together sheet.
     private func presentWatchTogether(for item: BaseItemDto, nextEp: BaseItemDto?) {
-        guard SyncPlayController.isEngineSupported else {
-            toast.error(loc.localized("syncplay.title"), message: loc.localized("syncplay.needsVLC"))
-            return
-        }
         watchTogetherSheet = watchTogetherIntent(for: item, nextEp: nextEp)
     }
 
-    /// Whether this fiche offers to START a session.
-    ///
-    /// Two conditions. (1) The server's own `UserPolicy.syncPlayAccess` —
-    /// `canCreate` is the stricter of the two rights: an account that may only
-    /// *join* still sees sessions in the Home row, it just cannot open one here.
-    /// This replaced a compile-time kill-switch that had been `false` since
-    /// 2026-07-15. (2) The playback engine (#165): with « Lecteur natif » on,
-    /// `NativeVideoPresenter` has no SyncPlay binding, so the entry is hidden
-    /// rather than drawn and then refused on press. Home's « En direct » row is
-    /// where the precondition is SAID (dimmed group cards + a footnote naming
-    /// the setting) — this screen has nothing to join, only something to start.
+    /// Whether this fiche offers to START a session: the server's own
+    /// `UserPolicy.syncPlayAccess` — `canCreate` is the stricter of the two
+    /// rights: an account that may only *join* still sees sessions in the Home
+    /// row, it just cannot open one here. This replaced a compile-time
+    /// kill-switch that had been `false` since 2026-07-15.
     private var watchTogetherEnabled: Bool {
-        !forceNativeAVPlayer && LiveSessionsRow.canCreate(appState.currentUser?.policy?.syncPlayAccess)
+        LiveSessionsRow.canCreate(appState.currentUser?.policy?.syncPlayAccess)
     }
     #if os(iOS)
     @State private var watchTogetherPlay: WatchTogetherIntent?

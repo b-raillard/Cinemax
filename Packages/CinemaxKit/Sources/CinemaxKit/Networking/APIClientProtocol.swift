@@ -4,7 +4,7 @@ import JellyfinAPI
 // MARK: - Domain sub-protocols
 //
 // The API surface is split into cohesive domains so that narrow consumers
-// (e.g. `PlaybackReporter`, `SkipSegmentController`) can depend on just the slice
+// (e.g. `PlaybackReporter`, `NowPlayingInfoController`) can depend on just the slice
 // they need instead of the full `APIClientProtocol`. Every existing call site
 // that takes `APIClientProtocol` keeps working — it still composes all of them.
 
@@ -375,7 +375,6 @@ public protocol PlaybackAPI: Sendable {
         maxBitrate: Int,
         audioStreamIndex: Int?,
         subtitleStreamIndex: Int?,
-        engine: VideoPlaybackEngine,
         mediaSourceId: String?
     ) async throws -> PlaybackInfo
 
@@ -1038,13 +1037,12 @@ public extension PlaybackAPI {
         maxBitrate: Int = 40_000_000,
         audioStreamIndex: Int? = nil,
         subtitleStreamIndex: Int? = nil,
-        engine: VideoPlaybackEngine = .native,
         mediaSourceId: String? = nil
     ) async throws -> PlaybackInfo {
         try await getPlaybackInfo(
             itemId: itemId, userId: userId, maxBitrate: maxBitrate,
             audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex,
-            engine: engine, mediaSourceId: mediaSourceId
+            mediaSourceId: mediaSourceId
         )
     }
 }

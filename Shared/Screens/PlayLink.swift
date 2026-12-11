@@ -12,14 +12,11 @@ struct EpisodeRef: Sendable {
 /// Returns the (previous, next) refs around a given episode ID — pure index
 /// lookups over the season's ref list, **no network**.
 ///
-/// This deliberately does NOT negotiate `PlaybackInfo`. Each presenter owns
-/// that call because the device profile is engine-dependent
-/// (`buildVLCDeviceProfile` vs `buildAppleDeviceProfile`, chosen from
-/// `forceNativeAVPlayer`), so a negotiation made here could only be right for
-/// one of the two engines. It used to happen here with the default (`.native`)
-/// profile: the VLC path threw that result away and re-negotiated, paying an
-/// extra `getItem` + `POST /Items/{id}/PlaybackInfo` per episode transition on
-/// the critical path — and leaking the live stream that negotiation opened
+/// This deliberately does NOT negotiate `PlaybackInfo`: the player owns that
+/// call. It used to happen here with the profile of the native AVPlayer
+/// engine (removed since): the VLC path threw that result away and
+/// re-negotiated, paying an extra `getItem` + `POST /Items/{id}/PlaybackInfo`
+/// per episode transition on the critical path — and leaking the live stream that negotiation opened
 /// (`isAutoOpenLiveStream`), since no stop report ever referenced it.
 typealias EpisodeNavigator = @Sendable (String) -> (EpisodeRef?, EpisodeRef?)?
 
@@ -195,8 +192,7 @@ struct PlayLink<Label: View>: View {
     /// and choose, which is the default for every other entry point.
     var mediaSourceId: String? = nil
     /// Runs ONCE, when playback has really started here — the presenter's
-    /// first confirmed open (VLC: the first `noteMediaOpened()`, AVPlayer: the
-    /// first `.readyToPlay`), on both platforms. « Reprendre ici » stops the
+    /// first confirmed open (the first `noteMediaOpened()`), on both platforms. « Reprendre ici » stops the
     /// other device there: a negotiation that fails, a refused item or a close
     /// on « Préparation du flux… » must leave it playing (audit 2026-11-13,
     /// PL-02). Never decides whether something plays.

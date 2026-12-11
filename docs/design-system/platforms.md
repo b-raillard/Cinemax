@@ -43,10 +43,10 @@ iOS (iPhone), iPadOS, and tvOS share tokens and components. Divergence is at the
 
 ### Playback
 
-- Native `AVPlayerViewController` presented as a UIKit modal.
-- Picture-in-Picture enabled (`allowsPictureInPicturePlayback = true`, `canStartPictureInPictureAutomaticallyFromInline = true`).
-- External playback / AirPlay enabled (`usesExternalPlaybackWhileExternalScreenIsActive = true`).
-- Subtitles stripped via `HLSManifestLoader` (custom scheme `cinemax-https://`) — ASS/SSA tags cleaned so AVKit shows one unified native Subtitles menu.
+- `VLCStreamPresenter` (libVLC through SwiftVLC) presented as a UIKit modal — the only engine (the native `AVPlayerViewController` fallback was removed, 2026-12).
+- Picture-in-Picture through SwiftVLC's `PiPVideoView` (libVLC pixel buffers → `AVPictureInPictureController`), MKV included.
+- **No AirPlay video**: libVLC has no AirPlay video output — never add a route button to the player (AirPlay RULE in `Shared/Screens/VideoPlayer/CLAUDE.md`).
+- Subtitles are drawn by libVLC (embedded tracks, external files, and on a transcode the text subtitles `LateSubtitles` downloads).
 - Voice search briefly flips audio category to `.record`; do not start voice search during active playback.
 
 ### Input
@@ -114,15 +114,15 @@ Same codebase as iPhone, but distinguished by size class + iPad-specific afforda
 
 1. **One focusable unit per row** — never individually focusable sub-items.
 2. **Accent picker / language row** use `onMoveCommand` (left/right cycles values, select cycles) rather than nested focusable items.
-3. **`AVPlayerViewController`'s focus environment is locked during playback** — *on the opt-in native path only*, see Playback below. There, custom overlay views cannot become focusable: use `contextualActions = [UIAction(…)]` for in-player buttons, do not embed the player as a child VC (causes `-12881`), and do not override `preferredFocusEnvironments`. **None of this applies to the default VLC path**, whose presenter is a plain `UIViewController` — it draws its own focusable HUD, cards and overlays, and does override `preferredFocusEnvironments`.
+3. **The player owns its focus environment**: `VLCStreamPresenter` is a plain `UIViewController` — it draws its own focusable HUD, cards and overlays, and does override `preferredFocusEnvironments`. (The `AVPlayerViewController` constraints — a locked focus environment, `contextualActions` as the only in-player button — went with the native engine, 2026-12.)
 4. **Menu button**: ONE owner, `MainTabView`'s `.onExitCommand` (`TVBackPolicy` + `TVBackCoordinator`) — never an `.onExitCommand` inside tab content; a settings page closes through `.tvBackAction` (the ancestor wins, so an inner handler would never run). Rule and measurements: `Shared/Navigation/CLAUDE.md`. Modals keep their own `.onExitCommand { dismiss() }`.
 5. **Scroll-to-top on reappearance**: wrap landing-screen content in `ScrollViewReader` with a `.id("screen.top")` sentinel; `proxy.scrollTo("screen.top", anchor: .top)` in `.onAppear` so the top tab bar resurfaces after deep nav pop or tab switch.
 
 ### Playback
 
-**The default engine is VLC, not AVKit.** `VLCStreamPresenter` handles online playback on both platforms; `AVPlayerViewController` is the opt-in fallback behind Settings → Playback → "Use native player" (`SettingsKey.forceNativeAVPlayer`, default `false`). The two lists below are not alternatives to read past — the first is what ships.
+**The engine is VLC.** `VLCStreamPresenter` handles online playback on both platforms; there is no AVKit fallback (removed 2026-12).
 
-**Default path — `VLCStreamPresenter` (custom transport).** A plain `UIViewController` hosting the libVLC surface, so it owns its focus environment outright.
+**`VLCStreamPresenter` (custom transport).** A plain `UIViewController` hosting the libVLC surface, so it owns its focus environment outright.
 
 - Transport is hand-built: `TVScrubBar` (focusable; clickpad ±10 s and Siri Remote touch-surface scrubbing), a focusable control bar, and an always-on chapter strip that expands on focus.
 - The scrub bar draws a mark per chapter boundary. There is deliberately **no** buffered-range indicator: libVLC exposes a buffer fill rate, not a range in the timeline.
@@ -130,13 +130,6 @@ Same codebase as iPhone, but distinguished by size class + iPad-specific afforda
 - Overlays are custom focusable cards — the next-episode countdown and the end-of-series card. Their buttons take focus normally; the card claims `preferredFocusEnvironments` and hides the HUD while it is up.
 - The five option pickers (audio, subtitles, speed, audio delay, subtitle delay) raise `TVOptionPanel`, a trailing glass sheet with focusable rows — not a system action sheet. One funnel, `presentPicker`, so all five share it. The picture keeps the left two thirds of the screen, which is what makes syncing a delay against what is on screen possible at all.
 - Menu peels one layer at a time: info panel → HUD → dismiss, keyed on `controlsContainer.alpha` (the visual truth, never a flag).
-
-**Opt-in path — native `AVPlayerViewController`**, presented via UIKit modal. Everything in rule 3 above applies here and only here.
-
-- Audio-track menus are first-class via `transportBarCustomMenuItems`.
-- Subtitles: `HLSManifestLoader` does **not** work on tvOS — causes `-12881` with `AVPlayerViewController`. The direct HLS URL is used; ASS/SSA tags may appear in subtitle text.
-- Chapters: set `AVPlayerItem.navigationMarkerGroups = [AVNavigationMarkersGroup(...)]`. Each marker carries `commonIdentifierTitle` + optional `commonIdentifierArtwork` from `ImageURLBuilder.chapterImageURL(…)`. iOS has no native chapter scrubber so the path is `#if os(tvOS)` no-op.
-- Skip Intro / Credits: via `AVPlayerViewController.contextualActions`. **The only mechanism that produces a focusable action button while AVPlayerViewController is on screen.**
 
 ### Typography
 
@@ -155,7 +148,7 @@ Same codebase as iPhone, but distinguished by size class + iPad-specific afforda
 
 ### Presenting modals over the player
 
-Do not present a SwiftUI sheet on top of the video player. The underlying `AVPlayerViewController` is a UIKit view; stacking SwiftUI modal presentation on top produces focus + dismissal bugs on both platforms.
+Do not present a SwiftUI sheet on top of the video player. The player (`VLCStreamPresenter`) is a UIKit view controller; stacking SwiftUI modal presentation on top produces focus + dismissal bugs on both platforms.
 
 Instead:
 - **tvOS**: `UIAlertController` presented from the player VC.
@@ -163,7 +156,7 @@ Instead:
 
 ### Audio sessions
 
-`NativeVideoPresenter.activatePlaybackAudioSession()` sets `.playback + .moviePlayback` before handing an item to the player, and `.notifyOthersOnDeactivation` in `cleanup()`. Required on iOS for AirPlay + lock-screen continuation (`UIBackgroundModes = [audio, airplay]` in `project.yml`).
+`PlaybackAudioSession.activate()` sets `.playback + .moviePlayback` (off the main actor, awaited) before the engine opens, and `deactivate()` uses `.notifyOthersOnDeactivation` at teardown. Required on iOS for lock-screen continuation (`UIBackgroundModes = [audio]` in `project.yml` — never `airplay`, an invalid key).
 
 ### Image URLs
 

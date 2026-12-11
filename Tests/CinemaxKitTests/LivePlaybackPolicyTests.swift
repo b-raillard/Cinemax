@@ -414,20 +414,6 @@ struct LivePlaybackPolicyTests {
         #expect(LivePlaybackPolicy.programmeTitle("  ", end: nil, now: now) == nil)
     }
 
-    @Test("A channel always opens in VLC, whatever the engine setting")
-    func aChannelOpensInVLC() {
-        #expect(PlayerEngineChoice.presenterEngine(forceNative: true, isLive: true, openedAsChannel: false) == .vlc)
-        #expect(PlayerEngineChoice.presenterEngine(forceNative: true, isLive: false, openedAsChannel: true) == .vlc)
-        #expect(PlayerEngineChoice.presenterEngine(forceNative: true, isLive: false, openedAsChannel: false) == .native)
-        #expect(PlayerEngineChoice.presenterEngine(forceNative: false, isLive: false, openedAsChannel: false) == .vlc)
-        #expect(PlayerEngineChoice.negotiationEngine(forceNative: true) == .native)
-        // Not a channel: the presenter is the engine the setting negotiated with.
-        for forceNative in [false, true] {
-            #expect(PlayerEngineChoice.presenterEngine(forceNative: forceNative, isLive: false, openedAsChannel: false)
-                == PlayerEngineChoice.negotiationEngine(forceNative: forceNative))
-        }
-    }
-
     #if os(tvOS)
     @Test("Hidden HUD on a channel: up / down zap, left / right only reveal, select reveals the info bar")
     func hiddenHUDArrowsZapOnLive() {

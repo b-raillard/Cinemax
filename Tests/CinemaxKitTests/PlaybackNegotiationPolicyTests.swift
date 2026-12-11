@@ -9,9 +9,9 @@ struct PlaybackNegotiationPolicyTests {
 
     @Test("a channel always transcodes, never pins a source nor falls back to static")
     func channelPlan() {
-        let plan = PlaybackNegotiationPolicy.plan(itemKind: .tvChannel, engine: .native, seekHeavyContainer: false, forceTranscode: false)
+        let plan = PlaybackNegotiationPolicy.plan(itemKind: .tvChannel, seekHeavyContainer: false, forceTranscode: false)
         #expect(plan == .init(
-            forcesTranscode: true, sendsMediaSourceId: false, allowsStaticFallback: false, usesVLCProfile: true,
+            forcesTranscode: true, sendsMediaSourceId: false, allowsStaticFallback: false,
             usesLiveSegments: true
         ))
     }
@@ -27,25 +27,22 @@ struct PlaybackNegotiationPolicyTests {
     func channelAsksForLiveSegments() {
         #expect(PlaybackNegotiationPolicy.liveSegmentLengthSeconds == 1)
         #expect(PlaybackNegotiationPolicy.liveMinSegments == 4)
-        for engine in [VideoPlaybackEngine.vlc, .native] {
-            #expect(PlaybackNegotiationPolicy.plan(itemKind: .tvChannel, engine: engine, seekHeavyContainer: false, forceTranscode: false).usesLiveSegments)
-        }
+        #expect(PlaybackNegotiationPolicy.plan(itemKind: .tvChannel, seekHeavyContainer: false, forceTranscode: false).usesLiveSegments)
         for kind: BaseItemKind? in [.movie, .episode, nil] {
             for (seekHeavy, force) in [(false, false), (true, false), (false, true)] {
-                #expect(!PlaybackNegotiationPolicy.plan(itemKind: kind, engine: .vlc, seekHeavyContainer: seekHeavy, forceTranscode: force).usesLiveSegments)
+                #expect(!PlaybackNegotiationPolicy.plan(itemKind: kind, seekHeavyContainer: seekHeavy, forceTranscode: force).usesLiveSegments)
             }
         }
     }
 
+    /// VLC is the only engine (the native AVPlayer one was removed, 2026-12):
+    /// the plan takes no engine, so no stored setting can shape it.
     @Test("every other item keeps the existing rules")
     func moviePlanUnchanged() {
-        let vlc = PlaybackNegotiationPolicy.plan(itemKind: .movie, engine: .vlc, seekHeavyContainer: false, forceTranscode: false)
-        #expect(vlc == .init(forcesTranscode: false, sendsMediaSourceId: true, allowsStaticFallback: true, usesVLCProfile: true))
-        let native = PlaybackNegotiationPolicy.plan(itemKind: .movie, engine: .native, seekHeavyContainer: false, forceTranscode: false)
-        #expect(native.usesVLCProfile == false)
-        #expect(PlaybackNegotiationPolicy.plan(itemKind: .movie, engine: .vlc, seekHeavyContainer: true, forceTranscode: false).forcesTranscode)
-        #expect(!PlaybackNegotiationPolicy.plan(itemKind: .movie, engine: .native, seekHeavyContainer: true, forceTranscode: false).forcesTranscode)
-        #expect(PlaybackNegotiationPolicy.plan(itemKind: .movie, engine: .native, seekHeavyContainer: false, forceTranscode: true).forcesTranscode)
+        let plan = PlaybackNegotiationPolicy.plan(itemKind: .movie, seekHeavyContainer: false, forceTranscode: false)
+        #expect(plan == .init(forcesTranscode: false, sendsMediaSourceId: true, allowsStaticFallback: true))
+        #expect(PlaybackNegotiationPolicy.plan(itemKind: .movie, seekHeavyContainer: true, forceTranscode: false).forcesTranscode)
+        #expect(PlaybackNegotiationPolicy.plan(itemKind: .movie, seekHeavyContainer: false, forceTranscode: true).forcesTranscode)
     }
 
     @Test("an active age cap refuses a channel only")
@@ -77,5 +74,56 @@ struct PlaybackNegotiationPolicyTests {
             selectedAudioIndex: nil, selectedSubtitleIndex: nil, authToken: nil
         )
         #expect(info.isChannel == false)
+    }
+}
+
+/// The « Lecteur natif » switch is gone with the native AVPlayer engine
+/// (2026-12). An install that had it ON keeps the stored value until the
+/// first launch of a build without it: nothing may read it, and the launch
+/// cleanup removes it once — quietly, whatever it holds.
+@Suite("Retired native-player setting")
+struct RetiredNativePlayerSettingTests {
+    /// The raw key an old build wrote. Spelled out here on purpose: the app
+    /// keeps it only in the cleanup's private constant.
+    private let oldKey = "forceNativeAVPlayer"
+
+    @Test("an install that had the native player ON loses the stored value at launch, nothing else")
+    func clearsTheStoredSwitch() {
+        let defaults = UserDefaults.isolatedForTesting()
+        defaults.set(true, forKey: oldKey)
+        defaults.set(false, forKey: SettingsKey.render4K)
+        RetiredSettings.clear(in: defaults)
+        #expect(defaults.object(forKey: oldKey) == nil)
+        // A neighbouring setting is untouched.
+        #expect(defaults.object(forKey: SettingsKey.render4K) as? Bool == false)
+    }
+
+    /// The Debug « aller à la fin » switch (Xcode / TestFlight builds) was
+    /// read only by the native player; it goes with it.
+    @Test("the native-only Debug skip-to-end switch is cleared too")
+    func clearsTheDebugSkipToEndSwitch() {
+        let defaults = UserDefaults.isolatedForTesting()
+        defaults.set(true, forKey: "debug.showSkipToEnd")
+        defaults.set(true, forKey: SettingsKey.debugFastSleepTimer)
+        RetiredSettings.clear(in: defaults)
+        RetiredSettings.clear(in: defaults)
+        #expect(defaults.object(forKey: "debug.showSkipToEnd") == nil)
+        // The other Debug switch is untouched.
+        #expect(defaults.object(forKey: SettingsKey.debugFastSleepTimer) as? Bool == true)
+    }
+
+    @Test("the cleanup is idempotent and harmless on a fresh install or a value of any type")
+    func idempotentAndTolerant() {
+        let fresh = UserDefaults.isolatedForTesting()
+        RetiredSettings.clear(in: fresh)
+        RetiredSettings.clear(in: fresh)
+        #expect(fresh.object(forKey: oldKey) == nil)
+
+        // A value an older build might have left in another shape.
+        let odd = UserDefaults.isolatedForTesting()
+        odd.set("1", forKey: oldKey)
+        RetiredSettings.clear(in: odd)
+        RetiredSettings.clear(in: odd)
+        #expect(odd.object(forKey: oldKey) == nil)
     }
 }

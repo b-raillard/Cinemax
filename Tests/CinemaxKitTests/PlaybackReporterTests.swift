@@ -19,10 +19,8 @@ import JellyfinAPI
 @Suite("PlaybackReporter throttle")
 struct PlaybackReporterTests {
 
-    // NB: `Context.player` stays unusable under the test runner (AVPlayer init
-    // intermittently fails discovery in an isolated test environment), but the
-    // `timeSource` closure — which the VLC path already injects in production —
-    // bypasses the player entirely inside `currentState`. The cadence tests
+    // NB: the `timeSource` closure — which the VLC player injects in
+    // production — is the reporter's only position source. The cadence tests
     // drive position and paused state from the test through it, no AVFoundation
     // involved. The 10-tick progress throttle itself still leans on
     // integration/QA for its counter increment.
@@ -31,7 +29,7 @@ struct PlaybackReporterTests {
     func resetClearsCounter() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) }
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) }
         )
         // Without a player, reportPeriodicProgress guards out — progressCount
         // always 0. This test verifies resetTicking is callable and no fire
@@ -59,7 +57,7 @@ struct PlaybackReporterTests {
     func startFires() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) }
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) }
         )
 
         reporter.reportStart(startTime: nil)
@@ -82,10 +80,8 @@ struct PlaybackReporterTests {
 
     // MARK: - Non-finite position guards
     //
-    // `AVPlayer.currentTime()` is an invalid CMTime (`.seconds == NaN`) until a
-    // player item is attached, and `NativeVideoPresenter.present` creates the
-    // player before the async audio-session hop that attaches one. A dismiss or
-    // a background inside that window used to trap in `Int(seconds * 10_000_000)`.
+    // A non-finite position (the removed AVPlayer engine read NaN before its
+    // item was attached) used to trap in `Int(seconds * 10_000_000)`.
 
     @Test("ticks conversion is NaN/infinity-safe and clamps out-of-range values")
     func ticksConversionIsSafe() {
@@ -106,7 +102,7 @@ struct PlaybackReporterTests {
     func stopWithNaNTimeSource() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: .nan, isPaused: false) }
         )
 
@@ -120,7 +116,7 @@ struct PlaybackReporterTests {
     func backgroundProgressWithInfiniteTimeSource() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: .infinity, isPaused: false) }
         )
 
@@ -134,7 +130,7 @@ struct PlaybackReporterTests {
     func periodicProgressWithNaNTimeSource() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: .nan, isPaused: true) }
         )
 
@@ -148,7 +144,7 @@ struct PlaybackReporterTests {
     func startWithNaNStartTime() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) }
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) }
         )
 
         reporter.reportStart(startTime: .nan)
@@ -167,7 +163,7 @@ struct PlaybackReporterTests {
     func stopCarriesLiveStreamId() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(liveStreamId: "ls-42"), player: nil) }
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(liveStreamId: "ls-42")) }
         )
 
         reporter.reportStop()
@@ -180,7 +176,7 @@ struct PlaybackReporterTests {
     func stopWithoutLiveStreamId() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) }
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) }
         )
 
         reporter.reportStop()
@@ -193,7 +189,7 @@ struct PlaybackReporterTests {
     func stopThenStopEncoding() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(liveStreamId: "ls-1"), player: nil) }
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(liveStreamId: "ls-1")) }
         )
 
         reporter.reportStop()
@@ -207,7 +203,7 @@ struct PlaybackReporterTests {
     func stopEncodingIsUnconditional() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(playMethod: .directPlay), player: nil) }
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(playMethod: .directPlay)) }
         )
 
         reporter.reportStop()
@@ -235,7 +231,7 @@ struct PlaybackReporterTests {
         let mock = CountingPlaybackAPI(stopGate: stopGate)
         let reporter = PlaybackReporter(
             apiClient: mock,
-            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true), player: nil) },
+            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true)) },
             timeSource: { (seconds: 42, isPaused: false) }
         )
 
@@ -272,7 +268,7 @@ struct PlaybackReporterTests {
         nonisolated(unsafe) var current = PlaybackInfo.stubbed(playSessionId: "p1", liveStreamId: "ls1", isLive: true)
         let reporter = PlaybackReporter(
             apiClient: mock,
-            context: { .init(itemId: "ch1", info: current, player: nil) }
+            context: { .init(itemId: "ch1", info: current) }
         )
 
         let release = reporter.reportStop(reason: .episodeSwap)
@@ -294,7 +290,7 @@ struct PlaybackReporterTests {
         let mock = CountingPlaybackAPI(startDelay: .milliseconds(150))
         let reporter = PlaybackReporter(
             apiClient: mock,
-            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true), player: nil) }
+            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true)) }
         )
 
         reporter.reportStart(startTime: nil)
@@ -316,7 +312,7 @@ struct PlaybackReporterTests {
         let mock = CountingPlaybackAPI(stopGate: stopGate)
         let reporter = PlaybackReporter(
             apiClient: mock,
-            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: nil, isLive: true), player: nil) }
+            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: nil, isLive: true)) }
         )
 
         let release = reporter.reportStop(reason: .episodeSwap)
@@ -340,7 +336,7 @@ struct PlaybackReporterTests {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
             apiClient: mock,
-            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true), player: nil) },
+            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true)) },
             timeSource: { (seconds: 42, isPaused: false) }
         )
 
@@ -358,7 +354,7 @@ struct PlaybackReporterTests {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
             apiClient: mock,
-            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true), player: nil) },
+            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true)) },
             timeSource: { (seconds: 42, isPaused: false) }
         )
 
@@ -374,7 +370,7 @@ struct PlaybackReporterTests {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
             apiClient: mock,
-            context: { .init(itemId: "item1", info: .stubbed(liveStreamId: "ls1"), player: nil) },
+            context: { .init(itemId: "item1", info: .stubbed(liveStreamId: "ls1")) },
             timeSource: { (seconds: 42, isPaused: false) }
         )
 
@@ -390,7 +386,7 @@ struct PlaybackReporterTests {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
             apiClient: mock,
-            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: false, isChannel: true), player: nil) },
+            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: false, isChannel: true)) },
             timeSource: { (seconds: 42, isPaused: false) }
         )
         // A swap's stop, then the teardown's: one close between them.
@@ -410,7 +406,7 @@ struct PlaybackReporterTests {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
             apiClient: mock,
-            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true), player: nil) }
+            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true)) }
         )
         reporter.reportStop(reason: .episodeSwap)
         reporter.reportStop(reason: .episodeSwap)
@@ -423,7 +419,7 @@ struct PlaybackReporterTests {
         let held = CountingPlaybackAPI(closeGate: gate)
         let heldReporter = PlaybackReporter(
             apiClient: held,
-            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true), player: nil) }
+            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true)) }
         )
         let first = heldReporter.reportStop(reason: .episodeSwap)
         let second = heldReporter.reportStop(reason: .episodeSwap)
@@ -447,7 +443,7 @@ struct PlaybackReporterTests {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
             apiClient: mock,
-            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true), player: nil) }
+            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true)) }
         )
         let swap = reporter.reportStop(reason: .episodeSwap)
         let end = reporter.reportStop(reason: .sessionEnded)
@@ -468,7 +464,7 @@ struct PlaybackReporterTests {
         nonisolated(unsafe) var current = PlaybackInfo.stubbed(playSessionId: "p1", liveStreamId: "ls1", isLive: true)
         let reporter = PlaybackReporter(
             apiClient: mock,
-            context: { .init(itemId: "ch1", info: current, player: nil) }
+            context: { .init(itemId: "ch1", info: current) }
         )
 
         reporter.reportStart(startTime: nil)
@@ -486,7 +482,7 @@ struct PlaybackReporterTests {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
             apiClient: mock,
-            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true), player: nil) }
+            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true)) }
         )
 
         reporter.reportStop(reason: .episodeSwap)
@@ -503,7 +499,7 @@ struct PlaybackReporterTests {
         nonisolated(unsafe) var current = PlaybackInfo.stubbed(playSessionId: nil, liveStreamId: "ls1", isLive: true)
         let reporter = PlaybackReporter(
             apiClient: mock,
-            context: { .init(itemId: "ch1", info: current, player: nil) }
+            context: { .init(itemId: "ch1", info: current) }
         )
 
         reporter.reportStop(reason: .episodeSwap)
@@ -526,7 +522,7 @@ struct PlaybackReporterTests {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
             apiClient: mock,
-            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true), player: nil) }
+            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true)) }
         )
         reporter.reportStart(startTime: nil)
         await reporter.awaitLiveRelease(reporter.reportStop(reason: .episodeSwap))
@@ -537,7 +533,7 @@ struct PlaybackReporterTests {
         let hung = CountingPlaybackAPI(closeGate: gate)
         let hungReporter = PlaybackReporter(
             apiClient: hung,
-            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true), player: nil) }
+            context: { .init(itemId: "ch1", info: .stubbed(liveStreamId: "ls1", isLive: true)) }
         )
         let timeout: TimeInterval = 0.2
         let clock = ContinuousClock()
@@ -554,7 +550,7 @@ struct PlaybackReporterTests {
     func awaitLiveReleaseWithoutTask() async {
         let reporter = PlaybackReporter(
             apiClient: CountingPlaybackAPI(),
-            context: { .init(itemId: "item1", info: .stubbed(), player: nil) }
+            context: { .init(itemId: "item1", info: .stubbed()) }
         )
         let clock = ContinuousClock()
         let start = clock.now
@@ -574,7 +570,7 @@ struct PlaybackReporterTests {
     func pingFiresWhilePausedOnTranscode() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(playMethod: .transcode), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(playMethod: .transcode)) },
             timeSource: { (seconds: 42, isPaused: true) }
         )
 
@@ -590,7 +586,7 @@ struct PlaybackReporterTests {
     func noPingWhilePlaying() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(playMethod: .transcode), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(playMethod: .transcode)) },
             timeSource: { (seconds: 42, isPaused: false) }
         )
 
@@ -603,7 +599,7 @@ struct PlaybackReporterTests {
     func noPingOnDirectPlay() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(playMethod: .directPlay), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(playMethod: .directPlay)) },
             timeSource: { (seconds: 42, isPaused: true) }
         )
 
@@ -619,7 +615,7 @@ struct PlaybackReporterTests {
         // paused ticks would cross the 30-tick threshold and fire a ping.
         nonisolated(unsafe) var paused = true
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(playMethod: .transcode), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(playMethod: .transcode)) },
             timeSource: { (seconds: 42, isPaused: paused) }
         )
 
@@ -642,7 +638,7 @@ struct PlaybackReporterTests {
         let mock = CountingPlaybackAPI()
         nonisolated(unsafe) var paused = false
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: 42, isPaused: paused) }
         )
 
@@ -676,7 +672,7 @@ struct PlaybackReporterTests {
     func steadyStateAddsNoReport() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: 42, isPaused: true) }
         )
 
@@ -690,7 +686,7 @@ struct PlaybackReporterTests {
         let mock = CountingPlaybackAPI()
         nonisolated(unsafe) var paused = false
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: 42, isPaused: paused) }
         )
 
@@ -706,7 +702,7 @@ struct PlaybackReporterTests {
     func finiteTimeSourceReportsPosition() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: 42, isPaused: false) }
         )
 
@@ -774,7 +770,7 @@ struct PlaybackReporterTests {
     func stopAfterEndCarriesEndTicks() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: 0, isPaused: true) },
             pendingResume: { PlaybackReporter.heldPositionSeconds(
                 endedAtMs: 733_000, pendingResumeSeconds: nil, settlingTargetMs: nil,
@@ -791,7 +787,7 @@ struct PlaybackReporterTests {
     func stopBeforeResumeKeepsResumePoint() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: 0, isPaused: false) },
             pendingResume: { 4800 }
         )
@@ -805,7 +801,7 @@ struct PlaybackReporterTests {
     func secondStopOfSameSessionIsDropped() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: 42, isPaused: false) }
         )
 
@@ -819,7 +815,7 @@ struct PlaybackReporterTests {
     func sessionEndAfterEpisodeSwapStillGoesOut() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: 42, isPaused: false) }
         )
 
@@ -837,7 +833,7 @@ struct PlaybackReporterTests {
     func reportsReachTheServerInOrder() async {
         let mock = CountingPlaybackAPI(startDelay: .milliseconds(150))
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: 42, isPaused: false) }
         )
 
@@ -852,7 +848,7 @@ struct PlaybackReporterTests {
     func stopCancelsHungProgress() async {
         let mock = CountingPlaybackAPI(progressDelay: .seconds(20))
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: 42, isPaused: false) }
         )
 
@@ -870,7 +866,7 @@ struct PlaybackReporterTests {
     func startReopensStoppedSession() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: 42, isPaused: false) }
         )
 
@@ -893,7 +889,7 @@ struct PlaybackReporterTests {
     func sessionEndAnnouncesAfterServerReport() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) }
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) }
         )
         let witness = NotificationWitness()
         let token = NotificationCenter.default.addObserver(
@@ -920,7 +916,7 @@ struct PlaybackReporterTests {
     func episodeSwapStaysSilent() async throws {
         let mock = CountingPlaybackAPI()
         let reporter = PlaybackReporter(
-            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed(), player: nil) }
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) }
         )
         let witness = NotificationWitness()
         let token = NotificationCenter.default.addObserver(
@@ -951,7 +947,7 @@ struct PlaybackReporterTests {
         nonisolated(unsafe) var paused = false
         let reporter = PlaybackReporter(
             apiClient: CountingPlaybackAPI(),
-            context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: 42, isPaused: paused) }
         )
 
@@ -968,7 +964,7 @@ struct PlaybackReporterTests {
     func stopPostsWatchedSecondsThenResets() {
         let reporter = PlaybackReporter(
             apiClient: CountingPlaybackAPI(),
-            context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: 42, isPaused: false) }
         )
         // Posted synchronously on the main actor and observed with
@@ -993,7 +989,7 @@ struct PlaybackReporterTests {
     func backgroundCreditsEngagedSessionOnce() {
         let reporter = PlaybackReporter(
             apiClient: CountingPlaybackAPI(),
-            context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: 42, isPaused: false) }
         )
         // Same discipline as above: synchronous post, `queue: nil`, no
@@ -1030,7 +1026,7 @@ struct PlaybackReporterTests {
     func backgroundBelowThresholdLeavesItToTheStop() {
         let reporter = PlaybackReporter(
             apiClient: CountingPlaybackAPI(),
-            context: { .init(itemId: "item1", info: .stubbed(), player: nil) },
+            context: { .init(itemId: "item1", info: .stubbed()) },
             timeSource: { (seconds: 42, isPaused: false) }
         )
         let received = WatchedSecondsWitness()

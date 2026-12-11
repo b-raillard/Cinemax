@@ -2,8 +2,7 @@ import Foundation
 import JellyfinAPI
 
 /// How a PlaybackInfo negotiation is shaped for a given item. Pure, so the
-/// Live TV channel exception sits in one place instead of in scattered
-/// `engine == .vlc` tests.
+/// Live TV channel exception sits in one place instead of in scattered tests.
 ///
 /// A channel is only playable through the server's transcode answer: it has no
 /// file, so a `static=true` address (the hand-built direct-stream fallback) is
@@ -36,40 +35,36 @@ public enum PlaybackNegotiationPolicy {
         public let forcesTranscode: Bool
         public let sendsMediaSourceId: Bool
         public let allowsStaticFallback: Bool
-        public let usesVLCProfile: Bool
         /// The transcode asks for `liveSegmentLengthSeconds` segments and a
         /// `liveMinSegments` start (a channel only).
         public let usesLiveSegments: Bool
 
         public init(
-            forcesTranscode: Bool, sendsMediaSourceId: Bool, allowsStaticFallback: Bool, usesVLCProfile: Bool,
+            forcesTranscode: Bool, sendsMediaSourceId: Bool, allowsStaticFallback: Bool,
             usesLiveSegments: Bool = false
         ) {
             self.forcesTranscode = forcesTranscode
             self.sendsMediaSourceId = sendsMediaSourceId
             self.allowsStaticFallback = allowsStaticFallback
-            self.usesVLCProfile = usesVLCProfile
             self.usesLiveSegments = usesLiveSegments
         }
     }
 
     public static func plan(
         itemKind: BaseItemKind?,
-        engine: VideoPlaybackEngine,
         seekHeavyContainer: Bool,
         forceTranscode: Bool
     ) -> Plan {
         if itemKind == .tvChannel {
             return Plan(
-                forcesTranscode: true, sendsMediaSourceId: false, allowsStaticFallback: false, usesVLCProfile: true,
+                forcesTranscode: true, sendsMediaSourceId: false, allowsStaticFallback: false,
                 usesLiveSegments: true
             )
         }
         return Plan(
-            forcesTranscode: forceTranscode || (engine == .vlc && seekHeavyContainer),
+            forcesTranscode: forceTranscode || seekHeavyContainer,
             sendsMediaSourceId: true,
-            allowsStaticFallback: true,
-            usesVLCProfile: engine == .vlc
+            allowsStaticFallback: true
         )
     }
 

@@ -17,6 +17,6 @@ This folder is flat, so its features cannot each have a `CLAUDE.md`. **Before ed
 | `Accounts/` (switcher, « Qui regarde ? », account management) | `docs/rules/server-setup-and-multi-server.md` → Multi-account |
 | `Pro/` (`ProScreen`, `ProPurchaseBlock`, `ProUpsellSheet`) | `Shared/Entitlements/CLAUDE.md` |
 | `LiveTvScreen`, `LiveTvHeroSection`, `LiveTvPage`, `LiveChannelListScreen`, `LiveChannelScheduleScreen`, `LiveChannelContextMenu` (the « TV » tab), the channel branch of `MediaDetailScreen` (inbound « Lire sur… » of a channel) | `docs/rules/live-tv.md` (+ `docs/rules/remote-control.md` for the inbound request) |
-| `NativeVideoPresenter`, `VideoPlayerView`, `PlayLink`, `HLSManifestLoader` | `VideoPlayer/CLAUDE.md` |
+| `VideoPlayerView`, `PlayLink` | `VideoPlayer/CLAUDE.md` |
 
 Any UI change also reads `Shared/DesignSystem/CLAUDE.md`. The sub-folders `VideoPlayer/`, `Settings/` and `Admin/` carry their own `CLAUDE.md`, loaded automatically.

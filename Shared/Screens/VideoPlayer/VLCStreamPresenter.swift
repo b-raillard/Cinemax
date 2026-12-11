@@ -1987,7 +1987,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 // Live read, not a bound snapshot: the same reporter instance
                 // survives episode swaps / wake re-resolves, and each report
                 // must carry the CURRENT session's playSessionId.
-                return PlaybackReporter.Context(itemId: self.itemId, info: self.info, player: nil)
+                return PlaybackReporter.Context(itemId: self.itemId, info: self.info)
             },
             timeSource: { [weak self] in
                 guard let self else { return (0, true) }
@@ -2666,13 +2666,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         sleepActive = false
         enginePause()
         #if os(iOS)
-        // Approximation of SleepTimerController's PiP gating (SwiftVLC's
-        // PiPController exposes no reliable "is active" signal to mirror the
-        // native delegate seam): when the app is .background — the PiP-window
-        // viewing case — an alert presented here is unreachable, so pause
-        // silently. `.inactive` (Control Center, notification shade, call
+        // An approximation of PiP gating (SwiftVLC's PiPController exposes
+        // no reliable "is active" signal): when the app is .background — the
+        // PiP-window viewing case — an alert presented here is unreachable, so
+        // pause silently. `.inactive` (Control Center, notification shade, call
         // banner) still presents: the prompt is simply revealed when the
-        // overlay drops, matching the native path.
+        // overlay drops.
         guard UIApplication.shared.applicationState != .background else { return }
         #endif
         let alert = UIAlertController(
@@ -6556,7 +6555,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             let vlcInfo: PlaybackInfo
             do {
                 vlcInfo = try await self.apiClient.getPlaybackInfo(
-                    itemId: ref.id, userId: self.userId, maxBitrate: self.maxBitrate, engine: .vlc
+                    itemId: ref.id, userId: self.userId, maxBitrate: self.maxBitrate
                 )
             } catch {
                 logger.error("VLC episode nav: failed to negotiate \(ref.id, privacy: .public)")
@@ -8242,7 +8241,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             let fresh: PlaybackInfo
             do {
                 fresh = try await self.apiClient.getPlaybackInfo(
-                    itemId: channelId, userId: self.userId, maxBitrate: self.maxBitrate, engine: .vlc
+                    itemId: channelId, userId: self.userId, maxBitrate: self.maxBitrate
                 )
             } catch {
                 guard !self.isTearingDown, gen == self.navGeneration else { return }
@@ -9053,8 +9052,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             guard !self.isTearingDown else { return }
             #if os(tvOS)
             // A card rather than a `UIAlertController`. The alert was inherited
-            // from `EndOfSeriesOverlayController`, whose tvOS branch uses one
-            // because `AVPlayerViewController` locks its focus environment —
+            // from the old native player's end-of-series controller, whose tvOS
+            // branch used one because `AVPlayerViewController` locks its focus
+            // environment —
             // a constraint this presenter does not have: it is a plain
             // `UIViewController`, and `NextUpCountdownView` already proves a
             // custom card's button takes focus here. iOS was getting the
@@ -9503,8 +9503,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// (561015905) and the aout retries forever — audio output never starts,
     /// libVLC's playback clock stalls, and the user is stranded on a black frame
     /// even though the video decoder is running. Opening onto an already-active,
-    /// app-owned session (`PlaybackAudioSession`, shared with the native
-    /// `AVPlayer` path) means its aout starts cleanly.
+    /// app-owned session (`PlaybackAudioSession`) means its aout starts
+    /// cleanly.
     ///
     /// The activation is a `mediaserverd` round-trip, so it runs off the main
     /// thread and this suspends rather than blocking. Two guards pay for that:
@@ -9541,9 +9541,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     /// Observes background/foreground so a stream that died during device sleep
     /// (Apple TV powered off, phone locked) is re-resolved and resumed instead
-    /// of stranding the user on a generic playback error. Mirrors
-    /// `NativeVideoPresenter.setupBackgroundObserver` (the `@Sendable` observer
-    /// closure hops `Task { @MainActor in … }` to reach `self`).
+    /// of stranding the user on a generic playback error. The `@Sendable`
+    /// observer closure hops `Task { @MainActor in … }` to reach `self`.
     private func setupLifecycleObservers() {
         backgroundObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
@@ -9716,7 +9715,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             let dialAtStart = self.apiClient.currentDialURL()
             var negotiated = try? await self.apiClient.getPlaybackInfo(
                 itemId: resumeItemId, userId: self.userId, maxBitrate: self.maxBitrate,
-                engine: .vlc, mediaSourceId: keptSourceId
+                mediaSourceId: keptSourceId
             )
             if negotiated == nil, !self.isTearingDown, gen == self.navGeneration {
                 // The route moved UNDER the negotiation (leaving home on a
@@ -9730,7 +9729,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                     logger.notice("VLC re-resolve: route changed during the negotiation, asking again")
                     negotiated = try? await self.apiClient.getPlaybackInfo(
                         itemId: resumeItemId, userId: self.userId, maxBitrate: self.maxBitrate,
-                        engine: .vlc, mediaSourceId: keptSourceId
+                        mediaSourceId: keptSourceId
                     )
                 }
             }

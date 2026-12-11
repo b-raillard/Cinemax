@@ -133,7 +133,6 @@
 "sleep.45" = "45 minutes";
 "sleep.60" = "1 heure";
 "sleep.90" = "1 heure 30 minutes";
-"sleep.indicator" = "Veille dans %@";
 "sleep.prompt.title" = "Toujours là ?";
 "sleep.prompt.subtitle" = "Votre minuteur de veille s'est écoulé.";
 "sleep.prompt.keepWatching" = "Continuer";
@@ -143,8 +142,6 @@
 
 "playback.error.title" = "Lecture impossible";
 "playback.error.generic" = "Une erreur est survenue pendant le chargement du flux. Réessayez ou vérifiez votre serveur Jellyfin.";
-"playback.error.network" = "La connexion au serveur a été perdue. Vérifiez votre réseau et réessayez.";
-"playback.error.transcode" = "Le serveur n'a pas pu transcoder ce fichier. Vérifiez les réglages de transcodage.";
 "playback.error.close" = "Fermer";
 "playback.error.damaged.title" = "Fichier endommagé";
 "playback.error.damaged.message" = "Ce fichier semble abîmé vers %@ : la lecture s'arrête toujours à cet endroit. Essayez de reprendre un peu plus loin, ou remplacez le fichier sur le serveur.";
@@ -374,7 +371,6 @@
 
 "settings.debug" = "Debug";
 "settings.debug.fastSleepTimer" = "Veille rapide (15 s)";
-"settings.debug.skipToEnd" = "Bouton aller à la fin";
 "settings.debug.simulateTabletop" = "Simuler le mode table (iPhone Duo)";
 "settings.debug.exportDiagnostics" = "Exporter les diagnostics";
 "settings.debug.exportDiagnostics.subtitle" = "Journal des 30 dernières minutes de la session, sans jeton";
@@ -387,7 +383,6 @@
 "settings.debug.metricKit.summary" = "Plantages : %d · Blocages : %d · Métriques : %d";
 "settings.debug.metricKit.none" = "Aucun rapport reçu";
 "settings.debug.diagnostics.footer" = "Le rapport contient le journal de la session en cours et les rapports MetricKit, nettoyés des jetons d'accès. Rien ne quitte l'appareil sans votre partage. MetricKit ne livre ses rapports qu'aux versions TestFlight et App Store, au plus une fois par 24 h.";
-"debug.skipToEnd" = "⏭ Aller à la fin (Debug)";
 "settings.interface" = "Interface";
 "settings.playback" = "Lecture";
 "settings.liveTv" = "TV en direct (bêta)";
@@ -434,7 +429,6 @@
 "settings.autoPlayNextEpisode" = "Enchaîner les épisodes";
 "settings.autoSkipIntro" = "Passer l'intro automatiquement";
 "settings.autoSkipCredits" = "Passer le générique automatiquement";
-"settings.forceNativeAVPlayer" = "Lecteur natif";
 "settings.systemSettings" = "Réglages système";
 "settings.version" = "Version %@";
 "settings.deviceName" = "Nom de l'appareil";
@@ -614,8 +608,6 @@
 "accessibility.clearRecentSearches" = "Effacer les recherches récentes";
 "accessibility.searchAgainFor" = "Rechercher à nouveau %@";
 "accessibility.stopVoiceSearch" = "Arrêter la recherche vocale";
-"accessibility.previousEpisode" = "Épisode précédent";
-"accessibility.nextEpisode" = "Épisode suivant";
 
 // MARK: - Easter eggs
 
@@ -1210,8 +1202,6 @@
 "syncplay.session.more.one" = "%@, %@ et %d autre";
 "syncplay.session.unknownTitle" = "Séance en cours";
 "syncplay.session.a11y" = "Séance : %@, avec %@. Rejoindre.";
-"syncplay.needsVLC" = "Regarder ensemble ne fonctionne qu'avec le lecteur VLC. Désactivez « Lecteur natif » dans Réglages → Lecture.";
-"syncplay.needsVLC.footnote" = "« Lecteur natif » est activé : pour rejoindre une séance, désactivez-le dans Réglages → Lecture.";
 "syncplay.session.mine" = "Vous y êtes · avec %@";
 "syncplay.session.mine.alone" = "Vous y êtes · personne d'autre";
 "syncplay.session.a11y.mine" = "Séance en cours : %@, avec %@. Quitter.";

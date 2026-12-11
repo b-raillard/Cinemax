@@ -133,7 +133,6 @@
 "sleep.45" = "45 Minuten";
 "sleep.60" = "1 Stunde";
 "sleep.90" = "1 Stunde 30 Minuten";
-"sleep.indicator" = "Schlaftimer: %@";
 "sleep.prompt.title" = "Schaust du noch?";
 "sleep.prompt.subtitle" = "Dein Schlaftimer ist abgelaufen.";
 "sleep.prompt.keepWatching" = "Weiterschauen";
@@ -143,8 +142,6 @@
 
 "playback.error.title" = "Wiedergabe nicht möglich";
 "playback.error.generic" = "Beim Laden des Streams ist ein Fehler aufgetreten. Versuche es erneut oder prüfe deinen Jellyfin-Server.";
-"playback.error.network" = "Die Verbindung zum Server wurde unterbrochen. Prüfe dein Netzwerk und versuche es erneut.";
-"playback.error.transcode" = "Der Server konnte diese Datei nicht transkodieren. Prüfe die Transkodierungseinstellungen.";
 "playback.error.close" = "Schließen";
 "playback.error.damaged.title" = "Datei beschädigt";
 "playback.error.damaged.message" = "Diese Datei scheint bei %@ beschädigt zu sein: Die Wiedergabe bricht immer an dieser Stelle ab. Setze sie etwas weiter hinten fort oder ersetze die Datei auf dem Server.";
@@ -866,7 +863,6 @@
 
 "settings.debug" = "Debugging";
 "settings.debug.fastSleepTimer" = "Schneller Schlaftimer (15 s)";
-"settings.debug.skipToEnd" = "Taste „Zum Ende springen“";
 "settings.debug.simulateTabletop" = "Tischmodus simulieren (iPhone Duo)";
 "settings.debug.exportDiagnostics" = "Diagnose exportieren";
 "settings.debug.exportDiagnostics.subtitle" = "Protokoll der letzten 30 Minuten dieser Sitzung, ohne Tokens";
@@ -879,7 +875,6 @@
 "settings.debug.metricKit.summary" = "Abstürze: %d · Hänger: %d · Metriken: %d";
 "settings.debug.metricKit.none" = "Noch kein Bericht erhalten";
 "settings.debug.diagnostics.footer" = "Der Bericht enthält das Protokoll der aktuellen Sitzung und die MetricKit-Berichte, bereinigt um Zugriffstokens. Nichts verlässt das Gerät, ohne dass du es teilst. MetricKit liefert seine Berichte nur an TestFlight- und App-Store-Versionen, höchstens einmal alle 24 Stunden.";
-"debug.skipToEnd" = "⏭ Zum Ende springen (Debug)";
 "settings.interface" = "Oberfläche";
 "settings.playback" = "Wiedergabe";
 "settings.liveTv" = "Live-TV (Beta)";
@@ -926,7 +921,6 @@
 "settings.autoPlayNextEpisode" = "Nächste Folge automatisch abspielen";
 "settings.autoSkipIntro" = "Intro automatisch überspringen";
 "settings.autoSkipCredits" = "Abspann automatisch überspringen";
-"settings.forceNativeAVPlayer" = "Nativer Player";
 "settings.systemSettings" = "Systemeinstellungen";
 "settings.version" = "Version %@";
 "settings.deviceName" = "Gerätename";
@@ -1106,8 +1100,6 @@
 "accessibility.clearRecentSearches" = "Letzte Suchen löschen";
 "accessibility.searchAgainFor" = "Erneut nach %@ suchen";
 "accessibility.stopVoiceSearch" = "Sprachsuche beenden";
-"accessibility.previousEpisode" = "Vorherige Folge";
-"accessibility.nextEpisode" = "Nächste Folge";
 
 // MARK: - Easter eggs
 
@@ -1234,8 +1226,6 @@
 "syncplay.leaveConfirm.message" = "Wenn du den Player schließt, verlässt du die Sitzung. Die anderen schauen ohne dich weiter.";
 "syncplay.leaveConfirm.leave" = "Sitzung verlassen";
 "syncplay.lobby.leaveConfirm.message" = "Wenn du zurückgehst, verlässt du die Sitzung. Die anderen schauen ohne dich weiter.";
-"syncplay.needsVLC" = "Gemeinsam schauen funktioniert nur mit dem VLC-Player. Deaktiviere „Nativer Player“ unter Einstellungen → Wiedergabe.";
-"syncplay.needsVLC.footnote" = "„Nativer Player“ ist aktiviert: Um einer Sitzung beizutreten, deaktiviere ihn unter Einstellungen → Wiedergabe.";
 
 // MARK: - Continue Watching & detail UX
 "home.continueWatching.remove" = "Aus „Weiterschauen“ entfernen";

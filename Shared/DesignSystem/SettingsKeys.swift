@@ -34,11 +34,6 @@ enum SettingsKey {
     static let autoSkipIntro = "playback.autoSkipIntro"
     static let autoSkipCredits = "playback.autoSkipCredits"
     static let sleepTimerDefaultMinutes = "sleepTimerDefaultMinutes"
-    /// When `true`, online playback uses the native `AVPlayer` engine (AVKit
-    /// chrome) instead of the default VLC engine. VLC DirectPlays MKV/HEVC/DV
-    /// without a server transcode (no freezes); native is the escape hatch for
-    /// edge cases. Default `false` ⇒ VLC.
-    static let forceNativeAVPlayer = "forceNativeAVPlayer"
     /// Whether this device advertises itself as a remote-control target, so
     /// another Jellyfin session can start playback here ("Lire sur…" from an
     /// iPhone onto this Apple TV). Drives `RemoteControlListener`: on ⇒ publish
@@ -168,7 +163,6 @@ enum SettingsKey {
 
     // Debug
     static let debugFastSleepTimer = "debug.fastSleepTimer"
-    static let debugShowSkipToEnd = "debug.showSkipToEnd"
     /// Debug (iOS): the iPhone Duo table layout on any iPhone held in portrait.
     static let debugSimulateTabletop = "debug.simulateTabletop"
     /// Debug: id of a catalogue season to force regardless of the date ("" = none).
@@ -273,7 +267,6 @@ enum SettingsKey {
         static let autoSkipIntro = false
         static let autoSkipCredits = false
         static let sleepTimerDefaultMinutes = 0
-        static let forceNativeAVPlayer = false
         static let remoteControlEnabled = true
 
         static let homeShowContinueWatching = true
@@ -305,7 +298,6 @@ enum SettingsKey {
         static let accountsAskOnLaunch = true
 
         static let debugFastSleepTimer = false
-        static let debugShowSkipToEnd = false
         static let debugSimulateTabletop = false
         static let debugForcedSeason = ""
 
@@ -434,5 +426,29 @@ enum HomeGenrePreferences {
               let data = raw.data(using: .utf8),
               let arr = try? JSONDecoder().decode([String].self, from: data) else { return [] }
         return arr
+    }
+}
+
+/// Settings a release removed, cleared once per launch (`AppNavigation.init`).
+enum RetiredSettings {
+    /// The « Lecteur natif » switch (`true` ⇒ the native AVPlayer engine),
+    /// removed with that engine in 2026-12: VLC is the only player. An old
+    /// install still carries the value; nothing reads it any more, so whatever
+    /// it holds, playback opens in VLC. The raw key lives ONLY here, for this
+    /// cleanup — never give it back a `SettingsKey`. It was never in the iCloud
+    /// KVS mirror (it holds the Pro and early-adopter records only), so no other
+    /// device, old build included, can bring it back.
+    private static let nativePlayerKey = "forceNativeAVPlayer"
+    /// The Debug « aller à la fin » switch (Xcode / TestFlight builds only),
+    /// read by the native player alone and removed with it. Same rule: the raw
+    /// key lives only here.
+    private static let debugSkipToEndKey = "debug.showSkipToEnd"
+
+    /// Removes what is left. Idempotent; reads before it writes, so a launch
+    /// with nothing to clear does not touch the store.
+    static func clear(in defaults: UserDefaults) {
+        for key in [nativePlayerKey, debugSkipToEndKey] where defaults.object(forKey: key) != nil {
+            defaults.removeObject(forKey: key)
+        }
     }
 }

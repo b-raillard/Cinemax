@@ -9,14 +9,13 @@ import CinemaxKit
 /// `RemoteCommandController`: that one wires the buttons, this one supplies
 /// the metadata the buttons sit on top of.
 ///
-/// Same sub-controller pattern as `PlaybackReporter` / `SleepTimerController`:
+/// Same sub-controller pattern as `PlaybackReporter`:
 /// presenter retains one instance per session, calls `attach` on play /
 /// episode-nav, `update` from the existing 1 s tick + on play/pause
 /// transitions, `detach` on cleanup.
 ///
-/// Only `authToken` is optional: the native player learns it after init (it
-/// lives on `PlaybackInfo`, fetched later) and injects it via `setAuthToken`
-/// before `attach` — a nil token just sends the artwork request unauthenticated.
+/// Only `authToken` is optional — a nil token just sends the artwork request
+/// unauthenticated.
 @MainActor
 final class NowPlayingInfoController {
     private let apiClient: any LibraryAPI
@@ -38,12 +37,6 @@ final class NowPlayingInfoController {
         self.userId = userId
         self.imageBuilder = imageBuilder
         self.authToken = authToken
-    }
-
-    /// Native player path: token isn't known at presenter `init` time (lives on
-    /// `PlaybackInfo`, fetched later). Set immediately before `attach`.
-    func setAuthToken(_ token: String?) {
-        self.authToken = token
     }
 
     /// Publish the placeholder metadata (title + duration if known + elapsed=0 +
