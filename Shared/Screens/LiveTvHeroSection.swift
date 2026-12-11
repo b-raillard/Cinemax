@@ -1,8 +1,10 @@
 import SwiftUI
 import CinemaxKit
 
-/// The hero of the « TV » tab: the first channel of the page's order (R5) and
-/// what airs on it now. Built like `LibraryHeroSection` — a `Color.clear`
+/// The hero of the « TV » tab: the channel `LiveTvPage.build` picks in the
+/// page's order (R5, owner 11/12 — the first airing a programme with an
+/// image, else the first airing anything, else the first) and what airs on
+/// it now. Built like `LibraryHeroSection` — a `Color.clear`
 /// sizing driver with the image and the text as overlays, the same light-mode
 /// treatment (`heroBackdropBleed(clearInLightMode: true)` + `heroAdaptiveText`)
 /// and the same button pair as Home's hero, so the tab reads as a neighbour of

@@ -33,8 +33,11 @@ enum LiveTvHeroBackdrop: Equatable {
 /// What the TV tab shows, decided from the channel list (the ONE order,
 /// favourites first) and the programmes airing now. Pure: no view, no clock.
 struct LiveTvPage: Equatable {
-    /// The first channel of the one order — no sort of its own, no memory of
-    /// the last channel watched. nil when there is no channel.
+    /// Walking the one order (owner, 11/12 — what airs now, when we know it):
+    /// the first channel whose airing programme has an image, else the first
+    /// channel airing a programme, else the first channel. No sort of its
+    /// own, no memory of the last channel watched. nil when there is no
+    /// channel.
     let hero: LiveTvTile?
     /// « Vos chaînes »: the favourites, in list order. Empty hides the row.
     let favourites: [LiveChannel]
@@ -84,7 +87,8 @@ struct LiveTvPage: Equatable {
             let inRow = airingTiles.filter { $0.programme?.categories.contains(category) == true }
             return inRow.isEmpty ? nil : (category, inRow)
         }
-        return Self(hero: tiles.first, favourites: favourites, onNow: airingTiles,
+        let hero = airingTiles.first { $0.programme?.imageTag != nil } ?? airingTiles.first ?? tiles.first
+        return Self(hero: hero, favourites: favourites, onNow: airingTiles,
                           categories: rows, hasGuide: true)
     }
 }

@@ -129,7 +129,9 @@ enum LiveTvFocusDestination {
 }
 #endif
 
-/// The « TV » tab: a hero on the first channel of the one order (R5), then
+/// The « TV » tab: a hero on a channel of the one order — the first airing a
+/// programme with an image, else the first airing anything, else the first
+/// (R5, `LiveTvPage.build`) — then
 /// « Vos chaînes » (favourites, logo tiles), « En ce moment » and the
 /// category rows (« Films en ce moment »…), each card playing its channel
 /// with the zapping of the whole list.

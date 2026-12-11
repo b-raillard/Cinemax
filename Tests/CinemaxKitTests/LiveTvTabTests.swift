@@ -328,12 +328,13 @@ private let pageNow = Date(timeIntervalSince1970: 1_800_000_000)
 
 private func pageProgramme(
     _ id: String, channel: String, start: TimeInterval = -600, end: TimeInterval = 600,
-    movie: Bool = false, sports: Bool = false, kids: Bool = false, news: Bool = false
+    movie: Bool = false, sports: Bool = false, kids: Bool = false, news: Bool = false, image: Bool = false
 ) -> LiveProgramme {
     var dto = BaseItemDto()
     dto.id = id
     dto.channelID = channel
     dto.name = id
+    if image { dto.imageTags = [JellyfinAPI.ImageType.primary.rawValue: "img-\(id)"] }
     dto.startDate = pageNow.addingTimeInterval(start)
     dto.endDate = pageNow.addingTimeInterval(end)
     dto.isMovie = movie
@@ -351,6 +352,48 @@ struct LiveTvPageTests {
         #expect(favFirst.hero?.channel.id == "c3")
         let plain = LiveTvPage.build(channels: [pageChannel("c1"), pageChannel("c2")], airing: [], now: pageNow)
         #expect(plain.hero?.channel.id == "c1")
+    }
+
+    /// Owner, 11/12: a programme WITH an image wins over earlier channels of
+    /// the order whose programme has none — a favourite included — and the
+    /// first of two imaged channels wins.
+    @Test func heroPrefersAProgrammeWithAnImage() {
+        let channels = [pageChannel("c1", favourite: true), pageChannel("c2"), pageChannel("c3"), pageChannel("c4")]
+        let page = LiveTvPage.build(channels: channels, airing: [
+            pageProgramme("p1", channel: "c1"),
+            pageProgramme("p3", channel: "c3", image: true),
+            pageProgramme("p4", channel: "c4", image: true)
+        ], now: pageNow)
+        #expect(page.hero?.channel.id == "c3")
+        #expect(page.hero?.programme?.id == "p3")
+        #expect(page.hero.map(LiveTvHeroBackdrop.resolve) == .programmeImage)
+        #expect(page.onNow.map(\.id) == ["c1", "c3", "c4"])
+    }
+
+    /// No programme with an image: the first channel airing one wins over
+    /// earlier channels airing nothing.
+    @Test func heroPrefersAnAiringProgramme() {
+        let channels = [pageChannel("c1", favourite: true), pageChannel("c2"), pageChannel("c3")]
+        let page = LiveTvPage.build(channels: channels, airing: [
+            pageProgramme("p2", channel: "c2"), pageProgramme("p3", channel: "c3")
+        ], now: pageNow)
+        #expect(page.hero?.channel.id == "c2")
+        #expect(page.hero?.programme?.id == "p2")
+    }
+
+    /// Nothing airs on a listed channel — no guide, or a guide naming only
+    /// channels the list does not carry: the first channel of the order.
+    @Test func heroFallsBackToTheFirstChannel() {
+        let channels = [pageChannel("c2", favourite: true), pageChannel("c1")]
+        let noGuide = LiveTvPage.build(channels: channels, airing: [], now: pageNow)
+        #expect(noGuide.hero?.channel.id == "c2")
+        #expect(noGuide.hero?.programme == nil)
+        let unmatched = LiveTvPage.build(channels: channels, airing: [
+            pageProgramme("px", channel: "elsewhere", image: true)
+        ], now: pageNow)
+        #expect(unmatched.hasGuide)
+        #expect(unmatched.hero?.channel.id == "c2")
+        #expect(unmatched.hero?.programme == nil)
     }
 
     @Test func heroEmpty() {
@@ -380,8 +423,9 @@ struct LiveTvPageTests {
         ], now: pageNow)
         #expect(page.onNow.map(\.id) == ["c2"])
         #expect(page.categories.map { $0.1.map(\.id) } == [["c2"]])
-        #expect(page.hero?.channel.id == "c1")
-        #expect(page.hero?.programme == nil)
+        // c1's programme ended: the hero is c2, the first channel airing one.
+        #expect(page.hero?.channel.id == "c2")
+        #expect(page.hero?.programme?.id == "p2")
         let future = LiveTvPage.build(channels: channels, airing: [pageProgramme("soon", channel: "c1", start: 1, end: 600)],
                                       now: pageNow)
         #expect(!future.hasGuide)
