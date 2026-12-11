@@ -578,6 +578,10 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     private(set) var addedLiveTvGuideURLs: [String] = []
     private(set) var removedLiveTvGuideIds: [String] = []
     private(set) var linkedGuideChannels: [(guideId: String, tunerChannelId: String, guideChannelId: String)] = []
+    /// Every `getLiveTvGuideChannels` call (the mapping-options read), by guide id.
+    private(set) var guideChannelsReadIds: [String] = []
+    /// Guide ids whose mapping-options read throws `stubbedError`.
+    var unreadableGuideIds: Set<String> = []
     /// `getScheduledTask` answers these in order, then repeats the last one.
     var stubbedTaskReads: [TaskInfo] = []
     private(set) var scheduledTaskReadCount = 0
@@ -614,7 +618,9 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     func getLiveTvGuideChannels(guideId: String) async throws -> LiveTvGuideChannels {
         if shouldThrow { throw stubbedError }
         return try recordLock.withLock {
+            guideChannelsReadIds.append(guideId)
             if let guideChannelsError { throw guideChannelsError }
+            if unreadableGuideIds.contains(guideId) { throw stubbedError }
             return stubbedGuideChannels
         }
     }

@@ -310,6 +310,35 @@ struct LiveTvAvailabilityTests {
         // The channel list's own current programme answers before any airing read.
         #expect(LiveTvGuidePresence.read(channels: [bare, guided], airingLoaded: false, airing: []) == .present)
     }
+
+    /// The admin screens' status line under the guides: « N chaînes sur M ont
+    /// un programme en ce moment », from the store's channels and airing list
+    /// only, as the server answered at the read — no clock of its own, so the
+    /// count does not drift down between two reads as programmes end.
+    @Test func guideCoverageFromWhatTheStoreHolds() {
+        func channel(_ id: String, title: String? = nil, end: TimeInterval? = nil) -> LiveChannel {
+            var dto = BaseItemDto()
+            dto.id = id
+            dto.name = id
+            if title != nil || end != nil {
+                var current = BaseItemDto()
+                current.name = title
+                current.endDate = end.map(pageNow.addingTimeInterval)
+                dto.currentProgram = current
+            }
+            return LiveChannel(dto: dto)
+        }
+        let channels = [
+            channel("own", title: "Le journal", end: 600),   // its own current programme
+            channel("ended", title: "Fini", end: -60),       // current when read: still counted
+            channel("listed"),                               // on air through the airing list
+            channel("bare")                                  // nothing at all
+        ]
+        let airing = [pageProgramme("p1", channel: "listed"),
+                      pageProgramme("p3", channel: "elsewhere")]   // not a listed channel
+        #expect(LiveTvGuideCoverage.read(channels: channels, airing: airing) == LiveTvGuideCoverage(airing: 3, total: 4))
+        #expect(LiveTvGuideCoverage.read(channels: [], airing: airing) == LiveTvGuideCoverage(airing: 0, total: 0))
+    }
 }
 
 // MARK: - Page model
@@ -1967,5 +1996,70 @@ struct LiveTvSettingsRouteTests {
                 #expect(text.components(separatedBy: "%").count - 1 == variant.placeholders.count, "\(code) \(variant.key)")
             }
         }
+    }
+}
+
+// MARK: - The admin status line follows the guide refresh's end
+
+@Suite("Live TV status line after the guide refresh")
+@MainActor
+struct GuideCoverageRefreshEndTests {
+    private func guided(_ id: String) -> LiveChannel {
+        var dto = BaseItemDto()
+        dto.id = id
+        dto.name = id
+        var current = BaseItemDto()
+        current.name = "Le journal"
+        dto.currentProgram = current
+        return LiveChannel(dto: dto)
+    }
+
+    /// The bench's sequence (fix round 2): the screen open on a guide with
+    /// nothing airing (« 0 chaîne sur 2 »), a `RefreshGuide` started outside
+    /// the app, « Actualiser les programmes » posting nothing and joining it
+    /// (`.resume`), the server's programmes landing, then the watch's end:
+    /// the coverage the line reads must change with no further action.
+    @Test(arguments: [false, true])
+    func coverageFollowsTheEnd(appStarts: Bool) async {
+        let (app, api) = signedInApp()
+        let store = LiveTvStore()
+        api.stubbedLiveChannels = [liveChannel("c1"), liveChannel("c2")]
+        await store.refresh(using: app)
+        await store.refreshAiring(using: app)
+        #expect(LiveTvGuideCoverage.read(channels: store.channels, airing: store.airing) == .init(airing: 0, total: 2))
+
+        let guide = LiveTvGuide(id: "g", type: "xmltv", path: "/config/livetv/guide.xml")
+        api.stubbedLiveTvSources = [LiveTvSource(id: "a", kind: .m3u, url: "/a.m3u", friendlyName: nil, tunerCount: 0)]
+        api.stubbedLiveTvGuides = [guide]
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        // Already linked (nothing posted), or one link to post (the app starts the refresh).
+        api.stubbedGuideChannels = LiveTvGuideChannels(
+            tunerChannels: [.init(id: "m3u_1", name: "TF1", linkedGuideChannelId: appStarts ? nil : "tf1.fr")],
+            guideChannels: [.init(id: "tf1.fr", name: "TF1")], mappedTunerChannelIds: [])
+        let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+        vm.guideLinker = store.guideLinker   // its own watch polls at once (`.zero`)
+        let toasts = ToastCenter()
+        let loc = LocalizationManager()
+        vm.onGuideRefreshEnded = { [store, app, toasts, loc] outcome in
+            await AdminLiveTvGuideRefreshEnd.apply(outcome, liveTv: store, appState: app, toasts: toasts, loc: loc)
+        }
+        await vm.load(using: api, loc: loc)
+        #expect(!vm.guideMonitor.isWatching)
+
+        // A run started outside the app (or none: the app starts it).
+        if !appStarts { api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .running)] }
+        api.stubbedTaskReads = [TaskInfo(id: "guide", key: "RefreshGuide", state: .running)]
+        await vm.relinkGuide(guide, using: api)
+        #expect(api.startedTaskIds == (appStarts ? ["guide"] : []))
+        let watch = vm.guideMonitor.task
+        #expect(watch != nil)
+
+        // The server's programmes land, then its run ends.
+        api.stubbedLiveChannels = [guided("c1"), guided("c2")]
+        api.stubbedTaskReads = [TaskInfo(id: "guide", key: "RefreshGuide",
+                                         lastExecutionResult: TaskResult(endTimeUtc: Date(), status: .completed), state: .idle)]
+        await watch?.value
+        #expect(toasts.current?.title == loc.localized("admin.liveTv.guide.refreshed"))
+        #expect(LiveTvGuideCoverage.read(channels: store.channels, airing: store.airing) == .init(airing: 2, total: 2))
     }
 }

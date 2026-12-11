@@ -565,21 +565,53 @@ struct AdminLiveTvGuideTests {
         AdminLiveTvViewModel.guideLinkMessage(result, refreshing: refreshing, languageCode: "fr", table: french)
     }
 
-    @Test("the link note, in French: nothing matched, one, many, loading, failures")
+    @Test("the link note, in French: nothing matched, one, many, loading, failures — never « relier »")
     func linkMessage() {
         #expect(frenchNote(.init(linked: 0, total: 228))
                 == "Aucune chaîne de ce guide ne correspond à vos chaînes.")
         #expect(frenchNote(.init(linked: 1, total: 228))
-                == "1 chaîne sur 228 reliée au guide.")
+                == "1 chaîne sur 228 a un programme dans ce guide.")
         #expect(frenchNote(.init(linked: 93, total: 228), refreshing: true)
-                == "93 chaînes sur 228 reliées au guide. Le guide se charge, cela peut prendre plusieurs minutes.")
+                == "93 chaînes sur 228 ont un programme dans ce guide. Le guide se charge, cela peut prendre plusieurs minutes.")
         #expect(frenchNote(.init(linked: 90, total: 228, failed: 3))
-                == "90 chaînes sur 228 reliées au guide. 3 liaisons ont échoué : « Relier les chaînes » les retente.")
+                == "90 chaînes sur 228 ont un programme dans ce guide. "
+                + "3 chaînes n'ont pas reçu leurs programmes : « Actualiser les programmes » réessaie.")
+        #expect(frenchNote(.init(linked: 90, total: 228, failed: 1))
+                == "90 chaînes sur 228 ont un programme dans ce guide. "
+                + "1 chaîne n'a pas reçu ses programmes : « Actualiser les programmes » réessaie.")
         // Every link refused is a failure, never « nothing matched ».
         #expect(frenchNote(.init(linked: 0, total: 228, failed: 93))
-                == "Guide ajouté, mais les chaînes n'ont pas pu être reliées. Réessayez avec « Relier les chaînes ».")
+                == "Guide ajouté, mais ses programmes n'ont pas pu être associés à vos chaînes. "
+                + "Réessayez avec « Actualiser les programmes ».")
         #expect(frenchNote(.init(unreadable: true, afterAdd: false))
-                == "Les chaînes n'ont pas pu être reliées au guide. Réessayez avec « Relier les chaînes ».")
+                == "Les programmes de ce guide n'ont pas pu être associés à vos chaînes. "
+                + "Réessayez avec « Actualiser les programmes ».")
+        // The words « Relier les chaînes » are gone from every guide string.
+        for key in ["admin.liveTv.guide.refreshProgrammes", "admin.liveTv.guide.actions.hint",
+                    "admin.liveTv.guide.add.addressHint", "admin.liveTv.guide.add.linking",
+                    "admin.liveTv.guide.linked", "admin.liveTv.guide.linked.one",
+                    "admin.liveTv.guide.someFailed", "admin.liveTv.guide.someFailed.one",
+                    "admin.liveTv.guide.linkFailed", "admin.liveTv.guide.linkFailed.added",
+                    "admin.liveTv.guide.reading", "admin.liveTv.guide.coverage", "admin.liveTv.guide.coverage.one"] {
+            let text = french(key)
+            #expect(text != key, "\(key)")
+            #expect(!text.localizedCaseInsensitiveContains("reli") && !text.localizedCaseInsensitiveContains("liaison"), "\(key)")
+        }
+        #expect(french("admin.liveTv.guide.refreshProgrammes") == "Actualiser les programmes")
+    }
+
+    @Test("the status line under the guides, in French: singular at 0 and 1, hidden without a guide or a channel")
+    func coverageMessage() {
+        func line(_ airing: Int, _ total: Int, hasGuide: Bool = true) -> String? {
+            AdminLiveTvViewModel.guideCoverageMessage(
+                hasGuide: hasGuide, coverage: LiveTvGuideCoverage(airing: airing, total: total),
+                languageCode: "fr", table: french)
+        }
+        #expect(line(0, 228) == "0 chaîne sur 228 a un programme en ce moment.")
+        #expect(line(1, 228) == "1 chaîne sur 228 a un programme en ce moment.")
+        #expect(line(93, 228) == "93 chaînes sur 228 ont un programme en ce moment.")
+        #expect(line(93, 228, hasGuide: false) == nil)
+        #expect(line(0, 0) == nil)
     }
 
     @Test("the progress line counts from 1 and never past the total")
@@ -593,7 +625,7 @@ struct AdminLiveTvGuideTests {
         #expect(AdminLiveTvViewModel.guideAddProgress(.linking(done: 95, total: 93), loc: loc)
                 == String(format: format, 93, 93))
         #expect(AdminLiveTvViewModel.guideAddProgress(.adding, loc: loc) == nil)
-        #expect(french("admin.liveTv.guide.add.linking") == "Liaison des chaînes : %1$d sur %2$d")
+        #expect(french("admin.liveTv.guide.add.linking") == "Association des programmes : %1$d sur %2$d")
     }
 
     @Test("an add reports link 1 of N first and N of N last")
@@ -635,7 +667,7 @@ struct AdminLiveTvGuideTests {
         #expect(vm.guideLinkResult == .init(linked: 1, total: 4, failed: 2))
     }
 
-    @Test("« Relier les chaînes » reads the channels again, posts the links and starts the refresh")
+    @Test("« Actualiser les programmes » reads the channels again, posts the links and starts the refresh")
     func relink() async {
         let api = MockAPIClient()
         api.stubbedGuideChannels = options()
@@ -644,6 +676,7 @@ struct AdminLiveTvGuideTests {
                                 TaskInfo(id: "guide", key: "RefreshGuide",
                                          lastExecutionResult: TaskResult(status: .completed), state: .idle)]
         let guide = LiveTvGuide(id: "g", type: "xmltv", path: "/config/livetv/guide.xml")
+        api.stubbedLiveTvGuides = [guide]
         let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
         await vm.relinkGuide(guide, using: api)
         #expect(api.linkedGuideChannels.map(\.guideId) == ["g", "g"])
@@ -656,6 +689,9 @@ struct AdminLiveTvGuideTests {
         await vm.relinkGuide(guide, using: api)
         #expect(vm.guideLinkResult == .init(unreadable: true, afterAdd: false))
         #expect(api.removedLiveTvGuideIds.isEmpty)
+        // An unreadable guide gets its note and no refresh: nothing started, nothing watched.
+        #expect(api.startedTaskIds == ["guide"])
+        #expect(vm.guideRefreshTask == nil)
     }
 
     @Test("nothing matching keeps the guide; a running refresh is not started twice")
@@ -727,6 +763,379 @@ struct AdminLiveTvGuideTests {
         #expect(vm.errorMessage == nil)
         #expect(vm.guidesErrorMessage != nil)
     }
+}
+
+@Suite("Live TV guides linked automatically after a source change")
+@MainActor
+struct GuideAutoLinkTests {
+    private let loc = LocalizationManager()
+
+    private func options() -> LiveTvGuideChannels {
+        LiveTvGuideChannels(
+            tunerChannels: [
+                .init(id: "m3u_1", name: "TF1 (1080p)", linkedGuideChannelId: nil),
+                .init(id: "m3u_2", name: "M6 HD (1080p)", linkedGuideChannelId: nil),
+                .init(id: "m3u_3", name: "Arte", linkedGuideChannelId: "arte.fr")
+            ],
+            guideChannels: [.init(id: "tf1.fr", name: "TF1"), .init(id: "m6.fr", name: "M6"), .init(id: "arte.fr", name: "Arte")],
+            mappedTunerChannelIds: [])
+    }
+
+    private func source(_ id: String) -> LiveTvSource {
+        LiveTvSource(id: id, kind: .m3u, url: "/\(id).m3u", friendlyName: nil, tunerCount: 0)
+    }
+
+    private func guide(_ id: String) -> LiveTvGuide {
+        LiveTvGuide(id: id, type: "xmltv", path: "/config/livetv/\(id).xml")
+    }
+
+    @Test("a source add links EVERY listed guide, then starts the refresh once")
+    func sourceAddLinksEveryGuide() async {
+        let api = MockAPIClient()
+        api.stubbedLiveTvGuides = [guide("g1"), guide("g2")]
+        api.stubbedGuideChannels = options()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero, guideRefreshPollInterval: .zero)
+        vm.beginAdd()
+        vm.draftAddress = "/config/livetv/new.m3u"
+        #expect(await vm.add(using: api, loc: loc))
+        await vm.autoLinkTask?.value
+        #expect(api.guideChannelsReadIds == ["g1", "g2"])
+        #expect(api.linkedGuideChannels.map(\.guideId) == ["g1", "g1", "g2", "g2"])
+        #expect(vm.guideLinkResult == .init(linked: 3, total: 3, afterAdd: false))
+        #expect(!vm.isGuideBusy)
+        #expect(vm.relinkingGuideId == nil)
+        #expect(api.startedTaskIds == ["guide"])
+        await vm.guideRefreshTask?.value
+    }
+
+    @Test("a source removal links every listed guide; removing the LAST source links nothing")
+    func sourceRemovalLinksEveryGuide() async {
+        let api = MockAPIClient()
+        api.stubbedLiveTvSources = [source("a"), source("b")]
+        api.stubbedLiveTvGuides = [guide("g")]
+        api.stubbedGuideChannels = options()
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero, guideRefreshPollInterval: .zero)
+        await vm.load(using: api, loc: loc)
+        #expect(await vm.remove(vm.sources[0], using: api, loc: loc))
+        await vm.autoLinkTask?.value
+        #expect(api.removedLiveTvSourceIds == ["a"])
+        #expect(api.guideChannelsReadIds == ["g"])
+        #expect(vm.guideLinkResult == .init(linked: 3, total: 3, afterAdd: false))
+
+        // No source left: nothing to link, nothing read.
+        #expect(await vm.remove(vm.sources[0], using: api, loc: loc))
+        await vm.autoLinkTask?.value
+        #expect(api.guideChannelsReadIds == ["g"])
+    }
+
+    @Test("opening the screen (or pulling to refresh) never reads the mapping options")
+    func loadNeverLinks() async {
+        let api = MockAPIClient()
+        api.stubbedLiveTvSources = [source("a")]
+        api.stubbedLiveTvGuides = [guide("g")]
+        api.stubbedGuideChannels = options()
+        let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
+        await vm.load(using: api, loc: loc)
+        await vm.load(using: api, loc: loc)
+        #expect(vm.autoLinkTask == nil)
+        #expect(api.guideChannelsReadIds.isEmpty)
+        #expect(api.linkedGuideChannels.isEmpty)
+        #expect(vm.guideLinkResult == nil)
+    }
+
+    @Test("a linking that fails after a source change leaves the change in place and says so")
+    func failureKeepsTheSourceChange() async {
+        for error: Error in [URLError(.timedOut), JellyfinError.liveTvGuideUnreadable] {
+            let api = MockAPIClient()
+            api.stubbedLiveTvSources = [source("a"), source("b")]
+            api.stubbedLiveTvGuides = [guide("g")]
+            api.guideChannelsError = error
+            api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+            let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero, guideRefreshPollInterval: .zero)
+            await vm.load(using: api, loc: loc)
+
+            vm.beginAdd()
+            vm.draftAddress = "/config/livetv/new.m3u"
+            #expect(await vm.add(using: api, loc: loc), "\(error)")
+            await vm.autoLinkTask?.value
+            #expect(vm.sources.count == 3, "\(error)")
+            // No guide read: no refresh started for it, like the manual run.
+            #expect(api.startedTaskIds.isEmpty, "\(error)")
+            #expect(vm.guideLinkResult == .init(unreadable: true, afterAdd: false), "\(error)")
+            #expect(vm.guideLinkResult.map { AdminLiveTvViewModel.guideLinkMessage($0, refreshing: false, loc: loc) }
+                    == loc.localized("admin.liveTv.guide.linkFailed"))
+
+            #expect(await vm.remove(vm.sources[0], using: api, loc: loc), "\(error)")
+            await vm.autoLinkTask?.value
+            #expect(api.removedLiveTvSourceIds == ["a"], "\(error)")
+            // Only the removal's own start.
+            #expect(api.startedTaskIds == ["guide"], "\(error)")
+            #expect(!vm.sources.map(\.id).contains("a"), "\(error)")
+            // Never undone, never the guide taken off.
+            #expect(api.removedLiveTvGuideIds.isEmpty, "\(error)")
+            #expect(vm.guides.map(\.id) == ["g"], "\(error)")
+            #expect(vm.guideLinkResult == .init(unreadable: true, afterAdd: false), "\(error)")
+            #expect(!vm.isGuideBusy)
+        }
+    }
+
+    @Test("a session change during the automatic run stops it silently: no further POST, no note")
+    func sessionChangeStopsTheRun() async {
+        let api = MockAPIClient()
+        api.stubbedLiveTvGuides = [guide("g")]
+        api.stubbedGuideChannels = options()
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero, guideRefreshPollInterval: .zero)
+        let session = AutoLinkSessionBox()
+        vm.currentSession = { session.value }
+        api.onLinkGuideChannel = { @MainActor in session.value = "s1|u2" }   // another account signs in
+        vm.beginAdd()
+        vm.draftAddress = "/config/livetv/new.m3u"
+        #expect(await vm.add(using: api, loc: loc))
+        await vm.autoLinkTask?.value
+        #expect(api.linkedGuideChannels.count == 1)
+        #expect(vm.guideLinkResult == nil)
+        #expect(api.startedTaskIds.isEmpty)
+        #expect(!vm.isGuideBusy)
+    }
+
+    @Test("several guides, one note: a failed linking stays visible over a later success")
+    func failureWinsTheNote() {
+        typealias Result = AdminLiveTvViewModel.GuideLinkResult
+        let success = Result(linked: 3, total: 3, afterAdd: false)
+        let unreadable = Result(unreadable: true, afterAdd: false)
+        let refused = Result(linked: 0, total: 3, failed: 2, afterAdd: false)
+        #expect(AdminLiveTvViewModel.reportedResult(nil, then: success) == success)
+        #expect(AdminLiveTvViewModel.reportedResult(unreadable, then: success) == unreadable)
+        #expect(AdminLiveTvViewModel.reportedResult(refused, then: success) == refused)
+        #expect(AdminLiveTvViewModel.reportedResult(success, then: unreadable) == unreadable)
+        // A partial failure stays visible; a later « nothing matched » never hides a success.
+        let partial = Result(linked: 2, total: 3, failed: 1, afterAdd: false)
+        let noMatch = Result(linked: 0, total: 3, afterAdd: false)
+        #expect(AdminLiveTvViewModel.reportedResult(partial, then: success) == partial)
+        #expect(AdminLiveTvViewModel.reportedResult(success, then: partial) == partial)
+        #expect(AdminLiveTvViewModel.reportedResult(success, then: noMatch) == success)
+        #expect(AdminLiveTvViewModel.reportedResult(noMatch, then: success) == success)
+    }
+
+    /// Awaits the automatic run to its end, a restarted or deferred one included.
+    private func drain(_ vm: AdminLiveTvViewModel) async {
+        while let task = vm.autoLinkTask {
+            await task.value
+            if vm.autoLinkTask == task { return }
+        }
+    }
+
+    /// A view model on one source and the given guides, loaded, with a session box.
+    private func loaded(_ api: MockAPIClient, guides: [String], session: AutoLinkSessionBox? = nil) async -> AdminLiveTvViewModel {
+        api.stubbedLiveTvSources = [source("a")]
+        api.stubbedLiveTvGuides = guides.map(guide)
+        api.stubbedGuideChannels = options()
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero, guideRefreshPollInterval: .zero)
+        if let session { vm.currentSession = { session.value } }
+        await vm.load(using: api, loc: loc)
+        return vm
+    }
+
+    @Test("the session is read when the source change is made: a switch before the run starts drops it")
+    func sessionCapturedAtCallTime() async {
+        let api = MockAPIClient()
+        let session = AutoLinkSessionBox()
+        let vm = await loaded(api, guides: ["g"], session: session)
+        vm.beginAdd()
+        vm.draftAddress = "/config/livetv/new.m3u"
+        #expect(await vm.add(using: api, loc: loc))
+        session.value = "s2|u2"                       // another account, before the run got going
+        await vm.autoLinkTask?.value
+        #expect(api.guideChannelsReadIds.isEmpty)
+        #expect(api.linkedGuideChannels.isEmpty)
+        #expect(vm.guideLinkResult == nil)
+
+        // Deferred behind a guide add, then a switch: dropped when it would start.
+        session.value = "s1|u1"
+        let addToken = vm.guideLinker.beginGuideAdd()
+        vm.linkGuidesAfterSourceChange(using: api)
+        await vm.autoLinkTask?.value                  // parked: an add is in flight
+        session.value = "s2|u2"
+        vm.guideLinker.endGuideAdd(addToken)          // the pending run starts… and is dropped
+        await vm.autoLinkTask?.value
+        #expect(api.guideChannelsReadIds.isEmpty)
+        #expect(!vm.isGuideBusy)
+    }
+
+    @Test("a second source change mid-run cancels the first and runs once after it: one refresh start")
+    func secondChangeCancelsAndRestarts() async {
+        let api = MockAPIClient()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let vm = await loaded(api, guides: ["g"])
+        let fired = AutoLinkFlag()
+        api.onLinkGuideChannel = { @MainActor in
+            guard !fired.value else { return }
+            fired.value = true
+            vm.linkGuidesAfterSourceChange(using: api)   // the second change, during the first POST
+        }
+        vm.linkGuidesAfterSourceChange(using: api)
+        await drain(vm)
+        #expect(api.guideChannelsReadIds == ["g", "g"])
+        // The first run stopped after the POST in flight; the second posted both.
+        #expect(api.linkedGuideChannels.map(\.tunerChannelId) == ["m3u_1", "m3u_1", "m3u_2"])
+        #expect(api.startedTaskIds == ["guide"])
+        #expect(vm.guideLinkResult == .init(linked: 3, total: 3, afterAdd: false))
+        await vm.guideRefreshTask?.value
+    }
+
+    @Test("a source change during a guide add, or during « Actualiser les programmes », runs once that ends")
+    func deferredBehindAGuideOperation() async {
+        // Behind a guide add.
+        let api = MockAPIClient()
+        let vm = await loaded(api, guides: ["g0"])
+        let fired = AutoLinkFlag()
+        api.onLinkGuideChannel = { @MainActor in
+            guard !fired.value else { return }
+            fired.value = true
+            vm.linkGuidesAfterSourceChange(using: api)
+        }
+        vm.beginAddGuide()
+        vm.draftGuideAddress = "/config/livetv/new.xml"
+        #expect(await vm.addGuide(using: api, loc: loc))
+        await drain(vm)
+        #expect(api.guideChannelsReadIds == ["guide-1", "g0"])
+        #expect(!vm.isGuideBusy)
+
+        // Behind a manual run.
+        let manualAPI = MockAPIClient()
+        let manual = await loaded(manualAPI, guides: ["g1", "g2"])
+        let manualFired = AutoLinkFlag()
+        manualAPI.onLinkGuideChannel = { @MainActor in
+            guard !manualFired.value else { return }
+            manualFired.value = true
+            manual.linkGuidesAfterSourceChange(using: manualAPI)
+        }
+        await manual.relinkGuide(guide("g1"), using: manualAPI)
+        await drain(manual)
+        #expect(manualAPI.guideChannelsReadIds == ["g1", "g1", "g2"])
+        #expect(!manual.isGuideBusy)
+    }
+
+    @Test("a guide removed while it is linked gives no note and starts no refresh; the store is re-read")
+    func guideRemovedMidRun() async {
+        let api = MockAPIClient()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let vm = await loaded(api, guides: ["g"])
+        let ended = OutcomeBox()
+        vm.onGuideRefreshEnded = { outcome in ended.value = outcome }
+        api.onLinkGuideChannel = { @MainActor in api.stubbedLiveTvGuides = [] }   // removed on the web
+        vm.linkGuidesAfterSourceChange(using: api)
+        await vm.autoLinkTask?.value
+        #expect(vm.guideLinkResult == nil)
+        #expect(api.startedTaskIds.isEmpty)
+        #expect(ended.value == .notSeen)
+    }
+
+    @Test("nothing posted (every channel already linked): no refresh started, the store re-read at once")
+    func nothingPostedStartsNoRefresh() async {
+        let api = MockAPIClient()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let vm = await loaded(api, guides: ["g"])
+        api.stubbedGuideChannels = LiveTvGuideChannels(
+            tunerChannels: [.init(id: "m3u_3", name: "Arte", linkedGuideChannelId: "arte.fr")],
+            guideChannels: [.init(id: "arte.fr", name: "Arte")], mappedTunerChannelIds: [])
+        let ended = OutcomeBox()
+        vm.onGuideRefreshEnded = { outcome in ended.value = outcome }
+        vm.linkGuidesAfterSourceChange(using: api)
+        await vm.autoLinkTask?.value
+        #expect(api.linkedGuideChannels.isEmpty)
+        #expect(api.startedTaskIds.isEmpty)
+        #expect(vm.guideRefreshTask == nil)
+        #expect(ended.value == .notSeen)                   // the status line's re-read
+        #expect(vm.guideLinkResult == .init(linked: 1, total: 1, afterAdd: false))
+
+        // The same for « Actualiser les programmes ».
+        ended.value = nil
+        await vm.relinkGuide(guide("g"), using: api)
+        #expect(api.startedTaskIds.isEmpty)
+        #expect(ended.value == .notSeen)
+    }
+
+    @Test("one guide unreadable, one linked: exactly one refresh start, and the failure stays in the note")
+    func mixedGuidesStartOnce() async {
+        let api = MockAPIClient()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let vm = await loaded(api, guides: ["g1", "g2"])
+        api.unreadableGuideIds = ["g1"]
+        vm.linkGuidesAfterSourceChange(using: api)
+        await vm.autoLinkTask?.value
+        #expect(api.guideChannelsReadIds == ["g1", "g2"])
+        #expect(api.linkedGuideChannels.map(\.guideId) == ["g2", "g2"])
+        #expect(api.startedTaskIds == ["guide"])
+        #expect(vm.guideLinkResult == .init(unreadable: true, afterAdd: false))
+        await vm.guideRefreshTask?.value
+    }
+
+    @Test("a run started by an earlier visit keeps a new screen busy and shows its note there")
+    func runOutlivesTheScreen() async {
+        let api = MockAPIClient()
+        let store = LiveTvStore()
+        let first = await loaded(api, guides: ["g"])
+        first.guideLinker = store.guideLinker
+        let second = AdminLiveTvViewModel()
+        second.guideLinker = store.guideLinker
+        let seen = AutoLinkFlag()
+        api.onLinkGuideChannel = { @MainActor in seen.value = second.isGuideBusy }
+        first.linkGuidesAfterSourceChange(using: api)
+        await first.autoLinkTask?.value
+        #expect(seen.value)                                        // busy on the screen shown again
+        #expect(second.guideLinkResult == .init(linked: 3, total: 3, afterAdd: false))
+        // A sign-out drops it whole.
+        store.reset()
+        #expect(second.guideLinkResult == nil)
+        #expect(!second.isGuideBusy)
+    }
+
+    @Test("a guide add that outlives its session writes no note and leaves the new session's busy flag alone")
+    func guideAddAcrossAReset() async {
+        let api = MockAPIClient()
+        let store = LiveTvStore()
+        let vm = await loaded(api, guides: [])
+        vm.guideLinker = store.guideLinker
+        let newSessionAdd = TokenBox()
+        api.onLinkGuideChannel = { @MainActor in
+            guard newSessionAdd.value == nil else { return }
+            store.reset()                                                   // account switch mid-add
+            newSessionAdd.value = store.guideLinker.beginGuideAdd()        // the new session's own add
+        }
+        vm.beginAddGuide()
+        vm.draftGuideAddress = "/config/livetv/guide.xml"
+        #expect(await vm.addGuide(using: api, loc: loc))
+        #expect(store.guideLinker.result == nil)                 // no note in the new session
+        #expect(store.guideLinker.isGuideAddInFlight)            // its add still holds the flag
+        if let token = newSessionAdd.value { store.guideLinker.endGuideAdd(token) }
+        #expect(!store.guideLinker.isGuideAddInFlight)
+    }
+
+    @Test("the status line hides without a source, before the store's channel list catches up")
+    func coverageNeedsASource() async {
+        let api = MockAPIClient()
+        let vm = await loaded(api, guides: ["g"])
+        #expect(vm.showsGuideCoverage)
+        #expect(await vm.remove(vm.sources[0], using: api, loc: loc))
+        #expect(!vm.showsGuideCoverage)
+    }
+}
+
+@MainActor
+private final class AutoLinkSessionBox {
+    var value: String? = "s1|u1"
+}
+
+@MainActor
+private final class AutoLinkFlag {
+    var value = false
+}
+
+@MainActor
+private final class TokenBox {
+    var value: Int?
 }
 
 @Suite("Live TV guide payloads")

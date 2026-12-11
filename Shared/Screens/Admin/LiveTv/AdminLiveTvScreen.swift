@@ -5,8 +5,11 @@ import CinemaxKit
 /// Administration → « TV en direct »: the sources the server takes its
 /// channels from, then its programme guides. Lists every source (M3U and
 /// HDHomeRun), adds an M3U list, removes one after a confirmation; lists the
-/// guides, adds an XMLTV guide (its channels linked by name, then the guide
-/// refresh followed while the screen is up), removes one. Reached only when
+/// guides, adds an XMLTV guide, removes one — the channels are linked to the
+/// guides by name automatically after a guide add and after a source add or
+/// removal, then the guide refresh is followed; « Actualiser les programmes »
+/// (a guide's « … ») reruns it by hand. Under the guides, how many channels
+/// have a programme right now. Reached only when
 /// `AdminLiveTvViewModel.canManage` passes.
 struct AdminLiveTvScreen: View {
     @Environment(AppState.self) private var appState
@@ -50,7 +53,11 @@ struct AdminLiveTvScreen: View {
         }
         .refreshable { await viewModel.load(using: appState.apiClient, loc: loc) }
         .task {
-            viewModel.refreshChannels = { [liveTv, appState] in await liveTv.refresh(using: appState) }
+            // The status line under the guides reads the airing list too.
+            viewModel.refreshChannels = { [liveTv, appState] in
+                await liveTv.refresh(using: appState)
+                await liveTv.refreshAiring(using: appState)
+            }
             viewModel.invalidateChannels = { [appState] in appState.apiClient.invalidateLiveTvChannels() }
             viewModel.onGuideRefreshEnded = { [liveTv, appState, toasts, loc] outcome in
                 await AdminLiveTvGuideRefreshEnd.apply(outcome, liveTv: liveTv, appState: appState, toasts: toasts, loc: loc)
@@ -58,12 +65,19 @@ struct AdminLiveTvScreen: View {
             // The process's watch: it outlives this screen (no stop on
             // disappear), so leaving mid-refresh still drops the caches.
             viewModel.guideMonitor = liveTv.guideRefresh
+            // The process's linking owner: a run started by an earlier visit
+            // keeps the guide operations busy here too, and its note shows.
+            viewModel.guideLinker = liveTv.guideLinker
             viewModel.currentSession = { [appState] in appState.activeAccountKey }
             if viewModel.sources.isEmpty && viewModel.guides.isEmpty {
                 await viewModel.load(using: appState.apiClient, loc: loc)
             } else if !viewModel.guideMonitor.isWatching {
                 await viewModel.followGuideRefresh(.resume, using: appState.apiClient)
             }
+            // The status line under the guides reads the store: brought up
+            // to date once (two cheap cached reads, never the mapping options).
+            await liveTv.refresh(using: appState)
+            await liveTv.refreshAiring(using: appState)
         }
         .sheet(isPresented: $viewModel.showAddSheet) {
             AdminLiveTvAddSheet(viewModel: viewModel) {
@@ -159,7 +173,8 @@ struct AdminLiveTvScreen: View {
     // MARK: - Guides
 
     /// « Guide »: the server's guides, the refresh in progress, « Ajouter un
-    /// guide », then what the last add linked.
+    /// guide », what the last linking found, then how many channels have a
+    /// programme right now.
     private var guidesSection: some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
             AdminSectionGroup(loc.localized("admin.liveTv.guides")) {
@@ -201,7 +216,9 @@ struct AdminLiveTvScreen: View {
                                 .foregroundStyle(CinemaColor.onSurface)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 0)
-                            if viewModel.isAddingGuide {
+                            // Any guide operation in flight (an add, a linking
+                            // run — manual or automatic), as on Apple TV.
+                            if viewModel.isGuideBusy {
                                 ProgressView()
                             }
                         }
@@ -212,7 +229,7 @@ struct AdminLiveTvScreen: View {
             }
             if let result = viewModel.guideLinkResult {
                 HStack(alignment: .top, spacing: CinemaSpacing.spacing3) {
-                    Image(systemName: result.linked > 0 && result.failed == 0 ? "link" : "info.circle")
+                    Image(systemName: result.linked > 0 && result.failed == 0 ? "checkmark.circle" : "info.circle")
                         .font(.system(size: CinemaScale.pt(18)))
                         .foregroundStyle(themeManager.accent)
                         .accessibilityHidden(true)
@@ -225,6 +242,25 @@ struct AdminLiveTvScreen: View {
                 .padding(CinemaSpacing.spacing4)
                 .background(themeManager.accent.opacity(0.1))
                 .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
+                .accessibilityElement(children: .combine)
+            }
+            if let coverage = AdminLiveTvViewModel.guideCoverageMessage(
+                hasGuide: viewModel.showsGuideCoverage,
+                coverage: LiveTvGuideCoverage.read(channels: liveTv.channels, airing: liveTv.airing),
+                loc: loc
+            ) {
+                HStack(alignment: .top, spacing: CinemaSpacing.spacing2) {
+                    Image(systemName: "tv")
+                        .font(CinemaFont.dynamicLabel(.small))
+                        .foregroundStyle(CinemaColor.onSurfaceVariant)
+                        .accessibilityHidden(true)
+                    Text(coverage)
+                        .font(CinemaFont.dynamicLabel(.small))
+                        .foregroundStyle(CinemaColor.onSurfaceVariant)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, CinemaSpacing.spacing4)
                 .accessibilityElement(children: .combine)
             }
         }
@@ -241,7 +277,7 @@ struct AdminLiveTvScreen: View {
     }
 
     /// One guide: its SHOWN address (no query, no credentials), wrapped,
-    /// then its type; « … » → remove.
+    /// then its type; « … » → « Actualiser les programmes » or remove.
     private func guideRow(_ guide: LiveTvGuide) -> some View {
         let title = AdminLiveTvViewModel.guideTitle(guide)
         return iOSSettingsRow {
@@ -257,11 +293,11 @@ struct AdminLiveTvScreen: View {
                         .font(CinemaFont.dynamicLabel(.small))
                         .foregroundStyle(CinemaColor.onSurfaceVariant)
                         .fixedSize(horizontal: false, vertical: true)
-                    if viewModel.relinkingGuideId == guide.id {
+                    if let progress = AdminLiveTvViewModel.guideRowProgress(
+                        relinking: viewModel.relinkingGuideId == guide.id, step: viewModel.relinkStep, loc: loc) {
                         HStack(spacing: CinemaSpacing.spacing2) {
                             ProgressView()
-                            Text(AdminLiveTvViewModel.guideAddProgress(viewModel.relinkStep, loc: loc)
-                                 ?? loc.localized("admin.liveTv.guide.relink"))
+                            Text(progress)
                                 .font(CinemaFont.dynamicLabel(.small))
                                 .foregroundStyle(CinemaColor.onSurfaceVariant)
                                 .monospacedDigit()
@@ -274,7 +310,7 @@ struct AdminLiveTvScreen: View {
                     Button {
                         Task { await viewModel.relinkGuide(guide, using: appState.apiClient) }
                     } label: {
-                        Label(loc.localized("admin.liveTv.guide.relink"), systemImage: "link")
+                        Label(loc.localized("admin.liveTv.guide.refreshProgrammes"), systemImage: "arrow.clockwise")
                     }
                     .disabled(viewModel.isGuideBusy)
                     Button(role: .destructive) {
@@ -282,6 +318,8 @@ struct AdminLiveTvScreen: View {
                     } label: {
                         Label(loc.localized("admin.liveTv.remove"), systemImage: "trash")
                     }
+                    // Not while a linking run goes through the guides (as on Apple TV).
+                    .disabled(viewModel.isGuideBusy)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: CinemaScale.pt(15), weight: .semibold))
@@ -376,7 +414,7 @@ struct AdminLiveTvScreen: View {
 
 /// « Ajouter un guide »: one field, the XMLTV guide's address (URL or server
 /// path). While it runs: the server reads the guide, then the channels are
-/// linked one by one (« Liaison des chaînes : n sur N »).
+/// linked one by one (« Association des programmes : n sur N »).
 private struct AdminLiveTvAddGuideSheet: View {
     @Bindable var viewModel: AdminLiveTvViewModel
 
@@ -460,7 +498,8 @@ private struct AdminLiveTvAddGuideSheet: View {
 
     /// « Annuler » stays enabled during an add, like the source form's: the
     /// add goes on, and once the form is closed EVERY outcome comes as a
-    /// toast (`announceGuideAdd`) — success, « added but not linked », error.
+    /// toast (`announceGuideAdd`) — success, « added but its programmes not
+    /// matched », error.
     private func submit() {
         Task {
             let ok = await viewModel.addGuide(using: appState.apiClient, loc: loc)

@@ -4,7 +4,8 @@ import CinemaxKit
 
 /// Réglages → « TV en direct » → Sources on Apple TV: the server's channel
 /// sources (list, add an M3U list, remove one) and its programme guides
-/// (list, add an XMLTV guide, remove one) — the one administration page
+/// (list, add an XMLTV guide, remove one; the channels are linked to them
+/// automatically, « Actualiser les programmes » reruns it) — the one administration page
 /// tvOS has (owner, lot 6), for a Live TV manager only, never Pro-gated. Same
 /// view model as iOS's `AdminLiveTvScreen`, held here as `@State` so the list
 /// and its form (`Page`) share it: the page is ONE view whose `page` changes,
@@ -77,7 +78,11 @@ struct LiveTvSourcesTVPage: View {
         // Wired and loaded once for the page, on the OUTER view: switching
         // to the form and back keeps the list (and the drafts) as they were.
         .task {
-            viewModel.refreshChannels = { [liveTv, appState] in await liveTv.refresh(using: appState) }
+            // The status line under the guides reads the airing list too.
+            viewModel.refreshChannels = { [liveTv, appState] in
+                await liveTv.refresh(using: appState)
+                await liveTv.refreshAiring(using: appState)
+            }
             viewModel.invalidateChannels = { [appState] in appState.apiClient.invalidateLiveTvChannels() }
             viewModel.onGuideRefreshEnded = { [liveTv, appState, toasts, loc] outcome in
                 await AdminLiveTvGuideRefreshEnd.apply(outcome, liveTv: liveTv, appState: appState, toasts: toasts, loc: loc)
@@ -85,6 +90,9 @@ struct LiveTvSourcesTVPage: View {
             // The process's watch: it outlives this page (no stop on
             // disappear), so leaving mid-refresh still drops the caches.
             viewModel.guideMonitor = liveTv.guideRefresh
+            // The process's linking owner: a run started by an earlier visit
+            // keeps the guide operations busy here too, and its note shows.
+            viewModel.guideLinker = liveTv.guideLinker
             viewModel.currentSession = { [appState] in appState.activeAccountKey }
             focusPage(page)
             if viewModel.sources.isEmpty && viewModel.guides.isEmpty {
@@ -92,6 +100,10 @@ struct LiveTvSourcesTVPage: View {
             } else if !viewModel.guideMonitor.isWatching {
                 await viewModel.followGuideRefresh(.resume, using: appState.apiClient)
             }
+            // The status line under the guides reads the store: brought up
+            // to date once (two cheap cached reads, never the mapping options).
+            await liveTv.refresh(using: appState)
+            await liveTv.refreshAiring(using: appState)
         }
         .onChange(of: page) { left, now in
             // The focused control left with the page: a form opens on its
@@ -114,7 +126,7 @@ struct LiveTvSourcesTVPage: View {
         } message: { source in
             Text(AdminLiveTvViewModel.removalMessage(for: source, loc: loc))
         }
-        // A guide row's press: « Relier les chaînes » or « Retirer le guide »
+        // A guide row's press: « Actualiser les programmes » or « Retirer le guide »
         // (the message says what a removal does — this dialog IS its
         // confirmation), one dialog rather than two chained ones.
         .confirmationDialog(
@@ -126,7 +138,7 @@ struct LiveTvSourcesTVPage: View {
             titleVisibility: .visible,
             presenting: pendingGuideActions
         ) { guide in
-            Button(loc.localized("admin.liveTv.guide.relink")) {
+            Button(loc.localized("admin.liveTv.guide.refreshProgrammes")) {
                 pendingGuideActions = nil
                 Task { await viewModel.relinkGuide(guide, using: appState.apiClient) }
             }
@@ -209,13 +221,16 @@ struct LiveTvSourcesTVPage: View {
 
     /// « Guide »: « Ajouter un guide » first (the section's focus anchor,
     /// like « Ajouter une source »), the refresh in progress, what the last
-    /// add linked, then the guides — a press asks to remove one.
+    /// linking found, the guides — a press opens their actions — then how
+    /// many channels have a programme right now (not focusable).
     @ViewBuilder
     private var guides: some View {
         sectionLabel(loc.localized("admin.liveTv.guides"))
             .padding(.top, CinemaSpacing.spacing3)
+        // Any guide operation (an add, a linking run — manual or automatic)
+        // holds it: the row says so instead of ignoring a press silently.
         actionRow(field: .addGuide, icon: "plus", label: loc.localized("admin.liveTv.guide.add"),
-                  inFlight: viewModel.isAddingGuide) {
+                  inFlight: viewModel.isGuideBusy) {
             guard !viewModel.isGuideBusy else { return }
             viewModel.beginAddGuide()
             settingsNav.liveTvSourcesPage = .addGuide
@@ -232,7 +247,7 @@ struct LiveTvSourcesTVPage: View {
             .accessibilityElement(children: .combine)
         }
         if let result = viewModel.guideLinkResult {
-            note(icon: result.linked > 0 && result.failed == 0 ? "link" : "info.circle",
+            note(icon: result.linked > 0 && result.failed == 0 ? "checkmark.circle" : "info.circle",
                  text: AdminLiveTvViewModel.guideLinkMessage(result, refreshing: viewModel.showsGuideRefresh, loc: loc))
         }
         if let message = viewModel.guidesErrorMessage {
@@ -250,11 +265,30 @@ struct LiveTvSourcesTVPage: View {
         ForEach(viewModel.guides) { guide in
             guideRow(guide)
         }
+        if let coverage = AdminLiveTvViewModel.guideCoverageMessage(
+            hasGuide: viewModel.showsGuideCoverage,
+            coverage: LiveTvGuideCoverage.read(channels: liveTv.channels, airing: liveTv.airing),
+            loc: loc
+        ) {
+            HStack(alignment: .top, spacing: CinemaSpacing.spacing3) {
+                Image(systemName: "tv")
+                    .font(.system(size: CinemaScale.pt(18), weight: .regular))
+                    .foregroundStyle(CinemaColor.onSurfaceVariant)
+                    .accessibilityHidden(true)
+                Text(coverage)
+                    .font(.system(size: CinemaScale.pt(18), weight: .regular))
+                    .foregroundStyle(CinemaColor.onSurfaceVariant)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, CinemaSpacing.spacing4)
+            .accessibilityElement(children: .combine)
+        }
     }
 
     /// One guide: its SHOWN address (no query, no credentials), whole and
-    /// wrapped, then its type (or the re-link's progress). A press opens its
-    /// actions: « Relier les chaînes », « Retirer le guide ».
+    /// wrapped, then its type (or the linking's progress, manual or
+    /// automatic). A press opens its actions: « Actualiser les programmes »,
+    /// « Retirer le guide ».
     private func guideRow(_ guide: LiveTvGuide) -> some View {
         let field = Field.guide(guide.id)
         let relinking = viewModel.relinkingGuideId == guide.id
@@ -272,7 +306,7 @@ struct LiveTvSourcesTVPage: View {
                     Text(AdminLiveTvViewModel.guideTitle(guide))
                         .font(.system(size: CinemaScale.pt(20), weight: .medium))
                         .foregroundStyle(CinemaColor.onSurface)
-                    Text((relinking ? AdminLiveTvViewModel.guideAddProgress(viewModel.relinkStep, loc: loc) : nil)
+                    Text(AdminLiveTvViewModel.guideRowProgress(relinking: relinking, step: viewModel.relinkStep, loc: loc)
                          ?? AdminLiveTvViewModel.guideTypeLabel(guide, loc: loc))
                         .font(.system(size: CinemaScale.pt(16), weight: .regular))
                         .foregroundStyle(CinemaColor.onSurfaceVariant)
@@ -303,7 +337,7 @@ struct LiveTvSourcesTVPage: View {
 
     /// « Ajouter un guide »: the XMLTV guide's address (URL or server path).
     /// While it runs the button shows its progress, then the link count
-    /// (« Liaison des chaînes : n sur N »). Menu leaves it (the add goes on;
+    /// (« Association des programmes : n sur N »). Menu leaves it (the add goes on;
     /// its result lands on the list).
     private var guideForm: some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {

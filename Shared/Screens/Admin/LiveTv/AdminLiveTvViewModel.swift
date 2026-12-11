@@ -7,8 +7,10 @@ import JellyfinAPI
 private let logger = Logger(subsystem: "com.cinemax", category: "AdminLiveTv")
 
 /// Administration → « TV en direct »: the server's channel sources (list, add
-/// an M3U list, remove) and its programme guides (list, add an XMLTV guide
-/// and link the channels to it by name, remove). HDHomeRun sources already on
+/// an M3U list, remove) and its programme guides (list, add an XMLTV guide,
+/// remove). The channels are linked to the guides by name automatically —
+/// after a guide add, and for every listed guide after a source add or
+/// removal; « Actualiser les programmes » reruns it by hand. HDHomeRun sources already on
 /// the server are listed and removable, not addable here. Compiled on both platforms: iOS draws it
 /// in `AdminLiveTvScreen` (iOS only); Apple TV gets its own page in Réglages
 /// → « TV en direct » (library hub, lot 6) — the one admin exception on tvOS.
@@ -52,14 +54,29 @@ final class AdminLiveTvViewModel {
     /// nil = no guide add in flight.
     var guideAddStep: GuideAddStep?
     var isAddingGuide: Bool { guideAddStep != nil }
-    /// The guide whose channels « Relier les chaînes » is linking again.
-    var relinkingGuideId: String?
+    /// The process's linking owner (`LiveTvStore.guideLinker`, set by the
+    /// screen before its first load; a test keeps its own): every re-link
+    /// run (« Actualiser les programmes », the automatic run after a source
+    /// change), the « one guide operation at a time » state and the note
+    /// under the guides. It outlives this screen, so a screen shown again
+    /// sees a run still going — and its outcome.
+    var guideLinker = LiveTvGuideLinker()
+    /// The guide whose channels are being linked again (manual or automatic).
+    var relinkingGuideId: String? { guideLinker.linkingGuideId }
     /// Its progress (`.linking` only).
-    var relinkStep: GuideAddStep?
-    /// One guide operation at a time: an add, or a re-link.
-    var isGuideBusy: Bool { isAddingGuide || relinkingGuideId != nil }
-    /// What the last add or re-link linked, for the note under the guides.
-    var guideLinkResult: GuideLinkResult?
+    var relinkStep: GuideAddStep? { guideLinker.step }
+    /// The automatic run after a source change is going through the guides.
+    var isAutoLinking: Bool { guideLinker.isAutoLinking }
+    /// One guide operation at a time, for the whole process: an add, a
+    /// re-link, or the automatic run.
+    var isGuideBusy: Bool { isAddingGuide || guideLinker.isBusy }
+    /// What the last add or linking found, for the note under the guides.
+    var guideLinkResult: GuideLinkResult? {
+        get { guideLinker.result }
+        set { guideLinker.result = newValue }
+    }
+    /// The automatic linking after a source change, exposed so a test awaits it.
+    var autoLinkTask: Task<Void, Never>? { guideLinker.autoTask }
     var pendingGuideRemoval: LiveTvGuide?
     var isRemovingGuide = false
     var removeGuideErrorMessage: String?
@@ -286,6 +303,7 @@ final class AdminLiveTvViewModel {
         showAddSheet = false
         await load(using: apiClient, loc: loc)
         scheduleChannelRefresh()
+        linkGuidesAfterSourceChange(using: apiClient)
         return true
     }
 
@@ -311,6 +329,7 @@ final class AdminLiveTvViewModel {
         await startGuideRefresh(using: apiClient)
         await load(using: apiClient, loc: loc)
         scheduleChannelRefresh()
+        linkGuidesAfterSourceChange(using: apiClient)
         return true
     }
 
@@ -334,7 +353,7 @@ final class AdminLiveTvViewModel {
     /// (`liveTvGuideUnreadable`) is removed again, so a retry starts clean;
     /// any other failure of the channel read (a timeout on a large guide, a
     /// one-off error) keeps the guide — saved and usable — and the note says
-    /// the linking failed (« Relier les chaînes » retries it).
+    /// the linking failed (« Actualiser les programmes » retries it).
     func addGuide(using apiClient: any AdminAPI, loc: LocalizationManager) async -> Bool {
         addGuideErrorMessage = nil
         let address: String
@@ -348,7 +367,14 @@ final class AdminLiveTvViewModel {
         }
         guard !isGuideBusy else { return false }
         guideAddStep = .adding
-        defer { guideAddStep = nil }
+        // The note and the busy flag are the process's: an add that outlives
+        // its session (`LiveTvStore.reset`) writes neither.
+        let addToken = guideLinker.beginGuideAdd()
+        defer {
+            guideAddStep = nil
+            // A source change that waited for this add starts now.
+            guideLinker.endGuideAdd(addToken)
+        }
         let guide: LiveTvGuide
         do {
             guide = try await apiClient.addLiveTvXmltvGuide(url: address)
@@ -372,56 +398,80 @@ final class AdminLiveTvViewModel {
             return false
         } catch {
             logger.error("Live TV guide channels read failed after an add: \(error, privacy: .public)")
-            guideLinkResult = GuideLinkResult(unreadable: true, afterAdd: true)
+            if guideLinker.owns(addToken) { guideLinkResult = GuideLinkResult(unreadable: true, afterAdd: true) }
             showAddGuideSheet = false
             await loadGuides(using: apiClient, loc: loc)
             // The add queued the server's refresh itself.
             await followGuideRefresh(.expect, using: apiClient)
             return true
         }
-        guideLinkResult = await postLinks(channels, guideId: guide.id, afterAdd: true, using: apiClient) {
-            self.guideAddStep = $0
-        }
+        let linked = await Self.postLinks(channels, guideId: guide.id, using: apiClient,
+                                          stillCurrent: { true }, step: { self.guideAddStep = $0 })
+        if guideLinker.owns(addToken) { guideLinkResult = linked.result }
         showAddGuideSheet = false
         await loadGuides(using: apiClient, loc: loc)
-        await followGuideRefresh(.start, using: apiClient)
+        // Nothing posted: the add's own queued refresh is all there is.
+        await followGuideRefresh(linked.posted > 0 ? .start : .expect, using: apiClient)
         return true
     }
 
-    /// « Relier les chaînes » on a guide already on the server: its channels
-    /// read again, the matcher's links posted, the refresh followed — also the
-    /// retry of an add whose linking failed.
+    /// « Actualiser les programmes » on a guide already on the server — the
+    /// discreet manual fallback of the automatic linking, run by the process's
+    /// `guideLinker` (`LiveTvGuideLinker.relink`).
     func relinkGuide(_ guide: LiveTvGuide, using apiClient: any AdminAPI) async {
         guard !isGuideBusy else { return }
-        relinkingGuideId = guide.id
-        relinkStep = nil
-        defer {
-            relinkingGuideId = nil
-            relinkStep = nil
-        }
-        let channels: LiveTvGuideChannels
-        do {
-            channels = try await apiClient.getLiveTvGuideChannels(guideId: guide.id)
-        } catch {
-            logger.error("Live TV guide channels read failed: \(error, privacy: .public)")
-            guideLinkResult = GuideLinkResult(unreadable: true, afterAdd: false)
-            return
-        }
-        guideLinkResult = await postLinks(channels, guideId: guide.id, afterAdd: false, using: apiClient) {
-            self.relinkStep = $0
-        }
-        await followGuideRefresh(.start, using: apiClient)
+        await guideLinker.relink(guide, request: linkRequest(using: apiClient))
+    }
+
+    /// The automatic linking after a source was added or removed — every
+    /// guide listed NOW, through the process's `guideLinker`
+    /// (`linkAfterSourceChange`). Never on a mere load (the mapping-options
+    /// read of a large guide takes up to ~100 s). Nothing when no guide or no
+    /// source is listed. The session is read HERE, synchronously: a run that
+    /// starts later (after a previous one, or deferred behind a guide add)
+    /// is dropped if the session changed meanwhile.
+    func linkGuidesAfterSourceChange(using apiClient: any AdminAPI) {
+        guard !sources.isEmpty, !guides.isEmpty else { return }
+        guideLinker.linkAfterSourceChange(linkRequest(using: apiClient))
+    }
+
+    /// What a linking run needs, from process singletons only (it may
+    /// outlive this screen): the guides listed now, the session now, how to
+    /// follow the server's refresh, and how to re-read the store when no
+    /// refresh will (the status line).
+    private func linkRequest(using apiClient: any AdminAPI) -> LiveTvGuideLinker.Request {
+        let watch = refreshWatch
+        let onEnded = onGuideRefreshEnded
+        return LiveTvGuideLinker.Request(
+            apiClient: apiClient, guides: guides, session: currentSession?(), currentSession: currentSession,
+            follow: { mode in await watch.follow(mode, announces: true, using: apiClient) },
+            reread: { await onEnded?(.notSeen) })
+    }
+
+    /// Several guides, one note, truthful: a failure — partial included —
+    /// stays visible over a later success, and a later « nothing matched »
+    /// never hides an earlier success.
+    nonisolated static func reportedResult(_ current: GuideLinkResult?, then next: GuideLinkResult) -> GuideLinkResult {
+        guard let current else { return next }
+        func failed(_ result: GuideLinkResult) -> Bool { result.unreadable || result.failed > 0 }
+        if failed(current) { return current }
+        if failed(next) { return next }
+        return next.linked == 0 ? current : next
     }
 
     /// Posts the matcher's links ONE BY ONE (each makes the server cancel
-    /// and re-queue its refresh), reporting `.linking(done:total:)` 1-based.
-    private func postLinks(
-        _ channels: LiveTvGuideChannels, guideId: String, afterAdd: Bool, using apiClient: any AdminAPI,
-        step: (GuideAddStep) -> Void
-    ) async -> GuideLinkResult {
+    /// and re-queue its refresh), reporting `.linking(done:total:)` 1-based;
+    /// stops posting once `stillCurrent` turns false. The result reads as
+    /// after an add (`afterAdd`'s default; a re-link sets it false); `posted`
+    /// = the links the server accepted.
+    static func postLinks(
+        _ channels: LiveTvGuideChannels, guideId: String, using apiClient: any AdminAPI,
+        stillCurrent: () -> Bool, step: (GuideAddStep) -> Void
+    ) async -> (result: GuideLinkResult, posted: Int) {
         let links = GuideChannelMatcher.links(for: channels)
         var posted = 0
         for (index, link) in links.enumerated() {
+            guard stillCurrent() else { break }
             step(.linking(done: index + 1, total: links.count))
             do {
                 try await apiClient.linkLiveTvGuideChannel(
@@ -431,11 +481,11 @@ final class AdminLiveTvViewModel {
                 logger.error("Live TV guide link failed: \(error, privacy: .public)")
             }
         }
-        return GuideLinkResult(
+        let result = GuideLinkResult(
             linked: GuideChannelMatcher.alreadyLinkedCount(channels) + posted,
             total: channels.tunerChannels.count,
-            failed: links.count - posted,
-            afterAdd: afterAdd)
+            failed: links.count - posted)
+        return (result, posted)
     }
 
     /// The note under the guides: how many channels the guide feeds (and,
@@ -496,6 +546,37 @@ final class AdminLiveTvViewModel {
     static func guideAddProgress(_ step: GuideAddStep?, loc: LocalizationManager) -> String? {
         guard case .linking(let done, let total)? = step, total > 0 else { return nil }
         return loc.localized("admin.liveTv.guide.add.linking", min(max(done, 1), total), total)
+    }
+
+    /// A guide row while its channels are linked again (manual or automatic):
+    /// the post count, else — during the mapping-options read — « Lecture du
+    /// guide… ». nil when the row is not being linked.
+    static func guideRowProgress(relinking: Bool, step: GuideAddStep?, loc: LocalizationManager) -> String? {
+        guard relinking else { return nil }
+        return guideAddProgress(step, loc: loc) ?? loc.localized("admin.liveTv.guide.reading")
+    }
+
+    /// Whether the status line may show at all: a guide AND a source listed
+    /// here (a removed last source hides it at once, before the store's
+    /// channel list catches up with the server).
+    var showsGuideCoverage: Bool { !guides.isEmpty && !sources.isEmpty }
+
+    /// The status line under the guide block: « N chaînes sur M ont un
+    /// programme en ce moment. », from what `LiveTvStore` already holds
+    /// (`LiveTvGuideCoverage`). nil — the line hidden — without a guide or
+    /// without a channel.
+    static func guideCoverageMessage(hasGuide: Bool, coverage: LiveTvGuideCoverage, loc: LocalizationManager) -> String? {
+        guideCoverageMessage(hasGuide: hasGuide, coverage: coverage, languageCode: loc.languageCode) { loc.localized($0) }
+    }
+
+    /// The same, from a table lookup (a test pins the French table).
+    nonisolated static func guideCoverageMessage(
+        hasGuide: Bool, coverage: LiveTvGuideCoverage, languageCode: String, table: (String) -> String
+    ) -> String? {
+        guard hasGuide, coverage.total > 0 else { return nil }
+        let key = LocalizationManager.usesSingular(coverage.airing, languageCode: languageCode)
+            ? "admin.liveTv.guide.coverage.one" : "admin.liveTv.guide.coverage"
+        return String(format: table(key), coverage.airing, coverage.total)
     }
 
     /// « Le guide se charge… », with the server's percentage when it gives one.
@@ -564,22 +645,43 @@ final class AdminLiveTvViewModel {
 
     /// Reads the `RefreshGuide` task once and acts per `mode`. Best effort.
     func followGuideRefresh(_ mode: GuideRefreshFollow, using apiClient: any AdminAPI) async {
-        do {
-            let tasks = try await apiClient.getScheduledTasks(includeHidden: true)
-            guard let task = tasks.first(where: { $0.key == Self.refreshGuideTaskKey }), let id = task.id else {
-                logger.notice("RefreshGuide task not found; the guide loads on the next scheduled run")
-                return
+        await refreshWatch.follow(mode, announces: !guides.isEmpty, using: apiClient)
+    }
+
+    /// The process's watch and what its end does — process singletons only,
+    /// so a linking run that outlives the screen can still follow the refresh.
+    var refreshWatch: RefreshWatch {
+        RefreshWatch(monitor: guideMonitor, currentSession: currentSession, onEnded: onGuideRefreshEnded)
+    }
+
+    struct RefreshWatch: Sendable {
+        let monitor: LiveTvGuideRefreshMonitor
+        let currentSession: LiveTvGuideRefreshMonitor.SessionNow?
+        let onEnded: LiveTvGuideRefreshMonitor.EndAction?
+
+        /// `announces` = a guide is on the server (its end is toasted).
+        @MainActor
+        func follow(_ mode: GuideRefreshFollow, announces: Bool, using apiClient: any AdminAPI) async {
+            do {
+                let tasks = try await apiClient.getScheduledTasks(includeHidden: true)
+                guard let task = tasks.first(where: { $0.key == AdminLiveTvViewModel.refreshGuideTaskKey }),
+                      let id = task.id else {
+                    logger.notice("RefreshGuide task not found; the guide loads on the next scheduled run")
+                    return
+                }
+                let running = task.state == .running || task.state == .cancelling
+                if mode == .resume, !running { return }
+                if mode == .start, !running { try await apiClient.startTask(id: id) }
+                // No guide (a source change, the last guide removed, the daily
+                // run): the caches are still re-read at the end, nothing is said.
+                monitor.watch(.init(taskId: id, baselineEnd: task.lastExecutionResult?.endTimeUtc,
+                                    sawRunning: running, announces: announces, session: currentSession?()),
+                              using: apiClient, currentSession: currentSession, onEnded: onEnded)
+            } catch {
+                // A run cancelled (a newer source change, a reset) is no failure.
+                if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+                logger.error("RefreshGuide read failed: \(error, privacy: .public)")
             }
-            let running = task.state == .running || task.state == .cancelling
-            if mode == .resume, !running { return }
-            if mode == .start, !running { try await apiClient.startTask(id: id) }
-            // No guide (a source change, the last guide removed, the daily
-            // run): the caches are still re-read at the end, nothing is said.
-            guideMonitor.watch(.init(taskId: id, baselineEnd: task.lastExecutionResult?.endTimeUtc,
-                                     sawRunning: running, announces: !guides.isEmpty, session: currentSession?()),
-                               using: apiClient, currentSession: currentSession, onEnded: onGuideRefreshEnded)
-        } catch {
-            logger.error("RefreshGuide read failed: \(error, privacy: .public)")
         }
     }
 
@@ -629,6 +731,191 @@ final class AdminLiveTvViewModel {
     }
 }
 
+/// The channels' linking to the guides, for the whole PROCESS — one per app,
+/// held by `LiveTvStore.guideLinker` (a test's view model keeps its own),
+/// beside the refresh watch. It owns every re-link run — the automatic one
+/// after a source change and « Actualiser les programmes » — the « one guide
+/// operation at a time » state (a guide add in flight included, from any
+/// screen) and the note under the guides, so a screen shown again sees a run
+/// still going and its outcome instead of starting a second one beside it.
+/// `LiveTvStore.reset` (sign-out, account or server switch) cancels it whole.
+@MainActor @Observable
+final class LiveTvGuideLinker {
+    typealias LinkResult = AdminLiveTvViewModel.GuideLinkResult
+
+    /// What a run needs, built by a view model from process singletons only.
+    struct Request: Sendable {
+        let apiClient: any AdminAPI
+        /// The guides listed when the request was made.
+        let guides: [LiveTvGuide]
+        /// The session the request was made in, read when it was made.
+        let session: String?
+        let currentSession: LiveTvGuideRefreshMonitor.SessionNow?
+        /// Follows the server's guide refresh (`.start` after posted links).
+        let follow: @MainActor @Sendable (AdminLiveTvViewModel.GuideRefreshFollow) async -> Void
+        /// Re-reads the Live TV store when no refresh will (the status line).
+        let reread: @MainActor @Sendable () async -> Void
+
+        /// Still the session the request was made in (nil = nothing to check).
+        @MainActor func isCurrent() -> Bool {
+            currentSession.map { $0() == session } ?? true
+        }
+    }
+
+    /// The note under the guides: what the last add or linking found.
+    var result: LinkResult?
+    private(set) var linkingGuideId: String?
+    private(set) var step: AdminLiveTvViewModel.GuideAddStep?
+    private(set) var isAutoLinking = false
+    private(set) var isGuideAddInFlight = false
+    var isBusy: Bool { isGuideAddInFlight || linkingGuideId != nil || isAutoLinking }
+    @ObservationIgnored private(set) var autoTask: Task<Void, Never>?
+    /// A source change that landed while a guide add or a manual run ran.
+    @ObservationIgnored private var pending: Request?
+    /// Bumped by `cancel`: a run of the session left touches nothing.
+    @ObservationIgnored private var generation = 0
+
+    /// Sign-out, account or server switch: everything dropped, the run in
+    /// flight stopped before its next read or POST, no note, no refresh.
+    func cancel() {
+        generation &+= 1
+        autoTask?.cancel()
+        autoTask = nil
+        pending = nil
+        result = nil
+        linkingGuideId = nil
+        step = nil
+        isAutoLinking = false
+        isGuideAddInFlight = false
+    }
+
+    /// A guide add starts (any screen): the busy state, and a token that
+    /// tells whether the session it started in is still this one (`owns`).
+    func beginGuideAdd() -> Int {
+        isGuideAddInFlight = true
+        return generation
+    }
+
+    /// Its end: the busy flag cleared and a deferred run started — only for
+    /// an add of THIS session (a `cancel` since — sign-out, account or server
+    /// switch — already cleared the flag, and a new session's add may hold it).
+    func endGuideAdd(_ token: Int) {
+        guard owns(token) else { return }
+        isGuideAddInFlight = false
+        startPending()
+    }
+
+    /// No `cancel` since `token` was taken: the add may still write the note.
+    func owns(_ token: Int) -> Bool { token == generation }
+
+    /// The automatic run after a source change: every guide of the request,
+    /// one after the other. A newer change cancels the run in flight and
+    /// starts after it; a guide add or a manual run in flight defers it to
+    /// its end; a request whose session is no longer the current one is
+    /// dropped when it would start.
+    func linkAfterSourceChange(_ request: Request) {
+        let previous = autoTask
+        previous?.cancel()
+        let gen = generation
+        autoTask = Task { [self] in
+            await previous?.value
+            guard !Task.isCancelled, generation == gen, request.isCurrent() else { return }
+            if isGuideAddInFlight || linkingGuideId != nil {
+                pending = request
+                return
+            }
+            await runAll(request, generation: gen)
+        }
+    }
+
+    /// « Actualiser les programmes »: one guide, then the same end as the
+    /// automatic run. Refused while another guide operation runs.
+    func relink(_ guide: LiveTvGuide, request: Request) async {
+        guard !isBusy else { return }
+        defer { startPending() }
+        let gen = generation
+        let stillCurrent = { [self] in generation == gen && request.isCurrent() }
+        guard let outcome = await linkChannels(of: guide, request: request, stillCurrent: stillCurrent) else { return }
+        if let linked = outcome.result { result = linked }
+        await finish(posted: outcome.posted, request: request)
+    }
+
+    private func startPending() {
+        guard let request = pending, !isBusy else { return }
+        pending = nil
+        linkAfterSourceChange(request)
+    }
+
+    private func runAll(_ request: Request, generation gen: Int) async {
+        let stillCurrent = { [self] in !Task.isCancelled && generation == gen && request.isCurrent() }
+        isAutoLinking = true
+        defer { if generation == gen { isAutoLinking = false } }
+        var reported: LinkResult?
+        var posted = 0
+        for guide in request.guides {
+            guard let outcome = await linkChannels(of: guide, request: request, stillCurrent: stillCurrent) else {
+                return
+            }
+            posted += outcome.posted
+            if let linked = outcome.result { reported = AdminLiveTvViewModel.reportedResult(reported, then: linked) }
+        }
+        if let reported { result = reported }
+        await finish(posted: posted, request: request)
+    }
+
+    /// Links accepted: the server's refresh is started (if idle) and its end
+    /// re-reads the store. Nothing posted: no second refresh — a running one
+    /// is joined, and the store is re-read now.
+    private func finish(posted: Int, request: Request) async {
+        if posted > 0 {
+            await request.follow(.start)
+        } else {
+            await request.follow(.resume)
+            await request.reread()
+        }
+    }
+
+    /// One guide: its mapping options read, the matcher's links posted, with
+    /// the row's progress. Never removes the guide: an unreadable one is
+    /// reported (`unreadable`). A guide no longer listed once done (removed
+    /// meanwhile, here or on the web) gives no note and counts no post. nil =
+    /// given up (`stillCurrent` turned false: cancelled, reset, another
+    /// session) — nothing to report.
+    private func linkChannels(
+        of guide: LiveTvGuide, request: Request, stillCurrent: () -> Bool
+    ) async -> (result: LinkResult?, posted: Int)? {
+        guard stillCurrent() else { return nil }
+        let gen = generation
+        linkingGuideId = guide.id
+        step = nil
+        defer {
+            if generation == gen {
+                linkingGuideId = nil
+                step = nil
+            }
+        }
+        var outcome: (result: LinkResult?, posted: Int)
+        do {
+            let channels = try await request.apiClient.getLiveTvGuideChannels(guideId: guide.id)
+            guard stillCurrent() else { return nil }
+            var linked = await AdminLiveTvViewModel.postLinks(
+                channels, guideId: guide.id, using: request.apiClient, stillCurrent: stillCurrent,
+                step: { self.step = $0 })
+            linked.result.afterAdd = false
+            outcome = (linked.result, linked.posted)
+        } catch {
+            guard stillCurrent() else { return nil }
+            logger.error("Live TV guide channels read failed: \(error, privacy: .public)")
+            outcome = (LinkResult(unreadable: true, afterAdd: false), 0)
+        }
+        guard stillCurrent() else { return nil }
+        if let listed = try? await request.apiClient.getLiveTvGuides(), !listed.contains(where: { $0.id == guide.id }) {
+            outcome = (nil, 0)
+        }
+        return stillCurrent() ? outcome : nil
+    }
+}
+
 /// What both screens do once a watched guide refresh ends: the guide caches
 /// dropped (`invalidateLiveTvGuide`: channels, airing list, schedules), the
 /// app's channel list and airing list re-read — so the « TV » tab fills
@@ -642,6 +929,14 @@ enum AdminLiveTvGuideRefreshEnd {
         appState.apiClient.invalidateLiveTvGuide()
         await liveTv.refresh(using: appState)
         await liveTv.refreshAiring(using: appState)
+        // What the server answered at the end (counts only): the evidence for
+        // a status line that stays behind — a completed task does not prove
+        // the programmes are on air yet.
+        let coverage = LiveTvGuideCoverage.read(channels: liveTv.channels, airing: liveTv.airing)
+        logger.notice("""
+            Live TV guide refresh end re-read: \(coverage.airing, privacy: .public)/\(coverage.total, privacy: .public) \
+            channels with a programme, \(liveTv.airing.count, privacy: .public) airing
+            """)
         switch outcome {
         case .completed: toasts.success(loc.localized("admin.liveTv.guide.refreshed"))
         case .failed: toasts.error(loc.localized("admin.liveTv.guide.refreshFailed"))

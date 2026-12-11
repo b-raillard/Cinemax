@@ -72,6 +72,31 @@ enum LiveTvGuidePresence: Equatable {
     }
 }
 
+/// How many of the channels have a programme on air right now — the admin
+/// screens' status line under the guide block (« N chaînes sur M ont un
+/// programme en ce moment. »). Read from what the store already holds, never
+/// a request of its own (and never the guides' mapping options), as the
+/// server answered AT THE READ — no clock of its own, so the count never
+/// drifts between two reads: a channel counts when the list carried a current
+/// programme for it, or when the airing list (`getAiringPrograms`, on air when
+/// read) has one for it. The screens re-read the store when they show, after
+/// a source change, after a linking run and at the end of the guide refresh.
+/// Pure.
+struct LiveTvGuideCoverage: Equatable, Sendable {
+    /// Channels with a programme on air when the lists were read.
+    let airing: Int
+    /// Every channel of the list.
+    let total: Int
+
+    static func read(channels: [LiveChannel], airing: [LiveProgramme]) -> Self {
+        let onAir = Set(airing.map(\.channelId))
+        let count = channels.filter { channel in
+            onAir.contains(channel.id) || channel.programTitle != nil || channel.programEnd != nil
+        }.count
+        return Self(airing: count, total: channels.count)
+    }
+}
+
 /// The active account's Live TV: whether the « TV » tab shows, the channel
 /// list (the ONE channel order, `getLiveTvChannels`) and what is on air now.
 /// A process singleton (`AppNavigation.sharedLiveTv`), refreshed by the root
@@ -114,6 +139,10 @@ final class LiveTvStore {
     /// screens start it; its end drops the Live TV caches and re-reads this
     /// store even after they are gone).
     let guideRefresh = LiveTvGuideRefreshMonitor()
+    /// The channels' linking to the guides (manual and automatic runs, the
+    /// one-operation-at-a-time state, the note), for the whole process: a
+    /// screen shown again sees a run still going and its outcome.
+    let guideLinker = LiveTvGuideLinker()
 
     /// Called on every real flip of `isAvailable` (never for an equal write).
     /// Wired to the menu by the root (`LiveTvMenuLink.connect`).
@@ -215,6 +244,7 @@ final class LiveTvStore {
         // The guide-refresh watch belonged to the session left: dropped
         // whole — no read, no end action, no toast on the next session.
         guideRefresh.cancel()
+        guideLinker.cancel()
         confirmedThisSession = false
         lastKnownStatus = .unknown
         let capped = appState.map(Self.knownCap) ?? false
