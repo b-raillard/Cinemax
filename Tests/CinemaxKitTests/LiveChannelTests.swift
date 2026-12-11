@@ -1645,9 +1645,19 @@ struct LiveOpeningLoaderTests {
     /// what the viewer sees; VoiceOver keeps it up (it never auto-hides
     /// there); a film is unchanged.
     @Test func aChannelsFirstOpenStartsWithTheHUDHidden() {
-        #expect(LiveOpeningLoaderPolicy.startsWithHUDHidden(isLive: true, voiceOverRunning: false))
-        #expect(!LiveOpeningLoaderPolicy.startsWithHUDHidden(isLive: true, voiceOverRunning: true))
-        #expect(!LiveOpeningLoaderPolicy.startsWithHUDHidden(isLive: false, voiceOverRunning: false))
+        #expect(LiveOpeningLoaderPolicy.startsWithHUDHidden(isLive: true, voiceOverRunning: false, tableMode: false))
+        #expect(!LiveOpeningLoaderPolicy.startsWithHUDHidden(isLive: true, voiceOverRunning: true, tableMode: false))
+        #expect(!LiveOpeningLoaderPolicy.startsWithHUDHidden(isLive: false, voiceOverRunning: false, tableMode: false))
+        // Table mode: the deck covers nothing, it shows for its 4 s as before.
+        #expect(!LiveOpeningLoaderPolicy.startsWithHUDHidden(isLive: true, voiceOverRunning: false, tableMode: true))
+    }
+
+    /// tvOS: the channel pill of a hidden-HUD open is skipped only when a
+    /// first open's screen already named the channel (a zap keeps it).
+    @Test func theChannelPillIsNotSaidTwice() {
+        #expect(LiveOpeningLoaderPolicy.postsChannelPill(hudHidden: true, firstOpenScreenNamedIt: false))
+        #expect(!LiveOpeningLoaderPolicy.postsChannelPill(hudHidden: true, firstOpenScreenNamedIt: true))
+        #expect(!LiveOpeningLoaderPolicy.postsChannelPill(hudHidden: false, firstOpenScreenNamedIt: false))
     }
 
     /// The spinner is hidden exactly while the screen's words are on screen;
@@ -1743,7 +1753,8 @@ struct LiveOpeningLoaderContrastTests {
         let warning = darkHex(CinemaColor.warning)
         #expect(ratio(warning, ground) >= 4.5, "slow: \(ratio(warning, ground))")
         let pill = over(0x000000, style.eyebrowPillAlpha, on: ground)
-        for option in AccentOption.cyclingCases {
+        // Rainbow included: the player's `accentColor()` uses its static stand-in.
+        for option in AccentOption.allCases {
             let accent = option.palette.accentDark
             #expect(ratio(accent, pill) >= 4.5, "eyebrow \(option): \(ratio(accent, pill))")
         }
@@ -1760,8 +1771,10 @@ struct LiveOpeningLoaderContrastTests {
     func cardWordsReadOnTheWash() {
         let style = LiveOpeningLoaderStyle.self
         let warning = darkHex(CinemaColor.warning)
-        for option in AccentOption.cyclingCases {
-            let ground = over(option.palette.accentDark, style.cardWashAlpha, on: 0x0E0E0E)
+        // The screen's own ground: the dark `surface` token, as the view reads it.
+        let surface = darkHex(CinemaColor.surface)
+        for option in AccentOption.allCases {
+            let ground = over(option.palette.accentDark, style.cardWashAlpha, on: surface)
             let status = over(0xFFFFFF, style.statusTextAlpha, on: ground)
             #expect(ratio(status, ground) >= 4.5, "status \(option): \(ratio(status, ground))")
             #expect(ratio(warning, ground) >= 4.5, "slow \(option): \(ratio(warning, ground))")

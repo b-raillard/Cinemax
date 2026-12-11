@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 import CinemaxKit
 
 // MARK: - What the opening screen shows (pure)
@@ -76,8 +77,9 @@ enum LiveOpeningLoaderPolicy {
 
     /// The open is confirmed (a length, a moving clock — up to 1.0 s BEFORE
     /// the first frame on the bench) but no picture is up yet: the screen
-    /// stays, so its fade never plays over black. `pictureShown` is a video
-    /// output created for THIS open (`voutChanged(n > 0)`).
+    /// stays, so its fade never plays over black. `pictureShown` is libVLC's
+    /// displayed-picture counter grown past its value at the confirm (the
+    /// presenter's 50 ms poll, `holdOpeningScreenUntilPicture`, asks here).
     static func holdsUntilPicture(confirmedAt: Date?, pictureShown: Bool, now: Date) -> Bool {
         guard let confirmedAt, !pictureShown else { return false }
         return now.timeIntervalSince(confirmedAt) < pictureFallback
@@ -85,9 +87,17 @@ enum LiveOpeningLoaderPolicy {
 
     /// A channel's FIRST open starts with the overlay HUD hidden, so the
     /// screen is what the viewer sees (any tap / press reveals it as ever);
-    /// under VoiceOver the HUD starts up, as it never auto-hides there.
-    static func startsWithHUDHidden(isLive: Bool, voiceOverRunning: Bool) -> Bool {
-        isLive && !voiceOverRunning
+    /// under VoiceOver the HUD starts up, as it never auto-hides there; in
+    /// table mode the deck sits beside the picture's zone and covers nothing,
+    /// so it shows for its 4 s as before.
+    static func startsWithHUDHidden(isLive: Bool, voiceOverRunning: Bool, tableMode: Bool) -> Bool {
+        isLive && !voiceOverRunning && !tableMode
+    }
+
+    /// tvOS names the channel in a pill when a hidden-HUD open shows its
+    /// picture; a FIRST open whose screen already named it skips the pill.
+    static func postsChannelPill(hudHidden: Bool, firstOpenScreenNamedIt: Bool) -> Bool {
+        hudHidden && !firstOpenScreenNamedIt
     }
 
     /// The spinner hides exactly while the screen's words are drawn: yielded
@@ -245,7 +255,7 @@ struct LiveOpeningLoaderTexts {
 final class LiveOpeningLoaderView: UIView {
     private enum Phase { case hidden, shown, fading }
     private var phase: Phase = .hidden
-    /// Drawn (shown or fading out): the spinner stays hidden meanwhile.
+    /// Drawn (shown or fading out).
     var isOnScreen: Bool { phase != .hidden }
     /// The fade-out finished (the spinner may come back).
     var onHidden: (() -> Void)?
@@ -259,9 +269,15 @@ final class LiveOpeningLoaderView: UIView {
     private var yieldsToHUD = false
 
     private let accent: UIColor
-    /// `CinemaColor.warning`, the player being a fixed dark surface.
-    private static let warning = UIColor(CinemaColor.warning)
-        .resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+    /// The tokens, resolved dark: the player is a fixed dark surface.
+    private static func dark(_ color: Color) -> UIColor {
+        UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+    }
+    private static let warning = dark(CinemaColor.warning)
+    private static let surface = dark(CinemaColor.surface)
+    /// The logo tile's token.
+    private static let plateFill = dark(CinemaColor.surfaceContainerHigh)
+    private static let onSurface = dark(CinemaColor.onSurface)
 
     // A — the channel card (`cardHolder` carries the variant's crossfade,
     // `cardStack` the yield to the HUD).
@@ -320,7 +336,7 @@ final class LiveOpeningLoaderView: UIView {
         isUserInteractionEnabled = false
         isHidden = true
         clipsToBounds = true
-        backgroundColor = .cinemaHex(0x0E0E0E)
+        backgroundColor = Self.surface
         // One element for VoiceOver — the old « Ouverture de … » label's
         // words; the image is decoration. Not `.updatesFrequently`: the
         // presenter announces the opening and the slow message once each.
@@ -394,6 +410,9 @@ final class LiveOpeningLoaderView: UIView {
 
     /// B: the programme's image, crossfaded over the card.
     func showPoster(_ image: UIImage, key: LiveOpeningLoaderPolicy.ImageKey) {
+        // Not stored behind a hidden screen (the alert, a teardown): it
+        // would be kept for nothing.
+        guard phase == .shown else { return }
         shownPosterKey = key
         posterImage.image = image
         startZoom()
@@ -486,7 +505,7 @@ final class LiveOpeningLoaderView: UIView {
         guard phase == .shown else { return }
         cardLine.start()
         edgeLine.start()
-        stopZoom()
+        // A zoom still running is left alone (`startZoom` only adds a missing one).
         if shownPosterKey != nil { startZoom() }
     }
 
@@ -535,7 +554,7 @@ final class LiveOpeningLoaderView: UIView {
         layer.addSublayer(cardLayer)
 
         plate.translatesAutoresizingMaskIntoConstraints = false
-        plate.backgroundColor = .cinemaHex(0x1F2020) // `surfaceContainerHigh`, the logo tile's token
+        plate.backgroundColor = Self.plateFill
         plate.layer.cornerRadius = Self.plateSide * 0.22
         plate.layer.cornerCurve = .continuous
         plate.clipsToBounds = true
@@ -609,7 +628,7 @@ final class LiveOpeningLoaderView: UIView {
         addSubview(poster)
 
         chip.translatesAutoresizingMaskIntoConstraints = false
-        chip.backgroundColor = .cinemaHex(0x1F2020)
+        chip.backgroundColor = Self.plateFill
         chip.layer.cornerRadius = Self.chipSide * 0.22
         chip.layer.cornerCurve = .continuous
         chip.clipsToBounds = true
@@ -685,17 +704,26 @@ final class LiveOpeningLoaderView: UIView {
                   padding: UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12))
         yieldedStatusPill.alpha = 0
         yieldedStatusPill.isUserInteractionEnabled = false
-        yieldedStatusPill.isAccessibilityElement = false
+        // The announcement carries the words; the pill is not a third element.
+        yieldedStatusPill.accessibilityElementsHidden = true
     }
 
-    /// Puts the slow line on `host` (above the HUD), under the spinner,
-    /// centred on the screen's own zone.
+    /// Puts the slow line on `host` (above the HUD), clear of the HUD's
+    /// controls: under the spinner on tvOS, under the title block on iOS.
     func hostYieldedStatus(in host: UIView) {
         host.addSubview(yieldedStatusPill)
         let safe = host.safeAreaLayoutGuide
+        #if os(tvOS)
+        // Under the spinner: the tvOS transport bar is at the bottom.
+        let top = yieldedStatusPill.topAnchor.constraint(equalTo: centerYAnchor, constant: 64)
+        #else
+        // Under the HUD's title block: centred, it sat on the play / pause
+        // glyph of the iOS transport row (landscape, recette 11/12).
+        let top = yieldedStatusPill.topAnchor.constraint(equalTo: safe.topAnchor, constant: 96)
+        #endif
         NSLayoutConstraint.activate([
             yieldedStatusPill.centerXAnchor.constraint(equalTo: centerXAnchor),
-            yieldedStatusPill.topAnchor.constraint(equalTo: centerYAnchor, constant: tv(64, ios: 34)),
+            top,
             yieldedStatusPill.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: Self.blockInset),
             yieldedStatusPill.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -Self.blockInset)
         ])
@@ -743,7 +771,7 @@ final class LiveOpeningLoaderView: UIView {
         logo.contentMode = .scaleAspectFit
         initials.translatesAutoresizingMaskIntoConstraints = false
         initials.font = .systemFont(ofSize: initialsSize, weight: .bold)
-        initials.textColor = .cinemaHex(0xE7E5E4) // `onSurface`, dark
+        initials.textColor = Self.onSurface
         initials.textAlignment = .center
         initials.adjustsFontSizeToFitWidth = true
         initials.minimumScaleFactor = 0.5

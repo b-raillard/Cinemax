@@ -983,10 +983,17 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// The channel an open of which `openingLoader` shows (nil: none).
     private var liveOpening: (id: String, fallbackName: String)?
     /// What `openingLoader` shows, the viewer's wait it measures, and its
-    /// image / logo / slow-message work — none of it on the open's path.
+    /// image / logo / slow-message work (which fetches run during the open:
+    /// `docs/rules/live-tv.md`, « The opening screen »).
     private var openingContent: LiveOpeningContent?
     private var openingWait: LiveOpeningWait?
     private var openingSlowAnnounced = false
+    /// The first open hid the HUD for the screen: a table mode found later
+    /// (its mode is read after the view loads) shows the deck back, and
+    /// tvOS skips the channel pill that screen already said.
+    private var openingHidHUD = false
+    /// The screen was up when the app went to the background.
+    private var openingBackgrounded = false
     /// The open was confirmed while the screen was up and no picture is
     /// shown yet: the screen holds until one is (`holdsUntilPicture`).
     private var openingConfirmedAt: Date?
@@ -1142,8 +1149,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // A channel's first open shows its opening screen, not the HUD over
         // it (any tap / press reveals the HUD as ever); VoiceOver keeps it.
         if LiveOpeningLoaderPolicy.startsWithHUDHidden(isLive: isLive,
-                                                       voiceOverRunning: UIAccessibility.isVoiceOverRunning) {
+                                                       voiceOverRunning: UIAccessibility.isVoiceOverRunning,
+                                                       tableMode: isTableMode) {
             UIView.performWithoutAnimation { hideControlsImmediately() }
+            openingHidHUD = true
         } else {
             scheduleHideControls()
         }
@@ -4520,6 +4529,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         layoutModePending = false
         layoutMode = mode
         refreshOpeningLoaderYield()
+        // The first open hid the HUD before the mode was known: in table mode
+        // the deck shows for its 4 s, as it always did.
+        if openingHidHUD, !LiveOpeningLoaderPolicy.startsWithHUDHidden(
+            isLive: isLive, voiceOverRunning: UIAccessibility.isVoiceOverRunning, tableMode: isTableMode) {
+            openingHidHUD = false
+            showControls()
+            scheduleHideControls()
+        }
         let tabletop = mode == .tabletop
         NSLayoutConstraint.deactivate(regularHUDConstraints + tabletopHUDConstraints)
         videoAreaBottom?.isActive = false
@@ -6038,7 +6055,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // A zap made with the HUD hidden: the picture is up, say which
         // channel it is. `skipHUD` sits on `view` and takes no focus, so the
         // HUD stays hidden and the next up / down still zaps.
-        if isLive, let opening = liveOpening, controlsContainer.alpha == 0 {
+        if isLive, let opening = liveOpening, LiveOpeningLoaderPolicy.postsChannelPill(
+            hudHidden: controlsContainer.alpha == 0, firstOpenScreenNamedIt: openingHidHUD) {
             showSkipHUD(liveOpeningTitle(opening), duration: 2.5)
         }
         #endif
@@ -6830,6 +6848,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private func endLiveOpening() {
         guard liveOpening != nil else { return }
         liveOpening = nil
+        openingHidHUD = false
         cancelOpeningArtwork()
         // The confirm can come up to 1 s before the first frame: the screen
         // stays until a picture is really up (or a bounded fallback).
@@ -7469,10 +7488,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // The « Chaînes » strip lives in the HUD: under it the words yield
         // like under the rest of the HUD — the screen is never taken down
         // and put back (it popped back at full alpha, its zoom from 1.0).
-        // The hold is cleared by `holdOpeningScreenUntilPicture` once a picture
-        // is up; here it only keeps the screen while it runs.
-        let visible = waiting || (isLive && errorAlert == nil && LiveOpeningLoaderPolicy.holdsUntilPicture(
-            confirmedAt: openingConfirmedAt, pictureShown: false, now: now))
+        // The picture hold (`holdOpeningScreenUntilPicture`, the one place
+        // that asks `holdsUntilPicture`) keeps the screen while it runs.
+        let visible = waiting || (isLive && errorAlert == nil && openingConfirmedAt != nil)
         let wait = LiveOpeningLoaderPolicy.waitStart(previous: openingWait, waiting: waiting,
                                                      channelId: liveOpening?.id, now: now)
         if wait != openingWait {
@@ -7495,6 +7513,15 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// The opening screen's words step aside under the OVERLAY HUD (its
     /// transport row and bars ran over the card and the poster's block); the
     /// table mode's deck sits below the picture's zone and covers nothing.
+    /// iOS table mode (iPhone Duo half-folded); never on tvOS.
+    private var isTableMode: Bool {
+        #if os(iOS)
+        layoutMode == .tabletop
+        #else
+        false
+        #endif
+    }
+
     private func refreshOpeningLoaderYield() {
         var overlayHUD = controlsVisible
         #if os(iOS)
@@ -9434,6 +9461,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func handleDidEnterBackground() {
+        openingBackgrounded = openingLoader.isOnScreen || openingWait != nil
         // The app may be killed from the app switcher without ever coming
         // back — count an engaged session now (see the reporter).
         reporter?.creditEngagementIfQualified()
@@ -9466,7 +9494,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func handleDidBecomeActive() {
-        resumeOpeningScreenAfterBackground()
+        // Only after a real trip to the background — not Control Center or
+        // a banner, which resign active without leaving.
+        if openingBackgrounded {
+            openingBackgrounded = false
+            resumeOpeningScreenAfterBackground()
+        }
         guard didBackgroundWhilePlaying else { return }
         didBackgroundWhilePlaying = false
         defer { backgroundedAt = nil }
