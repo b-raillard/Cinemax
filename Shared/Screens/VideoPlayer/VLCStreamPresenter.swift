@@ -7509,7 +7509,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let programme = content.programme
         let slot = programme.flatMap { OpeningLoaderPolicy.slot($0, time: time) }
         return OpeningLoaderTexts(
-            eyebrow: "\(loc.localized("player.live.loader.now")) · \(content.title)",
+            eyebrow: "\(loc.localized("player.live.badge")) · \(content.title)",
             posterTitle: programme?.title,
             programmeLine: programme.map { [$0.title, slot].compactMap { $0 }.joined(separator: " · ") },
             timesLine: programme.flatMap {

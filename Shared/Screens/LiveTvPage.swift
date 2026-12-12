@@ -39,9 +39,9 @@ struct LiveTvPage: Equatable {
     /// own, no memory of the last channel watched. nil when there is no
     /// channel.
     let hero: LiveTvTile?
-    /// « Vos chaînes »: the favourites, in list order. Empty hides the row.
+    /// « Vos chaînes favorites »: the favourites, in list order. Empty hides the row.
     let favourites: [LiveChannel]
-    /// « En ce moment ».
+    /// « En direct ».
     let onNow: [LiveTvTile]
     /// The non-empty category rows, in `Category` order.
     let categories: [(LiveProgramme.Category, [LiveTvTile])]
@@ -90,6 +90,69 @@ struct LiveTvPage: Equatable {
         let hero = airingTiles.first { $0.programme?.imageTag != nil } ?? airingTiles.first ?? tiles.first
         return Self(hero: hero, favourites: favourites, onNow: airingTiles,
                           categories: rows, hasGuide: true)
+    }
+}
+
+/// The channel search of « Rechercher » (`LiveTvSearchScreen`) and of
+/// « Toutes les chaînes » / « Chaînes favorites »: on the device, over what
+/// the app already holds (the whole channel list, each with its current
+/// programme) — no request. A channel matches when its name, its number or
+/// its programme on now — as `LiveChannelRow` prints it, the list's own
+/// `programTitle`, never an ended one — contains the query, case, diacritics
+/// and punctuation folded by `LibrarySearchRanker.normalize` (« arte » finds
+/// « ARTÉ »), and again with the spaces removed (« tf 1 » finds « TF1 »,
+/// « france2 » « France 2 »). Every match is kept, in the order given (the
+/// one channel order): no ranking, no stop words — a number query is one or
+/// two characters. Pure.
+enum LiveChannelSearch {
+    /// The query folded for matching; nil when nothing is left to search.
+    static func normalizedQuery(_ raw: String) -> String? {
+        let query = LibrarySearchRanker.normalize(LibrarySearchRanker.sanitize(raw))
+        return query.isEmpty ? nil : query
+    }
+
+    /// One-shot filter (tests, small lists): `LiveChannelSearchIndex` folded and dropped.
+    static func channels(_ channels: [LiveChannel], query: String, now: Date) -> [LiveChannel] {
+        LiveChannelSearchIndex(channels, now: now).filter(query)
+    }
+}
+
+/// The channels with their searchable words folded ONCE — rebuilt when the
+/// list (or the clock that ends a programme) changes, not on every keystroke
+/// or body pass: 228 channels × 3 strings were folded per render. Pure.
+struct LiveChannelSearchIndex {
+    private struct Entry {
+        let channel: LiveChannel
+        let folded: [String]
+        let compact: [String]
+    }
+
+    private var entries: [Entry] = []
+
+    init() {}
+
+    init(_ channels: [LiveChannel], now: Date) {
+        entries = channels.map { channel in
+            let programme = LivePlaybackPolicy.programmeTitle(channel.programTitle, end: channel.programEnd, now: now)
+            let folded = [channel.name, channel.number, programme].compactMap { $0 }.map(LibrarySearchRanker.normalize)
+            return Entry(channel: channel, folded: folded,
+                         compact: folded.map { $0.replacingOccurrences(of: " ", with: "") })
+        }
+    }
+
+    /// The matching channels in index order; every channel for an empty query.
+    func filter(_ raw: String) -> [LiveChannel] {
+        guard let query = LiveChannelSearch.normalizedQuery(raw) else { return entries.map(\.channel) }
+        let compactQuery = query.replacingOccurrences(of: " ", with: "")
+        return entries.filter { entry in
+            entry.folded.contains { $0.contains(query) } || entry.compact.contains { $0.contains(compactQuery) }
+        }.map(\.channel)
+    }
+
+    /// The ids `filter` keeps; nil for an empty query (nothing to narrow).
+    func matchingIds(_ raw: String) -> Set<String>? {
+        guard LiveChannelSearch.normalizedQuery(raw) != nil else { return nil }
+        return Set(filter(raw).map(\.id))
     }
 }
 

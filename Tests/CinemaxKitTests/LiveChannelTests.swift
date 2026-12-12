@@ -1955,3 +1955,162 @@ struct OpeningMediaTests {
         #expect(OpeningLoaderPolicy.slowMessageKey(.media) == "player.loader.slow.media")
     }
 }
+
+@Suite("Live TV channel search")
+struct LiveChannelSearchTests {
+    private let now = Date(timeIntervalSince1970: 1_900_000_000)
+
+    private func channel(
+        _ id: String, _ name: String, number: String? = nil, programme: String? = nil,
+        end: TimeInterval? = nil, favourite: Bool = false
+    ) -> LiveChannel {
+        var dto = BaseItemDto()
+        dto.id = id
+        dto.name = name
+        dto.channelNumber = number
+        if programme != nil || end != nil {
+            var current = BaseItemDto()
+            current.id = "p-\(id)"
+            current.name = programme
+            current.endDate = end.map(now.addingTimeInterval)
+            dto.currentProgram = current
+        }
+        if favourite {
+            var userData = UserItemDataDto(key: id)
+            userData.isFavorite = true
+            dto.userData = userData
+        }
+        return LiveChannel(dto: dto)
+    }
+
+    private var list: [LiveChannel] {
+        [channel("tf1", "TF1", number: "1", programme: "Le Journal", end: 600),
+         channel("f2", "France 2", number: "2", programme: "Télématin", end: 600),
+         channel("arte", "ARTÉ", number: "7", programme: "Fini", end: -60),
+         channel("c12", "Canal 12", number: "12")]
+    }
+
+    private func ids(_ query: String) -> [String] {
+        LiveChannelSearch.channels(list, query: query, now: now).map(\.id)
+    }
+
+    /// Case, diacritics and punctuation are folded both ways.
+    @Test func caseAndDiacriticsAreFolded() {
+        #expect(ids("tf1") == ["tf1"])
+        #expect(ids("arte") == ["arte"])
+        #expect(ids("ARTÉ") == ["arte"])
+        #expect(ids("telematin") == ["f2"])
+    }
+
+    /// Spaces do not split what a channel's name joins, nor the reverse.
+    @Test func spacesAreOptional() {
+        #expect(ids("tf 1") == ["tf1"])
+        #expect(ids("france2") == ["f2"])
+        #expect(ids("France 2") == ["f2"])
+    }
+
+    /// A number query is one or two characters: never dropped, and it
+    /// matches the channel number as well as names that contain it.
+    @Test func numberMatches() {
+        #expect(ids("12") == ["c12"])
+        #expect(ids("7") == ["arte"])
+        #expect(ids("2") == ["f2", "c12"])
+    }
+
+    /// The programme on now as the row prints it — an ended one is gone.
+    @Test func programmeTitleOnlyWhileAiring() {
+        #expect(ids("journal") == ["tf1"])
+        #expect(ids("fini").isEmpty)
+    }
+
+    /// Nothing to search keeps the list as it is, in its order.
+    @Test func emptyQueryKeepsTheList() {
+        #expect(ids("") == ["tf1", "f2", "arte", "c12"])
+        #expect(ids("  ·  ") == ["tf1", "f2", "arte", "c12"])
+        #expect(LiveChannelSearch.normalizedQuery(" - ") == nil)
+        #expect(ids("zzz").isEmpty)
+    }
+
+    /// One truth for the programme: a channel carrying its own current
+    /// programme matches on it even when the airing list is empty — the
+    /// search never reads the page's airing list.
+    @Test func programmeTitleFromTheListWithAnEmptyAiringList() {
+        let channels = [channel("c1", "Banc Direct", programme: "Le journal du banc", end: 600)]
+        let page = LiveTvPage.build(channels: channels, airing: [], now: now)
+        #expect(page.onNow.first?.programme == nil)   // the page has nothing to say
+        #expect(LiveChannelSearch.channels(channels, query: "journal", now: now).map(\.id) == ["c1"])
+    }
+
+    /// The index folds once and answers like the one-shot filter; no query
+    /// narrows nothing.
+    @Test func indexMatchesTheOneShotFilter() {
+        let index = LiveChannelSearchIndex(list, now: now)
+        for query in ["tf1", "arte", "2", "journal", "fini", "zzz", ""] {
+            #expect(index.filter(query).map(\.id) == ids(query), "\(query)")
+        }
+        #expect(index.matchingIds("") == nil)
+        #expect(index.matchingIds("France") == ["f2"])
+        #expect(LiveChannelSearchIndex().filter("tf1").isEmpty)
+    }
+
+    /// Typing from « Favoris » widens to every channel; emptying the search
+    /// puts « Favoris » back.
+    @Test func aSearchFromFavouritesWidensThenComesBack() {
+        var state = LiveChannelListFilterState(.favourites)
+        state.queryChanged(from: "", to: "t")
+        #expect(state.filter == .all)
+        state.queryChanged(from: "t", to: "tf")
+        #expect(state.filter == .all)
+        state.queryChanged(from: "tf", to: "")
+        #expect(state.filter == .favourites)
+        #expect(!state.widenedBySearch)
+    }
+
+    /// The chip touched during the search is the user's choice: emptying the
+    /// search keeps it.
+    @Test func theChipDuringASearchWins() {
+        var state = LiveChannelListFilterState(.favourites)
+        state.queryChanged(from: "", to: "t")
+        state.chipTapped()                         // back to « Favoris » by hand
+        state.chipTapped()                         // and to « Toutes » again
+        state.queryChanged(from: "t", to: "")
+        #expect(state.filter == .all)
+    }
+
+    /// Back on « Favoris » by hand, the search emptied: a NEW search from
+    /// « Favoris » widens again, like the first one.
+    @Test func aNewSearchFromFavouritesWidensAgain() {
+        var state = LiveChannelListFilterState(.favourites)
+        state.queryChanged(from: "", to: "t")
+        #expect(state.filter == .all)
+        state.chipTapped()                         // back to « Favoris » by hand
+        #expect(state.filter == .favourites)
+        state.queryChanged(from: "t", to: "")
+        #expect(state.filter == .favourites)
+        state.queryChanged(from: "", to: "f")
+        #expect(state.filter == .all)
+        #expect(state.widenedBySearch)
+        state.queryChanged(from: "f", to: "")
+        #expect(state.filter == .favourites)
+    }
+
+    /// The index answers for the clock it was built at: rebuilt later, a
+    /// programme that has ended no longer matches (its channel still does).
+    @Test func anIndexBuiltLaterDropsAnEndedProgramme() {
+        #expect(LiveChannelSearchIndex(list, now: now).filter("journal").map(\.id) == ["tf1"])
+        let later = LiveChannelSearchIndex(list, now: now.addingTimeInterval(700))
+        #expect(later.filter("journal").isEmpty)
+        #expect(later.filter("tf1").map(\.id) == ["tf1"])
+    }
+
+    /// A blank query is no search; a search from « Toutes » changes nothing.
+    @Test func blankQueriesAndAllAreLeftAlone() {
+        var favourites = LiveChannelListFilterState(.favourites)
+        favourites.queryChanged(from: "", to: " ")
+        #expect(favourites.filter == .favourites)
+        var all = LiveChannelListFilterState(.all)
+        all.queryChanged(from: "", to: "t")
+        all.queryChanged(from: "t", to: "")
+        #expect(all.filter == .all)
+    }
+}

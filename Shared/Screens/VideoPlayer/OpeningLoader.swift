@@ -392,7 +392,7 @@ enum OpeningLoaderStyle {
 
 /// The loader's words, localized by the presenter.
 struct OpeningLoaderTexts {
-    /// B's eyebrow, « EN CE MOMENT · 4 · Canal Ciné », « Andor · S02:E05 »,
+    /// B's eyebrow, « EN DIRECT · 4 · Canal Ciné », « Andor · S02:E05 »,
     /// a film's year; nil hides its pill.
     let eyebrow: String?
     /// B's title: the programme's, the film's or the episode's.

@@ -585,7 +585,7 @@ struct LiveTvPageChannelsTests {
         #expect(LiveTvChannels.unique(channels) == channels)
     }
 
-    /// The film on c2 ends while its « Films en ce moment » card holds the
+    /// The film on c2 ends while its « Films en direct » card holds the
     /// focus: the rebuilt page keeps that card's PLACE (and so the row), but
     /// its content is c2's CURRENT tile — the news programme now airing, with
     /// its progress — never the ended film. Without a held card the new page
@@ -615,7 +615,7 @@ struct LiveTvPageChannelsTests {
         #expect(LiveTvPageHold.keeping(nil, in: after, previous: before, channels: channels) == after)
     }
 
-    /// Nothing airs on c2 any more: its held « En ce moment » card stays at
+    /// Nothing airs on c2 any more: its held « En direct » card stays at
     /// its place as the channel alone (no programme, no progress).
     @Test func heldOnNowCardKeepsItsPlaceAsTheChannelAlone() {
         let channels = [pageChannel("c1"), pageChannel("c2"), pageChannel("c3")]
@@ -640,7 +640,7 @@ struct LiveTvPageChannelsTests {
         #expect(LiveTvPageHold.keeping(held, in: gone, previous: before, channels: without) == gone)
     }
 
-    /// Un-starring removes the favourite: « Vos chaînes » is never held.
+    /// Un-starring removes the favourite: « Vos chaînes favorites » is never held.
     @Test func unstarredFavouriteIsNotHeld() {
         let before = LiveTvPage.build(channels: [pageChannel("c1", favourite: true), pageChannel("c2")],
                                       airing: [], now: pageNow)

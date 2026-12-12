@@ -2,7 +2,7 @@ import SwiftUI
 
 /// A channel's square tile: its logo, or its initials when it has none
 /// (`LiveChannelRow.initials`, the player's own rule). Sized by its parent —
-/// it fills its width at 1:1. Used in « Vos chaînes », as the hero's small
+/// it fills its width at 1:1. Used in « Vos chaînes favorites », as the hero's small
 /// logo beside « EN DIRECT » (over a programme's image only) and as the logo
 /// badge of `LiveProgrammeCard`.
 ///
@@ -102,7 +102,7 @@ struct LiveChannelHeroPlate: View {
     }
 }
 
-/// A 16:9 card of the TV tab: what airs on a channel now (« En ce moment »,
+/// A 16:9 card of the TV tab: what airs on a channel now (« En direct »,
 /// the category rows). Shaped like `WideCard` — `Color.clear` driver, the
 /// image as an overlay, `.clipped()` then `.contentShape(Rectangle())` — with
 /// the channel's logo in the bottom-leading corner and the programme's

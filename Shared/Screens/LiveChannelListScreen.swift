@@ -33,6 +33,40 @@ enum LiveChannelListFilter: Equatable, Sendable {
     }
 }
 
+/// The chip's filter, and whether a search widened it (owner, 12/12): typing
+/// from « Favoris » widens the list to EVERY channel — Réglages opens on the
+/// favourites, and the search is how a channel to star is found — and
+/// emptying the search (clear, Cancel) puts « Favoris » back, unless the user
+/// touched the chip in between (then the chip's choice stands). Pure.
+struct LiveChannelListFilterState: Equatable {
+    private(set) var filter: LiveChannelListFilter
+    /// The search turned « Favoris » into « Toutes » and nothing else has
+    /// changed the filter since.
+    private(set) var widenedBySearch = false
+
+    init(_ filter: LiveChannelListFilter) {
+        self.filter = filter
+    }
+
+    mutating func queryChanged(from old: String, to new: String) {
+        let wasSearching = LiveChannelSearch.normalizedQuery(old) != nil
+        let isSearching = LiveChannelSearch.normalizedQuery(new) != nil
+        if !wasSearching, isSearching, filter == .favourites {
+            filter = .all
+            widenedBySearch = true
+        } else if wasSearching, !isSearching, widenedBySearch {
+            filter = .favourites
+            widenedBySearch = false
+        }
+    }
+
+    /// The « Favoris » chip: flips the filter; the user's choice from now on.
+    mutating func chipTapped() {
+        filter = filter == .favourites ? .all : .favourites
+        widenedBySearch = false
+    }
+}
+
 // MARK: - Frozen order
 
 /// The order « Toutes les chaînes » SHOWS while it is on screen (owner,
@@ -113,7 +147,7 @@ private struct LiveChannelListContent: View {
     /// tvOS cover chrome (see `LiveChannelListScreen`); `nil` everywhere else.
     let onDone: (() -> Void)?
 
-    @State private var filter: LiveChannelListFilter
+    @State private var filterState: LiveChannelListFilterState
     /// The clock the rows are built against, moved after every re-read, so
     /// a programme that ended leaves its row (`LivePlaybackPolicy.programmeTitle`).
     @State private var now = Date()
@@ -125,6 +159,19 @@ private struct LiveChannelListContent: View {
     /// « Programme de la chaîne » raised from a row's menu — hoisted here,
     /// outside the lazy rows (SwiftUI ignores a destination inside them).
     @State private var schedule: LiveTvDestination?
+    /// The search typed (`LiveChannelSearch`): name, number, programme on now.
+    @State private var query = ""
+    /// The channels' words folded once per list / clock change.
+    @State private var searchIndex = LiveChannelSearchIndex()
+    #if os(tvOS)
+    /// The field is `.disabled` until focus has landed elsewhere on the screen
+    /// once, so the screen keeps opening on the chip / the first row / Done
+    /// (the top-leading pick, DesignSystem focus RULE); disarmed again when
+    /// focus enters the tab bar, whose Down re-runs that pick.
+    @State private var searchFieldArmed = false
+    #endif
+
+    private var filter: LiveChannelListFilter { filterState.filter }
 
     /// The ONE owner of the stars' pending state (the store's).
     private var favourites: LiveFavouriteToggle { store.favourites }
@@ -133,7 +180,7 @@ private struct LiveChannelListContent: View {
         self.store = store
         self.starsEditable = starsEditable
         self.onDone = onDone
-        _filter = State(initialValue: initialFilter)
+        _filterState = State(initialValue: LiveChannelListFilterState(initialFilter))
     }
 
     var body: some View {
@@ -156,6 +203,23 @@ private struct LiveChannelListContent: View {
         }
         .task { await keepFresh() }
         .onAppear { adoptServerOrder() }
+        .onChange(of: query) { old, new in filterState.queryChanged(from: old, to: new) }
+        .onChange(of: store.channels, initial: true) { rebuildSearchIndex() }
+        .onChange(of: now) { rebuildSearchIndex() }
+        // The field goes with the list: no search left behind it.
+        .onChange(of: store.channels.isEmpty) { _, isEmpty in
+            if isEmpty { query = "" }
+        }
+        #if os(tvOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { note in
+            switch TVTopBarFocus.isInTopBar(note) {
+            case true?: searchFieldArmed = false
+            case false?: searchFieldArmed = true
+            case nil: break
+            }
+        }
+        .onDisappear { searchFieldArmed = false }
+        #endif
         .onChange(of: store.channels.map(\.id)) {
             frozenOrder = LiveChannelListOrder.displayed(
                 frozen: frozenOrder, fresh: LiveTvChannels.unique(store.channels)).map(\.id)
@@ -180,6 +244,10 @@ private struct LiveChannelListContent: View {
         .focusSection()
     }
     #endif
+
+    private func rebuildSearchIndex() {
+        searchIndex = LiveChannelSearchIndex(LiveTvChannels.unique(store.channels), now: now)
+    }
 
     /// The ONE channel order (`getLiveTvChannels`: favourites first, then by number) becomes the one shown.
     private func adoptServerOrder() {
@@ -213,7 +281,9 @@ private struct LiveChannelListContent: View {
     /// list — the zapping walks the WHOLE list in the one channel order,
     /// whatever the filter and the frozen order show.
     private func list(_ shown: [LiveChannel], zapOrder: [LiveChannel]) -> some View {
-        let visible = filter.apply(shown, isFavorite: favourites.isFavorite)
+        let filtered = filter.apply(shown, isFavorite: favourites.isFavorite)
+        let matching = searchIndex.matchingIds(query)
+        let visible = matching.map { ids in filtered.filter { ids.contains($0.id) } } ?? filtered
         let navigation = LiveChannelNavigation.buildAll(zapOrder)
         let provider = channelProvider()
         let firstId = visible.first?.id
@@ -225,9 +295,17 @@ private struct LiveChannelListContent: View {
                         .font(CinemaFont.headline(.large))
                         .foregroundStyle(CinemaColor.onSurface)
                 }
+                // Up from the chip / a row reaches it; never the first focus.
+                LiveTvSearchField(query: $query)
+                    .disabled(!searchFieldArmed)
                 #endif
                 header(count: visible.count)
-                if visible.isEmpty {
+                if visible.isEmpty && LiveChannelSearch.normalizedQuery(query) != nil {
+                    EmptyStateView(systemImage: "magnifyingglass",
+                                   title: loc.localized("liveTv.search.empty.title"))
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, CinemaSpacing.spacing8)
+                } else if visible.isEmpty {
                     EmptyStateView(
                         systemImage: "star",
                         title: loc.localized("liveTv.favourites.empty.title"),
@@ -247,6 +325,12 @@ private struct LiveChannelListContent: View {
             await reload()
             adoptServerOrder()       // an explicit gesture may reorder
         }
+        // On the list alone: no field over the loading / error states. One
+        // stable modifier, no `if` around it.
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: Text(loc.localized("liveTv.search.placeholder")))
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
         #endif
     }
 
@@ -454,7 +538,7 @@ private struct LiveChannelListContent: View {
     private var favouritesChip: some View {
         let isSelected = filter == .favourites
         let button = Button {
-            filter = isSelected ? .all : .favourites
+            filterState.chipTapped()
         } label: {
             HStack(spacing: CinemaSpacing.spacing2) {
                 Image(systemName: isSelected ? "star.fill" : "star")
@@ -575,3 +659,60 @@ private struct LiveChannelListContent: View {
     private var rowStarSpacing: CGFloat { CinemaSpacing.spacing1 }
     #endif
 }
+
+#if os(tvOS)
+/// The tvOS channel search field (« Rechercher », « Toutes les chaînes »,
+/// Réglages' « Chaînes favorites »), drawn as the Search screen's
+/// (`SearchScreen.searchField`): a glass row, no frame of its own, the
+/// row-level accent stroke when focused — but no clear button (see below). Its
+/// own focus section. No `.autocorrectionDisabled()`, as the Search
+/// screen (its tvOS dictation trial, `docs/rules/search.md`).
+struct LiveTvSearchField: View {
+    @Environment(LocalizationManager.self) private var loc
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.motionEffectsEnabled) private var motionEffects
+
+    @Binding var query: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(CinemaColor.onSurfaceVariant)
+                .font(.system(size: CinemaScale.pt(22)))
+                .accessibilityHidden(true)
+            TextField(loc.localized("liveTv.search.placeholder"), text: $query)
+                .focused($focused)
+                .font(.system(size: CinemaScale.pt(24)))
+                .foregroundStyle(CinemaColor.onSurface)
+                .accessibilityLabel(loc.localized("liveTv.search.a11y"))
+            // No ✕ beside the field: the one `SearchScreen` carries never
+            // takes focus on tvOS (measured 2026-12-12 — neither Right from
+            // the field nor Up from the chips reaches it). The keyboard's own
+            // delete clears the query.
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .glassPanel(cornerRadius: CinemaRadius.large)
+        .overlay(
+            RoundedRectangle(cornerRadius: CinemaRadius.large)
+                .strokeBorder(themeManager.accent.opacity(focused ? CinemaTVFocus.strokeOpacity : 0),
+                              lineWidth: CinemaTVFocus.strokeWidth)
+        )
+        .animation(motionEffects ? .easeOut(duration: CinemaTVFocus.rowDuration) : nil, value: focused)
+        .focusSection()
+        // Menu on the keyboard inside a `fullScreenCover` (Réglages' « Chaînes
+        // favorites ») hides the keyboard WITHOUT ending the edit — measured
+        // 2026-12-12: no `textDidEndEditing`, focus back on a field still
+        // `isEditing`, which then draws no text and ignores select. Focus
+        // never lands on the field while the keyboard is up, so an edit still
+        // open when it does is the one UIKit left behind: end it. On a plain
+        // arrival there is none and the action finds no responder (measured).
+        .onChange(of: focused) { _, isFocused in
+            guard isFocused else { return }
+            UIApplication.shared.sendAction(
+                #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+    }
+}
+#endif

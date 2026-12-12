@@ -10,11 +10,14 @@ enum LiveTvDestination: Hashable, Identifiable {
     case allChannels
     /// « Programme de la chaîne » (plan Task 7).
     case schedule(channelId: String, title: String)
+    /// « Rechercher » — the channel search (`LiveTvSearchScreen`).
+    case search
 
     var id: String {
         switch self {
         case .allChannels: "allChannels"
         case .schedule(let channelId, _): "schedule:\(channelId)"
+        case .search: "search"
         }
     }
 }
@@ -22,7 +25,7 @@ enum LiveTvDestination: Hashable, Identifiable {
 /// The channel list the page is built from, with a channel id appearing
 /// twice in the server's answer kept ONCE, at its first place — the same
 /// choice as `LiveChannelNavigation.buildAll`. Applied at the view boundary,
-/// so every row (« Vos chaînes », « En ce moment », the categories) and the
+/// so every row (« Vos chaînes favorites », « En direct », the categories) and the
 /// hero are keyed on unique ids: `ForEach` on a duplicated id is undefined
 /// (one card vanishes in silence). Pure.
 enum LiveTvChannels {
@@ -55,7 +58,7 @@ struct LiveTvCardFocus: Hashable, Sendable {
 /// category's place), never the old CONTENT: the card shows the channel's
 /// current tile from the fresh page — its programme and progress now, or the
 /// channel alone when nothing airs on it — so an ended programme is never
-/// shown. « Vos chaînes » is not held: a favourite leaves that row only when
+/// shown. « Vos chaînes favorites » is not held: a favourite leaves that row only when
 /// it is un-starred, which is the user's own removal. A channel gone from
 /// the list is not held either. `LiveTvPage.build`'s rules are untouched. Pure.
 enum LiveTvPageHold {
@@ -132,8 +135,8 @@ enum LiveTvFocusDestination {
 /// The « TV » tab: a hero on a channel of the one order — the first airing a
 /// programme with an image, else the first airing anything, else the first
 /// (R5, `LiveTvPage.build`) — then
-/// « Vos chaînes » (favourites, logo tiles), « En ce moment » and the
-/// category rows (« Films en ce moment »…), each card playing its channel
+/// « Vos chaînes favorites » (favourites, logo tiles), « En direct » and the
+/// category rows (« Films en direct »…), each card playing its channel
 /// with the zapping of the whole list.
 ///
 /// A standalone `View` with its own `@Environment` properties (root RULE on
@@ -209,6 +212,19 @@ struct LiveTvScreen: View {
                     .accessibilityLabel(loc.localized("liveTv.allChannels"))
                 }
             }
+            // « Rechercher » — a push, never a `.searchable` on this page: its
+            // drawer would push the hero down from under the bar. Only while
+            // the page itself shows (no loading / error / empty state).
+            if showsPage {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        destination = .search
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .accessibilityLabel(loc.localized("liveTv.search"))
+                }
+            }
         }
         #endif
         .navigationDestination(item: $destination) { destination in
@@ -263,6 +279,12 @@ struct LiveTvScreen: View {
 
     // MARK: - States
 
+    /// The page itself is on screen — the last branch of `content`.
+    private var showsPage: Bool {
+        !store.showsAbsentState && !LiveTvChannels.unique(store.channels).isEmpty
+            && (store.airingLoaded || firstReadDone)
+    }
+
     @ViewBuilder
     private var content: some View {
         let channels = LiveTvChannels.unique(store.channels)
@@ -304,10 +326,11 @@ struct LiveTvScreen: View {
                             navigation: navigation[hero.id] ?? .empty,
                             provider: provider,
                             onSchedule: scheduleAction(for: hero.channel),
-                            onAllChannels: allChannelsHeroAction
+                            onAllChannels: allChannelsHeroAction,
+                            onSearch: searchHeroAction
                         )
                         #if os(iOS)
-                        // The hero's menu: iOS only (tvOS keeps its three
+                        // The hero's menu: iOS only (tvOS keeps its four
                         // buttons and its focus section as they are).
                         .liveChannelContextMenu(
                             channel: hero.channel,
@@ -371,6 +394,15 @@ struct LiveTvScreen: View {
     }
 
     private var scrollTopID: String { "liveTv.top" }
+
+    /// tvOS: « Rechercher » is a hero button; iOS: the toolbar magnifier.
+    private var searchHeroAction: (() -> Void)? {
+        #if os(tvOS)
+        { destination = .search }
+        #else
+        nil
+        #endif
+    }
 
     /// tvOS: « Toutes les chaînes » is a hero button; iOS: the toolbar item.
     private var allChannelsHeroAction: (() -> Void)? {
@@ -461,7 +493,7 @@ struct LiveTvScreen: View {
         .buttonStyle(.plain)
         #endif
         // The menu's preview lifts the logo the card itself loads: the tile
-        // of « Vos chaînes » at 360, the programme card's badge at 120.
+        // of « Vos chaînes favorites » at 360, the programme card's badge at 120.
         .liveChannelContextMenu(channel: channel,
                                 logoURL: logoURL(channel, maxWidth: focus.row == .favourites ? 360 : 120),
                                 navigation: nav, provider: provider,
@@ -837,6 +869,8 @@ struct LiveTvDestinationView: View {
             LiveChannelListScreen()
         case .schedule(let channelId, let channelTitle):
             LiveChannelScheduleDestination(channelId: channelId, title: channelTitle)
+        case .search:
+            LiveTvSearchScreen()
         }
     }
 
@@ -847,7 +881,217 @@ struct LiveTvDestinationView: View {
         switch destination {
         case .allChannels: nil
         case .schedule: loc.localized("liveTv.schedule")
+        case .search: loc.localized("liveTv.search")
         }
+    }
+}
+
+/// « Rechercher », pushed from the « TV » page (tvOS: the hero's fourth
+/// button; iOS: the toolbar magnifier): a field, then every channel as a
+/// programme card, narrowed as the user types (`LiveChannelSearchIndex`: name,
+/// number, programme on now). The cards say what « Toutes les chaînes » says
+/// — the list's own current programme (`LiveChannelRow`), never the page's
+/// airing list, so the two searches agree. A card plays its channel with the
+/// zapping of the whole list, its long-press menu is the page's.
+///
+/// The field exists only with channels to search: iOS `.searchable` sits on
+/// that branch alone (a stable modifier, no `if` around it), tvOS
+/// `LiveTvSearchField` at the top of it, so it takes the screen's first
+/// focus. Menu pops (`LiveTvDestinationView` carries `.tvPushedScreen()`).
+/// With no channel left the screen pops itself back to the page.
+struct LiveTvSearchScreen: View {
+    @Environment(AppState.self) private var appState
+    @Environment(LocalizationManager.self) private var loc
+    @Environment(LiveTvStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @FocusState private var fieldFocused: Bool
+    #endif
+
+    /// How often the clock moves between two list reads (the page's own).
+    private static let clockTick: TimeInterval = 30
+
+    @State private var query = ""
+    @State private var index = LiveChannelSearchIndex()
+    @State private var now = Date()
+    /// « Programme de la chaîne » from a card's menu, hoisted out of the grid.
+    @State private var schedule: LiveTvDestination?
+
+    var body: some View {
+        let channels = LiveTvChannels.unique(store.channels)
+        ZStack {
+            SeasonalBackdrop().ignoresSafeArea()
+            // No channel left (access withdrawn, another server): nothing to
+            // search and no retry that could help — back to the page, which
+            // shows the right state (`onChange` below). Nothing drawn meanwhile.
+            if !channels.isEmpty {
+                results(channels)
+                    #if os(iOS)
+                    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                                prompt: Text(loc.localized("liveTv.search.placeholder")))
+                    .searchFocused($fieldFocused)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .onAppear { fieldFocused = true }
+                    #endif
+            }
+        }
+        .navigationDestination(item: $schedule) { destination in
+            LiveTvDestinationView(destination: destination)
+        }
+        .onChange(of: store.channels, initial: true) { rebuildIndex() }
+        .onChange(of: channels.isEmpty, initial: true) { _, isEmpty in
+            if isEmpty { dismiss() }
+        }
+        .task { await keepFresh() }
+    }
+
+    /// The list carries each channel's programme on now: read it now, then
+    /// again only just after the first programme on air ends
+    /// (`LiveTvRefresh.nextDelay(channels:now:)`, « Toutes les chaînes »'
+    /// policy); in between, the clock moves every `clockTick` with NO request,
+    /// so an ended programme leaves its card and stops matching on time.
+    private func keepFresh() async {
+        await store.refresh(using: appState)
+        rebuildIndex()
+        var nextRead = Date().addingTimeInterval(readDelay())
+        while !Task.isCancelled {
+            let wait = min(Self.clockTick, max(1, nextRead.timeIntervalSinceNow))
+            do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+            if Date() >= nextRead {
+                await store.refresh(using: appState)
+                nextRead = Date().addingTimeInterval(readDelay())
+            }
+            rebuildIndex()
+        }
+    }
+
+    private func readDelay() -> TimeInterval {
+        max(1, LiveTvRefresh.nextDelay(channels: store.channels, now: Date()))
+    }
+
+    private func rebuildIndex() {
+        now = Date()
+        index = LiveChannelSearchIndex(LiveTvChannels.unique(store.channels), now: now)
+    }
+
+    private func results(_ channels: [LiveChannel]) -> some View {
+        let shown = index.filter(query)
+        let navigation = LiveChannelNavigation.buildAll(channels)
+        let provider = channelProvider()
+        return ScrollView {
+            VStack(alignment: .leading, spacing: CinemaSpacing.spacing6) {
+                #if os(tvOS)
+                LiveTvSearchField(query: $query)
+                #endif
+                if shown.isEmpty {
+                    EmptyStateView(systemImage: "magnifyingglass", title: loc.localized("liveTv.search.empty.title"))
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, CinemaSpacing.spacing8)
+                } else {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: gridSpacing) {
+                        ForEach(shown, id: \.id) { channel in
+                            card(channel, navigation: navigation[channel.id] ?? .empty, provider: provider)
+                        }
+                    }
+                    #if os(tvOS)
+                    .focusSection()
+                    #endif
+                }
+            }
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, CinemaSpacing.spacing4)
+        }
+        #if os(tvOS)
+        .scrollClipDisabled()
+        #endif
+    }
+
+    private func card(
+        _ channel: LiveChannel, navigation: LiveChannelNavigationResult, provider: @escaping LiveChannelProvider
+    ) -> some View {
+        let row = LiveChannelRow(channel: channel, currentId: "", now: now)
+        let logo = logoURL(channel)
+        return PlayLink(
+            itemId: channel.id,
+            title: LiveChannelNavigation.title(for: channel),
+            previousEpisode: navigation.previous,
+            nextEpisode: navigation.next,
+            episodeNavigator: navigation.navigator,
+            liveChannels: provider
+        ) {
+            LiveProgrammeCard(
+                title: row.programme ?? channel.name,
+                subtitle: row.programme == nil ? nil : channel.name,
+                imageURL: row.programme == nil ? nil : programmeImageURL(channel),
+                channelName: channel.name,
+                logoURL: logo,
+                progress: row.progress,
+                badgeSide: badgeSide
+            )
+        }
+        #if os(tvOS)
+        .buttonStyle(CinemaTVCardButtonStyle())
+        #else
+        .buttonStyle(.plain)
+        #endif
+        .liveChannelContextMenu(channel: channel, logoURL: logo, navigation: navigation, provider: provider,
+                                onSchedule: { schedule = .schedule(channelId: channel.id, title: channel.name) })
+        .accessibilityLabel(row.programme.map { String(format: loc.localized("liveTv.card.a11y"), channel.name, $0) }
+            ?? String(format: loc.localized("liveTv.card.channelOnly.a11y"), channel.name))
+    }
+
+    private func programmeImageURL(_ channel: LiveChannel) -> URL? {
+        guard let id = channel.programId, let tag = channel.programImageTag else { return nil }
+        return appState.imageBuilder.imageURL(itemId: id, imageType: .primary, maxWidth: 600, tag: tag)
+    }
+
+    private func logoURL(_ channel: LiveChannel) -> URL? {
+        channel.logoTag.map {
+            appState.imageBuilder.imageURL(itemId: channel.id, imageType: .primary, maxWidth: 120, tag: $0)
+        }
+    }
+
+    /// The list a live player re-reads (the page's own provider).
+    private func channelProvider() -> LiveChannelProvider {
+        let api = appState.apiClient
+        guard let userId = appState.currentUserId else { return { [] } }
+        return { (try? await api.getLiveTvChannels(userId: userId)) ?? [] }
+    }
+
+    private var columns: [GridItem] {
+        #if os(tvOS)
+        [GridItem(.adaptive(minimum: CinemaTVLayout.wideCardWidth), spacing: CinemaTVLayout.gridGutter,
+                  alignment: .top)]
+        #else
+        [GridItem(.adaptive(minimum: sizeClass == .regular ? 240 : 150), spacing: CinemaSpacing.spacing3,
+                  alignment: .top)]
+        #endif
+    }
+
+    private var gridSpacing: CGFloat {
+        #if os(tvOS)
+        CinemaTVLayout.gridGutter
+        #else
+        CinemaSpacing.spacing4
+        #endif
+    }
+
+    private var horizontalPadding: CGFloat {
+        #if os(tvOS)
+        CinemaTVLayout.pagePadding
+        #else
+        AdaptiveLayout.horizontalPadding(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
+        #endif
+    }
+
+    private var badgeSide: CGFloat {
+        #if os(tvOS)
+        CinemaScale.pt(40)
+        #else
+        CinemaScale.pt(32)
+        #endif
     }
 }
 

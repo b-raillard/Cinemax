@@ -19,8 +19,8 @@ import CinemaxKit
 /// channel's name without a guide), « 20:30 – 22:05 » + progress (nothing
 /// without a guide); ONE VoiceOver header. Buttons: « Regarder » (a
 /// `PlayLink`), « Programme de la chaîne » (« Programme » when it does not
-/// fit) and, on tvOS only, « Toutes les chaînes » (on iOS it is the toolbar
-/// item — Conflict C6).
+/// fit) and, on tvOS only, « Toutes les chaînes » and « Rechercher » (on iOS
+/// they are toolbar items — Conflict C6).
 struct LiveTvHeroSection: View {
     @Environment(AppState.self) private var appState
     @Environment(ThemeManager.self) private var themeManager
@@ -41,6 +41,8 @@ struct LiveTvHeroSection: View {
     let onSchedule: () -> Void
     /// tvOS: the third hero button. `nil` hides it (iOS: the toolbar carries it).
     let onAllChannels: (() -> Void)?
+    /// tvOS: the fourth, « Rechercher ». `nil` hides it (iOS: the toolbar).
+    var onSearch: (() -> Void)?
 
     /// The « EN DIRECT » pill's opacity — the missing-title card's
     /// (`liveBadgeReadsOverAnyHero` checks the accent on it over a black and a
@@ -244,6 +246,12 @@ struct LiveTvHeroSection: View {
                     secondaryLabel(loc.localized("liveTv.allChannels"), icon: "list.bullet")
                 }
                 .accessibilityLabel(loc.localized("liveTv.allChannels"))
+            }
+            if let onSearch {
+                secondaryButton(action: onSearch) {
+                    secondaryLabel(loc.localized("liveTv.search"), icon: "magnifyingglass")
+                }
+                .accessibilityLabel(loc.localized("liveTv.search"))
             }
             #endif
         }

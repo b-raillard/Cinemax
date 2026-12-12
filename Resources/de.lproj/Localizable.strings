@@ -153,7 +153,6 @@
 "player.live.close" = "Schließen";
 "player.live.badge" = "LIVE";
 "player.live.opening" = "%@ wird geöffnet …";
-"player.live.loader.now" = "JETZT LÄUFT";
 "player.live.loader.opening" = "Wird geöffnet …";
 "player.live.loader.slow" = "Langsame Verbindung, der Sender kommt gleich …";
 "player.loader.slow.media" = "Langsame Verbindung, die Wiedergabe startet gleich …";
@@ -189,12 +188,12 @@
 "liveTv.remove.title" = "Tab „Live-TV“ entfernen?";
 "liveTv.remove.message" = "Sobald dieser Server Live-TV anbietet, kannst du ihn unter %1$@ → %2$@ → %3$@ wieder hinzufügen.";
 "liveTv.remove.message.manager" = "Du kannst ihn unter %@ wieder hinzufügen.";
-"liveTv.yourChannels" = "Deine Sender";
-"liveTv.onNow" = "Läuft gerade";
-"liveTv.category.movies" = "Filme gerade";
-"liveTv.category.sports" = "Sport gerade";
-"liveTv.category.kids" = "Kinder gerade";
-"liveTv.category.news" = "Nachrichten gerade";
+"liveTv.yourChannels" = "Deine Lieblingssender";
+"liveTv.onNow" = "Live";
+"liveTv.category.movies" = "Filme live";
+"liveTv.category.sports" = "Sport live";
+"liveTv.category.kids" = "Kinder live";
+"liveTv.category.news" = "Nachrichten live";
 "liveTv.timeRange" = "%1$@–%2$@";
 "liveTv.card.a11y" = "%1$@, %2$@, live";
 "liveTv.hero.a11y" = "Live-TV, %1$@";
@@ -205,6 +204,10 @@
 "liveTv.filter.favourites" = "Favoriten";
 "liveTv.favourites.empty.title" = "Keine Lieblingssender";
 "liveTv.favourites.empty.subtitle" = "Markiere einen Sender mit dem Stern, um ihn hier zu finden.";
+"liveTv.search" = "Suchen";
+"liveTv.search.placeholder" = "Sender oder Sendung";
+"liveTv.search.a11y" = "Sender und Sendungen suchen";
+"liveTv.search.empty.title" = "Keine Sender gefunden";
 "liveTv.favourite.failed" = "Favoriten konnten nicht geändert werden";
 "liveTv.schedule.today" = "Heute";
 "liveTv.schedule.tomorrow" = "Morgen";

@@ -153,7 +153,6 @@
 "player.live.close" = "Fermer";
 "player.live.badge" = "EN DIRECT";
 "player.live.opening" = "Ouverture de %@…";
-"player.live.loader.now" = "EN CE MOMENT";
 "player.live.loader.opening" = "Ouverture…";
 "player.live.loader.slow" = "Connexion lente, la chaîne arrive…";
 "player.loader.slow.media" = "Connexion lente, la lecture démarre bientôt…";
@@ -189,12 +188,12 @@
 "liveTv.remove.title" = "Retirer l'onglet TV ?";
 "liveTv.remove.message" = "Quand ce serveur proposera la TV en direct, vous pourrez le remettre dans %1$@ → %2$@ → %3$@.";
 "liveTv.remove.message.manager" = "Vous pourrez le remettre dans %@.";
-"liveTv.yourChannels" = "Vos chaînes";
-"liveTv.onNow" = "En ce moment";
-"liveTv.category.movies" = "Films en ce moment";
-"liveTv.category.sports" = "Sport en ce moment";
-"liveTv.category.kids" = "Jeunesse en ce moment";
-"liveTv.category.news" = "Info en ce moment";
+"liveTv.yourChannels" = "Vos chaînes favorites";
+"liveTv.onNow" = "En direct";
+"liveTv.category.movies" = "Films en direct";
+"liveTv.category.sports" = "Sport en direct";
+"liveTv.category.kids" = "Jeunesse en direct";
+"liveTv.category.news" = "Info en direct";
 "liveTv.timeRange" = "%1$@ – %2$@";
 "liveTv.card.a11y" = "%1$@, %2$@, en direct";
 "liveTv.hero.a11y" = "TV en direct, %1$@";
@@ -205,6 +204,10 @@
 "liveTv.filter.favourites" = "Favoris";
 "liveTv.favourites.empty.title" = "Aucune chaîne favorite";
 "liveTv.favourites.empty.subtitle" = "Ajoutez une chaîne aux favoris avec son étoile.";
+"liveTv.search" = "Rechercher";
+"liveTv.search.placeholder" = "Chaîne ou programme";
+"liveTv.search.a11y" = "Rechercher une chaîne ou un programme";
+"liveTv.search.empty.title" = "Aucune chaîne trouvée";
 "liveTv.favourite.failed" = "Impossible de modifier les favoris";
 "liveTv.schedule.today" = "Aujourd'hui";
 "liveTv.schedule.tomorrow" = "Demain";

@@ -2,7 +2,7 @@ import SwiftUI
 import CinemaxKit
 
 /// The long-press (iOS) / long-press-select (tvOS) menu of a channel in the
-/// « TV » tab — the logo tiles of « Vos chaînes », the programme cards, the
+/// « TV » tab — the logo tiles of « Vos chaînes favorites », the programme cards, the
 /// iOS hero and the rows of « Toutes les chaînes ». Entries, in order:
 /// « Regarder », « Programme de la chaîne » (when the host can push it), and
 /// « Ajouter aux favoris » / « Retirer des favoris ».
