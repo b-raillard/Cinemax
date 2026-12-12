@@ -24,6 +24,10 @@ struct LiveTvSourcesTVPage: View {
         case list
         case add
         case addGuide
+        /// The setup assistant (`LiveTvSetupTVPages`), offered while nothing
+        /// is configured. Its own Menu entry walks its steps; `parent` is the
+        /// fallback.
+        case setup
 
         /// Where Menu (or the « ‹ TV en direct » row) goes from here: a form
         /// back to the list, the list back to the category's rows.
@@ -43,6 +47,10 @@ struct LiveTvSourcesTVPage: View {
     @Environment(SettingsNavCoordinator.self) private var settingsNav
 
     @State private var viewModel = AdminLiveTvViewModel()
+    /// The setup assistant's state: survives the switch between `.setup` and
+    /// the list like the view model; a fresh one at each « Configurer la
+    /// TV »; another account is another page (`.id`), so another model.
+    @State private var setupModel = LiveTvSetupModel()
     /// The source being removed, for its row's progress (the view model's
     /// `pendingRemoval` is cleared as soon as the dialog closes).
     @State private var removingId: String?
@@ -65,6 +73,7 @@ struct LiveTvSourcesTVPage: View {
         case addGuide
         case guide(String)
         case guideSubmit
+        case setup
     }
 
     var body: some View {
@@ -73,6 +82,11 @@ struct LiveTvSourcesTVPage: View {
             case .list: list
             case .add: form
             case .addGuide: guideForm
+            case .setup:
+                LiveTvSetupTVPages(viewModel: viewModel, model: setupModel) { [settingsNav, setupModel] in
+                    setupModel.cancel()
+                    settingsNav.liveTvSourcesPage = .list
+                }
             }
         }
         // Wired and loaded once for the page, on the OUTER view: switching
@@ -97,6 +111,9 @@ struct LiveTvSourcesTVPage: View {
             focusPage(page)
             if viewModel.sources.isEmpty && viewModel.guides.isEmpty {
                 await viewModel.load(using: appState.apiClient, loc: loc)
+                // Nothing configured: « Configurer la TV » (drawn by the
+                // load, above « Ajouter une source ») takes the first focus.
+                if page == .list, viewModel.isEmpty, focus == .add || focus == nil { focus = .setup }
             } else if !viewModel.guideMonitor.isWatching {
                 await viewModel.followGuideRefresh(.resume, using: appState.apiClient)
             }
@@ -162,6 +179,16 @@ struct LiveTvSourcesTVPage: View {
                 addedNote
             }
             sectionLabel(loc.localized("admin.liveTv.sources"))
+            if viewModel.isEmpty {
+                emptyIntro
+                // First in focus order: the guided path, then the short form.
+                actionRow(field: .setup, icon: "wand.and.stars", label: loc.localized("admin.liveTv.setup.start")) {
+                    // `beginSetup`'s guard, without its iOS sheet flag.
+                    guard viewModel.isEmpty, !viewModel.isAdding, !viewModel.isGuideBusy else { return }
+                    setupModel = LiveTvSetupModel()
+                    settingsNav.liveTvSourcesPage = .setup
+                }
+            }
             // While an add runs (the form left with Menu), the row shows its
             // progress and ignores a press: a new form would reset the drafts
             // of the request in flight (`beginAdd` refuses too).
@@ -192,16 +219,8 @@ struct LiveTvSourcesTVPage: View {
                 Task { await viewModel.load(using: appState.apiClient, loc: loc) }
             }
         } else if viewModel.isEmpty {
-            VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
-                Text(loc.localized("admin.liveTv.empty.title"))
-                    .font(.system(size: CinemaScale.pt(20), weight: .semibold))
-                    .foregroundStyle(CinemaColor.onSurface)
-                Text(loc.localized("admin.liveTv.empty.subtitle"))
-                    .font(.system(size: CinemaScale.pt(18), weight: .regular))
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, CinemaSpacing.spacing2)
+            // Drawn above, with « Configurer la TV » (`list`).
+            EmptyView()
         } else {
             if viewModel.sources.isEmpty {
                 // A guide left without a source: listed below, removable.
@@ -215,6 +234,20 @@ struct LiveTvSourcesTVPage: View {
             }
             guides
         }
+    }
+
+    /// « Aucune source »: what is missing, above « Configurer la TV ».
+    private var emptyIntro: some View {
+        VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
+            Text(loc.localized("admin.liveTv.empty.title"))
+                .font(.system(size: CinemaScale.pt(20), weight: .semibold))
+                .foregroundStyle(CinemaColor.onSurface)
+            Text(loc.localized("admin.liveTv.empty.subtitle"))
+                .font(.system(size: CinemaScale.pt(18), weight: .regular))
+                .foregroundStyle(CinemaColor.onSurfaceVariant)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, CinemaSpacing.spacing2)
     }
 
     // MARK: - Guides
@@ -693,7 +726,17 @@ struct LiveTvSourcesTVPage: View {
             // would not change, and the field would not take the focus.
             addressFocusRequest = false
             Task { @MainActor in addressFocusRequest = true }
-        case .list: focus = left == .addGuide ? .addGuide : .add
+        case .list:
+            switch left {
+            case .addGuide: focus = .addGuide
+            // Back from the assistant: on « Configurer la TV » while it is
+            // still offered (nothing was added), else « Ajouter une source ».
+            case .setup: focus = viewModel.isEmpty ? .setup : .add
+            default: focus = .add
+            }
+        case .setup:
+            // The assistant focuses its own step (`LiveTvSetupTVPages`).
+            break
         }
     }
 

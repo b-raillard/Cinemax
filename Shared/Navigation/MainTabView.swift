@@ -100,6 +100,16 @@ struct MainTabView: View {
         settingsNav.showsWhatsNewReplay
     }
 
+    /// The Live TV setup assistant is open (Réglages → TV en direct, in
+    /// place). Its list add makes Live TV available, which puts « TV » in the
+    /// bar: UIKit recreated the Réglages tab's hosting controller and the
+    /// assistant's state went with it, mid-flow (seen 12/12, Apple TV
+    /// simulator: the partial state became step 1, focus on the bar). Held
+    /// like the replay, caught up when the assistant closes.
+    private var holdsBarForFlow: Bool {
+        isReplayingWhatsNew || settingsNav.liveTvSourcesPage == .setup
+    }
+
     /// The single Menu-button decision for the whole tvOS tab layout, in the
     /// owner's order (2026-12-01, every tab alike, Accueil included):
     ///
@@ -315,7 +325,7 @@ struct MainTabView: View {
             // every toggle reconfigures the tab bar and rips focus off
             // the row the user is touching. The bar catches up the
             // moment they back out (handled below).
-            guard !isEditingMenu, !isReplayingWhatsNew else { return }
+            guard !isEditingMenu, !holdsBarForFlow else { return }
             displayedTabs = new
         }
         .onChange(of: isEditingMenu) { _, editing in
@@ -324,9 +334,11 @@ struct MainTabView: View {
                 displayedTabs = menuConfig.resolvedTabs
             }
         }
-        .onChange(of: isReplayingWhatsNew) { _, replaying in
-            // Replay closed → the offers it accepted reach the bar.
-            if !replaying {
+        .onChange(of: holdsBarForFlow) { _, held in
+            // Replay or setup assistant closed → what changed meanwhile (the
+            // offers the replay accepted, « TV » after a first source)
+            // reaches the bar.
+            if !held {
                 displayedTabs = menuConfig.resolvedTabs
             }
         }

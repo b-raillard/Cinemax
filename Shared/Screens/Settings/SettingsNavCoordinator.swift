@@ -77,6 +77,33 @@ final class SettingsNavCoordinator {
     /// `AdminLiveTvScreen` instead.
     var liveTvSourcesPage: LiveTvSourcesTVPage.Page?
 
+    /// The setup assistant's own back step (`LiveTvSetupTVBack`), handed in
+    /// by `LiveTvSetupTVPages` while it is on screen. Kept here so the
+    /// sources page's ONE back entry runs it: a second `.tvBackAction` for the
+    /// assistant lost to its parent's after a return to the tab — Menu on
+    /// step 2 closed the whole assistant (seen 12/12, Apple TV simulator).
+    /// The token keeps an outgoing view from clearing a newer one's slot.
+    @ObservationIgnored private var liveTvSetupBack: (token: UUID, action: () -> Void)?
+
+    func setLiveTvSetupBack(_ token: UUID, action: @escaping () -> Void) {
+        liveTvSetupBack = (token, action)
+    }
+
+    func clearLiveTvSetupBack(_ token: UUID) {
+        if liveTvSetupBack?.token == token { liveTvSetupBack = nil }
+    }
+
+    /// Menu and the « ‹ TV en direct » row on the sources page: the
+    /// assistant decides for itself while it is open (a step back, nothing
+    /// during an add, or closing), every other page goes to its parent.
+    func liveTvSourcesBack() {
+        if liveTvSourcesPage == .setup, let back = liveTvSetupBack?.action {
+            back()
+        } else {
+            liveTvSourcesPage = liveTvSourcesPage?.parent
+        }
+    }
+
     /// Another account became active (`AppState.activeAccountKey`): the
     /// sources page is closed — its list, and an id a removal would send,
     /// belonged to the previous account (possibly another server). Demandes

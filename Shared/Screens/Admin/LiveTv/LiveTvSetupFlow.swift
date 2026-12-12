@@ -135,6 +135,24 @@ struct LiveTvSetupFlow: Equatable {
     }
 }
 
+/// What Menu does on the Apple TV assistant (`LiveTvSetupTVPages`), and the
+/// « ‹ TV en direct » row with it. Pure, so the table is tested on both
+/// platforms.
+enum LiveTvSetupTVBack {
+    enum Action: Equatable { case stepBack, closeAssistant, ignore }
+
+    /// Nothing moves while an add runs; one step back where the flow allows
+    /// it; otherwise — step 1, the done page, the guide step once the list
+    /// is on the server — the assistant closes onto the sources list.
+    nonisolated static func action(step: LiveTvSetupFlow.Step, canGoBack: Bool, isAdding: Bool) -> Action {
+        if isAdding { return .ignore }
+        switch step {
+        case .channels, .done: return .closeAssistant
+        case .guide, .summary: return canGoBack ? .stepBack : .closeAssistant
+        }
+    }
+}
+
 /// Runs the assistant: validation, the device-side read of the list, and the
 /// two server calls of « Tout ajouter ».
 @MainActor @Observable

@@ -748,3 +748,88 @@ struct LiveTvSetupDismissTests {
         }
     }
 }
+
+@Suite("Live TV setup: tvOS pages")
+struct LiveTvSetupTVBackTests {
+    /// Menu on the Apple TV assistant: never while an add runs, one step back
+    /// where the flow allows it, otherwise the assistant closes.
+    @Test func menuFollowsTheStep() {
+        #expect(LiveTvSetupTVBack.action(step: .summary, canGoBack: true, isAdding: true) == .ignore)
+        #expect(LiveTvSetupTVBack.action(step: .guide, canGoBack: false, isAdding: true) == .ignore)
+        #expect(LiveTvSetupTVBack.action(step: .channels, canGoBack: false, isAdding: false) == .closeAssistant)
+        #expect(LiveTvSetupTVBack.action(step: .done, canGoBack: false, isAdding: false) == .closeAssistant)
+        #expect(LiveTvSetupTVBack.action(step: .summary, canGoBack: true, isAdding: false) == .stepBack)
+        #expect(LiveTvSetupTVBack.action(step: .guide, canGoBack: true, isAdding: false) == .stepBack)
+        // The list is on the server: the channels step is locked, Menu closes.
+        #expect(LiveTvSetupTVBack.action(step: .guide, canGoBack: false, isAdding: false) == .closeAssistant)
+    }
+
+    /// The table read against a real flow, step by step.
+    @Test func menuOnARealFlow() {
+        var flow = LiveTvSetupFlow()
+        func action(adding: Bool = false) -> LiveTvSetupTVBack.Action {
+            LiveTvSetupTVBack.action(step: flow.step, canGoBack: flow.canGoBack, isAdding: adding)
+        }
+        #expect(action() == .closeAssistant)
+        flow.channelsChecked(.serverWillCheck(guideAddress: nil))
+        #expect(action() == .stepBack)
+        flow.guideChosen(.address)
+        #expect(action() == .stepBack)
+        #expect(action(adding: true) == .ignore)
+        flow.sourceWasAdded()
+        flow.finished(.guideFailed(message: "x"))
+        #expect(action() == .stepBack)
+        flow.back()
+        #expect(flow.step == .guide)
+        #expect(action() == .closeAssistant)
+        flow.guideChosen(.none)
+        flow.finished(.channelsOnly)
+        #expect(action() == .closeAssistant)
+    }
+
+    #if os(tvOS)
+    /// The assistant is a level of the sources page: its fallback parent is
+    /// the list, and an account change closes it like the other pages.
+    @Test @MainActor func setupPageClosesLikeTheOthers() {
+        #expect(LiveTvSourcesTVPage.Page.setup.parent == .list)
+        let nav = SettingsNavCoordinator()
+        nav.selectedCategory = .liveTV
+        nav.liveTvSourcesPage = .setup
+        nav.closeAccountScopedPages()
+        #expect(nav.liveTvSourcesPage == nil)
+        nav.liveTvSourcesPage = .setup
+        nav.closeSubPages()
+        #expect(nav.liveTvSourcesPage == nil)
+    }
+
+    /// Menu and the « ‹ TV en direct » row share ONE entry: the assistant's
+    /// own decision while it holds the slot, the parent page otherwise.
+    @Test @MainActor func backGoesThroughTheAssistantWhileItIsOpen() {
+        let nav = SettingsNavCoordinator()
+        nav.liveTvSourcesPage = .add
+        nav.liveTvSourcesBack()
+        #expect(nav.liveTvSourcesPage == .list)
+        nav.liveTvSourcesBack()
+        #expect(nav.liveTvSourcesPage == nil)
+
+        var steps = 0
+        let token = UUID()
+        nav.liveTvSourcesPage = .setup
+        nav.setLiveTvSetupBack(token) { steps += 1 }
+        nav.liveTvSourcesBack()
+        #expect(steps == 1)
+        #expect(nav.liveTvSourcesPage == .setup)
+
+        // An outgoing view's token never clears a newer view's slot.
+        nav.clearLiveTvSetupBack(UUID())
+        nav.liveTvSourcesBack()
+        #expect(steps == 2)
+
+        // No assistant on screen: the parent, the list.
+        nav.clearLiveTvSetupBack(token)
+        nav.liveTvSourcesBack()
+        #expect(steps == 2)
+        #expect(nav.liveTvSourcesPage == .list)
+    }
+    #endif
+}
