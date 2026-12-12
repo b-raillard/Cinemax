@@ -487,7 +487,6 @@
 "admin.liveTv.setup.found" = "%d channels found";
 "admin.liveTv.setup.found.one" = "%d channel found";
 "admin.liveTv.setup.serverWillCheck" = "The server will check the list when it is added.";
-"admin.liveTv.setup.notAList" = "This address does not return a channel list.";
 "admin.liveTv.setup.advanced" = "Advanced options";
 "admin.liveTv.setup.guide.title" = "The program guide";
 "admin.liveTv.setup.guide.body" = "The guide shows what is on each channel. Its address (XMLTV) also comes from your provider.";

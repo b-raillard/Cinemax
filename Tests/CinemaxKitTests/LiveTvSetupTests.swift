@@ -60,7 +60,9 @@ struct LiveTvSetupListVerdictTests {
         html.feed("<html>")
         #expect(LiveTvListReadPolicy.verdict(status: 200, probe: list, reachedEnd: true, failed: false) == .read(channels: 1, guideAddress: "https://g/x.xml"))
         #expect(LiveTvListReadPolicy.verdict(status: 200, probe: list, reachedEnd: false, failed: false) == .serverWillCheck(guideAddress: "https://g/x.xml"))
-        #expect(LiveTvListReadPolicy.verdict(status: 200, probe: html, reachedEnd: true, failed: false) == .notAList)
+        #expect(LiveTvListReadPolicy.verdict(status: 200, probe: html, reachedEnd: true, failed: false) == .serverWillCheck(guideAddress: nil))
+        // Owner 12/12: a 200 that is not a list (HTML, empty) no longer blocks the step.
+        #expect(LiveTvListReadPolicy.verdict(status: 200, probe: M3UProbe(), reachedEnd: true, failed: false) == .serverWillCheck(guideAddress: nil))
         #expect(LiveTvListReadPolicy.verdict(status: 404, probe: html, reachedEnd: true, failed: false) == .serverWillCheck(guideAddress: nil))
         #expect(LiveTvListReadPolicy.verdict(status: 401, probe: M3UProbe(), reachedEnd: true, failed: false) == .serverWillCheck(guideAddress: nil))
         #expect(LiveTvListReadPolicy.verdict(status: nil, probe: M3UProbe(), reachedEnd: false, failed: true) == .serverWillCheck(guideAddress: nil))
@@ -229,12 +231,6 @@ struct LiveTvSetupFlowTests {
         #expect(flow.result == .complete)
     }
 
-    @Test func notAListStaysOnChannels() {
-        var flow = LiveTvSetupFlow()
-        flow.channelsChecked(.notAList)
-        #expect(flow.step == .channels)
-    }
-
     @Test func serverWillCheckAdvances() {
         var flow = LiveTvSetupFlow()
         flow.channelsChecked(.serverWillCheck(guideAddress: nil))
@@ -381,19 +377,18 @@ struct LiveTvSetupModelTests {
         #expect(!model.isChecking)
     }
 
-    @Test func notAListShowsTheErrorAndEditingClearsIt() async {
-        let model = model(.notAList)
+    @Test func aReadBodyThatIsNotAListNoLongerBlocksStepOne() async {
+        // Owner 12/12: the verdict of such a body is `.serverWillCheck`; the step advances, no error.
+        let model = model(.serverWillCheck(guideAddress: nil))
         await onGuide(model)
-        #expect(model.flow.step == .channels)
-        #expect(model.listError == loc.localized("admin.liveTv.setup.notAList"))
-        model.setAddress("https://h/other.m3u")
+        #expect(model.flow.step == .guide)
         #expect(model.listError == nil)
-        #expect(model.flow.verdict == nil)
+        #expect(model.flow.verdict == .serverWillCheck(guideAddress: nil))
     }
 
     @Test func cancelledCheckNeitherAdvancesNorWritesAnError() async {
         let latch = TestLatch()
-        let model = LiveTvSetupModel(reader: GatedListReader(verdict: .notAList, latch: latch))
+        let model = LiveTvSetupModel(reader: GatedListReader(verdict: .read(channels: 1, guideAddress: nil), latch: latch))
         model.setAddress("https://h/list.m3u")
         model.continueFromChannels(loc: loc)
         #expect(model.isChecking)
@@ -616,7 +611,7 @@ struct LiveTvSetupTextsTests {
         "admin.liveTv.setup.channels.body.tv", "admin.liveTv.setup.paste",
         "admin.liveTv.setup.continue", "admin.liveTv.setup.checking",
         "admin.liveTv.setup.found", "admin.liveTv.setup.found.one",
-        "admin.liveTv.setup.serverWillCheck", "admin.liveTv.setup.notAList",
+        "admin.liveTv.setup.serverWillCheck",
         "admin.liveTv.setup.advanced", "admin.liveTv.setup.guide.title",
         "admin.liveTv.setup.guide.body", "admin.liveTv.setup.guide.found",
         "admin.liveTv.setup.guide.none", "admin.liveTv.setup.summary.title",

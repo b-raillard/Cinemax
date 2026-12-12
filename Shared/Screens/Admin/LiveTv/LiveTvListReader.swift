@@ -9,10 +9,10 @@ private let logger = Logger(subsystem: "com.cinemax", category: "LiveTvListReade
 enum LiveTvListVerdict: Sendable, Equatable {
     /// Read to its end.
     case read(channels: Int, guideAddress: String?)
-    /// The device cannot settle it (server path, refusal, network, cap hit).
+    /// The device cannot settle it (server path, refusal, network, cap hit, or a
+    /// 200 whose body is not a list — some providers serve the list only to
+    /// players they recognise, so the server is the judge, decided 2026-12-12).
     case serverWillCheck(guideAddress: String?)
-    /// Read to its end, and it is not a list.
-    case notAList
 }
 
 /// Pure rules of the device-side read — no I/O, so a table can pin them.
@@ -32,7 +32,7 @@ enum LiveTvListReadPolicy {
         if failed { return .serverWillCheck(guideAddress: probe.guideAddress) }
         if let status, !(200...299).contains(status) { return .serverWillCheck(guideAddress: nil) }
         if !reachedEnd { return .serverWillCheck(guideAddress: probe.guideAddress) }
-        guard let reading = probe.reading else { return .notAList }
+        guard let reading = probe.reading else { return .serverWillCheck(guideAddress: nil) }
         return .read(channels: reading.channelCount, guideAddress: reading.guideAddress)
     }
 }

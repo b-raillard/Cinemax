@@ -61,7 +61,7 @@ Verification, three ways:
 1. **Chaînes.** One address field (+ « Coller » on iPhone / iPad). « Continuer » runs the device-side read:
    - read OK → « N chaînes trouvées » (unique stream addresses, as the server merges duplicates), guide header remembered;
    - cannot read → « Le serveur vérifiera la liste à l'ajout », no count shown;
-   - not a list / malformed address → error under the field, stay on the step.
+   - malformed address → error under the field, stay on the step. (Amended 2026-12-12, decided by the owner: a 200 whose body is not a list — HTML, empty — is NOT an error any more; it takes the « Le serveur vérifiera… » path and the server judges at « Tout ajouter ».)
    « Options avancées » holds the name and « Flux simultanés » (default « Illimité »).
 2. **Guide.** Pre-filled with the list's own guide when the header was read (« Trouvé dans la liste »); otherwise an empty XMLTV field. « Sans guide » is always offered.
 3. **Récapitulatif.** Masked addresses, the count when known, then « Tout ajouter »: add the tuner → on refusal go back to step 1 with the existing « liste illisible » message; then add the guide → on failure keep the tuner and say « Chaînes ajoutées, guide non ajouté » with « Réessayer » / « Continuer sans guide »; then the existing guide-refresh follow-up shows progress and the final « N chaînes sur M ont un programme ».
@@ -107,7 +107,7 @@ File layout, view decomposition, exact strings (fr/en/de, counts through `loc.co
 - **After the list is added, it is never added twice.** The flow remembers it: going back from the summary reaches the guide step only, the channels step is locked, and the main button redoes the guide alone. Closing the assistant at that point leaves the ordinary sources list, which shows the source.
 - **Guide « saved but unreadable and still listed »** (the rollback failed): no blind retry — the assistant says so and ends on the sources list, where the guide can be removed.
 - **Device-side read limits**: a dedicated ephemeral `URLSession` (no cache, no cookies, none of the Jellyfin client's headers or token), streamed line by line, capped at 8 MiB and 10 s, cancelled on leaving the step, the address never logged.
-- **Verdicts**: only a body that WAS read and is not a list (no `#EXTM3U`, no `#EXTINF`) is an error under the field. Everything else the device cannot settle — a server path, transport security, a timeout, the cap, any non-2xx status — is « Le serveur vérifiera la liste à l'ajout ». A count is shown only for a list read to its end.
+- **Verdicts**: no body is an error under the field any more (amended 2026-12-12, decided by the owner: some providers serve the list only to players they recognise and answer something else to our client, while the Jellyfin server reads it fine — a 200 with no `#EXTM3U` / `#EXTINF` is « Le serveur vérifiera… », and the server's refusal at « Tout ajouter » brings the user back to step 1). Everything the device cannot settle — a server path, a body that is not a list, transport security, a timeout, the cap, any non-2xx status — is « Le serveur vérifiera la liste à l'ajout ». A count is shown only for a list read to its end.
 - **Guide header**: `url-tvg` or `x-tvg-url` on the `#EXTM3U` line; the first comma-separated value that is an `http(s)` address; anything else is dropped silently.
 - **Seam**: `AdminLiveTvViewModel` gains parameterised entry points returning an outcome; the existing drafts-based `add()` / `addGuide()` call them, their behaviour unchanged.
 

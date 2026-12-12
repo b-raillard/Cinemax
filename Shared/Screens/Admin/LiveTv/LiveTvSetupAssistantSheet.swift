@@ -236,7 +236,7 @@ struct LiveTvSetupAssistantSheet: View {
             (loc.counted("admin.liveTv.setup.found", channels), "checkmark.circle")
         case .serverWillCheck:
             (loc.localized("admin.liveTv.setup.serverWillCheck"), "info.circle")
-        case .notAList, nil:
+        case nil:
             nil
         }
     }

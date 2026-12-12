@@ -41,14 +41,12 @@ struct LiveTvSetupFlow: Equatable {
     private(set) var sourceAdded = false
     var result: Result?
 
-    /// `.notAList` stays on the channels step; anything else moves on, and a
-    /// guide address found in the list pre-fills an EMPTY field only.
+    /// Every verdict moves on, and a guide address found in the list pre-fills
+    /// an EMPTY field only.
     mutating func channelsChecked(_ verdict: LiveTvListVerdict) {
         self.verdict = verdict
         let found: String?
         switch verdict {
-        case .notAList:
-            return
         case .read(_, let address), .serverWillCheck(let address):
             found = address
         }
@@ -251,9 +249,6 @@ final class LiveTvSetupModel {
             guard let self, !Task.isCancelled else { return }
             isChecking = false
             flow.channelsChecked(verdict)
-            if verdict == .notAList {
-                listError = loc.localized("admin.liveTv.setup.notAList")
-            }
         }
     }
 

@@ -734,7 +734,6 @@
 "admin.liveTv.setup.found" = "%d chaînes trouvées";
 "admin.liveTv.setup.found.one" = "%d chaîne trouvée";
 "admin.liveTv.setup.serverWillCheck" = "Le serveur vérifiera la liste à l'ajout.";
-"admin.liveTv.setup.notAList" = "Cette adresse ne renvoie pas une liste de chaînes.";
 "admin.liveTv.setup.advanced" = "Options avancées";
 "admin.liveTv.setup.guide.title" = "Le guide des programmes";
 "admin.liveTv.setup.guide.body" = "Le guide indique ce qui passe sur chaque chaîne. Son adresse (XMLTV) vient aussi de votre fournisseur.";

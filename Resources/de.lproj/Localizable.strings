@@ -487,7 +487,6 @@
 "admin.liveTv.setup.found" = "%d Sender gefunden";
 "admin.liveTv.setup.found.one" = "%d Sender gefunden";
 "admin.liveTv.setup.serverWillCheck" = "Der Server prüft die Liste beim Hinzufügen.";
-"admin.liveTv.setup.notAList" = "Diese Adresse liefert keine Senderliste.";
 "admin.liveTv.setup.advanced" = "Erweiterte Optionen";
 "admin.liveTv.setup.guide.title" = "Der Programmführer";
 "admin.liveTv.setup.guide.body" = "Der Programmführer zeigt, was auf jedem Sender läuft. Seine Adresse (XMLTV) kommt ebenfalls von deinem Anbieter.";
