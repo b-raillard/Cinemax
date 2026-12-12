@@ -31,9 +31,11 @@ struct QuickConnectAuthorizeSheet: View {
         }
         #if os(iOS)
         // Bring up the number pad straight away — the user came here to type a
-        // code. On tvOS we DON'T auto-focus: it would force-open the full-screen
-        // keyboard over the instructions before the user can read them (matches
-        // LoginScreen / SearchScreen, which also let the user open it on demand).
+        // code. iOS only: on tvOS focusing a `TextField` does NOT open the
+        // full-screen keyboard (measured 2026-12-12, Apple TV simulator: the
+        // cover opens with the focus already on this field and no keyboard,
+        // and `SearchScreen` setting its field's focus by code raises none
+        // either) — select opens it, so tvOS needs no focus request here.
         .onAppear { codeFieldFocused = true }
         #endif
         .onChange(of: viewModel.didAuthorize) { _, done in
