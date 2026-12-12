@@ -211,6 +211,21 @@ struct QuickConnectAuthorizeSheet: View {
         .keyboardType(.numberPad)
         .textInputAutocapitalization(.never)
         #endif
+        #if os(tvOS)
+        // Menu on the keyboard inside this `fullScreenCover` hides the
+        // keyboard WITHOUT ending the edit (measured 2026-12-12: focus back
+        // on a field still `isEditing` and first responder, its text held but
+        // drawn as a blank white pill, select ignored). Focus never lands on
+        // the field while the keyboard is up, so an edit still open when it
+        // does is the one UIKit left behind: end it. Same fix as
+        // `LiveTvSearchField`; tvOS only — iOS raises the number pad by
+        // focusing this field.
+        .onChange(of: codeFieldFocused) { _, isFocused in
+            guard isFocused else { return }
+            UIApplication.shared.sendAction(
+                #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+        #endif
         .padding(.vertical, CinemaSpacing.spacing4)
         .padding(.horizontal, CinemaSpacing.spacing6)
         .frame(maxWidth: .infinity)
