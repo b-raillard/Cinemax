@@ -686,10 +686,10 @@ struct LiveTvSearchField: View {
                 .font(.system(size: CinemaScale.pt(24)))
                 .foregroundStyle(CinemaColor.onSurface)
                 .accessibilityLabel(loc.localized("liveTv.search.a11y"))
-            // No ✕ beside the field: the one `SearchScreen` carries never
-            // takes focus on tvOS (measured 2026-12-12 — neither Right from
-            // the field nor Up from the chips reaches it). The keyboard's own
-            // delete clears the query.
+            // No ✕ beside the field: on `SearchScreen` the focus engine never
+            // reached the one beside its tvOS `TextField`, so it is routed by
+            // hand there (`SearchClearButtonRoute`, 2026-12-12); expect the
+            // same here. The keyboard's own delete clears the query.
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)

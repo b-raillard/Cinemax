@@ -20,6 +20,11 @@ struct SearchScreen: View {
     // this binding, and animates it against the motion-effects setting.
     @Environment(\.motionEffectsEnabled) private var motionEffects
     @FocusState private var searchFieldFocused: Bool
+    #if os(tvOS)
+    /// The ✕ beside the field, reached by explicit routing — see
+    /// `SearchClearButtonRoute`.
+    @FocusState private var clearButtonFocused: Bool
+    #endif
     #if os(iOS)
     /// Height of the idle state's scroll viewport (see `resultContent`).
     @State private var idleViewportHeight: CGFloat = 0
@@ -244,6 +249,9 @@ struct SearchScreen: View {
                 .onChange(of: viewModel.searchText) {
                     viewModel.search(using: appState)
                 }
+                #if os(tvOS)
+                .onMoveCommand { routeClearButtonMove($0, fromClearButton: false) }
+                #endif
 
             // Microphone button — iOS only
             #if os(iOS)
@@ -263,6 +271,10 @@ struct SearchScreen: View {
                     if viewModel.isListening {
                         viewModel.stopListening()
                     }
+                    #else
+                    // The ✕ leaves with the query: hand the focus to the
+                    // field rather than to whatever UIKit falls back on.
+                    searchFieldFocused = true
                     #endif
                 } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -276,6 +288,8 @@ struct SearchScreen: View {
                 }
                 #if os(tvOS)
                 .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
+                .focused($clearButtonFocused)
+                .onMoveCommand { routeClearButtonMove($0, fromClearButton: true) }
                 #else
                 .buttonStyle(.plain)
                 #endif
@@ -307,6 +321,18 @@ struct SearchScreen: View {
         .padding(.horizontal, gridPadding)
         .padding(.vertical, CinemaSpacing.spacing3)
     }
+
+    #if os(tvOS)
+    private func routeClearButtonMove(_ direction: MoveCommandDirection, fromClearButton: Bool) {
+        switch SearchClearButtonRoute.target(
+            direction, fromClearButton: fromClearButton, hasQuery: !viewModel.searchText.isEmpty
+        ) {
+        case .clearButton: clearButtonFocused = true
+        case .field: searchFieldFocused = true
+        case nil: break
+        }
+    }
+    #endif
 
     // MARK: - Filter chips (All / Movies / Series)
 
@@ -779,6 +805,36 @@ struct SearchScreen: View {
         #endif
     }
 }
+
+// MARK: - Clear button routing (tvOS only)
+
+#if os(tvOS)
+/// Where Right from the search field and Left from its ✕ go on tvOS.
+///
+/// The focus engine never finds the ✕ on its own (measured 2026-12-12, Apple
+/// TV simulator): inside the page's `ScrollView`, SwiftUI reports its focus
+/// items' frames 80 pt (equal to the horizontal safe-area inset) left of
+/// where they are drawn, while the field is a real `UITextField` whose frame
+/// is exact — so to UIKit the ✕ sits INSIDE the field's span and is never
+/// « to the right ». With a 100 pt gap before the ✕ (the field ending
+/// ~112 pt earlier) it was reached. The move is therefore routed by hand,
+/// only between these two and only with a query.
+enum SearchClearButtonRoute: Equatable {
+    case clearButton
+    case field
+
+    static func target(_ direction: MoveCommandDirection,
+                       fromClearButton: Bool,
+                       hasQuery: Bool) -> Self? {
+        guard hasQuery else { return nil }
+        switch direction {
+        case .right where !fromClearButton: return .clearButton
+        case .left where fromClearButton: return .field
+        default: return nil
+        }
+    }
+}
+#endif
 
 // MARK: - Voice Search Button (iOS only)
 

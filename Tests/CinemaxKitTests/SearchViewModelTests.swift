@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import Observation
+import SwiftUI
 import JellyfinAPI
 @testable import CinemaxKit
 @testable import Cinemax
@@ -864,3 +865,38 @@ struct SeerrRequestEntryPointTests {
         #expect(transport.tvRequestCount == 2)
     }
 }
+
+#if os(tvOS)
+/// Right from the search field reaches its ✕ and Left from the ✕ comes back —
+/// routed by hand because the focus engine never finds the ✕ on its own
+/// (`SearchClearButtonRoute`, docs/rules/search.md).
+@Suite("Search clear-button routing (tvOS)")
+struct SearchClearButtonRouteTests {
+
+    @Test("Right from the field goes to the ✕ while there is a query")
+    func rightFromFieldReachesClearButton() {
+        #expect(SearchClearButtonRoute.target(.right, fromClearButton: false, hasQuery: true) == .clearButton)
+    }
+
+    @Test("Left from the ✕ goes back to the field")
+    func leftFromClearButtonReachesField() {
+        #expect(SearchClearButtonRoute.target(.left, fromClearButton: true, hasQuery: true) == .field)
+    }
+
+    @Test("No query, no ✕: nothing is routed")
+    func noQueryRoutesNothing() {
+        #expect(SearchClearButtonRoute.target(.right, fromClearButton: false, hasQuery: false) == nil)
+        #expect(SearchClearButtonRoute.target(.left, fromClearButton: true, hasQuery: false) == nil)
+    }
+
+    @Test("Every other move is left to the focus engine")
+    func otherMovesAreLeftToTheEngine() {
+        for direction in [MoveCommandDirection.up, .down] {
+            #expect(SearchClearButtonRoute.target(direction, fromClearButton: false, hasQuery: true) == nil)
+            #expect(SearchClearButtonRoute.target(direction, fromClearButton: true, hasQuery: true) == nil)
+        }
+        #expect(SearchClearButtonRoute.target(.left, fromClearButton: false, hasQuery: true) == nil)
+        #expect(SearchClearButtonRoute.target(.right, fromClearButton: true, hasQuery: true) == nil)
+    }
+}
+#endif
