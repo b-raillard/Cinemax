@@ -76,3 +76,101 @@ struct LiveTvSetupListVerdictTests {
         #expect(await LiveTvListReader().read("/config/livetv/list.m3u") == .serverWillCheck(guideAddress: nil))
     }
 }
+
+@Suite("Live TV setup: view model entry points")
+@MainActor
+struct LiveTvSetupEntryPointTests {
+    private func vm() -> AdminLiveTvViewModel {
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        vm.showAddSheet = true
+        vm.draftAddress = "sentinel-address"
+        vm.draftName = "sentinel-name"
+        vm.draftTunerCount = 7
+        vm.showAddGuideSheet = true
+        vm.draftGuideAddress = "sentinel-guide"
+        return vm
+    }
+
+    private func draftsUntouched(_ vm: AdminLiveTvViewModel) -> Bool {
+        vm.showAddSheet && vm.draftAddress == "sentinel-address" && vm.draftName == "sentinel-name"
+            && vm.draftTunerCount == 7 && vm.addressProblem == nil && vm.addErrorMessage == nil
+            && vm.showAddGuideSheet && vm.draftGuideAddress == "sentinel-guide"
+            && vm.guideAddressProblem == nil && vm.addGuideErrorMessage == nil
+    }
+
+    @Test func addSourceByValueLeavesTheFormAlone() async {
+        let api = MockAPIClient()
+        let vm = vm()
+        let outcome = await vm.addSource(address: "https://h/list.m3u", name: "Box", tunerCount: 3,
+                                         using: api, loc: LocalizationManager())
+        #expect(outcome == .added)
+        #expect(api.addedLiveTvSources.count == 1)
+        #expect(api.addedLiveTvSources.first?.url == "https://h/list.m3u")
+        #expect(api.addedLiveTvSources.first?.name == "Box")
+        #expect(api.addedLiveTvSources.first?.tunerCount == 3)
+        #expect(vm.didAddSource)
+        #expect(!vm.isAdding)
+        #expect(draftsUntouched(vm))
+    }
+
+    @Test func addSourceUnreadableIsRefused() async {
+        let api = MockAPIClient()
+        api.addLiveTvSourceError = JellyfinError.liveTvSourceUnreadable
+        let vm = vm()
+        let loc = LocalizationManager()
+        let outcome = await vm.addSource(address: "https://h/list.m3u", name: "", tunerCount: 0, using: api, loc: loc)
+        #expect(outcome == .refused(message: loc.localized("admin.liveTv.add.unreadable")))
+        #expect(!vm.didAddSource)
+        #expect(draftsUntouched(vm))
+    }
+
+    @Test func addSourceInvalidAddressCallsNothing() async {
+        let api = MockAPIClient()
+        let vm = vm()
+        let outcome = await vm.addSource(address: "ftp://x", name: "", tunerCount: 0, using: api, loc: LocalizationManager())
+        #expect(outcome == .invalid(.unsupported))
+        #expect(api.addedLiveTvSources.isEmpty)
+        #expect(draftsUntouched(vm))
+    }
+
+    @Test func addGuideByValueLeavesTheFormAlone() async {
+        let api = MockAPIClient()
+        let vm = vm()
+        let outcome = await vm.addGuide(address: "https://g/x.xml", using: api, loc: LocalizationManager())
+        #expect(outcome == .added)
+        #expect(api.addedLiveTvGuideURLs == ["https://g/x.xml"])
+        #expect(!vm.isAddingGuide)
+        #expect(draftsUntouched(vm))
+    }
+
+    @Test func addGuideInvalidAddressCallsNothing() async {
+        let api = MockAPIClient()
+        let vm = vm()
+        let outcome = await vm.addGuide(address: "ftp://x", using: api, loc: LocalizationManager())
+        #expect(outcome == .invalid(.unsupported))
+        #expect(api.addedLiveTvGuideURLs.isEmpty)
+        #expect(draftsUntouched(vm))
+    }
+
+    @Test func unreadableGuideIsRolledBack() async {
+        let api = MockAPIClient()
+        api.guideChannelsError = JellyfinError.liveTvGuideUnreadable
+        let vm = vm()
+        let loc = LocalizationManager()
+        let outcome = await vm.addGuide(address: "https://g/x.xml", using: api, loc: loc)
+        #expect(outcome == .failed(message: loc.localized("admin.liveTv.guide.add.unreadable"), stillListed: false))
+        #expect(api.removedLiveTvGuideIds.count == 1)
+        #expect(draftsUntouched(vm))
+    }
+
+    @Test func unreadableGuideWhoseRollbackFailsIsStillListed() async {
+        let api = MockAPIClient()
+        api.guideChannelsError = JellyfinError.liveTvGuideUnreadable
+        api.removeLiveTvGuideError = JellyfinError.liveTvGuideUnreadable
+        let vm = vm()
+        let loc = LocalizationManager()
+        let outcome = await vm.addGuide(address: "https://g/x.xml", using: api, loc: loc)
+        #expect(outcome == .failed(message: loc.localized("admin.liveTv.guide.add.unreadableStillListed"), stillListed: true))
+        #expect(draftsUntouched(vm))
+    }
+}

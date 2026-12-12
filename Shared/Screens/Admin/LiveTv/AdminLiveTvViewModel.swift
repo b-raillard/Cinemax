@@ -274,6 +274,31 @@ final class AdminLiveTvViewModel {
         showAddSheet = true
     }
 
+    /// What adding a source BY VALUE came to (the setup assistant's entry; the
+    /// form's `add` maps it back onto its drafts).
+    enum SourceAddOutcome: Equatable {
+        case added
+        case invalid(LiveTvSourceAddress.Problem)
+        /// Already user-facing (« liste illisible » or a mapped error).
+        case refused(message: String)
+    }
+
+    /// A validated source about to be saved.
+    private struct PendingSource {
+        let address: String
+        let name: String
+        let tunerCount: Int
+    }
+
+    /// What adding a guide BY VALUE came to.
+    enum GuideAddOutcome: Equatable {
+        /// Includes « saved, linking failed » — the list's note says it.
+        case added
+        case invalid(LiveTvSourceAddress.Problem)
+        /// `stillListed`: saved, unreadable, and the rollback failed too.
+        case failed(message: String, stillListed: Bool)
+    }
+
     /// Adds the drafted M3U list, then reloads. `false` keeps the form open
     /// with its error. The server queues its own guide refresh on an add.
     func add(using apiClient: any AdminAPI, loc: LocalizationManager) async -> Bool {
@@ -287,24 +312,54 @@ final class AdminLiveTvViewModel {
             addressProblem = problem
             return false
         }
+        // The form closes at the save, before the reload (`onSaved`).
+        let outcome = await performAddSource(PendingSource(address: address, name: draftName, tunerCount: draftTunerCount),
+                                             using: apiClient, loc: loc, onSaved: { self.showAddSheet = false })
+        switch outcome {
+        case .added: return true
+        case .refused(let message):
+            addErrorMessage = message
+            return false
+        case .invalid(let problem):
+            addressProblem = problem
+            return false
+        }
+    }
+
+    /// Adds an M3U list by value: touches none of the form's drafts, problems
+    /// or sheet flag. Same sequence as `add`.
+    func addSource(address: String, name: String, tunerCount: Int,
+                   using apiClient: any AdminAPI, loc: LocalizationManager) async -> SourceAddOutcome {
+        switch LiveTvSourceAddress.validated(address) {
+        case .success(let value):
+            return await performAddSource(PendingSource(address: value, name: name, tunerCount: tunerCount),
+                                          using: apiClient, loc: loc, onSaved: {})
+        case .failure(let problem):
+            return .invalid(problem)
+        }
+    }
+
+    /// The one sequence behind both entries. `onSaved` runs right after the
+    /// server accepted the source, BEFORE the reload.
+    private func performAddSource(_ source: PendingSource,
+                                  using apiClient: any AdminAPI, loc: LocalizationManager,
+                                  onSaved: () -> Void) async -> SourceAddOutcome {
         isAdding = true
         defer { isAdding = false }
         do {
-            try await apiClient.addLiveTvM3USource(url: address, name: draftName, tunerCount: draftTunerCount)
+            try await apiClient.addLiveTvM3USource(url: source.address, name: source.name, tunerCount: source.tunerCount)
         } catch JellyfinError.liveTvSourceUnreadable {
-            addErrorMessage = loc.localized("admin.liveTv.add.unreadable")
-            return false
+            return .refused(message: loc.localized("admin.liveTv.add.unreadable"))
         } catch {
             logger.error("Live TV source add failed: \(error, privacy: .public)")
-            addErrorMessage = loc.userFacingMessage(for: error)
-            return false
+            return .refused(message: loc.userFacingMessage(for: error))
         }
         didAddSource = true
-        showAddSheet = false
+        onSaved()
         await load(using: apiClient, loc: loc)
         scheduleChannelRefresh()
         linkGuidesAfterSourceChange(using: apiClient)
-        return true
+        return .added
     }
 
     // MARK: - Remove
@@ -366,6 +421,38 @@ final class AdminLiveTvViewModel {
             return false
         }
         guard !isGuideBusy else { return false }
+        // The form closes at the save, before the reload (`onSaved`).
+        let outcome = await performAddGuide(validatedAddress: address, using: apiClient, loc: loc,
+                                            onSaved: { self.showAddGuideSheet = false })
+        switch outcome {
+        case .added: return true
+        case .failed(let message, _):
+            addGuideErrorMessage = message
+            return false
+        case .invalid(let problem):
+            guideAddressProblem = problem
+            return false
+        }
+    }
+
+    /// Adds an XMLTV guide by value (same sequence as `addGuide`): touches
+    /// none of the form's drafts, problems, message or sheet flag. A busy guide
+    /// operation answers `.failed` with the generic message.
+    func addGuide(address: String, using apiClient: any AdminAPI, loc: LocalizationManager) async -> GuideAddOutcome {
+        switch LiveTvSourceAddress.validated(address) {
+        case .success(let value):
+            guard !isGuideBusy else { return .failed(message: loc.localized("error.generic"), stillListed: false) }
+            return await performAddGuide(validatedAddress: value, using: apiClient, loc: loc, onSaved: {})
+        case .failure(let problem):
+            return .invalid(problem)
+        }
+    }
+
+    /// The one sequence behind both entries; the caller has checked the guide
+    /// operation is not busy. `onSaved` runs once the guide is saved and read,
+    /// BEFORE the guides reload.
+    private func performAddGuide(validatedAddress address: String, using apiClient: any AdminAPI,
+                                 loc: LocalizationManager, onSaved: () -> Void) async -> GuideAddOutcome {
         guideAddStep = .adding
         // The note and the busy flag are the process's: an add that outlives
         // its session (`LiveTvStore.reset`) writes neither.
@@ -379,40 +466,41 @@ final class AdminLiveTvViewModel {
         do {
             guide = try await apiClient.addLiveTvXmltvGuide(url: address)
         } catch {
-            addGuideErrorMessage = Self.guideAddMessage(for: error, loc: loc)
-            return false
+            return .failed(message: Self.guideAddMessage(for: error, loc: loc), stillListed: false)
         }
         let channels: LiveTvGuideChannels
         do {
             channels = try await apiClient.getLiveTvGuideChannels(guideId: guide.id)
         } catch JellyfinError.liveTvGuideUnreadable {
-            addGuideErrorMessage = loc.localized("admin.liveTv.guide.add.unreadable")
+            var message = loc.localized("admin.liveTv.guide.add.unreadable")
+            var stillListed = false
             // Saved but unusable (an unreachable address is saved without
             // being read): taken back off. If THAT fails, the guide is still
             // listed — said so, or a retry would add a second one.
             do { try await apiClient.removeLiveTvGuide(id: guide.id) } catch {
                 logger.error("Live TV guide rollback failed: \(error, privacy: .public)")
-                addGuideErrorMessage = loc.localized("admin.liveTv.guide.add.unreadableStillListed")
+                message = loc.localized("admin.liveTv.guide.add.unreadableStillListed")
+                stillListed = true
             }
             await loadGuides(using: apiClient, loc: loc)
-            return false
+            return .failed(message: message, stillListed: stillListed)
         } catch {
             logger.error("Live TV guide channels read failed after an add: \(error, privacy: .public)")
             if guideLinker.owns(addToken) { guideLinkResult = GuideLinkResult(unreadable: true, afterAdd: true) }
-            showAddGuideSheet = false
+            onSaved()
             await loadGuides(using: apiClient, loc: loc)
             // The add queued the server's refresh itself.
             await followGuideRefresh(.expect, using: apiClient)
-            return true
+            return .added
         }
         let linked = await Self.postLinks(channels, guideId: guide.id, using: apiClient,
                                           stillCurrent: { true }, step: { self.guideAddStep = $0 })
         if guideLinker.owns(addToken) { guideLinkResult = linked.result }
-        showAddGuideSheet = false
+        onSaved()
         await loadGuides(using: apiClient, loc: loc)
         // Nothing posted: the add's own queued refresh is all there is.
         await followGuideRefresh(linked.posted > 0 ? .start : .expect, using: apiClient)
-        return true
+        return .added
     }
 
     /// « Actualiser les programmes » on a guide already on the server — the
