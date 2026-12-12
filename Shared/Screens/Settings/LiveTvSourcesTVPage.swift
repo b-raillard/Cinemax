@@ -16,8 +16,9 @@ import CinemaxKit
 /// through `.tvBackAction` registered there — `SettingsNavCoordinator
 /// .liveTvSourcesPage` is the only navigation state; on `.setup` that entry
 /// hands Menu to the assistant (`liveTvSourcesBack`). « Configurer » on the
-/// « TV » tab lands here on `.list` and, after the first load, opens the
-/// assistant while nothing is configured (`takeConfigureRequest`). Every state keeps a
+/// « TV » tab lands here on `.list`; once no load runs, the page takes the
+/// request and opens the assistant while nothing is configured
+/// (`takeConfigureRequest`). Every state keeps a
 /// focusable: « Ajouter une source » keeps its identity through the loading
 /// / empty / error / list content — only « Aucune source » and « Configurer
 /// la TV » sit above it, while nothing is configured; nothing that can hold
@@ -56,6 +57,11 @@ struct LiveTvSourcesTVPage: View {
     /// the list like the view model; a fresh one at each « Configurer la
     /// TV »; another account is another page (`.id`), so another model.
     @State private var setupModel = LiveTvSetupModel()
+    /// Bumped by a « Configurer » that finds this screen already up: the
+    /// request is decided on a FRESH read (`.task(id:)` below), never on the
+    /// list this screen loaded earlier — the server may have been set up
+    /// since (seen 12/12: the assistant opened over a configured server).
+    @State private var configureReload = 0
     /// The source being removed, for its row's progress (the view model's
     /// `pendingRemoval` is cleared as soon as the dialog closes).
     @State private var removingId: String?
@@ -115,17 +121,10 @@ struct LiveTvSourcesTVPage: View {
             viewModel.currentSession = { [appState] in appState.activeAccountKey }
             focusPage(page)
             if viewModel.sources.isEmpty && viewModel.guides.isEmpty {
-                // NOT a child of this `.task`. When « Configurer » brings
-                // forward a Réglages tab that was already mounted, the page
-                // appears, disappears and appears again within ~12 ms: the
-                // first `.task` was cancelled mid-request and its -999
-                // ended as « Une erreur est survenue » over the second
-                // run's load, the request spent (3 times out of 3, Apple TV
-                // simulator, probe logs 12/12). The load now finishes
-                // whatever happens to its task; the request is taken after.
-                await Task { [viewModel, appState, loc] in
-                    await viewModel.load(using: appState.apiClient, loc: loc)
-                }.value
+                // Latest wins, a cancelled run writes nothing (`load`): the
+                // page appears, disappears and appears again within ~12 ms
+                // when « Configurer » brings a mounted Réglages forward.
+                await viewModel.load(using: appState.apiClient, loc: loc)
                 // Nothing configured: « Configurer la TV » (drawn by the
                 // load, above « Ajouter une source ») takes the first focus.
                 // The page NOW (the captured `page` can be stale after the
@@ -135,16 +134,26 @@ struct LiveTvSourcesTVPage: View {
             } else if !viewModel.guideMonitor.isWatching {
                 await viewModel.followGuideRefresh(.resume, using: appState.apiClient)
             }
-            takeConfigureRequest()
+            takeConfigureRequest(cancelled: Task.isCancelled)
             // The status line under the guides reads the store: brought up
             // to date once (two cheap cached reads, never the mapping options).
             await liveTv.refresh(using: appState)
             await liveTv.refreshAiring(using: appState)
         }
         // A « Configurer » made while this page is already up (its `.task`
-        // does not run again when the route leaves it on `.list`).
+        // does not run again when the route leaves it on `.list`): read
+        // again, then decided. And a load that ends (« Réessayer »): the
+        // request is taken there.
         .onChange(of: settingsNav.pendingLiveTvSetup) { _, pending in
-            if pending { takeConfigureRequest() }
+            if pending { configureReload &+= 1 }
+        }
+        .task(id: configureReload) {
+            guard configureReload > 0, settingsNav.pendingLiveTvSetup else { return }
+            await viewModel.load(using: appState.apiClient, loc: loc)
+            takeConfigureRequest(cancelled: Task.isCancelled)
+        }
+        .onChange(of: viewModel.isLoading) { _, loading in
+            if !loading { takeConfigureRequest(cancelled: false) }
         }
         .onChange(of: page) { left, now in
             // The focused control left with the page: a form opens on its
@@ -232,17 +241,19 @@ struct LiveTvSourcesTVPage: View {
         settingsNav.liveTvSourcesPage = .setup
     }
 
-    /// « Configurer »'s request, once the first load is done: taken whatever
-    /// the answer; the assistant opens only while nothing is configured and
-    /// the list is still the page shown (the page NOW — not a form the user
-    /// opened during the load).
-    private func takeConfigureRequest() {
-        guard !viewModel.isLoading else { return }
-        let pending = settingsNav.takePendingLiveTvSetup()
-        let canManage = LiveTvSettingsVisibility.canManage(LiveTvStore.currentPolicy(appState))
-        guard LiveTvSetupArrival.opensAssistant(pending: pending, isEmpty: viewModel.isEmpty, canManage: canManage),
-              settingsNav.liveTvSourcesPage == .list else { return }
-        openSetup()
+    /// « Configurer »'s request (`LiveTvSetupArrival.decision`): taken by a
+    /// run that is not cancelled, with no load running, whatever the answer;
+    /// the assistant opens only while nothing is configured and the list is
+    /// still the page shown (the page NOW — not a form opened during the load).
+    private func takeConfigureRequest(cancelled: Bool) {
+        let decision = LiveTvSetupArrival.decision(.init(
+            pending: settingsNav.pendingLiveTvSetup, isLoading: !viewModel.isLoaded, isCancelled: cancelled,
+            isEmpty: viewModel.isEmpty,
+            canManage: LiveTvSettingsVisibility.canManage(LiveTvStore.currentPolicy(appState)),
+            isFree: settingsNav.liveTvSourcesPage == .list))
+        guard decision != .leave else { return }
+        _ = settingsNav.takePendingLiveTvSetup()
+        if decision == .takeAndOpen { openSetup() }
     }
 
     @ViewBuilder

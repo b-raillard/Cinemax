@@ -1012,3 +1012,147 @@ struct LiveTvSetupConfigureRouteTests {
         #expect(!nav.pendingLiveTvSetup)
     }
 }
+
+/// Fix round 1 of task 7: `AdminLiveTvViewModel.load` is latest-wins and a
+/// cancelled load writes nothing; « Configurer »'s request is always taken
+/// or dropped (`LiveTvSetupArrival.decision`, `categoryDidChange`).
+@Suite("Live TV setup: one load at a time")
+@MainActor
+struct LiveTvSetupOneLoadTests {
+    private let loc = LocalizationManager()
+
+    private func source() -> LiveTvSource {
+        LiveTvSource(id: "s1", kind: .m3u, url: "/config/livetv/test.m3u", friendlyName: "Banc", tunerCount: 0)
+    }
+
+    /// The Apple TV churn: two runs overlap, the FIRST fails. Its error never
+    /// lands, `isLoading` stays true until the second ends, the second's
+    /// list is what shows.
+    @Test func anOlderFailingLoadNeverWritesOverANewerOne() async {
+        let api = MockAPIClient()
+        api.stubbedLiveTvSources = [source()]
+        let first = TestLatch()
+        let second = TestLatch()
+        api.liveTvSourcesGates = [0: first, 1: second]
+        api.liveTvSourcesErrors = [0: URLError(.timedOut)]
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+
+        let run1 = Task { await vm.load(using: api, loc: loc) }
+        #expect(await eventually { api.liveTvSourcesCallCount == 1 })
+        let run2 = Task { await vm.load(using: api, loc: loc) }
+        #expect(await eventually { api.liveTvSourcesCallCount == 2 })
+
+        first.open()
+        await run1.value
+        #expect(vm.isLoading)
+        #expect(vm.errorMessage == nil)
+        #expect(vm.sources.isEmpty)
+
+        second.open()
+        await run2.value
+        #expect(!vm.isLoading)
+        #expect(vm.isLoaded)
+        #expect(vm.errorMessage == nil)
+        #expect(vm.sources == [source()])
+        #expect(!vm.isEmpty)
+    }
+
+    /// A cancelled run — its request answered -999, or answered at all —
+    /// writes no list and no error; still the latest, it stops the loader
+    /// (an iOS pull on the empty list must not leave it up for good), and
+    /// the request is not decided on a model that never finished a read.
+    @Test(arguments: [true, false])
+    func aCancelledLoadWritesNothing(requestCancelled: Bool) async {
+        let api = MockAPIClient()
+        api.stubbedLiveTvSources = [source()]
+        let gate = TestLatch()
+        api.liveTvSourcesGates = [0: gate]
+        if requestCancelled { api.liveTvSourcesErrors = [0: URLError(.cancelled)] }
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+
+        let run = Task { await vm.load(using: api, loc: loc) }
+        #expect(await eventually { api.liveTvSourcesCallCount == 1 })
+        run.cancel()
+        gate.open()
+        await run.value
+        #expect(vm.errorMessage == nil)
+        #expect(vm.sources.isEmpty)
+        #expect(!vm.isLoading)
+        #expect(!vm.isLoaded)
+        let decision = LiveTvSetupArrival.decision(.init(
+            pending: true, isLoading: !vm.isLoaded, isCancelled: false,
+            isEmpty: vm.isEmpty, canManage: true, isFree: true))
+        #expect(decision == .leave)
+    }
+
+    @Test func cancellationIsRecognised() {
+        #expect(AdminLiveTvViewModel.isCancellation(CancellationError()))
+        #expect(AdminLiveTvViewModel.isCancellation(URLError(.cancelled)))
+        #expect(!AdminLiveTvViewModel.isCancellation(URLError(.timedOut)))
+    }
+
+    /// Taken by the first run that finds it with no load running and that
+    /// was not cancelled — whatever comes of it.
+    @Test func theRequestIsTakenOrLeft() {
+        func decide(pending: Bool = true, loading: Bool = false, cancelled: Bool = false,
+                    empty: Bool = true, manage: Bool = true, free: Bool = true) -> LiveTvSetupArrival.Decision {
+            LiveTvSetupArrival.decision(.init(pending: pending, isLoading: loading, isCancelled: cancelled,
+                                              isEmpty: empty, canManage: manage, isFree: free))
+        }
+        #expect(decide() == .takeAndOpen)
+        #expect(decide(pending: false) == .leave)
+        #expect(decide(loading: true) == .leave)
+        #expect(decide(cancelled: true) == .leave)
+        // Taken, nothing opens: configured (or a load error), no right, a
+        // form or another sheet already up.
+        #expect(decide(empty: false) == .take)
+        #expect(decide(manage: false) == .take)
+        #expect(decide(free: false) == .take)
+    }
+
+    /// Owner's ruling (12/12): iOS « Gérer le guide » shares the route, so it
+    /// carries the request too — channels being configured, the request is
+    /// taken and the user stays on the sources list.
+    @Test func manageGuideLandsOnTheSourcesList() {
+        let app = AppState(apiClient: MockAPIClient(), keychain: MockKeychain())
+        app.settingsDefaults = .isolatedForTesting()
+        let nav = SettingsNavCoordinator()
+        LiveTvSettingsRoute.open(appState: app, settingsNav: nav)
+        let decision = LiveTvSetupArrival.decision(.init(
+            pending: nav.pendingLiveTvSetup, isLoading: false, isCancelled: false,
+            isEmpty: false, canManage: true, isFree: true))
+        #expect(decision == .take)
+    }
+
+    /// A « Configurer » that finds the sources screen already up reads again
+    /// before deciding: a server set up since the earlier (empty) load leaves
+    /// the user on the list (seen 12/12 on the Apple TV: the stale model
+    /// opened the assistant over a configured server).
+    @Test func aRequestOnAnOpenScreenIsDecidedOnAFreshRead() async {
+        let api = MockAPIClient()
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        await vm.load(using: api, loc: loc)
+        #expect(vm.isEmpty)
+        api.stubbedLiveTvSources = [source()]
+        await vm.load(using: api, loc: loc)
+        let decision = LiveTvSetupArrival.decision(.init(
+            pending: true, isLoading: !vm.isLoaded, isCancelled: false,
+            isEmpty: vm.isEmpty, canManage: true, isFree: true))
+        #expect(decision == .take)
+    }
+
+    /// Another category (or none) drops the request; « TV en direct » keeps it.
+    @Test func leavingTheCategoryDropsTheRequest() {
+        let app = AppState(apiClient: MockAPIClient(), keychain: MockKeychain())
+        app.settingsDefaults = .isolatedForTesting()
+        let nav = SettingsNavCoordinator()
+        LiveTvSettingsRoute.open(appState: app, settingsNav: nav)
+        nav.categoryDidChange(to: .liveTV)
+        #expect(nav.pendingLiveTvSetup)
+        nav.categoryDidChange(to: .appearance)
+        #expect(!nav.pendingLiveTvSetup)
+        LiveTvSettingsRoute.open(appState: app, settingsNav: nav)
+        nav.categoryDidChange(to: nil)
+        #expect(!nav.pendingLiveTvSetup)
+    }
+}

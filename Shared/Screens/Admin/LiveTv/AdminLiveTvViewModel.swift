@@ -224,18 +224,51 @@ final class AdminLiveTvViewModel {
 
     // MARK: - Load
 
+    /// Bumped by every `load`: only the latest one writes (`isCurrent`).
+    @ObservationIgnored private var loadGeneration = 0
+    /// A load has run to its end (a list or an error) at least once.
+    @ObservationIgnored private(set) var hasLoaded = false
+
+    /// What is on screen is a finished read: « Configurer »'s request is
+    /// decided on nothing else (`LiveTvSetupArrival.decision`).
+    var isLoaded: Bool { hasLoaded && !isLoading }
+
+    /// Reads the sources, then the guides. ONE load at a time, the latest
+    /// wins: an older load still in flight writes nothing — no data, no
+    /// error, no `isLoading` — over a newer one, and a CANCELLED load (its
+    /// task gone, or the request answered -999) writes no data and no error;
+    /// if it is still the latest it only stops the loader, which would
+    /// otherwise stay up for good (an iOS pull on the empty list swaps the
+    /// container to its loader, which can cancel the refresh). On Apple TV
+    /// the sources page appears, disappears and appears again within ~12 ms
+    /// when « Configurer » brings Réglages forward: the first run's -999
+    /// used to land as « Une erreur est survenue » over the second run's
+    /// list (12/12).
     func load(using apiClient: any AdminAPI, loc: LocalizationManager) async {
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        func isLatest() -> Bool { generation == loadGeneration }
+        func isCurrent() -> Bool { isLatest() && !Task.isCancelled }
+        func endCancelled() { if isLatest() { isLoading = false } }
         isLoading = sources.isEmpty
         errorMessage = nil
-        defer { isLoading = false }
+        let fetched: [LiveTvSource]
         do {
-            sources = try await apiClient.getLiveTvSources()
+            fetched = try await apiClient.getLiveTvSources()
         } catch {
+            guard isCurrent(), !Self.isCancellation(error) else { return endCancelled() }
             logger.error("Live TV sources load failed: \(error, privacy: .public)")
             errorMessage = loc.userFacingMessage(for: error)
+            isLoading = false
+            hasLoaded = true
             return
         }
-        await loadGuides(using: apiClient, loc: loc)
+        guard isCurrent() else { return endCancelled() }
+        sources = fetched
+        await loadGuides(using: apiClient, loc: loc, isCurrent: isCurrent)
+        guard isCurrent() else { return endCancelled() }
+        isLoading = false
+        hasLoaded = true
         // A refresh already running (an add made a moment ago, the server's
         // own daily run) is shown too: the state comes from the server, not
         // from what this screen started.
@@ -244,12 +277,27 @@ final class AdminLiveTvViewModel {
         }
     }
 
+    /// A request that was cancelled rather than answered: never an error to show.
+    nonisolated static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        let nsError = error as NSError
+        return nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
+    }
+
     /// The guides alone; a failure leaves the sources on screen.
     func loadGuides(using apiClient: any AdminAPI, loc: LocalizationManager) async {
+        await loadGuides(using: apiClient, loc: loc, isCurrent: { true })
+    }
+
+    private func loadGuides(using apiClient: any AdminAPI, loc: LocalizationManager,
+                            isCurrent: () -> Bool) async {
         do {
-            guides = try await apiClient.getLiveTvGuides()
+            let fetched = try await apiClient.getLiveTvGuides()
+            guard isCurrent() else { return }
+            guides = fetched
             guidesErrorMessage = nil
         } catch {
+            guard isCurrent(), !Self.isCancellation(error) else { return }
             logger.error("Live TV guides load failed: \(error, privacy: .public)")
             guidesErrorMessage = loc.userFacingMessage(for: error)
         }

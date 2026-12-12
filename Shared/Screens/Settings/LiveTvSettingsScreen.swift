@@ -46,7 +46,7 @@ enum LiveTvSettingsVisibility {
 /// tab selected (`SeerrArrivalWatcher.openRequests`' pattern;
 /// `SettingsNavCoordinator` is the hoisted sub-navigation). iOS pushes the
 /// sources from `LiveTvSettingsScreen` on seeing the request; the sources
-/// screen opens the assistant after its first load (`LiveTvSetupArrival`).
+/// screen takes it once no load runs (`LiveTvSetupArrival.decision`).
 enum LiveTvSettingsRoute {
     @MainActor
     static func open(appState: AppState, settingsNav: SettingsNavCoordinator) {
@@ -60,12 +60,47 @@ enum LiveTvSettingsRoute {
     }
 }
 
-/// What the sources screen does with « Configurer »'s request once its first
-/// load is done. The request is taken either way; the assistant opens only
-/// if it was pending, nothing is configured (`AdminLiveTvViewModel.isEmpty`
-/// — a load error is not empty) and the account may manage — something
-/// already configured leaves the user on the sources list. Pure.
+/// What the sources screen does with « Configurer »'s request. Pure.
+///
+/// The request is TAKEN by the first run that finds it while no load is
+/// running and the run was not cancelled — whatever comes of it: the
+/// assistant opens only if nothing is configured (`AdminLiveTvViewModel
+/// .isEmpty` — a load error is not empty), the account may manage, and the
+/// screen is free (tvOS: the page is still `.list`; iOS: no add sheet up).
+/// Something configured — iOS « Gérer le guide » of the « Aucun programme »
+/// note shares the route — leaves the user on the sources list.
 enum LiveTvSetupArrival {
+    enum Decision: Equatable {
+        /// Not now: nothing pending, a load still running, or a cancelled
+        /// run (its page is gone) — the request stays for a later run.
+        case leave
+        /// Taken; the user stays on the sources list.
+        case take
+        /// Taken, and the assistant opens.
+        case takeAndOpen
+    }
+
+    /// What the screen knows when it asks.
+    struct Situation: Equatable, Sendable {
+        /// `SettingsNavCoordinator.pendingLiveTvSetup`.
+        var pending: Bool
+        /// No finished read on screen yet, or one running
+        /// (`!AdminLiveTvViewModel.isLoaded`).
+        var isLoading: Bool
+        /// The asking run's task was cancelled.
+        var isCancelled: Bool
+        var isEmpty: Bool
+        var canManage: Bool
+        /// tvOS: the page is still `.list`; iOS: no add sheet is up.
+        var isFree: Bool
+    }
+
+    nonisolated static func decision(_ situation: Situation) -> Decision {
+        guard situation.pending, !situation.isLoading, !situation.isCancelled else { return .leave }
+        return opensAssistant(pending: true, isEmpty: situation.isEmpty, canManage: situation.canManage)
+            && situation.isFree ? .takeAndOpen : .take
+    }
+
     nonisolated static func opensAssistant(pending: Bool, isEmpty: Bool, canManage: Bool) -> Bool {
         pending && isEmpty && canManage
     }
@@ -158,6 +193,11 @@ struct LiveTvSettingsScreen: View {
         .onAppear { openSourcesIfAsked() }
         .onChange(of: settingsNav.pendingLiveTvSetup) { _, pending in
             if pending { openSourcesIfAsked() }
+        }
+        // Back from the sources before they took the request (a pop during
+        // their first load): dropped, or `onAppear` would push them again.
+        .onChange(of: showsSources) { _, shown in
+            if !shown, settingsNav.pendingLiveTvSetup { settingsNav.pendingLiveTvSetup = false }
         }
     }
 

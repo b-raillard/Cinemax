@@ -671,6 +671,8 @@ struct SettingsScreen: View {
         .fullScreenCover(isPresented: $showLiveTvFavourites) { liveTvFavouritesSheet }
         #endif
         .onChange(of: showWhatsNew) { _, up in whatsNewReplayMirror(up) }
+        // « Configurer »'s request belongs to « TV en direct » alone.
+        .onChange(of: settingsNav.selectedCategory) { _, category in settingsNav.categoryDidChange(to: category) }
         .onChange(of: settingsNav.showsWhatsNewReplay) { _, up in
             // The way back is a CLOSE only: `endWhatsNewReplay()` from an
             // account change or a sign-in / sign-out still closes the

@@ -25,6 +25,11 @@ struct AdminLiveTvScreen: View {
     @Environment(SettingsNavCoordinator.self) private var settingsNav
 
     @State private var viewModel = AdminLiveTvViewModel()
+    /// Bumped by a « Configurer » that finds this screen already up: the
+    /// request is decided on a FRESH read (`.task(id:)` below), never on the
+    /// list this screen loaded earlier — the server may have been set up
+    /// since (seen 12/12: the assistant opened over a configured server).
+    @State private var configureReload = 0
 
     var body: some View {
         AdminLoadStateContainer(
@@ -78,15 +83,25 @@ struct AdminLiveTvScreen: View {
             } else if !viewModel.guideMonitor.isWatching {
                 await viewModel.followGuideRefresh(.resume, using: appState.apiClient)
             }
-            takeConfigureRequest()
+            takeConfigureRequest(cancelled: Task.isCancelled)
             // The status line under the guides reads the store: brought up
             // to date once (two cheap cached reads, never the mapping options).
             await liveTv.refresh(using: appState)
             await liveTv.refreshAiring(using: appState)
         }
-        // A « Configurer » made while this screen is already up.
+        // A « Configurer » made while this screen is already up: read again,
+        // then decided. And a load that ends (« Réessayer », a pull): the
+        // request is taken there.
         .onChange(of: settingsNav.pendingLiveTvSetup) { _, pending in
-            if pending { takeConfigureRequest() }
+            if pending { configureReload &+= 1 }
+        }
+        .task(id: configureReload) {
+            guard configureReload > 0, settingsNav.pendingLiveTvSetup else { return }
+            await viewModel.load(using: appState.apiClient, loc: loc)
+            takeConfigureRequest(cancelled: Task.isCancelled)
+        }
+        .onChange(of: viewModel.isLoading) { _, loading in
+            if !loading { takeConfigureRequest(cancelled: false) }
         }
         .sheet(isPresented: $viewModel.showAddSheet) {
             AdminLiveTvAddSheet(viewModel: viewModel) {
@@ -127,15 +142,19 @@ struct AdminLiveTvScreen: View {
         }
     }
 
-    /// « Configurer »'s request, once the first load is done: taken whatever
-    /// the answer, the assistant opened only while nothing is configured.
-    private func takeConfigureRequest() {
-        guard !viewModel.isLoading else { return }
-        let pending = settingsNav.takePendingLiveTvSetup()
-        let canManage = AdminLiveTvViewModel.canManage(LiveTvStore.currentPolicy(appState))
-        if LiveTvSetupArrival.opensAssistant(pending: pending, isEmpty: viewModel.isEmpty, canManage: canManage) {
-            viewModel.beginSetup()
-        }
+    /// « Configurer »'s request (`LiveTvSetupArrival.decision`): taken by a
+    /// run that is not cancelled, with no load running, whatever the answer;
+    /// the assistant opens only while nothing is configured and no add sheet
+    /// is up (the toolbar « + » works during the load).
+    private func takeConfigureRequest(cancelled: Bool) {
+        let decision = LiveTvSetupArrival.decision(.init(
+            pending: settingsNav.pendingLiveTvSetup, isLoading: !viewModel.isLoaded, isCancelled: cancelled,
+            isEmpty: viewModel.isEmpty,
+            canManage: AdminLiveTvViewModel.canManage(LiveTvStore.currentPolicy(appState)),
+            isFree: !viewModel.showAddSheet && !viewModel.showAddGuideSheet))
+        guard decision != .leave else { return }
+        _ = settingsNav.takePendingLiveTvSetup()
+        if decision == .takeAndOpen { viewModel.beginSetup() }
     }
 
     // MARK: - List

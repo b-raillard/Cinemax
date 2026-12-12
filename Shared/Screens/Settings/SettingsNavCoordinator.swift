@@ -47,11 +47,14 @@ final class SettingsNavCoordinator {
 
     /// « Configurer » (the « TV » tab's empty state) asked for the Live TV
     /// setup assistant: set by `LiveTvSettingsRoute.open`, TAKEN once by the
-    /// sources screen after its first load (`takePendingLiveTvSetup` —
-    /// iOS `AdminLiveTvScreen`, tvOS `LiveTvSourcesTVPage`), which opens the
-    /// assistant only while nothing is configured (`LiveTvSetupArrival`).
-    /// Cleared by `closeSubPages()` and `closeAccountScopedPages()`. Never
-    /// holds the tvOS bar: only the open assistant does (`holdsTabBar`).
+    /// sources screen when no load runs (`takePendingLiveTvSetup` — iOS
+    /// `AdminLiveTvScreen`, tvOS `LiveTvSourcesTVPage`, through
+    /// `LiveTvSetupArrival.decision`), which opens the assistant only while
+    /// nothing is configured. Dropped by `closeSubPages()`,
+    /// `closeAccountScopedPages()`, `categoryDidChange(to:)` (another
+    /// category) and, on iOS, a pop of the sources or a lost door
+    /// (`LiveTvSettingsScreen`). Never holds the tvOS bar: only the open
+    /// assistant does (`holdsTabBar`).
     var pendingLiveTvSetup = false
 
     /// The pending request, cleared — `true` once per « Configurer ». Writes
@@ -60,6 +63,14 @@ final class SettingsNavCoordinator {
         guard pendingLiveTvSetup else { return false }
         pendingLiveTvSetup = false
         return true
+    }
+
+    /// The category on screen changed (`SettingsScreen`, both platforms): a
+    /// request belongs to « TV en direct » alone — left there, it would open
+    /// the assistant unprompted on a later visit (and a stuck `true` would
+    /// hide the next « Configurer » from every `onChange`).
+    func categoryDidChange(to category: SettingsCategory?) {
+        if category != .liveTV, pendingLiveTvSetup { pendingLiveTvSetup = false }
     }
 
     /// Another account became active, or the user signed in / out

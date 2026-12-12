@@ -552,8 +552,22 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     private(set) var removedLiveTvSourceIds: [String] = []
     private(set) var startedTaskIds: [String] = []
 
+    /// Per-call scripting of `getLiveTvSources` (0-based call index): call N
+    /// suspends on `liveTvSourcesGates[N]` when set, then throws
+    /// `liveTvSourcesErrors[N]` when set — two overlapping loads, held open.
+    var liveTvSourcesGates: [Int: TestLatch] = [:]
+    var liveTvSourcesErrors: [Int: Error] = [:]
+    private(set) var liveTvSourcesCallCount = 0
+
     func getLiveTvSources() async throws -> [LiveTvSource] {
         if shouldThrow { throw stubbedError }
+        let (gate, error): (TestLatch?, Error?) = recordLock.withLock {
+            let index = liveTvSourcesCallCount
+            liveTvSourcesCallCount += 1
+            return (liveTvSourcesGates[index], liveTvSourcesErrors[index])
+        }
+        if let gate { await gate.wait() }
+        if let error { throw error }
         return recordLock.withLock { stubbedLiveTvSources }
     }
     func addLiveTvM3USource(url: String, name: String?, tunerCount: Int) async throws {
