@@ -97,9 +97,14 @@ struct LiveTvSetupTVPages: View {
         }
         // Every way out — Menu, « Terminé », the « ‹ TV en direct » row, an
         // account change, another category, another tab: the list read stops.
+        // The done page left through the bar closes too, or the bar stays
+        // held and « TV » never arrives (`closesOnDisappear`).
         .onDisappear {
             settingsNav.clearLiveTvSetupBack(backToken)
             model.cancel()
+            if LiveTvSetupTVBack.closesOnDisappear(step: model.flow.step, page: settingsNav.liveTvSourcesPage) {
+                onClose()
+            }
         }
     }
 

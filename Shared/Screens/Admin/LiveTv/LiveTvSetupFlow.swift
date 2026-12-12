@@ -85,6 +85,19 @@ struct LiveTvSetupFlow: Equatable {
 
     mutating func sourceWasAdded() { sourceAdded = true }
 
+    /// The list address, typed: the verdict goes, and a CHANGED address also
+    /// drops a guide address found in the previous list (« Trouvé dans la
+    /// liste » would name another list's guide) — never one the user typed.
+    mutating func setListAddress(_ value: String) {
+        let changed = value != address
+        address = value
+        verdict = nil
+        if changed, guideWasFoundInList {
+            guideAddress = ""
+            guideWasFoundInList = false
+        }
+    }
+
     /// A new add starts: a partial result from the previous try is stale.
     mutating func addStarted() { result = nil }
 
@@ -152,6 +165,19 @@ enum LiveTvSetupTVBack {
         }
     }
 
+    #if os(tvOS)
+    /// Whether the assistant closes as its content goes away (`onDisappear`).
+    /// Menu, « Terminé », another category or an account change have already
+    /// moved the page off `.setup`; the bar to another tab has not. On the
+    /// DONE page that left the tvOS bar held (`holdsTabBar`) until the user
+    /// came back and pressed « Terminé » — « TV » never arrived (reproduced
+    /// 12/12, Apple TV simulator). Mid-flow the hold stays: the assistant
+    /// must survive the return to the tab.
+    nonisolated static func closesOnDisappear(step: LiveTvSetupFlow.Step, page: LiveTvSourcesTVPage.Page?) -> Bool {
+        step == .done && page == .setup
+    }
+    #endif
+
     /// Applies the decision to a live model: a step back through the model,
     /// the assistant closed through `close`, nothing during an add. What the
     /// Apple TV pages hand to `SettingsNavCoordinator`'s back slot.
@@ -185,8 +211,7 @@ final class LiveTvSetupModel {
 
     func setAddress(_ value: String) {
         guard !isAdding, !flow.sourceAdded else { return }
-        flow.address = value
-        flow.verdict = nil
+        flow.setListAddress(value)
         addressProblem = nil
         listError = nil
     }
@@ -270,9 +295,14 @@ final class LiveTvSetupModel {
         let work = flow.pendingWork
         // Captured before the first await: what the summary showed is what is sent.
         let guideAddress = flow.guideAddress
+        let session = viewModel.currentSession?()
         if work.addSource {
             let outcome = await viewModel.addSource(address: flow.address, name: flow.name,
                                                     tunerCount: flow.tunerCount, using: apiClient, loc: loc)
+            // Signed out, or another account or server, while the list was
+            // added: the guide is not added in the next session, and nothing
+            // lands on a screen that belongs to it.
+            guard viewModel.currentSession?() == session else { return }
             switch outcome {
             case .added:
                 flow.sourceWasAdded()

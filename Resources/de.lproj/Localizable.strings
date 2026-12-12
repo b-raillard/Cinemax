@@ -499,7 +499,7 @@
 "admin.liveTv.setup.addGuideOnly" = "Programmführer hinzufügen";
 "admin.liveTv.setup.adding" = "Wird hinzugefügt …";
 "admin.liveTv.setup.partial.title" = "Sender hinzugefügt, Programmführer nicht";
-"admin.liveTv.setup.partial.continue" = "Ohne Programmführer fortfahren";
+"admin.liveTv.setup.partial.continue" = "Ohne Programmführer";
 "admin.liveTv.setup.done.title" = "TV ist bereit";
 "admin.liveTv.setup.done.body" = "Die Sender erscheinen in wenigen Sekunden.";
 "admin.liveTv.setup.done.close" = "Fertig";

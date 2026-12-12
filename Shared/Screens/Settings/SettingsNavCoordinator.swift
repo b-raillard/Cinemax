@@ -52,7 +52,8 @@ final class SettingsNavCoordinator {
     /// `LiveTvSetupArrival.decision`), which opens the assistant only while
     /// nothing is configured. Dropped by `closeSubPages()`,
     /// `closeAccountScopedPages()`, `categoryDidChange(to:)` (another
-    /// category) and, on iOS, a pop of the sources or a lost door
+    /// category), on tvOS the sources page closing to the rows
+    /// (`liveTvSourcesBack`) and, on iOS, a pop of the sources or a lost door
     /// (`LiveTvSettingsScreen`). Never holds the tvOS bar: only the open
     /// assistant does (`holdsTabBar`).
     var pendingLiveTvSetup = false
@@ -148,6 +149,11 @@ final class SettingsNavCoordinator {
             back()
         } else {
             liveTvSourcesPage = liveTvSourcesPage?.parent
+            // Back to the rows with « Configurer » not taken yet (Menu during
+            // the page's first load): the category stays, so
+            // `categoryDidChange` never drops it — the next « Sources et
+            // guide » would open the assistant unprompted.
+            if liveTvSourcesPage == nil, pendingLiveTvSetup { pendingLiveTvSetup = false }
         }
     }
 

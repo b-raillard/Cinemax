@@ -237,9 +237,11 @@ final class AdminLiveTvViewModel {
     /// wins: an older load still in flight writes nothing — no data, no
     /// error, no `isLoading` — over a newer one, and a CANCELLED load (its
     /// task gone, or the request answered -999) writes no data and no error;
-    /// if it is still the latest it only stops the loader, which would
-    /// otherwise stay up for good (an iOS pull on the empty list swaps the
-    /// container to its loader, which can cancel the refresh). On Apple TV
+    /// if it is still the latest and a read has finished before, it only
+    /// stops the loader, which would otherwise stay up for good (an iOS pull
+    /// on the empty list swaps the container to its loader, which can cancel
+    /// the refresh); a model that never finished a read keeps it (the next
+    /// appearance's `.task` loads again). On Apple TV
     /// the sources page appears, disappears and appears again within ~12 ms
     /// when « Configurer » brings Réglages forward: the first run's -999
     /// used to land as « Une erreur est survenue » over the second run's
@@ -249,7 +251,9 @@ final class AdminLiveTvViewModel {
         let generation = loadGeneration
         func isLatest() -> Bool { generation == loadGeneration }
         func isCurrent() -> Bool { isLatest() && !Task.isCancelled }
-        func endCancelled() { if isLatest() { isLoading = false } }
+        // A never-loaded model keeps its loader: stopping it would draw
+        // « Aucune source / Configurer la TV » over a server nobody has read.
+        func endCancelled() { if isLatest(), hasLoaded { isLoading = false } }
         isLoading = sources.isEmpty
         errorMessage = nil
         let fetched: [LiveTvSource]

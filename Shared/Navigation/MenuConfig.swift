@@ -419,8 +419,10 @@ enum MenuTabPolicy {
     /// index leaves the pill on the controller that was shown and focus dead
     /// (probe logs, 12/12): `MainTabView` rebuilds the bar exactly then, and
     /// keeps it otherwise (« TV » appended after launch must not reload
-    /// Accueil).
+    /// Accueil). The cold-launch seed (`old` empty) is no move: nothing was
+    /// shown yet.
     nonisolated static func selectedIndexMoved(old: [String], new: [String], selected: String) -> Bool {
+        guard !old.isEmpty else { return false }
         let target = selection(after: selected, in: new)
         guard let newIndex = new.firstIndex(of: target) else { return false }
         return old.firstIndex(of: target) != newIndex

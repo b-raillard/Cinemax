@@ -1058,9 +1058,10 @@ struct LiveTvSetupOneLoadTests {
     }
 
     /// A cancelled run — its request answered -999, or answered at all —
-    /// writes no list and no error; still the latest, it stops the loader
-    /// (an iOS pull on the empty list must not leave it up for good), and
-    /// the request is not decided on a model that never finished a read.
+    /// writes no list and no error; on a model that never finished a read
+    /// it KEEPS the loader (« Aucune source / Configurer la TV » is never
+    /// drawn over a server nobody has read), and the request is not decided
+    /// on it. A cancelled reload after a finished read: `aCancelledReloadStopsTheLoader`.
     @Test(arguments: [true, false])
     func aCancelledLoadWritesNothing(requestCancelled: Bool) async {
         let api = MockAPIClient()
@@ -1077,7 +1078,8 @@ struct LiveTvSetupOneLoadTests {
         await run.value
         #expect(vm.errorMessage == nil)
         #expect(vm.sources.isEmpty)
-        #expect(!vm.isLoading)
+        #expect(vm.isLoading)
+        #expect(!vm.isEmpty)
         #expect(!vm.isLoaded)
         let decision = LiveTvSetupArrival.decision(.init(
             pending: true, isLoading: !vm.isLoaded, isCancelled: false,
@@ -1155,4 +1157,171 @@ struct LiveTvSetupOneLoadTests {
         nav.categoryDidChange(to: nil)
         #expect(!nav.pendingLiveTvSetup)
     }
+}
+
+/// The final whole-lot review's fixes (12/12): the Menu-during-first-load
+/// request, lone-CR lists, the done page left through the bar, the cold-launch
+/// bar seed, the session between the two adds, a guide header read before a
+/// drop, a stale « Trouvé dans la liste », a never-loaded model's loader.
+@Suite("Live TV setup: final review fixes")
+@MainActor
+struct LiveTvSetupFinalReviewTests {
+    private let loc = LocalizationManager()
+
+    private func lineRead(_ text: String) -> (probe: M3UProbe, capHit: Bool) {
+        var reader = LiveTvListLineReader(cap: 1024)
+        for byte in Array(text.utf8) where !reader.feed(byte) { break }
+        let probe = reader.finish()
+        return (probe, reader.capHit)
+    }
+
+    /// Classic Mac line ends (a lone CR) read exactly like LF: same count,
+    /// same guide address — not one line starting with `#EXTM3U`.
+    @Test func loneCarriageReturnReadsLikeLineFeed() {
+        let lf = "#EXTM3U url-tvg=\"https://g/x.xml\"\n#EXTINF:-1,A\nhttp://h/a\n#EXTINF:-1,B\nhttp://h/b\n"
+        let cr = lf.replacingOccurrences(of: "\n", with: "\r")
+        let crlf = lf.replacingOccurrences(of: "\n", with: "\r\n")
+        let expected = M3UProbe.Reading(channelCount: 2, guideAddress: "https://g/x.xml")
+        #expect(lineRead(lf).probe.reading == expected)
+        #expect(lineRead(cr).probe.reading == expected)
+        #expect(lineRead(crlf).probe.reading == expected)
+    }
+
+    /// A read that drops mid-stream keeps the guide header it already read
+    /// (complete lines only: a half-read line is never parsed).
+    @Test func aDropMidReadKeepsTheGuideHeaderAlreadyRead() {
+        var reader = LiveTvListLineReader(cap: 1024)
+        for byte in Array("#EXTM3U url-tvg=\"https://g/x.xml\"\n#EXTINF:-1,A\nhttp://h/a\n#EXTIN".utf8) { reader.feed(byte) }
+        let soFar = reader.readSoFar
+        #expect(soFar.guideAddress == "https://g/x.xml")
+        #expect(LiveTvListReadPolicy.verdict(status: 200, probe: soFar, reachedEnd: false, failed: true)
+                == .serverWillCheck(guideAddress: "https://g/x.xml"))
+
+        var unfinished = LiveTvListLineReader(cap: 1024)
+        for byte in Array("#EXTM3U url-tvg=\"https://g/x.xml\"".utf8) { unfinished.feed(byte) }
+        #expect(unfinished.readSoFar.guideAddress == nil)
+    }
+
+    /// A new list address drops a guide address FOUND in the previous list —
+    /// never one the user typed, and never on a same-value write.
+    @Test func aNewListDropsTheGuideFoundInTheOldOne() {
+        var flow = LiveTvSetupFlow()
+        flow.setListAddress("https://h/one.m3u")
+        flow.channelsChecked(.read(channels: 3, guideAddress: "https://g/one.xml"))
+        #expect(flow.guideAddress == "https://g/one.xml")
+        flow.back()
+        flow.setListAddress("https://h/one.m3u")
+        #expect(flow.guideAddress == "https://g/one.xml")
+        #expect(flow.guideWasFoundInList)
+        flow.setListAddress("https://h/two.m3u")
+        #expect(flow.guideAddress.isEmpty)
+        #expect(!flow.guideWasFoundInList)
+        #expect(flow.verdict == nil)
+
+        var typed = LiveTvSetupFlow()
+        typed.guideAddress = "https://g/mine.xml"
+        typed.setListAddress("https://h/one.m3u")
+        typed.setListAddress("https://h/two.m3u")
+        #expect(typed.guideAddress == "https://g/mine.xml")
+    }
+
+    /// The model's own entry goes through the same rule.
+    @Test func theModelDropsAStaleFoundGuide() async {
+        let model = LiveTvSetupModel(reader: FixedListReader(verdict: .read(channels: 2, guideAddress: "https://g/one.xml")))
+        model.setAddress("https://h/one.m3u")
+        model.continueFromChannels(loc: loc)
+        await model.checkTask?.value
+        #expect(model.flow.guideWasFoundInList)
+        model.back()
+        model.setAddress("https://h/two.m3u")
+        #expect(model.flow.guideAddress.isEmpty)
+        #expect(!model.flow.guideWasFoundInList)
+    }
+
+    /// The session changed while the list was being added: the guide add is
+    /// never made, and nothing is written into the new session's screen.
+    @Test func aSessionChangeBetweenTheTwoAddsStopsTheChain() async {
+        let api = MockAPIClient()
+        let gate = TestLatch()
+        api.addLiveTvSourceGate = gate
+        let model = LiveTvSetupModel(reader: FixedListReader(verdict: .read(channels: 5, guideAddress: nil)))
+        model.setAddress("https://h/list.m3u")
+        model.continueFromChannels(loc: loc)
+        await model.checkTask?.value
+        model.setGuideAddress("https://g/x.xml")
+        model.chooseGuide(.address)
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        let session = SessionBox("server|bench")
+        viewModel.currentSession = { session.value }
+        let run = Task { await model.addEverything(viewModel: viewModel, using: api, loc: loc) }
+        #expect(await eventually { api.addedLiveTvSources.count == 1 })
+        session.value = "server|lea"
+        gate.open()
+        await run.value
+        #expect(api.addedLiveTvGuideURLs.isEmpty)
+        #expect(model.flow.result == nil)
+        #expect(model.flow.step == .summary)
+        #expect(!model.isAdding)
+    }
+
+    /// A cancelled reload AFTER a finished read stops the loader (the iOS
+    /// pull on the empty list): the empty state comes back.
+    @Test func aCancelledReloadStopsTheLoader() async {
+        let api = MockAPIClient()
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        await vm.load(using: api, loc: loc)
+        #expect(vm.isEmpty)
+        let gate = TestLatch()
+        api.liveTvSourcesGates = [1: gate]
+        let run = Task { await vm.load(using: api, loc: loc) }
+        #expect(await eventually { api.liveTvSourcesCallCount == 2 })
+        run.cancel()
+        gate.open()
+        await run.value
+        #expect(!vm.isLoading)
+        #expect(vm.isEmpty)
+    }
+
+    /// The cold-launch seed (`[]` → the first tabs) never rebuilds the bar.
+    @Test func theColdLaunchSeedNeverRebuildsTheBar() {
+        #expect(!MenuTabPolicy.selectedIndexMoved(old: [], new: ["home", "search", "settings"], selected: "home"))
+        #expect(!MenuTabPolicy.selectedIndexMoved(old: [], new: ["home", "search", "settings"], selected: "settings"))
+    }
+
+    #if os(tvOS)
+    /// Menu during the sources page's first load takes the page to nil while
+    /// the category stays: the pending « Configurer » goes with it, or the
+    /// next visit would open the assistant unprompted.
+    @Test func menuDuringTheFirstLoadDropsTheRequest() {
+        let app = AppState(apiClient: MockAPIClient(), keychain: MockKeychain())
+        app.settingsDefaults = .isolatedForTesting()
+        let nav = SettingsNavCoordinator()
+        LiveTvSettingsRoute.open(appState: app, settingsNav: nav)
+        #expect(nav.liveTvSourcesPage == .list)
+        #expect(nav.pendingLiveTvSetup)
+        nav.liveTvSourcesBack()
+        #expect(nav.liveTvSourcesPage == nil)
+        #expect(!nav.pendingLiveTvSetup)
+        #expect(nav.selectedCategory == .liveTV)
+    }
+
+    /// The assistant's content gone with the flow done and the page still
+    /// `.setup` (left through the bar): it closes, so the hold ends and
+    /// « TV » arrives. Mid-flow, or once the page moved on, nothing.
+    @Test func theDonePageLeftThroughTheBarCloses() {
+        #expect(LiveTvSetupTVBack.closesOnDisappear(step: .done, page: .setup))
+        #expect(!LiveTvSetupTVBack.closesOnDisappear(step: .done, page: .list))
+        #expect(!LiveTvSetupTVBack.closesOnDisappear(step: .done, page: nil))
+        for step in [LiveTvSetupFlow.Step.channels, .guide, .summary] {
+            #expect(!LiveTvSetupTVBack.closesOnDisappear(step: step, page: .setup))
+        }
+    }
+    #endif
+}
+
+/// A session a test can switch under a running add.
+@MainActor
+private final class SessionBox {
+    var value: String?
+    init(_ value: String?) { self.value = value }
 }

@@ -38,9 +38,11 @@ enum LiveTvListReadPolicy {
 }
 
 /// Bytes in, `M3UProbe` out, with the memory bounded by `cap`: no more than
-/// `cap` bytes are ever held, even for a body with no line break. Splits on
-/// `\n` (a trailing `\r` is dropped), flushes the last unterminated line in
-/// `finish()`, decodes UTF-8, falling back to Latin-1. Pure, so it is testable without the network.
+/// `cap` bytes are ever held, even for a body with no line break. A line ends
+/// on `\n`, `\r` or `\r\n` — a lone-`\r` list (classic Mac line ends) read as
+/// ONE line and said « 0 chaîne trouvée »; the empty line a `\r\n` then gives
+/// is skipped by the probe. Flushes the last unterminated line in `finish()`,
+/// decodes UTF-8, falling back to Latin-1. Pure, so it is testable without the network.
 struct LiveTvListLineReader {
     private(set) var capHit = false
     private let cap: Int
@@ -60,9 +62,14 @@ struct LiveTvListLineReader {
             pending = []
             return false
         }
-        if byte == 0x0A { flush() } else { pending.append(byte) }
+        if byte == 0x0A || byte == 0x0D { flush() } else { pending.append(byte) }
         return true
     }
+
+    /// The probe of the lines finished so far — a half-read line is never
+    /// parsed. What a read that fails mid-stream still knows (the guide
+    /// header of the first line).
+    nonisolated var readSoFar: M3UProbe { probe }
 
     /// The probe after the last line (an unterminated one included).
     nonisolated mutating func finish() -> M3UProbe {
@@ -71,7 +78,6 @@ struct LiveTvListLineReader {
     }
 
     private nonisolated mutating func flush() {
-        if pending.last == 0x0D { pending.removeLast() }
         // UTF-8, else Latin-1 (which never fails): never a crash, never a dropped line.
         let text = String(bytes: pending, encoding: .utf8) ?? String(bytes: pending, encoding: .isoLatin1) ?? ""
         probe.feed(text)
@@ -107,6 +113,7 @@ struct LiveTvListReader: LiveTvListReading {
         request.timeoutInterval = LiveTvListReadPolicy.timeout
 
         var probe = M3UProbe()
+        var lines = LiveTvListLineReader()
         var status: Int?
         var reachedEnd = false
         var failed = false
@@ -116,7 +123,6 @@ struct LiveTvListReader: LiveTvListReading {
             if let status, !(200...299).contains(status) {
                 return LiveTvListReadPolicy.verdict(status: status, probe: probe, reachedEnd: false, failed: false)
             }
-            var lines = LiveTvListLineReader()
             for try await byte in bytes {
                 guard lines.feed(byte) else { break }
             }
@@ -124,6 +130,8 @@ struct LiveTvListReader: LiveTvListReading {
             reachedEnd = !lines.capHit
         } catch {
             failed = true
+            // A timeout or a drop mid-stream keeps the guide header already read.
+            probe = lines.readSoFar
             // Fixed message + code only: the error's text carries the address.
             logger.info("list read failed (code \((error as NSError).code, privacy: .public))")
         }

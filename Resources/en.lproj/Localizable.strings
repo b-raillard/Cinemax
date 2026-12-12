@@ -499,7 +499,7 @@
 "admin.liveTv.setup.addGuideOnly" = "Add the guide";
 "admin.liveTv.setup.adding" = "Adding…";
 "admin.liveTv.setup.partial.title" = "Channels added, guide not added";
-"admin.liveTv.setup.partial.continue" = "Continue without a guide";
+"admin.liveTv.setup.partial.continue" = "Skip the guide";
 "admin.liveTv.setup.done.title" = "TV is ready";
 "admin.liveTv.setup.done.body" = "The channels appear in a few seconds.";
 "admin.liveTv.setup.done.close" = "Done";
