@@ -1,0 +1,107 @@
+# Live TV setup assistant — design
+
+Status: DRAFT, awaiting the owner's approval (2026-12-12). Nothing is built.
+Parent spec: `2026-11-26-live-tv-design.md`. Rules: `docs/rules/live-tv.md`, `Shared/Screens/Settings/CLAUDE.md`.
+
+## Intent
+
+Setting up Live TV today means knowing that a « source » is an M3U address, a « guide » an XMLTV address, and adding each in its own form. The stream and the guide necessarily come from the user, so the app cannot remove the work — it can make it one guided path: paste one address, be told what was found, confirm.
+
+## Decisions made by the owner (12/12)
+
+- Variant **B**: a three-step assistant — channels, guide, summary.
+- Variant **C** in addition, as an OPTION: a QR code on the Apple TV that opens the assistant on an iPhone.
+- The QR code is never mandatory: **the Apple TV must be able to do the whole setup alone**.
+
+## Goals
+
+- First setup of Live TV in one flow on iPhone, iPad and Apple TV.
+- The address is checked before the user leaves the flow; a bad address is reported where it was typed.
+- When the list names its guide (`url-tvg` / `x-tvg-url`), the guide step is pre-filled.
+- A partial result is said plainly (« Chaînes ajoutées, guide non ajouté ») with a retry.
+
+## Non-goals
+
+- No new source types (HDHomeRun, Xtream). M3U + XMLTV only, as today.
+- No change to who may configure: `LiveTvSettingsVisibility.canManage` (administrator with Live TV management), not Pro-gated.
+- The existing add-source / add-guide forms stay, as the expert path and for a second source.
+- No channel editing, no manual guide mapping beyond what exists.
+
+## Anti-goals
+
+- The assistant must never store, log or display an address unmasked (`LiveTvSourceAddress.displayed`); a QR payload never carries an address, a token or a credential.
+- It must never claim « N chaînes trouvées » on a number the app did not actually read.
+- It must not play, proxy or keep the list's content (App Review 5.2.x: the app counts lines and reads one header, nothing else).
+
+## Constraints found in the code
+
+- Jellyfin has no dry-run: `POST /LiveTv/TunerHosts` IS the check — it reads the list, refuses and saves nothing if it cannot, saves and queues the guide refresh if it can (measured on 10.11.0 only). Channels appear about 12 s after an add.
+- The app may be unable to read a list the server can read (a path on the server, a plain `http://` public host blocked by transport security, a host only the server reaches).
+- No M3U parser exists in the app.
+- tvOS has no clipboard: « Coller » cannot exist on Apple TV. Pasting there goes through the iPhone's Continuity keyboard, which tvOS offers by itself.
+- tvOS settings use in-place pages (`SettingsNavCoordinator`), not covers; Menu inside a cover leaves a text field in its editing session (finding of 12/12).
+- Deep links today: `cinemax://item/{id}`, `/home`, and the same two Universal Link paths. The system Camera opens `cinemax://` only when the app is installed; a Universal Link needs a new path in the site's association file (another repository) and a fallback page.
+- The realtime socket is open only while remote control is enabled and ignores task / library events; the TV page re-reads availability only when the tab appears or the app returns to the foreground.
+
+## Approaches considered
+
+1. **A — one screen** (address → verified result → add). Fewest taps; no room to explain the guide. Not chosen by the owner.
+2. **B — three steps** (chosen). More room to explain, two more taps.
+3. **C — QR from the Apple TV** (chosen as an option on top of B). Needs an iPhone signed in to the same server as a manager, so it cannot be the only path.
+
+Verification, three ways:
+- (a) server only: add the tuner at step 1 and wait ~12 s for the count. Honest, slow, and leaves a tuner behind if the user abandons.
+- (b) app only: fails on every list the device cannot reach.
+- (c) **app first as advice, server as the verdict** (my call): the device tries to read the list; if it can, it shows the count and the guide header; if it cannot, it says the server will check at the end. The add at « Tout ajouter » is the verdict either way.
+
+## The design
+
+### Flow (all platforms)
+
+1. **Chaînes.** One address field (+ « Coller » on iPhone / iPad). « Continuer » runs the device-side read:
+   - read OK → « N chaînes trouvées » (unique stream addresses, as the server merges duplicates), guide header remembered;
+   - cannot read → « Le serveur vérifiera la liste à l'ajout », no count shown;
+   - not a list / malformed address → error under the field, stay on the step.
+   « Options avancées » holds the name and « Flux simultanés » (default « Illimité »).
+2. **Guide.** Pre-filled with the list's own guide when the header was read (« Trouvé dans la liste »); otherwise an empty XMLTV field. « Sans guide » is always offered.
+3. **Récapitulatif.** Masked addresses, the count when known, then « Tout ajouter »: add the tuner → on refusal go back to step 1 with the existing « liste illisible » message; then add the guide → on failure keep the tuner and say « Chaînes ajoutées, guide non ajouté » with « Réessayer » / « Continuer sans guide »; then the existing guide-refresh follow-up shows progress and the final « N chaînes sur M ont un programme ».
+
+The add, rollback, linking and refresh-watch logic is the existing `AdminLiveTvViewModel` — the assistant orchestrates it, it does not reimplement it.
+
+### Where it appears
+
+- First setup (no source, no guide): the assistant replaces the empty state of the sources screen on iOS and of the tvOS sources page. « Configurer » on the TV tab's absent state opens it directly (the « category only » RULE in `Shared/Screens/Settings/CLAUDE.md` is amended for this one case).
+- Later: « Ajouter une source » keeps the existing short form; the assistant is offered again only while nothing is configured.
+
+### Platforms
+
+- iPhone / iPad: a sheet with three pages.
+- Apple TV: three in-place settings pages (no cover), Menu walks back one step, every state keeps something focusable. Typing is the remote keyboard or the iPhone keyboard tvOS proposes. No « Coller ».
+
+### QR shortcut (Apple TV, optional)
+
+- Shown on step 1 of the Apple TV assistant: « Configurer depuis l'iPhone », with the QR beside the address field — the field stays usable.
+- Payload: a link carrying only the Jellyfin server id. Nothing secret.
+- On the iPhone: same server and manager → the assistant opens; server known but not active → offer to switch; unknown server or signed out → « Connectez-vous d'abord à ce serveur »; not a manager → « Réservé à un administrateur ».
+- The TV follows by polling the source list every 5 s while the QR is on screen; when a new source appears it joins the guide-refresh follow-up and refreshes Live TV availability, and the TV tab appears by itself.
+- Seen by Live TV managers only (my call).
+
+### Pure, unit-tested parts
+
+The M3U probe (header, unique count, « not a list »), whether the device may attempt the read, the mapping of a read result to a step-1 verdict, the step machine and its outcomes (including the partial state), the setup deep link parse, the iPhone arrival decision, the TV-follow diff.
+
+## Left to the builder
+
+File layout, view decomposition, exact strings (fr/en/de, counts through `loc.counted`), animation, how the polling is cancelled.
+
+## Open questions for the owner
+
+1. May the app download the list itself to count channels and read its guide header (never stored, never played)? Recommended: yes. Without it there is no « N chaînes trouvées » before the end and no pre-filled guide.
+2. QR link: `cinemax://` (works only if JellyGlass is installed on the phone, no web work) or a Universal Link (works from the Camera with a fallback page, needs the website repository changed)? Recommended: `cinemax://` for the first version.
+3. Build order: assistant on the three devices first, QR in a second lot? Recommended: yes.
+
+## Not measured yet (to verify on the bench before promising)
+
+- Tuner add / validation behaviour on Jellyfin 12.
+- Whether the mapping options list a just-added list's channels at once (else « Tout ajouter » links nothing until the automatic re-link).
+- Whether the owner's own list carries a guide header.
