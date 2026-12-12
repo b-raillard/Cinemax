@@ -35,6 +35,10 @@ final class AdminLiveTvViewModel {
     /// channels will show up.
     var didAddSource = false
 
+    /// The setup assistant (channels → guide → summary), offered only while
+    /// nothing is configured (`beginSetup`).
+    var showSetupAssistant = false
+
     // Removal
     var pendingRemoval: LiveTvSource?
     var isRemoving = false
@@ -272,6 +276,13 @@ final class AdminLiveTvViewModel {
         addressProblem = nil
         addErrorMessage = nil
         showAddSheet = true
+    }
+
+    /// Opens the setup assistant — only while nothing is configured (no
+    /// source, no guide, loaded without error) and no add is in flight.
+    func beginSetup() {
+        guard isEmpty, !isAdding, !isGuideBusy else { return }
+        showSetupAssistant = true
     }
 
     /// What adding a source BY VALUE came to (the setup assistant's entry; the

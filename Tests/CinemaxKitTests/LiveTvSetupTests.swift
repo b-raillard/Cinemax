@@ -520,3 +520,110 @@ struct LiveTvSetupModelTests {
         #expect(model.flow.tunerCount == 0)
     }
 }
+
+@Suite("Live TV setup: texts")
+@MainActor
+struct LiveTvSetupTextsTests {
+    static let keys = [
+        "admin.liveTv.setup.start", "admin.liveTv.setup.step",
+        "admin.liveTv.setup.channels.title", "admin.liveTv.setup.channels.body",
+        "admin.liveTv.setup.channels.body.tv", "admin.liveTv.setup.paste",
+        "admin.liveTv.setup.continue", "admin.liveTv.setup.checking",
+        "admin.liveTv.setup.found", "admin.liveTv.setup.found.one",
+        "admin.liveTv.setup.serverWillCheck", "admin.liveTv.setup.notAList",
+        "admin.liveTv.setup.advanced", "admin.liveTv.setup.guide.title",
+        "admin.liveTv.setup.guide.body", "admin.liveTv.setup.guide.found",
+        "admin.liveTv.setup.guide.none", "admin.liveTv.setup.summary.title",
+        "admin.liveTv.setup.summary.noGuide", "admin.liveTv.setup.addAll",
+        "admin.liveTv.setup.addGuideOnly", "admin.liveTv.setup.adding",
+        "admin.liveTv.setup.partial.title", "admin.liveTv.setup.partial.continue",
+        "admin.liveTv.setup.done.title", "admin.liveTv.setup.done.body",
+        "admin.liveTv.setup.done.close",
+    ]
+
+    @Test func everyKeyResolvesInEveryLanguage() {
+        for language in AppLanguage.supported {
+            let bundle = Bundle.localizedBundle(for: language)
+            for key in Self.keys {
+                #expect(bundle.localizedString(forKey: key, value: nil, table: nil) != key, "\(language): \(key)")
+            }
+        }
+    }
+
+    /// « 0 chaîne trouvée » / « 1 chaîne trouvée »: French puts 0 and 1 in the
+    /// singular. Read from the fr table with the app's one rule, never by
+    /// switching the app language (a write to `UserDefaults.standard`).
+    @Test func frenchCountIsSingularAtZeroAndOne() throws {
+        let bundle = Bundle.localizedBundle(for: "fr")
+        func found(_ count: Int) -> String {
+            let key = LocalizationManager.usesSingular(count, languageCode: "fr")
+                ? "admin.liveTv.setup.found.one" : "admin.liveTv.setup.found"
+            return String(format: bundle.localizedString(forKey: key, value: nil, table: nil), count)
+        }
+        #expect(found(1).contains("1 chaîne trouvée"))
+        #expect(found(0).contains("0 chaîne trouvée"))
+        #expect(found(2) == "2 chaînes trouvées")
+    }
+
+    @Test func beginSetupOnlyWhenNothingIsConfigured() async {
+        let api = MockAPIClient()
+        let loc = LocalizationManager()
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        // Still loading: not « nothing configured » yet.
+        vm.beginSetup()
+        #expect(!vm.showSetupAssistant)
+        await vm.load(using: api, loc: loc)
+        vm.isAdding = true
+        vm.beginSetup()
+        #expect(!vm.showSetupAssistant)
+        vm.isAdding = false
+        vm.beginSetup()
+        #expect(vm.showSetupAssistant)
+
+        let configured = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        api.stubbedLiveTvSources = [LiveTvSource(id: "a", kind: .m3u, url: "/a.m3u", friendlyName: nil, tunerCount: 0)]
+        await configured.load(using: api, loc: loc)
+        configured.beginSetup()
+        #expect(!configured.showSetupAssistant)
+    }
+
+    /// Back from a partial result, a new guide choice drops the stale
+    /// `.guideFailed`: the summary shows « Ajouter le guide », not the partial block.
+    @Test func reChoosingTheGuideClearsAFailedResult() {
+        var flow = LiveTvSetupFlow()
+        flow.channelsChecked(.serverWillCheck(guideAddress: nil))
+        flow.guideChosen(.address)
+        flow.sourceWasAdded()
+        flow.finished(.guideFailed(message: "x"))
+        flow.back()
+        #expect(flow.step == .guide)
+        flow.guideChosen(.address)
+        #expect(flow.step == .summary)
+        #expect(flow.result == nil)
+        #expect(flow.pendingWork == (addSource: false, addGuide: true))
+    }
+
+    /// The summary's main button: « Tout ajouter », « Ajouter le guide » once the
+    /// list is on the server, « Continuer sans guide » when nothing is left to add.
+    @Test func summaryButtonFollowsThePendingWork() {
+        let loc = LocalizationManager()
+        var flow = LiveTvSetupFlow()
+        flow.channelsChecked(.serverWillCheck(guideAddress: nil))
+        flow.guideChosen(.address)
+        #expect(LiveTvSetupFlow.summaryButtonKey(flow.pendingWork) == "admin.liveTv.setup.addAll")
+        flow.sourceWasAdded()
+        #expect(LiveTvSetupFlow.summaryButtonKey(flow.pendingWork) == "admin.liveTv.setup.addGuideOnly")
+        flow.back()
+        flow.guideChosen(.none)
+        #expect(LiveTvSetupFlow.summaryButtonKey(flow.pendingWork) == "admin.liveTv.setup.partial.continue")
+        #expect(loc.localized("admin.liveTv.setup.partial.continue") != "admin.liveTv.setup.partial.continue")
+    }
+
+    /// The header « Étape n sur 3 »; none on the done page.
+    @Test func stepNumbers() {
+        #expect(LiveTvSetupFlow.Step.channels.number == 1)
+        #expect(LiveTvSetupFlow.Step.guide.number == 2)
+        #expect(LiveTvSetupFlow.Step.summary.number == 3)
+        #expect(LiveTvSetupFlow.Step.done.number == nil)
+    }
+}

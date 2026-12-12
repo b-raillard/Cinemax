@@ -4,7 +4,19 @@ import CinemaxKit
 /// The step machine of the Live TV setup assistant (channels → guide →
 /// summary). Pure: no I/O, so a table can pin every transition.
 struct LiveTvSetupFlow: Equatable {
-    enum Step: Equatable { case channels, guide, summary, done }
+    enum Step: Equatable {
+        case channels, guide, summary, done
+
+        /// « Étape n sur 3 »; nil on the done page, which has no header.
+        var number: Int? {
+            switch self {
+            case .channels: 1
+            case .guide: 2
+            case .summary: 3
+            case .done: nil
+            }
+        }
+    }
     enum GuideChoice: Equatable { case address, none }
     enum Result: Equatable {
         /// List + guide.
@@ -47,8 +59,11 @@ struct LiveTvSetupFlow: Equatable {
         step = .guide
     }
 
+    /// A new choice after a partial result drops that stale `.guideFailed`:
+    /// the summary offers the add again, not the partial block.
     mutating func guideChosen(_ choice: GuideChoice) {
         guideChoice = choice
+        if case .guideFailed = result { result = nil }
         step = .summary
     }
 
@@ -87,6 +102,14 @@ struct LiveTvSetupFlow: Equatable {
     var pendingWork: (addSource: Bool, addGuide: Bool) {
         guard step != .done else { return (false, false) }
         return (!sourceAdded, guideChoice == .address)
+    }
+
+    /// The summary's main button: everything, the guide alone once the list
+    /// is on the server, or — the list added and « Sans guide » chosen since —
+    /// nothing left to add but closing the flow.
+    static func summaryButtonKey(_ work: (addSource: Bool, addGuide: Bool)) -> String {
+        if work.addSource { return "admin.liveTv.setup.addAll" }
+        return work.addGuide ? "admin.liveTv.setup.addGuideOnly" : "admin.liveTv.setup.partial.continue"
     }
 
     /// The summary's lines, addresses masked through `displayed`.

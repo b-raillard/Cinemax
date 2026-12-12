@@ -32,9 +32,11 @@ struct AdminLiveTvScreen: View {
             emptyIcon: "antenna.radiowaves.left.and.right",
             emptyTitle: loc.localized("admin.liveTv.empty.title"),
             emptySubtitle: loc.localized("admin.liveTv.empty.subtitle"),
-            emptyActionTitle: loc.localized("admin.liveTv.add"),
+            // Nothing configured: the setup assistant, not the short form
+            // (the toolbar « + » keeps the form).
+            emptyActionTitle: loc.localized("admin.liveTv.setup.start"),
             onRetry: { Task { await viewModel.load(using: appState.apiClient, loc: loc) } },
-            onEmptyAction: { viewModel.beginAdd() },
+            onEmptyAction: { viewModel.beginSetup() },
             content: { sourcesList }
         )
         .background(CinemaColor.surface.ignoresSafeArea())
@@ -86,6 +88,9 @@ struct AdminLiveTvScreen: View {
         }
         .sheet(isPresented: $viewModel.showAddGuideSheet) {
             AdminLiveTvAddGuideSheet(viewModel: viewModel)
+        }
+        .sheet(isPresented: $viewModel.showSetupAssistant) {
+            LiveTvSetupAssistantSheet(viewModel: viewModel)
         }
         .confirmationDialog(
             loc.localized("admin.liveTv.remove.title"),
@@ -519,7 +524,6 @@ private struct AdminLiveTvAddSheet: View {
     let onAdded: () -> Void
 
     @Environment(AppState.self) private var appState
-    @Environment(ThemeManager.self) private var themeManager
     @Environment(LocalizationManager.self) private var loc
 
     var body: some View {
@@ -555,7 +559,7 @@ private struct AdminLiveTvAddSheet: View {
                     )
 
                     VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
-                        streamsStepper
+                        AdminLiveTvStreamsStepper(value: $viewModel.draftTunerCount)
                         hint(loc.localized("admin.liveTv.add.streamsHint"))
                     }
 
@@ -599,8 +603,25 @@ private struct AdminLiveTvAddSheet: View {
         .interactiveDismissDisabled(viewModel.isAdding || !viewModel.draftAddress.isEmpty || !viewModel.draftName.isEmpty)
     }
 
-    /// « Flux simultanés » — 0 is Jellyfin's « no limit ».
-    private var streamsStepper: some View {
+    private func hint(_ text: String) -> some View {
+        Text(text)
+            .font(CinemaFont.dynamicLabel(.small))
+            .foregroundStyle(CinemaColor.onSurfaceVariant)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+// MARK: - Streams stepper
+
+/// « Flux simultanés » — 0 is Jellyfin's « no limit ». Shared by the add form
+/// (its draft) and the setup assistant (its flow, through the model's mutator).
+struct AdminLiveTvStreamsStepper: View {
+    @Binding var value: Int
+
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(LocalizationManager.self) private var loc
+
+    var body: some View {
         iOSSettingsRow {
             SettingsRowAdaptiveLayout {
                 Text(loc.localized("admin.liveTv.add.streams"))
@@ -608,7 +629,7 @@ private struct AdminLiveTvAddSheet: View {
                     .foregroundStyle(CinemaColor.onSurface)
                     .accessibilityHidden(true) // carried by the stepper's own label
             } control: {
-                Stepper(value: $viewModel.draftTunerCount, in: 0...99) {
+                Stepper(value: $value, in: 0...99) {
                     Text(streamsValue)
                         .font(CinemaFont.dynamicLabel(.large))
                         .foregroundStyle(CinemaColor.onSurfaceVariant)
@@ -626,16 +647,7 @@ private struct AdminLiveTvAddSheet: View {
     }
 
     private var streamsValue: String {
-        viewModel.draftTunerCount == 0
-            ? loc.localized("admin.liveTv.add.streamsUnlimited")
-            : "\(viewModel.draftTunerCount)"
-    }
-
-    private func hint(_ text: String) -> some View {
-        Text(text)
-            .font(CinemaFont.dynamicLabel(.small))
-            .foregroundStyle(CinemaColor.onSurfaceVariant)
-            .fixedSize(horizontal: false, vertical: true)
+        value == 0 ? loc.localized("admin.liveTv.add.streamsUnlimited") : "\(value)"
     }
 }
 #endif

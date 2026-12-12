@@ -425,7 +425,9 @@ struct PluralRuleTests {
                     // Seerr — the arrival message.
                     "seerr.arrival.several",
                     // Live TV — « Toutes les chaînes ».
-                    "liveTv.channelCount"]
+                    "liveTv.channelCount",
+                    // Live TV setup assistant — « N chaînes trouvées ».
+                    "admin.liveTv.setup.found"]
         for language in AppLanguage.supported {
             let bundle = Bundle.localizedBundle(for: language)
             for key in keys {
