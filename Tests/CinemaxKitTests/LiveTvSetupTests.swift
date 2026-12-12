@@ -43,3 +43,36 @@ struct LiveTvSetupM3UProbeTests {
         #expect(p.guideAddress == "https://g/x.xml")
     }
 }
+
+@Suite("Live TV setup: list verdict")
+struct LiveTvSetupListVerdictTests {
+    @Test func serverPathsAreNeverRequested() {
+        #expect(!LiveTvListReadPolicy.mayAttempt("/config/livetv/list.m3u"))
+        #expect(!LiveTvListReadPolicy.mayAttempt("C:\\tv\\list.m3u"))
+        #expect(!LiveTvListReadPolicy.mayAttempt("\\\\nas\\tv\\list.m3u"))
+        #expect(LiveTvListReadPolicy.mayAttempt("https://host/list.m3u"))
+    }
+
+    @Test func verdictTable() {
+        var list = M3UProbe()
+        ["#EXTM3U url-tvg=\"https://g/x.xml\"", "#EXTINF:-1,A", "http://h/a"].forEach { list.feed($0) }
+        var html = M3UProbe()
+        html.feed("<html>")
+        #expect(LiveTvListReadPolicy.verdict(status: 200, probe: list, reachedEnd: true, failed: false) == .read(channels: 1, guideAddress: "https://g/x.xml"))
+        #expect(LiveTvListReadPolicy.verdict(status: 200, probe: list, reachedEnd: false, failed: false) == .serverWillCheck(guideAddress: "https://g/x.xml"))
+        #expect(LiveTvListReadPolicy.verdict(status: 200, probe: html, reachedEnd: true, failed: false) == .notAList)
+        #expect(LiveTvListReadPolicy.verdict(status: 404, probe: html, reachedEnd: true, failed: false) == .serverWillCheck(guideAddress: nil))
+        #expect(LiveTvListReadPolicy.verdict(status: 401, probe: M3UProbe(), reachedEnd: true, failed: false) == .serverWillCheck(guideAddress: nil))
+        #expect(LiveTvListReadPolicy.verdict(status: nil, probe: M3UProbe(), reachedEnd: false, failed: true) == .serverWillCheck(guideAddress: nil))
+        #expect(LiveTvListReadPolicy.verdict(status: 200, probe: list, reachedEnd: false, failed: true) == .serverWillCheck(guideAddress: "https://g/x.xml"))
+    }
+
+    @Test func capAndTimeoutValues() {
+        #expect(LiveTvListReadPolicy.byteCap == 8_388_608)
+        #expect(LiveTvListReadPolicy.timeout == 10)
+    }
+
+    @Test func readerSkipsServerPathWithoutNetwork() async {
+        #expect(await LiveTvListReader().read("/config/livetv/list.m3u") == .serverWillCheck(guideAddress: nil))
+    }
+}
