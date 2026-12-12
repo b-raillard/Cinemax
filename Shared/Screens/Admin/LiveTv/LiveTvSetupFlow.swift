@@ -1,0 +1,237 @@
+import Foundation
+import CinemaxKit
+
+/// The step machine of the Live TV setup assistant (channels → guide →
+/// summary). Pure: no I/O, so a table can pin every transition.
+struct LiveTvSetupFlow: Equatable {
+    enum Step: Equatable { case channels, guide, summary, done }
+    enum GuideChoice: Equatable { case address, none }
+    enum Result: Equatable {
+        /// List + guide.
+        case complete
+        /// « Sans guide » chosen.
+        case channelsOnly
+        /// List added, guide not — a retry is offered.
+        case guideFailed(message: String)
+        /// List added, an unreadable guide is still on the server — no retry.
+        case guideStillListed(message: String)
+    }
+
+    var step: Step = .channels
+    var address = ""
+    var name = ""
+    var tunerCount = 0
+    var verdict: LiveTvListVerdict?
+    var guideAddress = ""
+    var guideChoice: GuideChoice = .address
+    /// The guide address shown was read from the list itself.
+    var guideWasFoundInList = false
+    private(set) var sourceAdded = false
+    var result: Result?
+
+    /// `.notAList` stays on the channels step; anything else moves on, and a
+    /// guide address found in the list pre-fills an EMPTY field only.
+    mutating func channelsChecked(_ verdict: LiveTvListVerdict) {
+        self.verdict = verdict
+        let found: String?
+        switch verdict {
+        case .notAList:
+            return
+        case .read(_, let address), .serverWillCheck(let address):
+            found = address
+        }
+        if let found, guideAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guideAddress = found
+            guideWasFoundInList = true
+        }
+        step = .guide
+    }
+
+    mutating func guideChosen(_ choice: GuideChoice) {
+        guideChoice = choice
+        step = .summary
+    }
+
+    mutating func back() {
+        switch step {
+        case .summary: step = .guide
+        case .guide: if !sourceAdded { step = .channels }
+        case .channels, .done: break
+        }
+    }
+
+    var canGoBack: Bool {
+        switch step {
+        case .summary: true
+        case .guide: !sourceAdded
+        case .channels, .done: false
+        }
+    }
+
+    mutating func sourceWasAdded() { sourceAdded = true }
+
+    mutating func sourceWasRefused() {
+        step = .channels
+        verdict = nil
+    }
+
+    mutating func finished(_ result: Result) {
+        self.result = result
+        switch result {
+        case .complete, .channelsOnly, .guideStillListed: step = .done
+        case .guideFailed: step = .summary
+        }
+    }
+
+    /// What « Tout ajouter » must still do — nothing once the flow is done.
+    var pendingWork: (addSource: Bool, addGuide: Bool) {
+        guard step != .done else { return (false, false) }
+        return (!sourceAdded, guideChoice == .address)
+    }
+
+    /// The summary's lines, addresses masked through `displayed`.
+    func summaryAddress() -> String {
+        LiveTvSourceAddress.displayed(address.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    func summaryGuideAddress() -> String? {
+        let trimmed = guideAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard guideChoice == .address, !trimmed.isEmpty else { return nil }
+        return LiveTvSourceAddress.displayed(trimmed)
+    }
+}
+
+/// Runs the assistant: validation, the device-side read of the list, and the
+/// two server calls of « Tout ajouter ».
+@MainActor @Observable
+final class LiveTvSetupModel {
+    private(set) var flow = LiveTvSetupFlow()
+    private(set) var isChecking = false
+    private(set) var isAdding = false
+    private(set) var addressProblem: LiveTvSourceAddress.Problem?
+    private(set) var guideAddressProblem: LiveTvSourceAddress.Problem?
+    /// Under the address field: not a list, or refused by the server.
+    private(set) var listError: String?
+    @ObservationIgnored private(set) var checkTask: Task<Void, Never>?
+
+    @ObservationIgnored private let reader: any LiveTvListReading
+
+    init(reader: any LiveTvListReading = LiveTvListReader()) {
+        self.reader = reader
+    }
+
+    func setAddress(_ value: String) {
+        guard !flow.sourceAdded else { return }
+        flow.address = value
+        flow.verdict = nil
+        addressProblem = nil
+        listError = nil
+    }
+
+    func setName(_ value: String) {
+        guard !flow.sourceAdded else { return }
+        flow.name = value
+    }
+
+    func setTunerCount(_ value: Int) {
+        guard !flow.sourceAdded else { return }
+        flow.tunerCount = value
+    }
+
+    func setGuideAddress(_ value: String) {
+        flow.guideAddress = value
+        flow.guideWasFoundInList = false
+        guideAddressProblem = nil
+    }
+
+    func continueFromChannels(loc: LocalizationManager) {
+        guard !isChecking, flow.step == .channels else { return }
+        let address: String
+        switch LiveTvSourceAddress.validated(flow.address) {
+        case .success(let value): address = value
+        case .failure(let problem):
+            addressProblem = problem
+            return
+        }
+        addressProblem = nil
+        listError = nil
+        isChecking = true
+        let reader = reader
+        checkTask = Task { [weak self] in
+            let verdict = await reader.read(address)
+            guard let self, !Task.isCancelled else { return }
+            isChecking = false
+            flow.channelsChecked(verdict)
+            if verdict == .notAList {
+                listError = loc.localized("admin.liveTv.setup.notAList")
+            }
+        }
+    }
+
+    func chooseGuide(_ choice: LiveTvSetupFlow.GuideChoice) {
+        if choice == .address {
+            switch LiveTvSourceAddress.validated(flow.guideAddress) {
+            case .success: guideAddressProblem = nil
+            case .failure(let problem):
+                guideAddressProblem = problem
+                return
+            }
+        }
+        guideAddressProblem = nil
+        flow.guideChosen(choice)
+    }
+
+    func back() {
+        cancelCheck()
+        flow.back()
+    }
+
+    /// Leaving the assistant.
+    func cancel() { cancelCheck() }
+
+    private func cancelCheck() {
+        checkTask?.cancel()
+        isChecking = false
+    }
+
+    func addEverything(viewModel: AdminLiveTvViewModel, using apiClient: any AdminAPI, loc: LocalizationManager) async {
+        guard !isAdding, flow.step == .summary else { return }
+        isAdding = true
+        defer { isAdding = false }
+        let work = flow.pendingWork
+        if work.addSource {
+            let outcome = await viewModel.addSource(address: flow.address, name: flow.name,
+                                                    tunerCount: flow.tunerCount, using: apiClient, loc: loc)
+            switch outcome {
+            case .added:
+                flow.sourceWasAdded()
+            case .refused(let message):
+                flow.sourceWasRefused()
+                listError = message
+                return
+            case .invalid(let problem):
+                flow.sourceWasRefused()
+                addressProblem = problem
+                return
+            }
+        }
+        guard work.addGuide else {
+            flow.finished(.channelsOnly)
+            return
+        }
+        switch await viewModel.addGuide(address: flow.guideAddress, using: apiClient, loc: loc) {
+        case .added:
+            flow.finished(.complete)
+        case .failed(let message, let stillListed):
+            flow.finished(stillListed ? .guideStillListed(message: message) : .guideFailed(message: message))
+        case .invalid(let problem):
+            guideAddressProblem = problem
+            flow.back()
+        }
+    }
+
+    /// After `.guideFailed`: keep the list, drop the guide.
+    func continueWithoutGuide() {
+        flow.finished(.channelsOnly)
+    }
+}

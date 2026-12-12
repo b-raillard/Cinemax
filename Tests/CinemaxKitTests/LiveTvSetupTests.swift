@@ -214,3 +214,309 @@ struct LiveTvSetupEntryPointTests {
         #expect(draftsUntouched(vm))
     }
 }
+
+@Suite("Live TV setup: flow")
+struct LiveTvSetupFlowTests {
+    @Test func happyPathReachesDoneComplete() {
+        var flow = LiveTvSetupFlow()
+        flow.channelsChecked(.read(channels: 12, guideAddress: nil))
+        #expect(flow.step == .guide)
+        flow.guideChosen(.address)
+        #expect(flow.step == .summary)
+        flow.sourceWasAdded()
+        flow.finished(.complete)
+        #expect(flow.step == .done)
+        #expect(flow.result == .complete)
+    }
+
+    @Test func notAListStaysOnChannels() {
+        var flow = LiveTvSetupFlow()
+        flow.channelsChecked(.notAList)
+        #expect(flow.step == .channels)
+    }
+
+    @Test func serverWillCheckAdvances() {
+        var flow = LiveTvSetupFlow()
+        flow.channelsChecked(.serverWillCheck(guideAddress: nil))
+        #expect(flow.step == .guide)
+    }
+
+    @Test func verdictGuideAddressPrefillsButNeverOverwrites() {
+        var flow = LiveTvSetupFlow()
+        flow.channelsChecked(.read(channels: 3, guideAddress: "https://g/x.xml"))
+        #expect(flow.guideAddress == "https://g/x.xml")
+        #expect(flow.guideWasFoundInList)
+
+        var typed = LiveTvSetupFlow()
+        typed.guideAddress = "https://mine/y.xml"
+        typed.channelsChecked(.read(channels: 3, guideAddress: "https://g/x.xml"))
+        #expect(typed.guideAddress == "https://mine/y.xml")
+    }
+
+    @Test func backIsLockedOnceTheSourceWasAdded() {
+        var flow = LiveTvSetupFlow()
+        flow.channelsChecked(.read(channels: 1, guideAddress: nil))
+        #expect(flow.canGoBack)
+        flow.sourceWasAdded()
+        #expect(!flow.canGoBack)
+        flow.back()
+        #expect(flow.step == .guide)
+        flow.guideChosen(.address)
+        #expect(flow.canGoBack)
+        flow.back()
+        #expect(flow.step == .guide)
+    }
+
+    @Test func backWalksTheStepsWhenNothingWasAdded() {
+        var flow = LiveTvSetupFlow()
+        flow.back()
+        #expect(flow.step == .channels)
+        #expect(!flow.canGoBack)
+        flow.channelsChecked(.read(channels: 1, guideAddress: nil))
+        flow.guideChosen(.none)
+        flow.back()
+        #expect(flow.step == .guide)
+        flow.back()
+        #expect(flow.step == .channels)
+    }
+
+    @Test func pendingWorkFollowsTheSource() {
+        var flow = LiveTvSetupFlow()
+        flow.channelsChecked(.read(channels: 1, guideAddress: nil))
+        flow.guideChosen(.address)
+        #expect(flow.pendingWork == (true, true))
+        flow.sourceWasAdded()
+        #expect(flow.pendingWork == (false, true))
+        flow.finished(.complete)
+        #expect(flow.pendingWork == (false, false))
+    }
+
+    @Test func guideFailedStaysOnSummary() {
+        var flow = LiveTvSetupFlow()
+        flow.channelsChecked(.read(channels: 1, guideAddress: nil))
+        flow.guideChosen(.address)
+        flow.finished(.guideFailed(message: "x"))
+        #expect(flow.step == .summary)
+        flow.finished(.guideStillListed(message: "y"))
+        #expect(flow.step == .done)
+    }
+
+    @Test func refusedSourceReturnsToChannels() {
+        var flow = LiveTvSetupFlow()
+        flow.channelsChecked(.read(channels: 1, guideAddress: nil))
+        flow.guideChosen(.none)
+        flow.sourceWasRefused()
+        #expect(flow.step == .channels)
+        #expect(flow.verdict == nil)
+        #expect(!flow.sourceAdded)
+    }
+
+    @Test func summaryMasksCredentials() {
+        var flow = LiveTvSetupFlow()
+        flow.address = "http://u:p@host/get.php?username=a&password=b"
+        flow.guideAddress = "http://u:p@host/xmltv.php?username=a&password=b"
+        for line in [flow.summaryAddress(), flow.summaryGuideAddress() ?? ""] {
+            #expect(!line.contains("p@"))
+            #expect(!line.contains("password"))
+        }
+        flow.guideChoice = .none
+        #expect(flow.summaryGuideAddress() == nil)
+    }
+}
+
+private struct FixedListReader: LiveTvListReading {
+    let verdict: LiveTvListVerdict
+    func read(_ validatedAddress: String) async -> LiveTvListVerdict { verdict }
+}
+
+private struct GatedListReader: LiveTvListReading {
+    let verdict: LiveTvListVerdict
+    let latch: TestLatch
+    func read(_ validatedAddress: String) async -> LiveTvListVerdict {
+        await latch.wait()
+        return verdict
+    }
+}
+
+@Suite("Live TV setup: model")
+@MainActor
+struct LiveTvSetupModelTests {
+    private let loc = LocalizationManager()
+
+    private func model(_ verdict: LiveTvListVerdict = .read(channels: 5, guideAddress: nil)) -> LiveTvSetupModel {
+        LiveTvSetupModel(reader: FixedListReader(verdict: verdict))
+    }
+
+    /// Typed, checked, on the guide step.
+    private func onGuide(_ model: LiveTvSetupModel) async {
+        model.setAddress("https://h/list.m3u")
+        model.continueFromChannels(loc: loc)
+        await model.checkTask?.value
+    }
+
+    private func onSummary(_ model: LiveTvSetupModel, guide: String = "https://g/x.xml") async {
+        await onGuide(model)
+        model.setGuideAddress(guide)
+        model.chooseGuide(.address)
+    }
+
+    @Test func invalidAddressSetsProblemAndStays() {
+        let model = model()
+        model.setAddress("ftp://x")
+        model.continueFromChannels(loc: loc)
+        #expect(model.addressProblem == .unsupported)
+        #expect(model.flow.step == .channels)
+        #expect(!model.isChecking)
+        model.setAddress("ftp://y")
+        #expect(model.addressProblem == nil)
+    }
+
+    @Test func checkedListAdvancesToGuide() async {
+        let model = model(.serverWillCheck(guideAddress: nil))
+        await onGuide(model)
+        #expect(model.flow.step == .guide)
+        #expect(!model.isChecking)
+    }
+
+    @Test func notAListShowsTheErrorAndEditingClearsIt() async {
+        let model = model(.notAList)
+        await onGuide(model)
+        #expect(model.flow.step == .channels)
+        #expect(model.listError == loc.localized("admin.liveTv.setup.notAList"))
+        model.setAddress("https://h/other.m3u")
+        #expect(model.listError == nil)
+        #expect(model.flow.verdict == nil)
+    }
+
+    @Test func cancelledCheckNeitherAdvancesNorWritesAnError() async {
+        let latch = TestLatch()
+        let model = LiveTvSetupModel(reader: GatedListReader(verdict: .notAList, latch: latch))
+        model.setAddress("https://h/list.m3u")
+        model.continueFromChannels(loc: loc)
+        #expect(model.isChecking)
+        model.back()
+        #expect(!model.isChecking)
+        latch.open()
+        await model.checkTask?.value
+        #expect(model.flow.step == .channels)
+        #expect(!model.isChecking)
+        #expect(model.listError == nil)
+    }
+
+    @Test func cancelAlsoStopsTheCheck() async {
+        let latch = TestLatch()
+        let model = LiveTvSetupModel(reader: GatedListReader(verdict: .read(channels: 1, guideAddress: nil), latch: latch))
+        model.setAddress("https://h/list.m3u")
+        model.continueFromChannels(loc: loc)
+        model.cancel()
+        latch.open()
+        await model.checkTask?.value
+        #expect(model.flow.step == .channels)
+        #expect(!model.isChecking)
+    }
+
+    @Test func guideAddressIsValidatedOnChoice() async {
+        let model = model()
+        await onGuide(model)
+        model.setGuideAddress("nope")
+        model.chooseGuide(.address)
+        #expect(model.guideAddressProblem == .unsupported)
+        #expect(model.flow.step == .guide)
+        model.setGuideAddress("https://g/x.xml")
+        #expect(model.guideAddressProblem == nil)
+        model.chooseGuide(.address)
+        #expect(model.flow.step == .summary)
+    }
+
+    @Test func guideFailsThenIsFixedAndAddedAgain() async {
+        let api = MockAPIClient()
+        api.guideChannelsError = JellyfinError.liveTvGuideUnreadable
+        let model = model()
+        await onSummary(model)
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        await model.addEverything(viewModel: viewModel, using: api, loc: loc)
+        #expect(model.flow.result == .guideFailed(message: loc.localized("admin.liveTv.guide.add.unreadable")))
+        #expect(model.flow.step == .summary)
+        #expect(model.flow.sourceAdded)
+
+        model.back()
+        #expect(model.flow.step == .guide)
+        model.setGuideAddress("https://g/fixed.xml")
+        model.chooseGuide(.address)
+        api.guideChannelsError = nil
+        await model.addEverything(viewModel: viewModel, using: api, loc: loc)
+        #expect(model.flow.result == .complete)
+        #expect(model.flow.step == .done)
+        #expect(api.addedLiveTvSources.count == 1)
+        #expect(api.addedLiveTvGuideURLs.count == 2)
+        #expect(!model.isAdding)
+    }
+
+    @Test func stillListedGuideEndsTheFlowAndNothingRunsAgain() async {
+        let api = MockAPIClient()
+        api.guideChannelsError = JellyfinError.liveTvGuideUnreadable
+        api.removeLiveTvGuideError = JellyfinError.liveTvGuideUnreadable
+        let model = model()
+        await onSummary(model)
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        await model.addEverything(viewModel: viewModel, using: api, loc: loc)
+        #expect(model.flow.result == .guideStillListed(message: loc.localized("admin.liveTv.guide.add.unreadableStillListed")))
+        #expect(model.flow.step == .done)
+        await model.addEverything(viewModel: viewModel, using: api, loc: loc)
+        #expect(api.addedLiveTvSources.count == 1)
+        #expect(api.addedLiveTvGuideURLs.count == 1)
+    }
+
+    @Test func refusedSourceReturnsToChannelsWithAnError() async {
+        let api = MockAPIClient()
+        api.addLiveTvSourceError = JellyfinError.liveTvSourceUnreadable
+        let model = model()
+        await onSummary(model)
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        await model.addEverything(viewModel: viewModel, using: api, loc: loc)
+        #expect(model.flow.step == .channels)
+        #expect(model.listError == loc.localized("admin.liveTv.add.unreadable"))
+        #expect(!model.flow.sourceAdded)
+        #expect(api.addedLiveTvGuideURLs.isEmpty)
+    }
+
+    @Test func withoutGuideMakesNoGuideCall() async {
+        let api = MockAPIClient()
+        let model = model()
+        await onGuide(model)
+        model.chooseGuide(.none)
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        await model.addEverything(viewModel: viewModel, using: api, loc: loc)
+        #expect(model.flow.result == .channelsOnly)
+        #expect(model.flow.step == .done)
+        #expect(api.addedLiveTvGuideURLs.isEmpty)
+        #expect(api.addedLiveTvSources.count == 1)
+    }
+
+    @Test func continueWithoutGuideAfterAFailedGuide() async {
+        let api = MockAPIClient()
+        api.guideChannelsError = JellyfinError.liveTvGuideUnreadable
+        let model = model()
+        await onSummary(model)
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        await model.addEverything(viewModel: viewModel, using: api, loc: loc)
+        model.continueWithoutGuide()
+        #expect(model.flow.result == .channelsOnly)
+        #expect(model.flow.step == .done)
+    }
+
+    @Test func sourceFieldsAreLockedOnceAdded() async {
+        let api = MockAPIClient()
+        api.guideChannelsError = JellyfinError.liveTvGuideUnreadable
+        let model = model()
+        await onSummary(model)
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        await model.addEverything(viewModel: viewModel, using: api, loc: loc)
+        model.setAddress("https://other/list.m3u")
+        model.setName("Other")
+        model.setTunerCount(9)
+        #expect(model.flow.address == "https://h/list.m3u")
+        #expect(model.flow.name.isEmpty)
+        #expect(model.flow.tunerCount == 0)
+    }
+}
