@@ -39,16 +39,35 @@ enum LiveTvSettingsVisibility {
     }
 }
 
-/// « Configurer » → Réglages → « TV en direct » (the category, not straight to
-/// the sources), from anywhere: the Settings sub-pages are cleared, the
-/// category picked, then the tab selected — `SeerrArrivalWatcher.openRequests`'
-/// pattern (`SettingsNavCoordinator` is the hoisted sub-navigation).
+/// « Configurer » → Réglages → « TV en direct », then on to the sources with
+/// the setup assistant asked for, from anywhere: the Settings sub-pages are
+/// cleared, the request set (`pendingLiveTvSetup`, AFTER the clear, which
+/// drops it), the category picked — on tvOS the sources list too — then the
+/// tab selected (`SeerrArrivalWatcher.openRequests`' pattern;
+/// `SettingsNavCoordinator` is the hoisted sub-navigation). iOS pushes the
+/// sources from `LiveTvSettingsScreen` on seeing the request; the sources
+/// screen opens the assistant after its first load (`LiveTvSetupArrival`).
 enum LiveTvSettingsRoute {
     @MainActor
     static func open(appState: AppState, settingsNav: SettingsNavCoordinator) {
         settingsNav.closeSubPages()
+        settingsNav.pendingLiveTvSetup = true
+        #if os(tvOS)
+        settingsNav.liveTvSourcesPage = .list
+        #endif
         settingsNav.selectedCategory = .liveTV
         appState.pendingDeepLinkTabId = MenuEntry.settingsID
+    }
+}
+
+/// What the sources screen does with « Configurer »'s request once its first
+/// load is done. The request is taken either way; the assistant opens only
+/// if it was pending, nothing is configured (`AdminLiveTvViewModel.isEmpty`
+/// — a load error is not empty) and the account may manage — something
+/// already configured leaves the user on the sources list. Pure.
+enum LiveTvSetupArrival {
+    nonisolated static func opensAssistant(pending: Bool, isEmpty: Bool, canManage: Bool) -> Bool {
+        pending && isEmpty && canManage
     }
 }
 
@@ -71,14 +90,20 @@ enum LiveTvNoGuideText {
 /// Réglages → « TV en direct » (iOS / iPadOS): « Chaînes favorites » while Live
 /// TV is available, then « Sources et guide » for a manager. A standalone
 /// pushed `View` reading the store and the account itself, so a row appears
-/// the moment `isAvailable` flips (root RULE on pushed destinations). Its two
-/// destinations are inline `NavigationLink`s in a plain `VStack` — no lazy
-/// container, no nested stack.
+/// the moment `isAvailable` flips (root RULE on pushed destinations). In a
+/// plain `VStack` — no lazy container, no nested stack: « Chaînes favorites »
+/// is an inline `NavigationLink`; « Sources et guide » pushes through ONE
+/// state (`showsSources`), which « Configurer »'s pending request drives too
+/// (`SettingsNavCoordinator.pendingLiveTvSetup`, taken by the sources screen).
 struct LiveTvSettingsScreen: View {
     @Environment(AppState.self) private var appState
     @Environment(LiveTvStore.self) private var liveTv
     @Environment(LocalizationManager.self) private var loc
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(SettingsNavCoordinator.self) private var settingsNav
+
+    /// « Sources et guide » is pushed — by the row, or by « Configurer ».
+    @State private var showsSources = false
 
     private var showsDoor: Bool {
         LiveTvSettingsVisibility.showsSourcesDoor(
@@ -107,8 +132,8 @@ struct LiveTvSettingsScreen: View {
                         if showsDoor {
                             // No `ProFeatureAccess`, no badge: the sources are
                             // not a Pro feature (Conflict C3).
-                            NavigationLink {
-                                AdminLiveTvScreen()
+                            Button {
+                                showsSources = true
                             } label: {
                                 row(icon: "antenna.radiowaves.left.and.right",
                                     label: loc.localized("settings.liveTv.sources"))
@@ -125,6 +150,26 @@ struct LiveTvSettingsScreen: View {
         .background(CinemaColor.surface.ignoresSafeArea())
         .navigationTitle(loc.localized("settings.liveTv"))
         .navigationBarTitleDisplayMode(.large)
+        .navigationDestination(isPresented: $showsSources) {
+            AdminLiveTvScreen()
+        }
+        // « Configurer » lands here (pushed by the route) or finds the page
+        // already up: either way it continues to the sources.
+        .onAppear { openSourcesIfAsked() }
+        .onChange(of: settingsNav.pendingLiveTvSetup) { _, pending in
+            if pending { openSourcesIfAsked() }
+        }
+    }
+
+    /// The request goes on to the sources, which take it after their load;
+    /// without the door (no longer a manager) it is dropped here.
+    private func openSourcesIfAsked() {
+        guard settingsNav.pendingLiveTvSetup else { return }
+        if showsDoor {
+            showsSources = true
+        } else {
+            settingsNav.pendingLiveTvSetup = false
+        }
     }
 
     /// `iOSSettingsRow` INSIDE the link's label (DesignSystem RULE), so the

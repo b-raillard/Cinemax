@@ -932,3 +932,71 @@ struct LiveTvSetupTVFixTests {
     }
     #endif
 }
+
+/// « Configurer » on the « TV » tab's empty state: the route lands in
+/// Réglages → « TV en direct » with ONE pending flag, which the sources
+/// screen takes once, after its first load, and turns into the assistant
+/// only while nothing is configured and the account may manage.
+@Suite("Live TV setup: Configure route")
+@MainActor
+struct LiveTvSetupConfigureRouteTests {
+    /// The route only reads `AppState` to ask for the Réglages tab.
+    private func makeApp() -> AppState {
+        let app = AppState(apiClient: MockAPIClient(), keychain: MockKeychain())
+        app.settingsDefaults = .isolatedForTesting()
+        return app
+    }
+
+    @Test func theAssistantOpensOnlyWhenAllThreeHold() {
+        for pending in [false, true] {
+            for isEmpty in [false, true] {
+                for canManage in [false, true] {
+                    let opens = LiveTvSetupArrival.opensAssistant(pending: pending, isEmpty: isEmpty, canManage: canManage)
+                    #expect(opens == (pending && isEmpty && canManage), "\(pending) \(isEmpty) \(canManage)")
+                }
+            }
+        }
+    }
+
+    @Test func configureLeavesTheFlagPending() {
+        let app = makeApp()
+        let nav = SettingsNavCoordinator()
+        LiveTvSettingsRoute.open(appState: app, settingsNav: nav)
+        #expect(nav.pendingLiveTvSetup)
+        #expect(nav.selectedCategory == .liveTV)
+        #expect(app.pendingDeepLinkTabId == MenuEntry.settingsID)
+        #if os(tvOS)
+        // On to the sources list — the assistant is the sources page's own
+        // decision after its load, and the flag alone never holds the bar.
+        #expect(nav.liveTvSourcesPage == .list)
+        #expect(!nav.holdsTabBar)
+        #endif
+    }
+
+    /// Consumed exactly once, whatever the sources screen then decides.
+    @Test func theFlagIsTakenOnce() {
+        let app = makeApp()
+        let nav = SettingsNavCoordinator()
+        #expect(!nav.takePendingLiveTvSetup())
+        LiveTvSettingsRoute.open(appState: app, settingsNav: nav)
+        #expect(nav.takePendingLiveTvSetup())
+        #expect(!nav.pendingLiveTvSetup)
+        #expect(!nav.takePendingLiveTvSetup())
+    }
+
+    /// Another account, a sign-out, or a route elsewhere: the request is gone.
+    @Test func anAccountChangeOrAnotherRouteDropsTheFlag() {
+        let app = makeApp()
+        let nav = SettingsNavCoordinator()
+        LiveTvSettingsRoute.open(appState: app, settingsNav: nav)
+        nav.closeAccountScopedPages()
+        #expect(!nav.pendingLiveTvSetup)
+        #if os(tvOS)
+        #expect(nav.liveTvSourcesPage == nil)
+        #endif
+
+        LiveTvSettingsRoute.open(appState: app, settingsNav: nav)
+        nav.closeSubPages()
+        #expect(!nav.pendingLiveTvSetup)
+    }
+}

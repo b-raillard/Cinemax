@@ -784,9 +784,10 @@ struct LiveTvAbsentState: View {
 /// « Aucun programme » on the TV page, under the hero (no guide, or a guide
 /// that announces nothing right now — the app cannot tell the two apart): what it
 /// means, and for a manager where guides are managed — on iPhone and iPad with
-/// a button that opens Réglages → « TV en direct » (`LiveTvSettingsRoute`,
-/// the empty state's route). Apple TV: text only, nothing focusable added to
-/// the page. Never on an unknown (`LiveTvGuidePresence`).
+/// a button that opens Réglages → « TV en direct » → « Sources et guide »
+/// (`LiveTvSettingsRoute`, the empty state's route: channels being
+/// configured, its setup request is taken without opening the assistant).
+/// Apple TV: text only, nothing focusable added to the page. Never on an unknown (`LiveTvGuidePresence`).
 struct LiveTvNoGuideNote: View {
     @Environment(AppState.self) private var appState
     @Environment(LocalizationManager.self) private var loc

@@ -45,16 +45,50 @@ final class SettingsNavCoordinator {
     /// tvOS bar while this is true and catches up when the replay closes.
     var showsWhatsNewReplay = false
 
+    /// « Configurer » (the « TV » tab's empty state) asked for the Live TV
+    /// setup assistant: set by `LiveTvSettingsRoute.open`, TAKEN once by the
+    /// sources screen after its first load (`takePendingLiveTvSetup` —
+    /// iOS `AdminLiveTvScreen`, tvOS `LiveTvSourcesTVPage`), which opens the
+    /// assistant only while nothing is configured (`LiveTvSetupArrival`).
+    /// Cleared by `closeSubPages()` and `closeAccountScopedPages()`. Never
+    /// holds the tvOS bar: only the open assistant does (`holdsTabBar`).
+    var pendingLiveTvSetup = false
+
+    /// The pending request, cleared — `true` once per « Configurer ». Writes
+    /// nothing when there is none (an `@Observable` write always notifies).
+    func takePendingLiveTvSetup() -> Bool {
+        guard pendingLiveTvSetup else { return false }
+        pendingLiveTvSetup = false
+        return true
+    }
+
+    /// Another account became active, or the user signed in / out
+    /// (`AppNavigation`'s handlers, both platforms; also the tvOS Settings
+    /// layout): a pending « Configurer » is dropped and, on tvOS, the sources
+    /// page is closed — its list, and an id a removal would send, belonged to
+    /// the previous account (possibly another server). Demandes does the
+    /// same for its pages (`RequestsSettingsScreen`). The coordinator
+    /// outlives a sign-out, and an assistant left open would otherwise hold
+    /// the next session's bar (`holdsTabBar`).
+    func closeAccountScopedPages() {
+        pendingLiveTvSetup = false
+        #if os(tvOS)
+        liveTvSourcesPage = nil
+        #endif
+    }
+
     /// Closes every Réglages sub-page — Interface sub-page, app-icon page,
-    /// Demandes pages, the tvOS sources page — so a route can land on a
-    /// category (`LiveTvSettingsRoute.open`, `SeerrArrivalWatcher
-    /// .openRequests`). ONE place, so the next sub-page cannot be forgotten
-    /// by one of them.
+    /// Demandes pages, the tvOS sources page — and drops a pending
+    /// « Configurer », so a route can land on a category
+    /// (`LiveTvSettingsRoute.open`, which sets its flag AFTER this,
+    /// `SeerrArrivalWatcher.openRequests`). ONE place, so the next sub-page
+    /// cannot be forgotten by one of them.
     func closeSubPages() {
         selectedInterfaceSub = nil
         showsAppIconPage = false
         requestsUserId = nil
         requestsPage = nil
+        pendingLiveTvSetup = false
         #if os(tvOS)
         liveTvSourcesPage = nil
         #endif
@@ -71,10 +105,12 @@ final class SettingsNavCoordinator {
     }
 
     #if os(tvOS)
-    /// tvOS: TV en direct → the sources page (`.list`), then its add form
-    /// (`.add`), drawn in place. Closed by Menu or the « ‹ TV en direct » row
-    /// one level at a time — form, list, then the category; iOS pushes
-    /// `AdminLiveTvScreen` instead.
+    /// tvOS: TV en direct → the sources page (`.list`), then its forms
+    /// (`.add`, `.addGuide`) or the setup assistant (`.setup`), drawn in
+    /// place. Closed by Menu or the « ‹ TV en direct » row one level at a
+    /// time — form / assistant, list, then the category; iOS pushes
+    /// `AdminLiveTvScreen` instead. « Configurer » lands on `.list`
+    /// (`LiveTvSettingsRoute.open`).
     var liveTvSourcesPage: LiveTvSourcesTVPage.Page?
 
     /// The setup assistant's own back step (`LiveTvSetupTVBack`), handed in
@@ -116,16 +152,6 @@ final class SettingsNavCoordinator {
         Self.holdsTabBar(replayingWhatsNew: showsWhatsNewReplay, liveTvSourcesPage: liveTvSourcesPage)
     }
 
-    /// Another account became active (`AppState.activeAccountKey`): the
-    /// sources page is closed — its list, and an id a removal would send,
-    /// belonged to the previous account (possibly another server). Demandes
-    /// does the same for its pages (`RequestsSettingsScreen`). Called by the
-    /// tvOS Settings layout AND by `AppNavigation`'s account / sign-in
-    /// handlers: the coordinator outlives a sign-out, and an assistant left
-    /// open would otherwise hold the next session's bar (`holdsTabBar`).
-    func closeAccountScopedPages() {
-        liveTvSourcesPage = nil
-    }
     #endif
 
     init() {}

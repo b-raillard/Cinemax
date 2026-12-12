@@ -21,6 +21,8 @@ struct AdminLiveTvScreen: View {
     @Environment(LiveTvStore.self) private var liveTv
     /// Whether the bar holds « TV » — the post-add note names it, or the menu.
     @Environment(MenuConfigStore.self) private var menuConfig
+    /// « Configurer »'s request (`pendingLiveTvSetup`), taken after the load.
+    @Environment(SettingsNavCoordinator.self) private var settingsNav
 
     @State private var viewModel = AdminLiveTvViewModel()
 
@@ -76,10 +78,15 @@ struct AdminLiveTvScreen: View {
             } else if !viewModel.guideMonitor.isWatching {
                 await viewModel.followGuideRefresh(.resume, using: appState.apiClient)
             }
+            takeConfigureRequest()
             // The status line under the guides reads the store: brought up
             // to date once (two cheap cached reads, never the mapping options).
             await liveTv.refresh(using: appState)
             await liveTv.refreshAiring(using: appState)
+        }
+        // A « Configurer » made while this screen is already up.
+        .onChange(of: settingsNav.pendingLiveTvSetup) { _, pending in
+            if pending { takeConfigureRequest() }
         }
         .sheet(isPresented: $viewModel.showAddSheet) {
             AdminLiveTvAddSheet(viewModel: viewModel) {
@@ -117,6 +124,17 @@ struct AdminLiveTvScreen: View {
             }
         } message: { source in
             Text(AdminLiveTvViewModel.removalMessage(for: source, loc: loc))
+        }
+    }
+
+    /// « Configurer »'s request, once the first load is done: taken whatever
+    /// the answer, the assistant opened only while nothing is configured.
+    private func takeConfigureRequest() {
+        guard !viewModel.isLoading else { return }
+        let pending = settingsNav.takePendingLiveTvSetup()
+        let canManage = AdminLiveTvViewModel.canManage(LiveTvStore.currentPolicy(appState))
+        if LiveTvSetupArrival.opensAssistant(pending: pending, isEmpty: viewModel.isEmpty, canManage: canManage) {
+            viewModel.beginSetup()
         }
     }
 

@@ -1948,7 +1948,8 @@ struct LiveTvStatusTests {
 
 /// « Configurer » (the « TV » page's absent state) → Réglages → « TV en
 /// direct »: the route closes every deeper Réglages page — through the one
-/// shared `closeSubPages()` — opens the category, never the sources page,
+/// shared `closeSubPages()` — opens the category with the setup request
+/// pending (tvOS: on the sources list, the assistant is that page's call),
 /// and asks for the Réglages tab.
 @Suite("Live TV settings route")
 @MainActor
@@ -1971,8 +1972,10 @@ struct LiveTvSettingsRouteTests {
         #expect(!nav.showsAppIconPage)
         #expect(nav.requestsUserId == nil)
         #expect(nav.requestsPage == nil)
+        #expect(nav.pendingLiveTvSetup)
         #if os(tvOS)
-        #expect(nav.liveTvSourcesPage == nil)
+        // The open form is closed: the route lands on the list, never deeper.
+        #expect(nav.liveTvSourcesPage == .list)
         #endif
         #expect(app.pendingDeepLinkTabId == MenuEntry.settingsID)
     }

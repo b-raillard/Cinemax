@@ -5,8 +5,9 @@ import CinemaxKit
 
 /// « Configurer la TV » on iPhone and iPad: the setup assistant's three
 /// steps (channels → guide → summary) and its end page, one page per
-/// `LiveTvSetupFlow.Step` in a sheet. Offered from the sources screen's empty
-/// state only (`AdminLiveTvViewModel.beginSetup`). The logic is
+/// `LiveTvSetupFlow.Step` in a sheet. Offered only while nothing is
+/// configured (`AdminLiveTvViewModel.beginSetup`): the sources screen's empty
+/// state, and « Configurer » on the « TV » tab (`LiveTvSetupArrival`). The logic is
 /// `LiveTvSetupModel`; the adds are the view model's own entry points. An
 /// address is SHOWN only through the flow's masked summary lines — never in
 /// a label, a log or an accessibility string.
