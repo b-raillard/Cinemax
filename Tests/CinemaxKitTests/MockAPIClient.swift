@@ -545,6 +545,10 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     /// Thrown by `addLiveTvM3USource` only (the list itself still loads).
     var addLiveTvSourceError: Error?
     private(set) var addedLiveTvSources: [(url: String, name: String?, tunerCount: Int)] = []
+    /// When set, `addLiveTvM3USource` records the add, then suspends here.
+    var addLiveTvSourceGate: TestLatch?
+    /// When set, `addLiveTvXmltvGuide` records the add, then suspends here.
+    var addLiveTvGuideGate: TestLatch?
     private(set) var removedLiveTvSourceIds: [String] = []
     private(set) var startedTaskIds: [String] = []
 
@@ -561,6 +565,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
                 id: UUID().uuidString, kind: .m3u, url: url, friendlyName: name, tunerCount: tunerCount
             ))
         }
+        if let addLiveTvSourceGate { await addLiveTvSourceGate.wait() }
     }
     func removeLiveTvSource(id: String) async throws {
         if shouldThrow { throw stubbedError }
@@ -604,12 +609,14 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     func addLiveTvXmltvGuide(url: String) async throws -> LiveTvGuide {
         if shouldThrow { throw stubbedError }
         if let addLiveTvGuideError { throw addLiveTvGuideError }
-        return recordLock.withLock {
+        let guide = recordLock.withLock {
             addedLiveTvGuideURLs.append(url)
             let guide = LiveTvGuide(id: "guide-\(addedLiveTvGuideURLs.count)", type: "xmltv", path: url)
             stubbedLiveTvGuides.append(guide)
             return guide
         }
+        if let addLiveTvGuideGate { await addLiveTvGuideGate.wait() }
+        return guide
     }
     /// Thrown by `removeLiveTvGuide` only.
     var removeLiveTvGuideError: Error?

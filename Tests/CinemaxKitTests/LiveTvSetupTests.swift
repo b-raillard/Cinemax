@@ -318,6 +318,9 @@ struct LiveTvSetupFlowTests {
         for line in [flow.summaryAddress(), flow.summaryGuideAddress() ?? ""] {
             #expect(!line.contains("p@"))
             #expect(!line.contains("password"))
+            #expect(!line.contains("username"))
+            #expect(!line.contains("?"))
+            #expect(line.contains("host"))
         }
         flow.guideChoice = .none
         #expect(flow.summaryGuideAddress() == nil)
@@ -518,6 +521,89 @@ struct LiveTvSetupModelTests {
         #expect(model.flow.address == "https://h/list.m3u")
         #expect(model.flow.name.isEmpty)
         #expect(model.flow.tunerCount == 0)
+    }
+
+    @Test func nothingMovesWhileTheAddRuns() async {
+        let api = MockAPIClient()
+        let sourceGate = TestLatch()
+        let guideGate = TestLatch()
+        api.addLiveTvSourceGate = sourceGate
+        api.addLiveTvGuideGate = guideGate
+        let model = model()
+        await onSummary(model)
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        let run = Task { await model.addEverything(viewModel: viewModel, using: api, loc: loc) }
+        #expect(await eventually { api.addedLiveTvSources.count == 1 })
+        #expect(model.isAdding)
+        // Every mutator is ignored while the source call is suspended.
+        model.back()
+        model.setGuideAddress("https://other/z.xml")
+        model.setAddress("https://other/list.m3u")
+        model.chooseGuide(.none)
+        model.continueWithoutGuide()
+        model.continueFromChannels(loc: loc)
+        #expect(model.flow.step == .summary)
+        #expect(model.flow.guideChoice == .address)
+        #expect(model.flow.address == "https://h/list.m3u")
+        sourceGate.open()
+        #expect(await eventually { api.addedLiveTvGuideURLs.count == 1 })
+        model.back()
+        #expect(model.flow.step == .summary)
+        guideGate.open()
+        await run.value
+        #expect(api.addedLiveTvGuideURLs == ["https://g/x.xml"])
+        #expect(model.flow.result == .complete)
+        #expect(model.flow.step == .done)
+        #expect(!model.isAdding)
+    }
+
+    @Test func aRetryStartsWithoutTheStaleResultOrErrors() async {
+        let api = MockAPIClient()
+        api.guideChannelsError = JellyfinError.liveTvGuideUnreadable
+        let model = model()
+        await onSummary(model)
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        await model.addEverything(viewModel: viewModel, using: api, loc: loc)
+        #expect(model.flow.result != nil)
+        let gate = TestLatch()
+        api.addLiveTvGuideGate = gate
+        api.guideChannelsError = nil
+        let run = Task { await model.addEverything(viewModel: viewModel, using: api, loc: loc) }
+        #expect(await eventually { api.addedLiveTvGuideURLs.count == 2 })
+        #expect(model.flow.result == nil)
+        gate.open()
+        await run.value
+        #expect(model.flow.result == .complete)
+    }
+
+    @Test func aSourceTheServerCalledInvalidReturnsToChannels() async {
+        // Reachable through the public API: the address is editable on the
+        // guide step, after the channels step validated it.
+        let api = MockAPIClient()
+        let model = model()
+        await onGuide(model)
+        model.setAddress("ftp://nope")
+        model.setGuideAddress("https://g/x.xml")
+        model.chooseGuide(.address)
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        await model.addEverything(viewModel: viewModel, using: api, loc: loc)
+        #expect(model.flow.step == .channels)
+        #expect(model.addressProblem == .unsupported)
+        #expect(api.addedLiveTvSources.isEmpty)
+    }
+
+    @Test func aGuideTheServerCalledInvalidReturnsToTheGuideStep() async {
+        let api = MockAPIClient()
+        let model = model()
+        await onSummary(model)
+        model.setGuideAddress("ftp://nope")
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        await model.addEverything(viewModel: viewModel, using: api, loc: loc)
+        #expect(model.flow.step == .guide)
+        #expect(model.guideAddressProblem == .unsupported)
+        #expect(model.flow.result == nil)
+        #expect(api.addedLiveTvGuideURLs.isEmpty)
+        #expect(api.addedLiveTvSources.count == 1)
     }
 }
 

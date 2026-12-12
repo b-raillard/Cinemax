@@ -85,6 +85,9 @@ struct LiveTvSetupFlow: Equatable {
 
     mutating func sourceWasAdded() { sourceAdded = true }
 
+    /// A new add starts: a partial result from the previous try is stale.
+    mutating func addStarted() { result = nil }
+
     mutating func sourceWasRefused() {
         step = .channels
         verdict = nil
@@ -144,7 +147,7 @@ final class LiveTvSetupModel {
     }
 
     func setAddress(_ value: String) {
-        guard !flow.sourceAdded else { return }
+        guard !isAdding, !flow.sourceAdded else { return }
         flow.address = value
         flow.verdict = nil
         addressProblem = nil
@@ -152,23 +155,24 @@ final class LiveTvSetupModel {
     }
 
     func setName(_ value: String) {
-        guard !flow.sourceAdded else { return }
+        guard !isAdding, !flow.sourceAdded else { return }
         flow.name = value
     }
 
     func setTunerCount(_ value: Int) {
-        guard !flow.sourceAdded else { return }
+        guard !isAdding, !flow.sourceAdded else { return }
         flow.tunerCount = value
     }
 
     func setGuideAddress(_ value: String) {
+        guard !isAdding else { return }
         flow.guideAddress = value
         flow.guideWasFoundInList = false
         guideAddressProblem = nil
     }
 
     func continueFromChannels(loc: LocalizationManager) {
-        guard !isChecking, flow.step == .channels else { return }
+        guard !isChecking, !isAdding, flow.step == .channels else { return }
         let address: String
         switch LiveTvSourceAddress.validated(flow.address) {
         case .success(let value): address = value
@@ -192,6 +196,7 @@ final class LiveTvSetupModel {
     }
 
     func chooseGuide(_ choice: LiveTvSetupFlow.GuideChoice) {
+        guard !isAdding else { return }
         if choice == .address {
             switch LiveTvSourceAddress.validated(flow.guideAddress) {
             case .success: guideAddressProblem = nil
@@ -205,6 +210,7 @@ final class LiveTvSetupModel {
     }
 
     func back() {
+        guard !isAdding else { return }
         cancelCheck()
         flow.back()
     }
@@ -221,7 +227,12 @@ final class LiveTvSetupModel {
         guard !isAdding, flow.step == .summary else { return }
         isAdding = true
         defer { isAdding = false }
+        flow.addStarted()
+        listError = nil
+        guideAddressProblem = nil
         let work = flow.pendingWork
+        // Captured before the first await: what the summary showed is what is sent.
+        let guideAddress = flow.guideAddress
         if work.addSource {
             let outcome = await viewModel.addSource(address: flow.address, name: flow.name,
                                                     tunerCount: flow.tunerCount, using: apiClient, loc: loc)
@@ -242,7 +253,7 @@ final class LiveTvSetupModel {
             flow.finished(.channelsOnly)
             return
         }
-        switch await viewModel.addGuide(address: flow.guideAddress, using: apiClient, loc: loc) {
+        switch await viewModel.addGuide(address: guideAddress, using: apiClient, loc: loc) {
         case .added:
             flow.finished(.complete)
         case .failed(let message, let stillListed):
@@ -255,6 +266,7 @@ final class LiveTvSetupModel {
 
     /// After `.guideFailed`: keep the list, drop the guide.
     func continueWithoutGuide() {
+        guard !isAdding else { return }
         flow.finished(.channelsOnly)
     }
 }
