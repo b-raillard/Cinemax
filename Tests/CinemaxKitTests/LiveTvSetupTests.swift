@@ -713,3 +713,38 @@ struct LiveTvSetupTextsTests {
         #expect(LiveTvSetupFlow.Step.done.number == nil)
     }
 }
+
+@Suite("Live TV setup: leaving the sheet")
+@MainActor
+struct LiveTvSetupDismissTests {
+    /// Same rule as the sibling forms: a swipe never throws away what was
+    /// typed, nor leaves an add running — and the done page always closes.
+    @Test func swipeIsRefusedOnceTypedOrWhileAdding() {
+        var flow = LiveTvSetupFlow()
+        #expect(!flow.refusesSwipeDismiss(isAdding: false))
+        #expect(flow.refusesSwipeDismiss(isAdding: true))
+        flow.address = "/config/livetv/a.m3u"
+        #expect(flow.refusesSwipeDismiss(isAdding: false))
+        flow.address = ""
+        flow.name = "Box"
+        #expect(flow.refusesSwipeDismiss(isAdding: false))
+        flow.name = ""
+        flow.guideAddress = "/g.xml"
+        #expect(flow.refusesSwipeDismiss(isAdding: false))
+        flow.channelsChecked(.serverWillCheck(guideAddress: nil))
+        flow.guideChosen(.address)
+        flow.sourceWasAdded()
+        flow.finished(.complete)
+        #expect(flow.step == .done)
+        #expect(!flow.refusesSwipeDismiss(isAdding: false))
+    }
+
+    /// English follows the area's American « program » (`admin.liveTv.guide.*`).
+    @Test func englishSaysProgram() {
+        let en = Bundle.localizedBundle(for: "en")
+        for key in LiveTvSetupTextsTests.keys {
+            let value = en.localizedString(forKey: key, value: nil, table: nil)
+            #expect(!value.lowercased().contains("programme"), "\(key): \(value)")
+        }
+    }
+}

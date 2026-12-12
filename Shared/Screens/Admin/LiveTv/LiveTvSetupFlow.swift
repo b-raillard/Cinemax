@@ -115,6 +115,14 @@ struct LiveTvSetupFlow: Equatable {
         return work.addGuide ? "admin.liveTv.setup.addGuideOnly" : "admin.liveTv.setup.partial.continue"
     }
 
+    /// Whether a swipe down may NOT close the assistant: while an add runs,
+    /// or once anything is typed (the sibling forms' rule) — never on the
+    /// done page. « Annuler » stays the way out (disabled only while adding).
+    func refusesSwipeDismiss(isAdding: Bool) -> Bool {
+        guard step != .done else { return false }
+        return isAdding || !address.isEmpty || !name.isEmpty || !guideAddress.isEmpty
+    }
+
     /// The summary's lines, addresses masked through `displayed`.
     func summaryAddress() -> String {
         LiveTvSourceAddress.displayed(address.trimmingCharacters(in: .whitespacesAndNewlines))

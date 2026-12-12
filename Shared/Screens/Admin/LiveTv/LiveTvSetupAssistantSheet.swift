@@ -61,14 +61,23 @@ struct LiveTvSetupAssistantSheet: View {
                 }
                 if model.flow.step != .done {
                     ToolbarItem(placement: .topBarTrailing) {
+                        // Disabled, not hidden, while the add runs: the bar
+                        // does not jump, and the assistant cannot be left
+                        // mid-add (its outcome would land nowhere).
+                        // The explicit colour hides the system's disabled
+                        // dimming (seen on device): dim it by hand.
                         Button(loc.localized("action.cancel")) { dismiss() }
                             .foregroundStyle(CinemaColor.onSurfaceVariant)
+                            .opacity(model.isAdding ? 0.4 : 1)
+                            .disabled(model.isAdding)
                     }
                 }
             }
         }
         .presentationDetents([.large])
-        .interactiveDismissDisabled(model.isAdding)
+        // As the sibling forms: a swipe never throws away what was typed, nor
+        // leaves an add running.
+        .interactiveDismissDisabled(model.flow.refusesSwipeDismiss(isAdding: model.isAdding))
         // Every way out (« Annuler », « Terminé », a swipe): the list read stops.
         .onDisappear { model.cancel() }
     }
@@ -292,7 +301,7 @@ struct LiveTvSetupAssistantSheet: View {
         iOSSettingsRow {
             HStack(alignment: .top, spacing: CinemaSpacing.spacing3) {
                 iOSRowIcon(systemName: icon, color: themeManager.accent)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
                     Text(caption)
                         .font(CinemaFont.dynamicLabel(.small))
                         .foregroundStyle(CinemaColor.onSurfaceVariant)
@@ -324,12 +333,12 @@ struct LiveTvSetupAssistantSheet: View {
                     .font(CinemaFont.dynamicLabel(.large))
                     .foregroundStyle(CinemaColor.onSurface)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
                 Text(message)
                     .font(CinemaFont.dynamicLabel(.medium))
                     .foregroundStyle(CinemaColor.error)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .accessibilityElement(children: .combine)
             CinemaButton(title: loc.localized("action.retry"), style: .accent) {
                 addEverything()
             }
