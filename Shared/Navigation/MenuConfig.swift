@@ -412,13 +412,18 @@ enum MenuTabPolicy {
         return tabIDs.contains(MenuEntry.homeID) ? MenuEntry.homeID : first
     }
 
-    /// The tvOS `TabView`'s identity: the ordered tab ids. Any change of the
-    /// set or its order builds a new bar instead of letting UIKit reuse its
-    /// hosting controllers by position (which left the selection pill on
-    /// the wrong tab and focus dead — `MainTabView.tvTabLayout`); the same
-    /// tabs keep the same bar.
-    nonisolated static func tvBarIdentity(_ tabIDs: [String]) -> String {
-        tabIDs.joined(separator: "|")
+    /// Whether a change of the tvOS bar's tabs moves the index of the tab
+    /// that is selected once the change is applied (`selection(after:in:)`
+    /// — a removed selection falls back to Accueil / the first tab). UIKit
+    /// reuses the bar's hosting controllers by POSITION, so a moved selected
+    /// index leaves the pill on the controller that was shown and focus dead
+    /// (probe logs, 12/12): `MainTabView` rebuilds the bar exactly then, and
+    /// keeps it otherwise (« TV » appended after launch must not reload
+    /// Accueil).
+    nonisolated static func selectedIndexMoved(old: [String], new: [String], selected: String) -> Bool {
+        let target = selection(after: selected, in: new)
+        guard let newIndex = new.firstIndex(of: target) else { return false }
+        return old.firstIndex(of: target) != newIndex
     }
 }
 

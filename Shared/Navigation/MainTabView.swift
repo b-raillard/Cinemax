@@ -66,6 +66,10 @@ struct MainTabView: View {
     /// clean back-out, which the user reads as the control doing nothing.
     @State private var displayedTabs: [ResolvedTab] = []
 
+    /// The tvOS `TabView`'s identity, bumped when the selected tab's index
+    /// moves (`tvTabLayout`).
+    @State private var barGeneration = 0
+
     @State private var playerCoordinator = VideoPlayerCoordinator()
 
     /// Knows what the Menu button should undo in each tab. See
@@ -436,7 +440,9 @@ struct MainTabView: View {
     // its `selectedCategory`/`selectedInterfaceSub`, dumping the user
     // back to the Settings landing (or rendering a transient empty
     // page). The newer `Tab(value:)` builds an identity off the `value`
-    // and survives collection mutations cleanly.
+    // and survives collection mutations cleanly — except that UIKit still
+    // hands its hosting controllers out by POSITION, so a change that moves
+    // the SELECTED tab's index rebuilds the bar (`barGeneration`).
 
     #if os(tvOS)
     @ViewBuilder
@@ -464,14 +470,17 @@ struct MainTabView: View {
                 }
             }
         }
-        // A new tab SET is a new bar (`MenuTabPolicy.tvBarIdentity`). In
-        // place, UIKit reuses the hosting controllers by POSITION: « TV »
-        // inserted before Réglages took Recherche's controller, Recherche
-        // took the one on screen, Réglages got a new one at the end — the
-        // selection index said Réglages, the pill stayed on the controller
-        // shown (« Recherche ») and focus requests went nowhere until
-        // relaunch (probe logs, Apple TV simulator, 12/12).
-        .id(MenuTabPolicy.tvBarIdentity(tabs.map(\.id)))
+        // Rebuilt only when the SELECTED tab's index moves
+        // (`MenuTabPolicy.selectedIndexMoved`, `barGeneration`). In place,
+        // UIKit reuses the hosting controllers by POSITION: « TV » inserted
+        // before Réglages took Recherche's controller, Recherche took the one
+        // on screen, Réglages got a new one at the end — the selection index
+        // said Réglages, the pill stayed on the controller shown
+        // (« Recherche ») and focus requests went nowhere until relaunch
+        // (probe logs, Apple TV simulator, 12/12). Any other change keeps the
+        // bar: « TV » arriving after launch, Accueil selected, must not
+        // rebuild Accueil (a second home load, measured).
+        .id(barGeneration)
         // tvOS has no SwiftUI `.badge`: the value goes on the bar's item.
         .background(TabBarBadgeTint(color: UIColor(themeManager.accentContainer),
                                     ink: UIColor(themeManager.onAccentContainer),
@@ -513,7 +522,13 @@ struct MainTabView: View {
         .onExitCommand(perform: tvExitCommand)
         // The selected tab left the bar (« TV » when Live TV goes away):
         // back to Accueil, else the first tab — never a selection naming no tab.
-        .onChange(of: tabs) { _, new in repairSelection(in: new) }
+        .onChange(of: tabs) { old, new in
+            // Before the repair: the decision reads the selection it makes.
+            if MenuTabPolicy.selectedIndexMoved(old: old.map(\.id), new: new.map(\.id), selected: selectedTabID) {
+                barGeneration &+= 1
+            }
+            repairSelection(in: new)
+        }
     }
 
     /// The avatar is offered to every tier (spec 2026-10-20): free lists the

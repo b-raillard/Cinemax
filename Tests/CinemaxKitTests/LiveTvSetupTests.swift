@@ -885,14 +885,26 @@ struct LiveTvSetupTVFixTests {
         #expect(closes == 1)
     }
 
-    /// The tvOS bar's identity: the same tabs keep the bar, any insertion or
-    /// reorder builds a new one (UIKit reused its controllers by position).
-    @Test func tvBarIdentityFollowsTheOrderedSet() {
+    /// The tvOS bar is rebuilt only when the selected tab's index moves
+    /// (UIKit reuses its controllers by position).
+    @Test func barRebuildsOnlyWhenTheSelectedIndexMoves() {
         let five = ["home", "movies", "tvShows", "search", "settings"]
         let six = ["home", "movies", "tvShows", "livetv", "search", "settings"]
-        #expect(MenuTabPolicy.tvBarIdentity(five) == MenuTabPolicy.tvBarIdentity(five))
-        #expect(MenuTabPolicy.tvBarIdentity(five) != MenuTabPolicy.tvBarIdentity(six))
-        #expect(MenuTabPolicy.tvBarIdentity(["a", "b"]) != MenuTabPolicy.tvBarIdentity(["b", "a"]))
+        // Inserted before the selected tab: it moves.
+        #expect(MenuTabPolicy.selectedIndexMoved(old: five, new: six, selected: "settings"))
+        // Accueil selected, « TV » arriving after launch: it does not move.
+        #expect(!MenuTabPolicy.selectedIndexMoved(old: five, new: six, selected: "home"))
+        // Appended after the selected tab: it does not move.
+        #expect(!MenuTabPolicy.selectedIndexMoved(old: five, new: five + ["extra"], selected: "settings"))
+        // Nothing changed.
+        #expect(!MenuTabPolicy.selectedIndexMoved(old: six, new: six, selected: "livetv"))
+        // A tab removed before the selected one: it moves.
+        #expect(MenuTabPolicy.selectedIndexMoved(old: six, new: five, selected: "settings"))
+        // The selected tab removed: the selection falls back to Accueil, which stays.
+        #expect(!MenuTabPolicy.selectedIndexMoved(old: six, new: five, selected: "livetv"))
+        // … unless Accueil itself moved (or is gone and the first tab moved).
+        #expect(MenuTabPolicy.selectedIndexMoved(old: ["a", "home", "x"], new: ["home", "b"], selected: "x"))
+        #expect(MenuTabPolicy.selectedIndexMoved(old: ["a", "b", "x"], new: ["b", "c"], selected: "x"))
     }
 
     #if os(tvOS)
