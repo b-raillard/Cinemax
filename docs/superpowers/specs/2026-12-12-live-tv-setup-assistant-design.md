@@ -100,8 +100,23 @@ File layout, view decomposition, exact strings (fr/en/de, counts through `loc.co
 2. **QR link: a custom scheme, spelled `jellyglass://`**, not `cinemax://` — the owner wants the product name. `jellyglass` is ADDED to `CFBundleURLSchemes` beside `cinemax` (iOS and tvOS); `cinemax://` stays, the widgets, the Top Shelf and the Control Center control emit it. `DeepLinkRoute` reads both schemes the same way. No Universal Link in the first version.
 3. **Build order: the assistant on the three devices first (lot 1), the QR shortcut in a second lot.** The `jellyglass` scheme ships with lot 2.
 
-## Not measured yet (to verify on the bench before promising)
+## Calls made after the builder check (12/12) — mine, for the owner to check
 
-- Tuner add / validation behaviour on Jellyfin 12.
-- Whether the mapping options list a just-added list's channels at once (else « Tout ajouter » links nothing until the automatic re-link).
+- **« Nothing configured »** = no source AND no guide (`AdminLiveTvViewModel.isEmpty`). A guide left without a source is not a first setup: the existing forms serve it.
+- **State owner**: the assistant's state lives with the sources screen / page that presents it (its `AdminLiveTvViewModel`), not in a hoisted store. « Configurer » carries ONE pending flag on `SettingsNavCoordinator`; the sources screen consumes it after its first load and opens the assistant only if still nothing is configured.
+- **After the list is added, it is never added twice.** The flow remembers it: going back from the summary reaches the guide step only, the channels step is locked, and the main button redoes the guide alone. Closing the assistant at that point leaves the ordinary sources list, which shows the source.
+- **Guide « saved but unreadable and still listed »** (the rollback failed): no blind retry — the assistant says so and ends on the sources list, where the guide can be removed.
+- **Device-side read limits**: a dedicated ephemeral `URLSession` (no cache, no cookies, none of the Jellyfin client's headers or token), streamed line by line, capped at 8 MiB and 10 s, cancelled on leaving the step, the address never logged.
+- **Verdicts**: only a body that WAS read and is not a list (no `#EXTM3U`, no `#EXTINF`) is an error under the field. Everything else the device cannot settle — a server path, transport security, a timeout, the cap, any non-2xx status — is « Le serveur vérifiera la liste à l'ajout ». A count is shown only for a list read to its end.
+- **Guide header**: `url-tvg` or `x-tvg-url` on the `#EXTM3U` line; the first comma-separated value that is an `http(s)` address; anything else is dropped silently.
+- **Seam**: `AdminLiveTvViewModel` gains parameterised entry points returning an outcome; the existing drafts-based `add()` / `addGuide()` call them, their behaviour unchanged.
+
+## Measured on the bench (12/12, Jellyfin 10.11, three runs)
+
+- Tuner add, guide add and the mapping read chained with no wait: the mapping options list the new tuner's channels at once (54–112 ms). **« Tout ajouter » needs no wait before linking.**
+- The channel list itself shows them 2–4 s later; channels sharing one stream address are merged there (hence « unique stream addresses » for the count).
+
+## Not measured yet
+
+- The same chain on Jellyfin 12 (the owner's server is 12.4; the local 12 bench was not running).
 - Whether the owner's own list carries a guide header.
