@@ -1,6 +1,6 @@
 # Live TV setup assistant — design
 
-Status: DRAFT, awaiting the owner's approval (2026-12-12). Nothing is built.
+Status: APPROVED by the owner on 2026-12-12 (the three questions answered, see the end). Nothing is built.
 Parent spec: `2026-11-26-live-tv-design.md`. Rules: `docs/rules/live-tv.md`, `Shared/Screens/Settings/CLAUDE.md`.
 
 ## Intent
@@ -81,7 +81,7 @@ The add, rollback, linking and refresh-watch logic is the existing `AdminLiveTvV
 ### QR shortcut (Apple TV, optional)
 
 - Shown on step 1 of the Apple TV assistant: « Configurer depuis l'iPhone », with the QR beside the address field — the field stays usable.
-- Payload: a link carrying only the Jellyfin server id. Nothing secret.
+- Payload: a `jellyglass://` link carrying only the Jellyfin server id. Nothing secret.
 - On the iPhone: same server and manager → the assistant opens; server known but not active → offer to switch; unknown server or signed out → « Connectez-vous d'abord à ce serveur »; not a manager → « Réservé à un administrateur ».
 - The TV follows by polling the source list every 5 s while the QR is on screen; when a new source appears it joins the guide-refresh follow-up and refreshes Live TV availability, and the TV tab appears by itself.
 - Seen by Live TV managers only (my call).
@@ -94,11 +94,11 @@ The M3U probe (header, unique count, « not a list »), whether the device may a
 
 File layout, view decomposition, exact strings (fr/en/de, counts through `loc.counted`), animation, how the polling is cancelled.
 
-## Open questions for the owner
+## Owner's answers (12/12)
 
-1. May the app download the list itself to count channels and read its guide header (never stored, never played)? Recommended: yes. Without it there is no « N chaînes trouvées » before the end and no pre-filled guide.
-2. QR link: `cinemax://` (works only if JellyGlass is installed on the phone, no web work) or a Universal Link (works from the Camera with a fallback page, needs the website repository changed)? Recommended: `cinemax://` for the first version.
-3. Build order: assistant on the three devices first, QR in a second lot? Recommended: yes.
+1. **The app may download the list itself** to count channels and read its guide header (never stored, never played). It happens in ONE case only: an administrator typed that address in the assistant and pressed « Continuer ». The app ships no list, suggests none, and reads nothing in the background.
+2. **QR link: a custom scheme, spelled `jellyglass://`**, not `cinemax://` — the owner wants the product name. `jellyglass` is ADDED to `CFBundleURLSchemes` beside `cinemax` (iOS and tvOS); `cinemax://` stays, the widgets, the Top Shelf and the Control Center control emit it. `DeepLinkRoute` reads both schemes the same way. No Universal Link in the first version.
+3. **Build order: the assistant on the three devices first (lot 1), the QR shortcut in a second lot.** The `jellyglass` scheme ships with lot 2.
 
 ## Not measured yet (to verify on the bench before promising)
 
