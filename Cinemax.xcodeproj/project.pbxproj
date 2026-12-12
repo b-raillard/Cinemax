@@ -394,6 +394,7 @@
 		6691D8A7ED260511D2FB9787 /* ServerRouteControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF9E460D071984F8E70D96C7 /* ServerRouteControllerTests.swift */; };
 		678B66EB5262DC4569DD47E5 /* RemotePlaystateRouterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1330270587AFAB19C600176 /* RemotePlaystateRouterTests.swift */; };
 		67ED44E95613EB7B1F5836D7 /* AdminPlaybackScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54C56CCEB123ABB29AC4D2A8 /* AdminPlaybackScreen.swift */; };
+		67F08456BB9D319A44C0E0A0 /* LiveTvSetupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E98DEF5F3A953FAE907C96 /* LiveTvSetupTests.swift */; };
 		68A6C69AD81208E75BA03CF8 /* UserSwitchSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BF66FBCB52822C36CFD91DA /* UserSwitchSheet.swift */; };
 		68AA55262737A0C2563E1414 /* LiveSessionsRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D2A9F35E1D6BEA91DE6A5B4 /* LiveSessionsRow.swift */; };
 		68FC8177202CADE3F7AEBF47 /* AdminApiKeysScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFF999321A455C6A950736CB /* AdminApiKeysScreen.swift */; };
@@ -567,6 +568,7 @@
 		9A6BE918F96E5D36D1C8DC2E /* EntitlementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69EE4D05EC75A6AA1F33A881 /* EntitlementTests.swift */; };
 		9AB08738EE4C60C7A871FFEE /* AdminLiveTvViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 018A440C89584AF5EB4382D6 /* AdminLiveTvViewModel.swift */; };
 		9ABEEB2E98605AD1D8F6E8FE /* WhatsNewScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2772DBD47739359C36962BA8 /* WhatsNewScreen.swift */; };
+		9AC609E7149A8445C5086126 /* LiveTvSetupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E98DEF5F3A953FAE907C96 /* LiveTvSetupTests.swift */; };
 		9ADB93CF96FC56519CD58D62 /* AdminDevicesScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 410E2B368E14B0EE19701528 /* AdminDevicesScreen.swift */; };
 		9ADBA99599754516A75FD17F /* ProPurchaseBlock.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC8F55391E442C62C07CA0BE /* ProPurchaseBlock.swift */; };
 		9B25437B4195C6A86686752A /* RoutedImageDataLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07FC69547A3D53FC6B2DA508 /* RoutedImageDataLoader.swift */; };
@@ -1288,6 +1290,7 @@
 		A6F59E7E97CEC6588B7625C2 /* MenuSettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuSettingsScreen.swift; sourceTree = "<group>"; };
 		A724486926C96E7754CB938C /* SeerrMissing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeerrMissing.swift; sourceTree = "<group>"; };
 		A7C6E1A74D6EE64FD563385D /* CinemaxTVApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CinemaxTVApp.swift; sourceTree = "<group>"; };
+		A7E98DEF5F3A953FAE907C96 /* LiveTvSetupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTvSetupTests.swift; sourceTree = "<group>"; };
 		A855157B1CDF9464CA308220 /* BackdropFallbackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackdropFallbackView.swift; sourceTree = "<group>"; };
 		A862B86E04553CE19E85DEA1 /* RainbowAccentSwatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RainbowAccentSwatch.swift; sourceTree = "<group>"; };
 		A863021FF6B842EE2A0E27CA /* LoadingStateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoadingStateView.swift; sourceTree = "<group>"; };
@@ -1832,6 +1835,7 @@
 				66DFF102EFA363B47AAAEA27 /* LiveChannelTests.swift */,
 				BC9AC73735485E8DE1B2ED98 /* LivePlaybackPolicyTests.swift */,
 				90C4EAEE97333D74D6523155 /* LiveSessionsRowTests.swift */,
+				A7E98DEF5F3A953FAE907C96 /* LiveTvSetupTests.swift */,
 				8F8D301DC6BDA406E46A6172 /* LiveTvTabTests.swift */,
 				34788A7BEEF02DEA0FD6FBBA /* LocalServerAddressTests.swift */,
 				31D07FDBA8B067335CB393D9 /* LoginViewModelTests.swift */,
@@ -2679,6 +2683,7 @@
 				EC98CDB94B6ADEBB417C3245 /* LiveChannelTests.swift in Sources */,
 				4F8F2E070D3BB12ADE29EC28 /* LivePlaybackPolicyTests.swift in Sources */,
 				F771347360945CBA5FABD8C6 /* LiveSessionsRowTests.swift in Sources */,
+				9AC609E7149A8445C5086126 /* LiveTvSetupTests.swift in Sources */,
 				BA918CCD35C333E815ED212B /* LiveTvTabTests.swift in Sources */,
 				6A1429C3C6737020ABB17E26 /* LocalServerAddressTests.swift in Sources */,
 				8B0BC8C9E0D75F440ACBD95A /* LoginViewModelTests.swift in Sources */,
@@ -3142,6 +3147,7 @@
 				F66390A5B5E3156F892EAC1C /* LiveChannelTests.swift in Sources */,
 				1224F90128396BB70A69E4BC /* LivePlaybackPolicyTests.swift in Sources */,
 				1355E0ACBDE4D8EB900F84CB /* LiveSessionsRowTests.swift in Sources */,
+				67F08456BB9D319A44C0E0A0 /* LiveTvSetupTests.swift in Sources */,
 				3ADF84A177510B67934796E0 /* LiveTvTabTests.swift in Sources */,
 				04EAD556B557E6924591C68B /* LocalServerAddressTests.swift in Sources */,
 				BAB391512F1BBDE25B107E80 /* LoginViewModelTests.swift in Sources */,
