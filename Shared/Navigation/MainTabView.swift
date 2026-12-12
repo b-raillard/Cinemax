@@ -107,7 +107,7 @@ struct MainTabView: View {
     /// simulator: the partial state became step 1, focus on the bar). Held
     /// like the replay, caught up when the assistant closes.
     private var holdsBarForFlow: Bool {
-        isReplayingWhatsNew || settingsNav.liveTvSourcesPage == .setup
+        settingsNav.holdsTabBar
     }
 
     /// The single Menu-button decision for the whole tvOS tab layout, in the
@@ -464,6 +464,14 @@ struct MainTabView: View {
                 }
             }
         }
+        // A new tab SET is a new bar (`MenuTabPolicy.tvBarIdentity`). In
+        // place, UIKit reuses the hosting controllers by POSITION: « TV »
+        // inserted before Réglages took Recherche's controller, Recherche
+        // took the one on screen, Réglages got a new one at the end — the
+        // selection index said Réglages, the pill stayed on the controller
+        // shown (« Recherche ») and focus requests went nowhere until
+        // relaunch (probe logs, Apple TV simulator, 12/12).
+        .id(MenuTabPolicy.tvBarIdentity(tabs.map(\.id)))
         // tvOS has no SwiftUI `.badge`: the value goes on the bar's item.
         .background(TabBarBadgeTint(color: UIColor(themeManager.accentContainer),
                                     ink: UIColor(themeManager.onAccentContainer),

@@ -411,6 +411,15 @@ enum MenuTabPolicy {
         guard !tabIDs.contains(selected), let first = tabIDs.first else { return selected }
         return tabIDs.contains(MenuEntry.homeID) ? MenuEntry.homeID : first
     }
+
+    /// The tvOS `TabView`'s identity: the ordered tab ids. Any change of the
+    /// set or its order builds a new bar instead of letting UIKit reuse its
+    /// hosting controllers by position (which left the selection pill on
+    /// the wrong tab and focus dead — `MainTabView.tvTabLayout`); the same
+    /// tabs keep the same bar.
+    nonisolated static func tvBarIdentity(_ tabIDs: [String]) -> String {
+        tabIDs.joined(separator: "|")
+    }
 }
 
 // MARK: - MenuConfigStore

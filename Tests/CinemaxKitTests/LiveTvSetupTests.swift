@@ -833,3 +833,102 @@ struct LiveTvSetupTVBackTests {
     }
     #endif
 }
+
+@Suite("Live TV setup: tvOS fix round 1")
+@MainActor
+struct LiveTvSetupTVFixTests {
+    private let loc = LocalizationManager()
+
+    /// The back decision applied to a REAL model: a step back through
+    /// `model.back()`, the close through the closure, nothing mid-add.
+    @Test func performDrivesTheModel() async {
+        let model = LiveTvSetupModel(reader: FixedListReader(verdict: .serverWillCheck(guideAddress: nil)))
+        var closes = 0
+        LiveTvSetupTVBack.perform(on: model) { closes += 1 }
+        #expect(closes == 1)
+        #expect(model.flow.step == .channels)
+
+        model.setAddress("https://h/list.m3u")
+        model.continueFromChannels(loc: loc)
+        await model.checkTask?.value
+        #expect(model.flow.step == .guide)
+        model.setGuideAddress("https://g/x.xml")
+        model.chooseGuide(.address)
+        #expect(model.flow.step == .summary)
+        LiveTvSetupTVBack.perform(on: model) { closes += 1 }
+        #expect(model.flow.step == .guide)
+        LiveTvSetupTVBack.perform(on: model) { closes += 1 }
+        #expect(model.flow.step == .channels)
+        #expect(closes == 1)
+    }
+
+    @Test func performIgnoresMenuDuringTheAdd() async {
+        let api = MockAPIClient()
+        let gate = TestLatch()
+        api.addLiveTvSourceGate = gate
+        let model = LiveTvSetupModel(reader: FixedListReader(verdict: .serverWillCheck(guideAddress: nil)))
+        model.setAddress("https://h/list.m3u")
+        model.continueFromChannels(loc: loc)
+        await model.checkTask?.value
+        model.chooseGuide(.none)
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        let run = Task { await model.addEverything(viewModel: viewModel, using: api, loc: loc) }
+        #expect(await eventually { api.addedLiveTvSources.count == 1 })
+        var closes = 0
+        LiveTvSetupTVBack.perform(on: model) { closes += 1 }
+        #expect(closes == 0)
+        #expect(model.flow.step == .summary)
+        gate.open()
+        await run.value
+        #expect(model.flow.step == .done)
+        LiveTvSetupTVBack.perform(on: model) { closes += 1 }
+        #expect(closes == 1)
+    }
+
+    /// The tvOS bar's identity: the same tabs keep the bar, any insertion or
+    /// reorder builds a new one (UIKit reused its controllers by position).
+    @Test func tvBarIdentityFollowsTheOrderedSet() {
+        let five = ["home", "movies", "tvShows", "search", "settings"]
+        let six = ["home", "movies", "tvShows", "livetv", "search", "settings"]
+        #expect(MenuTabPolicy.tvBarIdentity(five) == MenuTabPolicy.tvBarIdentity(five))
+        #expect(MenuTabPolicy.tvBarIdentity(five) != MenuTabPolicy.tvBarIdentity(six))
+        #expect(MenuTabPolicy.tvBarIdentity(["a", "b"]) != MenuTabPolicy.tvBarIdentity(["b", "a"]))
+    }
+
+    #if os(tvOS)
+    @Test func theBarIsHeldOnlyByTheReplayOrTheAssistant() {
+        #expect(!SettingsNavCoordinator.holdsTabBar(replayingWhatsNew: false, liveTvSourcesPage: nil))
+        #expect(!SettingsNavCoordinator.holdsTabBar(replayingWhatsNew: false, liveTvSourcesPage: .list))
+        #expect(!SettingsNavCoordinator.holdsTabBar(replayingWhatsNew: false, liveTvSourcesPage: .add))
+        #expect(!SettingsNavCoordinator.holdsTabBar(replayingWhatsNew: false, liveTvSourcesPage: .addGuide))
+        #expect(SettingsNavCoordinator.holdsTabBar(replayingWhatsNew: false, liveTvSourcesPage: .setup))
+        #expect(SettingsNavCoordinator.holdsTabBar(replayingWhatsNew: true, liveTvSourcesPage: nil))
+    }
+
+    /// An account change / sign-out (`AppNavigation`'s handlers call
+    /// `closeAccountScopedPages`) releases the hold of an open assistant.
+    @Test func anAccountChangeReleasesTheHold() {
+        let nav = SettingsNavCoordinator()
+        nav.selectedCategory = .liveTV
+        nav.liveTvSourcesPage = .setup
+        #expect(nav.holdsTabBar)
+        nav.closeAccountScopedPages()
+        #expect(!nav.holdsTabBar)
+    }
+
+    /// A back slot left behind (the assistant gone without clearing it) is
+    /// never run once the page is not the assistant.
+    @Test func aLeftoverBackSlotIsIgnoredOffTheAssistant() {
+        let nav = SettingsNavCoordinator()
+        var runs = 0
+        nav.setLiveTvSetupBack(UUID()) { runs += 1 }
+        nav.liveTvSourcesPage = .add
+        nav.liveTvSourcesBack()
+        #expect(runs == 0)
+        #expect(nav.liveTvSourcesPage == .list)
+        nav.liveTvSourcesBack()
+        #expect(runs == 0)
+        #expect(nav.liveTvSourcesPage == nil)
+    }
+    #endif
+}

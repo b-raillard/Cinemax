@@ -75,12 +75,7 @@ struct LiveTvSetupTVPages: View {
             // model (a reference) when it runs; the page re-creates the
             // model only from the list, never while this view is on screen.
             settingsNav.setLiveTvSetupBack(backToken) { [model, onClose] in
-                switch LiveTvSetupTVBack.action(step: model.flow.step, canGoBack: model.flow.canGoBack,
-                                                isAdding: model.isAdding) {
-                case .stepBack: model.back()
-                case .closeAssistant: onClose()
-                case .ignore: break
-                }
+                LiveTvSetupTVBack.perform(on: model, close: onClose)
             }
             // The step's focus on arrival only: back from another tab, the
             // focus stays where the user put it (the bar).
@@ -138,18 +133,18 @@ struct LiveTvSetupTVPages: View {
                     focusRequest: $addressFocusRequest
                 )
                 if let problem = model.addressProblem {
-                    errorText(loc.localized(problem == .empty ? "admin.liveTv.add.addressEmpty"
-                                                             : "admin.liveTv.add.addressInvalid"))
+                    LiveTvTVText.error(loc.localized(problem == .empty ? "admin.liveTv.add.addressEmpty"
+                                                                       : "admin.liveTv.add.addressInvalid"))
                 } else if let error = model.listError {
                     // Already user-facing: « pas une liste », « liste illisible ».
-                    errorText(error)
+                    LiveTvTVText.error(error)
                 } else {
-                    hint(loc.localized("admin.liveTv.add.addressHint"))
+                    LiveTvTVText.hint(loc.localized("admin.liveTv.add.addressHint"))
                 }
             }
 
-            actionRow(field: .advanced, icon: showsAdvanced ? "chevron.up" : "chevron.down",
-                      label: loc.localized("admin.liveTv.setup.advanced")) {
+            LiveTvTVActionRow(focus: $focus, field: .advanced, label: loc.localized("admin.liveTv.setup.advanced"),
+                              trailingIcon: showsAdvanced ? "chevron.up" : "chevron.down") {
                 showsAdvanced.toggle()
             }
             if showsAdvanced {
@@ -162,8 +157,9 @@ struct LiveTvSetupTVPages: View {
                     placeholder: loc.localized("admin.liveTv.add.namePlaceholder")
                 )
                 VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
-                    streamsRow
-                    hint(loc.localized("admin.liveTv.add.streamsHint"))
+                    LiveTvTVStreamsStepper(value: model.flow.tunerCount, focus: $focus,
+                                           decrease: .decrease, increase: .increase) { model.setTunerCount($0) }
+                    LiveTvTVText.hint(loc.localized("admin.liveTv.add.streamsHint"))
                 }
             }
 
@@ -186,64 +182,12 @@ struct LiveTvSetupTVPages: View {
         }
     }
 
-    /// « Flux simultanés »: the value between − and +, clamped at 0
-    /// (« Illimité ») / 99 instead of disabling (a disabled button would drop
-    /// the focus).
-    private var streamsRow: some View {
-        HStack(spacing: CinemaSpacing.spacing4) {
-            Text(loc.localized("admin.liveTv.add.streams"))
-                .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                .foregroundStyle(CinemaColor.onSurface)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityHidden(true)
-            Spacer(minLength: CinemaSpacing.spacing3)
-            stepButton(field: .decrease, systemImage: "minus", delta: -1,
-                       label: loc.localized("admin.liveTv.add.streams.decrease"))
-            Text(streamsValue)
-                .font(.system(size: CinemaScale.pt(20), weight: .semibold))
-                .foregroundStyle(CinemaColor.onSurface)
-                .monospacedDigit()
-                .fixedSize()
-                .frame(minWidth: CinemaScale.pt(120))
-                .accessibilityLabel(loc.localized("admin.liveTv.add.streams"))
-                .accessibilityValue(streamsValue)
-            stepButton(field: .increase, systemImage: "plus", delta: 1,
-                       label: loc.localized("admin.liveTv.add.streams.increase"))
-        }
-        .padding(.horizontal, CinemaSpacing.spacing4)
-        .padding(.vertical, CinemaSpacing.spacing3)
-        .background(
-            RoundedRectangle(cornerRadius: CinemaRadius.large)
-                .fill(CinemaColor.surfaceContainerHigh)
-        )
-    }
-
-    private func stepButton(field: Field, systemImage: String, delta: Int, label: String) -> some View {
-        Button {
-            model.setTunerCount(AdminLiveTvViewModel.steppedTunerCount(model.flow.tunerCount, by: delta))
-        } label: {
-            Image(systemName: systemImage)
-                .font(.system(size: CinemaScale.pt(22), weight: .bold))
-                .foregroundStyle(CinemaColor.onSurface)
-                .frame(width: CinemaScale.pt(64), height: CinemaScale.pt(56))
-        }
-        .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
-        .focused($focus, equals: field)
-        .accessibilityLabel(label)
-    }
-
-    private var streamsValue: String {
-        model.flow.tunerCount == 0
-            ? loc.localized("admin.liveTv.add.streamsUnlimited")
-            : "\(model.flow.tunerCount)"
-    }
-
     // MARK: - Step 2: the guide
 
     private var guidePage: some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
             if let verdict = verdictLine {
-                note(verdict.text, icon: verdict.icon)
+                LiveTvTVNote(icon: verdict.icon, text: verdict.text)
             }
 
             pageTitle("admin.liveTv.setup.guide.title", body: "admin.liveTv.setup.guide.body")
@@ -265,14 +209,14 @@ struct LiveTvSetupTVPages: View {
                             .font(.system(size: CinemaScale.pt(16)))
                             .foregroundStyle(themeManager.accent)
                             .accessibilityHidden(true)
-                        hint(loc.localized("admin.liveTv.setup.guide.found"))
+                        LiveTvTVText.hint(loc.localized("admin.liveTv.setup.guide.found"))
                     }
                 }
                 if let problem = model.guideAddressProblem {
-                    errorText(loc.localized(problem == .empty ? "admin.liveTv.guide.add.addressEmpty"
-                                                             : "admin.liveTv.add.addressInvalid"))
+                    LiveTvTVText.error(loc.localized(problem == .empty ? "admin.liveTv.guide.add.addressEmpty"
+                                                                       : "admin.liveTv.add.addressInvalid"))
                 } else {
-                    hint(loc.localized("admin.liveTv.guide.add.addressHint"))
+                    LiveTvTVText.hint(loc.localized("admin.liveTv.guide.add.addressHint"))
                 }
             }
 
@@ -403,9 +347,9 @@ struct LiveTvSetupTVPages: View {
             Image(systemName: icon)
                 .font(.system(size: CinemaScale.pt(20), weight: .medium))
                 .foregroundStyle(themeManager.accent)
-                .frame(width: 24)
+                .frame(width: CinemaScale.pt(24))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
                 Text(caption)
                     .font(.system(size: CinemaScale.pt(16), weight: .regular))
                     .foregroundStyle(CinemaColor.onSurfaceVariant)
@@ -462,7 +406,7 @@ struct LiveTvSetupTVPages: View {
                             .font(.system(size: CinemaScale.pt(18), weight: .regular))
                             .foregroundStyle(CinemaColor.onSurfaceVariant)
                             .accessibilityHidden(true)
-                        hint(coverage)
+                        LiveTvTVText.hint(coverage)
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -471,7 +415,7 @@ struct LiveTvSetupTVPages: View {
             if case .guideStillListed(let message) = model.flow.result {
                 // No retry: the unreadable guide is still on the server, the
                 // sources list is where it can be removed.
-                note(message, icon: "exclamationmark.triangle")
+                LiveTvTVNote(icon: "exclamationmark.triangle", text: message)
             }
 
             HStack {
@@ -521,10 +465,6 @@ struct LiveTvSetupTVPages: View {
 
     // MARK: - Pieces
 
-    private var colorScheme: ColorScheme {
-        themeManager.darkModeEnabled ? .dark : .light
-    }
-
     private func pageTitle(_ titleKey: String, body bodyKey: String) -> some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
             Text(loc.localized(titleKey))
@@ -537,63 +477,6 @@ struct LiveTvSetupTVPages: View {
                 .foregroundStyle(CinemaColor.onSurfaceVariant)
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    /// A focusable row in the settings style (`tvActionRow`'s look).
-    private func actionRow(field: Field, icon: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: CinemaSpacing.spacing3) {
-                Text(label)
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(CinemaColor.onSurface)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                Image(systemName: icon)
-                    .font(.system(size: CinemaScale.pt(18), weight: .semibold))
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, CinemaSpacing.spacing4)
-            .frame(maxWidth: .infinity, minHeight: 80)
-            .tvSettingsFocusable(isFocused: focus == field, accent: themeManager.accent, colorScheme: colorScheme)
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
-        .focused($focus, equals: field)
-    }
-
-    /// An accent-tinted information block (not focusable).
-    private func note(_ text: String, icon: String) -> some View {
-        HStack(alignment: .top, spacing: CinemaSpacing.spacing3) {
-            Image(systemName: icon)
-                .font(.system(size: CinemaScale.pt(20)))
-                .foregroundStyle(themeManager.accent)
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.system(size: CinemaScale.pt(18), weight: .regular))
-                .foregroundStyle(CinemaColor.onSurface)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(CinemaSpacing.spacing4)
-        .background(themeManager.accent.opacity(0.1))
-        .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
-        .accessibilityElement(children: .combine)
-    }
-
-    private func errorText(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: CinemaScale.pt(18), weight: .medium))
-            .foregroundStyle(CinemaColor.error)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func hint(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: CinemaScale.pt(16), weight: .regular))
-            .foregroundStyle(CinemaColor.onSurfaceVariant)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }
 #endif

@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		00256421E884B906A82BE5DB /* ParentalLockPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38B8D8C834BA3B08E60B139A /* ParentalLockPolicyTests.swift */; };
 		003D07F2B76E24687DA5DC39 /* DiagnosticsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 499E5C3467B06092B8C0F535 /* DiagnosticsStore.swift */; };
+		00E93CC4AF013A3A71158CD3 /* LiveTvTVPieces.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D48E2FFB70AD0FAB0359D4B /* LiveTvTVPieces.swift */; };
 		00F8C9CB3AF5AB813D516104 /* APICacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75FE585AF0EC0507240E8772 /* APICacheTests.swift */; };
 		01058A5E8018344307CEA19B /* SettingsKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9025B941E4912A05542646B1 /* SettingsKeys.swift */; };
 		0194BF784229471FC73187A2 /* AdminPlaybackScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54C56CCEB123ABB29AC4D2A8 /* AdminPlaybackScreen.swift */; };
@@ -770,6 +771,7 @@
 		D3097808B1EC4C5F4F4DE1A6 /* AdminDashboardViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1A9840C693FD9D46644B69 /* AdminDashboardViewModel.swift */; };
 		D3BAE11501833552BCAC705A /* SettingsAppearanceView+iOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4368B442E0B7FC8828AB76E /* SettingsAppearanceView+iOS.swift */; };
 		D4C37639B09CA0776FDBCA20 /* PlaylistAddTitlesSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FFA280B68BDAC61B004A366 /* PlaylistAddTitlesSheet.swift */; };
+		D51A34E13FB050DBAF0743C4 /* LiveTvTVPieces.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D48E2FFB70AD0FAB0359D4B /* LiveTvTVPieces.swift */; };
 		D585F4071DD435BBDACD16FA /* ExtensionServerTrust.swift in Sources */ = {isa = PBXBuildFile; fileRef = 809F99BE7D6CE419D78212E4 /* ExtensionServerTrust.swift */; };
 		D5DF08D3E88719C8E3A894CA /* HeroTextTone.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F9F27523FAE9EC94A0D3EED /* HeroTextTone.swift */; };
 		D64C3AD31EC5F1CC8C2197F7 /* PlayLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEA4717DCFEE46C5BE3F4787 /* PlayLink.swift */; };
@@ -1096,6 +1098,7 @@
 		3BB21434207D275C5DE4B7E1 /* SyncPlayController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncPlayController.swift; sourceTree = "<group>"; };
 		3C5B18A062473FEFA3852339 /* StreamProxyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamProxyTests.swift; sourceTree = "<group>"; };
 		3C5DA725DEAC59113CD1C8BF /* AccountSwitcherView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSwitcherView.swift; sourceTree = "<group>"; };
+		3D48E2FFB70AD0FAB0359D4B /* LiveTvTVPieces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTvTVPieces.swift; sourceTree = "<group>"; };
 		3D4F7E03E3AA68A284C0FD7E /* fr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/Localizable.strings; sourceTree = "<group>"; };
 		3D5783E76C6ECEE8A6DEAA04 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		3D760CE21DDBA3185C9FB6B4 /* LiveChannelScheduleScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveChannelScheduleScreen.swift; sourceTree = "<group>"; };
@@ -1686,6 +1689,7 @@
 				0A8AE7CBB42DA80E66B9C71B /* LiveTvSettingsScreen.swift */,
 				905024E583DB52783AACD9A4 /* LiveTvSetupTVPages.swift */,
 				FB0963D5D75EF025274164AB /* LiveTvSourcesTVPage.swift */,
+				3D48E2FFB70AD0FAB0359D4B /* LiveTvTVPieces.swift */,
 				A6F59E7E97CEC6588B7625C2 /* MenuSettingsScreen.swift */,
 				726F34A0F8B1ADDDFE4FE4C3 /* MenuSettingsScreen+iOS.swift */,
 				F9D01599D90904C2EF5B69CE /* MenuSettingsScreen+tvOS.swift */,
@@ -2916,6 +2920,7 @@
 				714FD612D8E0DC64B2864B9E /* LiveTvSetupTVPages.swift in Sources */,
 				B9C835EC896B721F17217A6D /* LiveTvSourcesTVPage.swift in Sources */,
 				F49DD6EC6D464ACCC010F62D /* LiveTvStore.swift in Sources */,
+				D51A34E13FB050DBAF0743C4 /* LiveTvTVPieces.swift in Sources */,
 				E4AF1097C891473701C8C2C9 /* LoadingStateView.swift in Sources */,
 				C277159865F75D8DB433ECA0 /* LocalNetworkPermission.swift in Sources */,
 				70247C5A32673CC464D68A32 /* LocalizationManager.swift in Sources */,
@@ -3384,6 +3389,7 @@
 				CF9FE81AC69C75568797099C /* LiveTvSetupTVPages.swift in Sources */,
 				A42070B1D20C93677581B2CA /* LiveTvSourcesTVPage.swift in Sources */,
 				4E4C732DDAEFF183A1D3975C /* LiveTvStore.swift in Sources */,
+				00E93CC4AF013A3A71158CD3 /* LiveTvTVPieces.swift in Sources */,
 				EF860827AC026C15AEF6574B /* LoadingStateView.swift in Sources */,
 				AC352018D7C47CD7ED208AB8 /* LocalNetworkPermission.swift in Sources */,
 				2FA1FE57761F94C1764861F9 /* LocalizationManager.swift in Sources */,

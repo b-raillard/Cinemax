@@ -151,6 +151,17 @@ enum LiveTvSetupTVBack {
         case .guide, .summary: return canGoBack ? .stepBack : .closeAssistant
         }
     }
+
+    /// Applies the decision to a live model: a step back through the model,
+    /// the assistant closed through `close`, nothing during an add. What the
+    /// Apple TV pages hand to `SettingsNavCoordinator`'s back slot.
+    @MainActor static func perform(on model: LiveTvSetupModel, close: () -> Void) {
+        switch action(step: model.flow.step, canGoBack: model.flow.canGoBack, isAdding: model.isAdding) {
+        case .stepBack: model.back()
+        case .closeAssistant: close()
+        case .ignore: break
+        }
+    }
 }
 
 /// Runs the assistant: validation, the device-side read of the list, and the

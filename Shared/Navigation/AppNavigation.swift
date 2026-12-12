@@ -859,6 +859,11 @@ struct AppNavigation: View {
         seerrRequests.reset()
         // A Réglages « Nouveautés » replay belonged to the account left.
         settingsNav.endWhatsNewReplay()
+        #if os(tvOS)
+        // So did the Live TV sources page and its setup assistant — whose
+        // open state also holds the tvOS bar (`MainTabView`).
+        settingsNav.closeAccountScopedPages()
+        #endif
         // Live TV belongs to the account: hidden at once, the session's
         // confirmation forgotten, any answer in flight dropped — then asked
         // again for the account now on (this also repairs a reset that lands
@@ -971,6 +976,10 @@ struct AppNavigation: View {
         remoteControl.apply(appState: appState, toasts: toasts, loc: loc, enabled: remoteControlEnabled)
         // Signed out or back in: no Réglages replay survives it.
         settingsNav.endWhatsNewReplay()
+        #if os(tvOS)
+        // Nor the Live TV sources page (the assistant holds the tvOS bar).
+        settingsNav.closeAccountScopedPages()
+        #endif
         // Signed in: a reel decision owed since a signed-out launch runs.
         if appState.isAuthenticated { decidePendingWhatsNew() }
     }

@@ -104,10 +104,25 @@ final class SettingsNavCoordinator {
         }
     }
 
+    /// Whether the tvOS bar must stay as it is (`MainTabView`): during the
+    /// « Nouveautés » replay (its cover lives in Réglages) and while the
+    /// Live TV setup assistant is open (its first add brings « TV » into the
+    /// bar, which rebuilt Réglages mid-flow). Pure.
+    nonisolated static func holdsTabBar(replayingWhatsNew: Bool, liveTvSourcesPage: LiveTvSourcesTVPage.Page?) -> Bool {
+        replayingWhatsNew || liveTvSourcesPage == .setup
+    }
+
+    var holdsTabBar: Bool {
+        Self.holdsTabBar(replayingWhatsNew: showsWhatsNewReplay, liveTvSourcesPage: liveTvSourcesPage)
+    }
+
     /// Another account became active (`AppState.activeAccountKey`): the
     /// sources page is closed — its list, and an id a removal would send,
     /// belonged to the previous account (possibly another server). Demandes
-    /// does the same for its pages (`RequestsSettingsScreen`).
+    /// does the same for its pages (`RequestsSettingsScreen`). Called by the
+    /// tvOS Settings layout AND by `AppNavigation`'s account / sign-in
+    /// handlers: the coordinator outlives a sign-out, and an assistant left
+    /// open would otherwise hold the next session's bar (`holdsTabBar`).
     func closeAccountScopedPages() {
         liveTvSourcesPage = nil
     }

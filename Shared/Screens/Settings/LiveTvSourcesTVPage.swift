@@ -14,11 +14,14 @@ import CinemaxKit
 /// Drawn in place by `SettingsScreen.tvLiveTvDetail` (no nested
 /// `NavigationStack`, Settings RULE); Menu closes the form, then the list,
 /// through `.tvBackAction` registered there — `SettingsNavCoordinator
-/// .liveTvSourcesPage` is the only navigation state. Every state keeps a
-/// focusable: « Ajouter une source » sits above the loading / empty / error /
-/// list content and keeps its identity through them; nothing that can hold
+/// .liveTvSourcesPage` is the only navigation state; on `.setup` that entry
+/// hands Menu to the assistant (`liveTvSourcesBack`). Every state keeps a
+/// focusable: « Ajouter une source » keeps its identity through the loading
+/// / empty / error / list content — only « Aucune source » and « Configurer
+/// la TV » sit above it, while nothing is configured; nothing that can hold
 /// the focus is ever `.disabled` (an action in flight shows its progress in
-/// its label and ignores a second press).
+/// its label and ignores a second press). The rows, the stepper and the
+/// notes are `LiveTvTVPieces.swift`, shared with the assistant.
 struct LiveTvSourcesTVPage: View {
     enum Page: Hashable {
         case list
@@ -113,7 +116,10 @@ struct LiveTvSourcesTVPage: View {
                 await viewModel.load(using: appState.apiClient, loc: loc)
                 // Nothing configured: « Configurer la TV » (drawn by the
                 // load, above « Ajouter une source ») takes the first focus.
-                if page == .list, viewModel.isEmpty, focus == .add || focus == nil { focus = .setup }
+                // The page NOW (the captured `page` can be stale after the
+                // await), and only off « Ajouter une source »: a nil focus is
+                // also the bar, which a tab return must keep.
+                if settingsNav.liveTvSourcesPage == .list, viewModel.isEmpty, focus == .add { focus = .setup }
             } else if !viewModel.guideMonitor.isWatching {
                 await viewModel.followGuideRefresh(.resume, using: appState.apiClient)
             }
@@ -182,7 +188,8 @@ struct LiveTvSourcesTVPage: View {
             if viewModel.isEmpty {
                 emptyIntro
                 // First in focus order: the guided path, then the short form.
-                actionRow(field: .setup, icon: "wand.and.stars", label: loc.localized("admin.liveTv.setup.start")) {
+                LiveTvTVActionRow(focus: $focus, field: .setup, icon: "wand.and.stars",
+                                  label: loc.localized("admin.liveTv.setup.start")) {
                     // `beginSetup`'s guard, without its iOS sheet flag.
                     guard viewModel.isEmpty, !viewModel.isAdding, !viewModel.isGuideBusy else { return }
                     setupModel = LiveTvSetupModel()
@@ -192,8 +199,8 @@ struct LiveTvSourcesTVPage: View {
             // While an add runs (the form left with Menu), the row shows its
             // progress and ignores a press: a new form would reset the drafts
             // of the request in flight (`beginAdd` refuses too).
-            actionRow(field: .add, icon: "plus", label: loc.localized("admin.liveTv.add"),
-                      inFlight: viewModel.isAdding) {
+            LiveTvTVActionRow(focus: $focus, field: .add, icon: "plus", label: loc.localized("admin.liveTv.add"),
+                              inFlight: viewModel.isAdding) {
                 guard !viewModel.isAdding else { return }
                 viewModel.beginAdd()
                 settingsNav.liveTvSourcesPage = .add
@@ -215,7 +222,7 @@ struct LiveTvSourcesTVPage: View {
                 .foregroundStyle(CinemaColor.onSurfaceVariant)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, CinemaSpacing.spacing2)
-            actionRow(field: .retry, icon: "arrow.clockwise", label: loc.localized("action.retry")) {
+            LiveTvTVActionRow(focus: $focus, field: .retry, icon: "arrow.clockwise", label: loc.localized("action.retry")) {
                 Task { await viewModel.load(using: appState.apiClient, loc: loc) }
             }
         } else if viewModel.isEmpty {
@@ -262,8 +269,8 @@ struct LiveTvSourcesTVPage: View {
             .padding(.top, CinemaSpacing.spacing3)
         // Any guide operation (an add, a linking run — manual or automatic)
         // holds it: the row says so instead of ignoring a press silently.
-        actionRow(field: .addGuide, icon: "plus", label: loc.localized("admin.liveTv.guide.add"),
-                  inFlight: viewModel.isGuideBusy) {
+        LiveTvTVActionRow(focus: $focus, field: .addGuide, icon: "plus", label: loc.localized("admin.liveTv.guide.add"),
+                          inFlight: viewModel.isGuideBusy) {
             guard !viewModel.isGuideBusy else { return }
             viewModel.beginAddGuide()
             settingsNav.liveTvSourcesPage = .addGuide
@@ -280,8 +287,8 @@ struct LiveTvSourcesTVPage: View {
             .accessibilityElement(children: .combine)
         }
         if let result = viewModel.guideLinkResult {
-            note(icon: result.linked > 0 && result.failed == 0 ? "checkmark.circle" : "info.circle",
-                 text: AdminLiveTvViewModel.guideLinkMessage(result, refreshing: viewModel.showsGuideRefresh, loc: loc))
+            LiveTvTVNote(icon: result.linked > 0 && result.failed == 0 ? "checkmark.circle" : "info.circle",
+                         text: AdminLiveTvViewModel.guideLinkMessage(result, refreshing: viewModel.showsGuideRefresh, loc: loc))
         }
         if let message = viewModel.guidesErrorMessage {
             // Already mapped through `userFacingMessage`.
@@ -388,21 +395,15 @@ struct LiveTvSourcesTVPage: View {
                     viewModel.addGuideErrorMessage = nil
                 }
                 if let problem = viewModel.guideAddressProblem {
-                    Text(loc.localized(problem == .empty ? "admin.liveTv.guide.add.addressEmpty"
-                                                         : "admin.liveTv.add.addressInvalid"))
-                        .font(.system(size: CinemaScale.pt(18), weight: .medium))
-                        .foregroundStyle(CinemaColor.error)
-                        .fixedSize(horizontal: false, vertical: true)
+                    LiveTvTVText.error(loc.localized(problem == .empty ? "admin.liveTv.guide.add.addressEmpty"
+                                                                       : "admin.liveTv.add.addressInvalid"))
                 } else {
-                    hint(loc.localized("admin.liveTv.guide.add.addressHint"))
+                    LiveTvTVText.hint(loc.localized("admin.liveTv.guide.add.addressHint"))
                 }
             }
 
             if let message = viewModel.addGuideErrorMessage {
-                Text(message)
-                    .font(.system(size: CinemaScale.pt(18), weight: .medium))
-                    .foregroundStyle(CinemaColor.error)
-                    .fixedSize(horizontal: false, vertical: true)
+                LiveTvTVText.error(message)
             }
 
             HStack(spacing: CinemaSpacing.spacing4) {
@@ -431,29 +432,10 @@ struct LiveTvSourcesTVPage: View {
     /// Where the new channels show up: the « TV » tab when the bar holds it,
     /// else the custom menu (`AdminLiveTvViewModel.addedNotePlace`).
     private var addedNote: some View {
-        note(icon: "clock.arrow.circlepath", text: loc.localized(
+        LiveTvTVNote(icon: "clock.arrow.circlepath", text: loc.localized(
             "admin.liveTv.add.note",
             AdminLiveTvViewModel.addedNotePlace(tabIDs: menuConfig.resolvedTabs.map(\.id), loc: loc)
         ))
-    }
-
-    /// An accent-tinted information block (not focusable).
-    private func note(icon: String, text: String) -> some View {
-        HStack(alignment: .top, spacing: CinemaSpacing.spacing3) {
-            Image(systemName: icon)
-                .font(.system(size: CinemaScale.pt(20)))
-                .foregroundStyle(themeManager.accent)
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.system(size: CinemaScale.pt(18), weight: .regular))
-                .foregroundStyle(CinemaColor.onSurface)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(CinemaSpacing.spacing4)
-        .background(themeManager.accent.opacity(0.1))
-        .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
-        .accessibilityElement(children: .combine)
     }
 
     /// One source: its name (or address), the address under a name, then
@@ -534,13 +516,10 @@ struct LiveTvSourcesTVPage: View {
                     viewModel.addErrorMessage = nil
                 }
                 if let problem = viewModel.addressProblem {
-                    Text(loc.localized(problem == .empty ? "admin.liveTv.add.addressEmpty"
-                                                         : "admin.liveTv.add.addressInvalid"))
-                        .font(.system(size: CinemaScale.pt(18), weight: .medium))
-                        .foregroundStyle(CinemaColor.error)
-                        .fixedSize(horizontal: false, vertical: true)
+                    LiveTvTVText.error(loc.localized(problem == .empty ? "admin.liveTv.add.addressEmpty"
+                                                                       : "admin.liveTv.add.addressInvalid"))
                 } else {
-                    hint(loc.localized("admin.liveTv.add.addressHint"))
+                    LiveTvTVText.hint(loc.localized("admin.liveTv.add.addressHint"))
                 }
             }
 
@@ -551,17 +530,15 @@ struct LiveTvSourcesTVPage: View {
             )
 
             VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
-                streamsRow
-                hint(loc.localized("admin.liveTv.add.streamsHint"))
+                LiveTvTVStreamsStepper(value: viewModel.draftTunerCount, focus: $focus,
+                                       decrease: .decrease, increase: .increase) { viewModel.draftTunerCount = $0 }
+                LiveTvTVText.hint(loc.localized("admin.liveTv.add.streamsHint"))
             }
 
             if let message = viewModel.addErrorMessage {
                 // Mapped by the view model (`userFacingMessage`, or the
                 // « list unreadable » line of its own).
-                Text(message)
-                    .font(.system(size: CinemaScale.pt(18), weight: .medium))
-                    .foregroundStyle(CinemaColor.error)
-                    .fixedSize(horizontal: false, vertical: true)
+                LiveTvTVText.error(message)
             }
 
             // A full-width focus section: Down from − / + (far right) found
@@ -581,57 +558,6 @@ struct LiveTvSourcesTVPage: View {
             .focusSection()
             .padding(.top, CinemaSpacing.spacing2)
         }
-    }
-
-    /// « Flux simultanés »: the value between − and +. The buttons clamp at
-    /// 0 / 99 instead of disabling (a disabled button would drop the focus).
-    private var streamsRow: some View {
-        HStack(spacing: CinemaSpacing.spacing4) {
-            Text(loc.localized("admin.liveTv.add.streams"))
-                .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                .foregroundStyle(CinemaColor.onSurface)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityHidden(true)
-            Spacer(minLength: CinemaSpacing.spacing3)
-            stepButton(field: .decrease, systemImage: "minus", delta: -1,
-                       label: loc.localized("admin.liveTv.add.streams.decrease"))
-            Text(streamsValue)
-                .font(.system(size: CinemaScale.pt(20), weight: .semibold))
-                .foregroundStyle(CinemaColor.onSurface)
-                .monospacedDigit()
-                .fixedSize()
-                .frame(minWidth: CinemaScale.pt(120))
-                .accessibilityLabel(loc.localized("admin.liveTv.add.streams"))
-                .accessibilityValue(streamsValue)
-            stepButton(field: .increase, systemImage: "plus", delta: 1,
-                       label: loc.localized("admin.liveTv.add.streams.increase"))
-        }
-        .padding(.horizontal, CinemaSpacing.spacing4)
-        .padding(.vertical, CinemaSpacing.spacing3)
-        .background(
-            RoundedRectangle(cornerRadius: CinemaRadius.large)
-                .fill(CinemaColor.surfaceContainerHigh)
-        )
-    }
-
-    private func stepButton(field: Field, systemImage: String, delta: Int, label: String) -> some View {
-        Button {
-            viewModel.draftTunerCount = AdminLiveTvViewModel.steppedTunerCount(viewModel.draftTunerCount, by: delta)
-        } label: {
-            Image(systemName: systemImage)
-                .font(.system(size: CinemaScale.pt(22), weight: .bold))
-                .foregroundStyle(CinemaColor.onSurface)
-                .frame(width: CinemaScale.pt(64), height: CinemaScale.pt(56))
-        }
-        .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
-        .focused($focus, equals: field)
-        .accessibilityLabel(label)
-    }
-
-    private var streamsValue: String {
-        viewModel.draftTunerCount == 0
-            ? loc.localized("admin.liveTv.add.streamsUnlimited")
-            : "\(viewModel.draftTunerCount)"
     }
 
     // MARK: - Actions
@@ -744,35 +670,6 @@ struct LiveTvSourcesTVPage: View {
         themeManager.darkModeEnabled ? .dark : .light
     }
 
-    /// A focusable row in the settings style (`tvActionRow`'s look).
-    private func actionRow(
-        field: Field, icon: String, label: String, inFlight: Bool = false, action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: CinemaSpacing.spacing3) {
-                Image(systemName: icon)
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(themeManager.accent)
-                    .frame(width: 24)
-                Text(label)
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(CinemaColor.onSurface)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                if inFlight {
-                    ProgressView()
-                }
-            }
-            .padding(.horizontal, CinemaSpacing.spacing4)
-            .frame(maxWidth: .infinity, minHeight: 80)
-            .tvSettingsFocusable(isFocused: focus == field, accent: themeManager.accent, colorScheme: colorScheme)
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
-        .focused($focus, equals: field)
-    }
-
     private func sectionLabel(_ title: String) -> some View {
         Text(title.uppercased())
             .font(CinemaFont.label(.medium))
@@ -780,13 +677,6 @@ struct LiveTvSourcesTVPage: View {
             .tracking(1.5)
             .padding(.top, CinemaSpacing.spacing2)
             .accessibilityAddTraits(.isHeader)
-    }
-
-    private func hint(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: CinemaScale.pt(16), weight: .regular))
-            .foregroundStyle(CinemaColor.onSurfaceVariant)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }
 #endif
