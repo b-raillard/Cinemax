@@ -37,6 +37,48 @@ enum LiveTvListReadPolicy {
     }
 }
 
+/// Bytes in, `M3UProbe` out, with the memory bounded by `cap`: no more than
+/// `cap` bytes are ever held, even for a body with no line break. Splits on
+/// `\n` (a trailing `\r` is dropped), flushes the last unterminated line in
+/// `finish()`, decodes UTF-8, falling back to Latin-1. Pure, so it is testable without the network.
+struct LiveTvListLineReader {
+    private(set) var capHit = false
+    private let cap: Int
+    private var probe = M3UProbe()
+    private var pending = [UInt8]()
+    private var count = 0
+
+    nonisolated init(cap: Int = LiveTvListReadPolicy.byteCap) { self.cap = cap }
+
+    /// `false` once the cap is exceeded: the caller stops reading.
+    @discardableResult
+    nonisolated mutating func feed(_ byte: UInt8) -> Bool {
+        guard !capHit else { return false }
+        count += 1
+        if count > cap {
+            capHit = true
+            pending = []
+            return false
+        }
+        if byte == 0x0A { flush() } else { pending.append(byte) }
+        return true
+    }
+
+    /// The probe after the last line (an unterminated one included).
+    nonisolated mutating func finish() -> M3UProbe {
+        if !capHit { flush() }
+        return probe
+    }
+
+    private nonisolated mutating func flush() {
+        if pending.last == 0x0D { pending.removeLast() }
+        // UTF-8, else Latin-1 (which never fails): never a crash, never a dropped line.
+        let text = String(bytes: pending, encoding: .utf8) ?? String(bytes: pending, encoding: .isoLatin1) ?? ""
+        probe.feed(text)
+        pending.removeAll(keepingCapacity: true)
+    }
+}
+
 protocol LiveTvListReading: Sendable {
     func read(_ validatedAddress: String) async -> LiveTvListVerdict
 }
@@ -56,6 +98,8 @@ struct LiveTvListReader: LiveTvListReading {
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForRequest = LiveTvListReadPolicy.timeout
+        // The whole read, not just idleness: a slow drip cannot hold it open.
+        configuration.timeoutIntervalForResource = LiveTvListReadPolicy.timeout
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
 
@@ -72,16 +116,12 @@ struct LiveTvListReader: LiveTvListReading {
             if let status, !(200...299).contains(status) {
                 return LiveTvListReadPolicy.verdict(status: status, probe: probe, reachedEnd: false, failed: false)
             }
-            var count = 0
-            reachedEnd = true
-            for try await line in bytes.lines {
-                count += line.utf8.count + 1
-                if count > LiveTvListReadPolicy.byteCap {
-                    reachedEnd = false
-                    break
-                }
-                probe.feed(line)
+            var lines = LiveTvListLineReader()
+            for try await byte in bytes {
+                guard lines.feed(byte) else { break }
             }
+            probe = lines.finish()
+            reachedEnd = !lines.capHit
         } catch {
             failed = true
             // Fixed message + code only: the error's text carries the address.

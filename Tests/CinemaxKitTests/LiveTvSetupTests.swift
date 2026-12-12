@@ -67,6 +67,46 @@ struct LiveTvSetupListVerdictTests {
         #expect(LiveTvListReadPolicy.verdict(status: 200, probe: list, reachedEnd: false, failed: true) == .serverWillCheck(guideAddress: "https://g/x.xml"))
     }
 
+    private func lineRead(_ text: String, cap: Int = 1024) -> (probe: M3UProbe, capHit: Bool) {
+        var reader = LiveTvListLineReader(cap: cap)
+        for byte in Array(text.utf8) where !reader.feed(byte) { break }
+        let probe = reader.finish()
+        return (probe, reader.capHit)
+    }
+
+    @Test func newlineFreeBodyStopsAtTheCapAndCountsNothing() {
+        let result = lineRead(String(repeating: "x", count: 100), cap: 16)
+        #expect(result.capHit)
+        #expect(result.probe.reading == nil)
+        let verdict = LiveTvListReadPolicy.verdict(status: 200, probe: result.probe, reachedEnd: !result.capHit, failed: false)
+        #expect(verdict == .serverWillCheck(guideAddress: nil))
+    }
+
+    @Test func crlfReadsLikeLf() {
+        let lf = "#EXTM3U\n#EXTINF:-1,A\nhttp://h/a\n#EXTINF:-1,B\nhttp://h/b\n"
+        let crlf = lf.replacingOccurrences(of: "\n", with: "\r\n")
+        #expect(lineRead(crlf).probe.reading == lineRead(lf).probe.reading)
+        #expect(lineRead(crlf).probe.reading?.channelCount == 2)
+    }
+
+    @Test func lastLineWithoutNewlineCounts() {
+        #expect(lineRead("#EXTM3U\n#EXTINF:-1,A\nhttp://h/a").probe.reading?.channelCount == 1)
+    }
+
+    @Test func listExactlyUnderTheCapReachesItsEnd() {
+        let text = "#EXTM3U\n#EXTINF:-1,A\nhttp://h/a\n"
+        let exact = lineRead(text, cap: text.utf8.count)
+        #expect(!exact.capHit)
+        #expect(exact.probe.reading?.channelCount == 1)
+        #expect(lineRead(text, cap: text.utf8.count - 1).capHit)
+    }
+
+    @Test func invalidUtf8DoesNotCrash() {
+        var reader = LiveTvListLineReader(cap: 64)
+        for byte: UInt8 in [0xFF, 0xFE, 0x0A, 0xC3] { reader.feed(byte) }
+        #expect(reader.finish().reading == nil)
+    }
+
     @Test func capAndTimeoutValues() {
         #expect(LiveTvListReadPolicy.byteCap == 8_388_608)
         #expect(LiveTvListReadPolicy.timeout == 10)
