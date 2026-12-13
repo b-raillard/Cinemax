@@ -433,14 +433,18 @@ final class AdminLiveTvViewModel {
     /// assistant is empty again (« Configurer la TV »), and drops the « your
     /// channels will appear » note of the add. No guide refresh is started:
     /// the tuner gave no channel, nothing stale is left to clear. `false` =
-    /// still on the server (logged; the assistant says so).
-    func withdrawSetupSource(id: String, using apiClient: any AdminAPI, loc: LocalizationManager) async -> Bool {
+    /// still on the server (logged; the assistant says so). `stillCurrent`
+    /// false after the DELETE (sign-out, another account or server): removed,
+    /// but nothing is written into this screen (review I-3).
+    func withdrawSetupSource(id: String, using apiClient: any AdminAPI, loc: LocalizationManager,
+                             stillCurrent: () -> Bool) async -> Bool {
         do {
             try await apiClient.removeLiveTvSource(id: id)
         } catch {
             logger.error("Live TV setup: removing the source with no channel failed: \(error, privacy: .public)")
             return false
         }
+        guard stillCurrent() else { return true }
         didAddSource = false
         await load(using: apiClient, loc: loc)
         return true

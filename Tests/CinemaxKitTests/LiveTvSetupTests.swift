@@ -1384,32 +1384,54 @@ struct LiveTvSetupNoChannelTests {
         let idle = Check.Baseline(end: Self.before, wasRunning: false)
         let running = Check.Baseline(end: Self.before, wasRunning: true)
         let ended = Self.read(.idle, end: Self.after)
+        let seen = Check.RunSeen(endBefore: Self.before)
         // A channel at any time: found, at once.
-        #expect(Check.verdict(count: 2, task: Self.read(.running), baseline: idle, sawRunningAfterAdd: true) == .found)
-        #expect(Check.verdict(count: 1, task: nil, baseline: idle, sawRunningAfterAdd: false) == .found)
+        #expect(Check.verdict(count: 2, task: Self.read(.running), baseline: idle, seenRun: seen) == .found)
+        #expect(Check.verdict(count: 1, task: nil, baseline: idle, seenRun: nil) == .found)
+        #expect(Check.verdict(count: 1, task: ended, baseline: running, seenRun: nil) == .found)
         // Still running, or nothing read: wait.
-        #expect(Check.verdict(count: 0, task: Self.read(.running), baseline: idle, sawRunningAfterAdd: true) == .keepWaiting)
-        #expect(Check.verdict(count: 0, task: nil, baseline: idle, sawRunningAfterAdd: true) == .keepWaiting)
-        // Completed after the add, zero channel: none.
-        #expect(Check.verdict(count: 0, task: ended, baseline: idle, sawRunningAfterAdd: true) == .none)
-        // An idle baseline: a new end needs no sighting of the run.
-        #expect(Check.verdict(count: 0, task: ended, baseline: idle, sawRunningAfterAdd: false) == .none)
-        // A run going at the add may end on its own: only one SEEN after the add counts.
-        #expect(Check.verdict(count: 0, task: ended, baseline: running, sawRunningAfterAdd: false) == .keepWaiting)
-        #expect(Check.verdict(count: 0, task: ended, baseline: running, sawRunningAfterAdd: true) == .none)
+        #expect(Check.verdict(count: 0, task: Self.read(.running), baseline: idle, seenRun: seen) == .keepWaiting)
+        #expect(Check.verdict(count: 0, task: nil, baseline: idle, seenRun: seen) == .keepWaiting)
+        // A run SEEN running after the add, then completed, zero channel: none.
+        #expect(Check.verdict(count: 0, task: ended, baseline: idle, seenRun: seen) == .none)
+        // A new end never seen running (another refresh may have ended between
+        // the baseline read and the POST — review I-2a): cannot be told.
+        #expect(Check.verdict(count: 0, task: ended, baseline: idle, seenRun: nil) == .undetermined)
+        // The end is the one read while that run was seen: not its end yet.
+        #expect(Check.verdict(count: 0, task: ended, baseline: idle,
+                              seenRun: Check.RunSeen(endBefore: Self.after)) == .undetermined)
+        // A run going at the add (I-2b): never « none », seen or not.
+        #expect(Check.verdict(count: 0, task: ended, baseline: running, seenRun: nil) == .undetermined)
+        #expect(Check.verdict(count: 0, task: ended, baseline: running, seenRun: seen) == .undetermined)
         // The old end, a cancelled end (a new run follows), no end: wait.
-        #expect(Check.verdict(count: 0, task: Self.read(.idle), baseline: idle, sawRunningAfterAdd: true) == .keepWaiting)
+        #expect(Check.verdict(count: 0, task: Self.read(.idle), baseline: idle, seenRun: seen) == .keepWaiting)
         #expect(Check.verdict(count: 0, task: Self.read(.idle, end: Self.after, .cancelled), baseline: idle,
-                              sawRunningAfterAdd: true) == .keepWaiting)
+                              seenRun: seen) == .keepWaiting)
+        #expect(Check.verdict(count: 0, task: Self.read(.idle, end: Self.after, .cancelled), baseline: running,
+                              seenRun: nil) == .keepWaiting)
         #expect(Check.verdict(count: 0, task: Self.read(.idle, end: nil, nil), baseline: idle,
-                              sawRunningAfterAdd: true) == .keepWaiting)
+                              seenRun: seen) == .keepWaiting)
         // The count unreadable at the end: never « none », and no wait for the bound.
-        #expect(Check.verdict(count: nil, task: ended, baseline: idle, sawRunningAfterAdd: true) == .undetermined)
+        #expect(Check.verdict(count: nil, task: ended, baseline: idle, seenRun: seen) == .undetermined)
         // Unreadable while the run goes on: wait.
-        #expect(Check.verdict(count: nil, task: Self.read(.running), baseline: idle, sawRunningAfterAdd: true) == .keepWaiting)
+        #expect(Check.verdict(count: nil, task: Self.read(.running), baseline: idle, seenRun: seen) == .keepWaiting)
         // A failed run proves nothing: undetermined, at once.
         #expect(Check.verdict(count: 0, task: Self.read(.idle, end: Self.after, .failed), baseline: idle,
-                              sawRunningAfterAdd: true) == .undetermined)
+                              seenRun: seen) == .undetermined)
+    }
+
+    /// The task's states as the check reads them (review M-4).
+    @Test func theTaskReadMapsTheServerStates() {
+        typealias Read = LiveTvSetupChannelCheck.TaskRead
+        #expect(Read(TaskInfo(id: "g", key: "RefreshGuide", state: .cancelling)).isRunning)
+        #expect(Read(TaskInfo(id: "g", key: "RefreshGuide", state: .running)).isRunning)
+        #expect(!Read(TaskInfo(id: "g", key: "RefreshGuide", state: .idle)).isRunning)
+        let aborted = Read(Self.task(.idle, end: Self.after, .aborted))
+        #expect(aborted.result == .failed)
+        #expect(aborted.end == Self.after)
+        #expect(Read(Self.task(.idle, end: Self.after, .cancelled)).result == .cancelled)
+        #expect(Read(Self.task(.idle, end: Self.after, .completed)).result == .completed)
+        #expect(Read(TaskInfo(id: "g", key: "RefreshGuide", state: .idle)).result == nil)
     }
 
     /// The done page of a list kept without channels is not « La TV est prête ».
@@ -1584,9 +1606,9 @@ struct LiveTvSetupNoChannelTests {
         #expect(model.flow.result == .channelsOnly)
     }
 
-    /// A refresh already running at the add must be seen running after it;
-    /// an idle one may end before the first look.
-    @Test func aRunGoingAtTheAddMustBeSeenAgain() async {
+    /// A refresh already running at the add: its end may be its own, not the
+    /// add's — never « none », seen running or not (review I-2b).
+    @Test func aRunGoingAtTheAddNeverSaysNone() async {
         let going = api(baseline: .running, reads: [Self.task(.idle, end: Self.after)])
         let model = await summary(guide: false, limit: 3)
         await model.addEverything(viewModel: AdminLiveTvViewModel(channelRefreshDelay: .zero), using: going,
@@ -1594,12 +1616,96 @@ struct LiveTvSetupNoChannelTests {
         #expect(model.flow.result == .channelsOnly)
         #expect(going.removedLiveTvSourceIds.isEmpty)
 
-        let idle = api(reads: [Self.task(.idle, end: Self.after)])
+        // Still running (or cancelling) at the first look, then completed.
+        let seen = api(baseline: .running, reads: [Self.task(.running), Self.task(.idle, end: Self.after)])
         let second = await summary(guide: false, limit: 3)
-        await second.addEverything(viewModel: AdminLiveTvViewModel(channelRefreshDelay: .zero), using: idle,
+        await second.addEverything(viewModel: AdminLiveTvViewModel(channelRefreshDelay: .zero), using: seen,
+                                   countChannels: { 0 }, loc: loc)
+        #expect(second.flow.result == .channelsOnly)
+        #expect(seen.removedLiveTvSourceIds.isEmpty)
+    }
+
+    /// An idle refresh at the baseline read, a new completed end at the first
+    /// look, never seen running: another refresh (the daily one, the web) may
+    /// have ended while the POST ran — a VALID tuner must not be taken back
+    /// (review I-2a): today's ending, at once (no wait for the deadline).
+    /// A run seen running AFTER such an end (its end read while it ran), then
+    /// completed with a later end: that one is the add's — none.
+    @Test func aNewEndNeverSeenRunningIsNotTheAdds() async {
+        let window = api(reads: [Self.task(.idle, end: Self.after)])
+        let model = await summary(guide: false, limit: 30)
+        var counts = 0
+        await model.addEverything(viewModel: AdminLiveTvViewModel(channelRefreshDelay: .zero), using: window,
+                                  countChannels: { counts += 1; return 0 }, loc: loc)
+        #expect(counts == 1)
+        #expect(model.flow.result == .channelsOnly)
+        #expect(window.removedLiveTvSourceIds.isEmpty)
+
+        let thenOurs = api(reads: [Self.task(.running, end: Self.after), Self.task(.idle, end: Self.later)])
+        let second = await summary(guide: false, limit: 6)
+        await second.addEverything(viewModel: AdminLiveTvViewModel(channelRefreshDelay: .zero), using: thenOurs,
                                    countChannels: { 0 }, loc: loc)
         #expect(second.flow.step == .channels)
-        #expect(idle.removedLiveTvSourceIds.count == 1)
+        #expect(thenOurs.removedLiveTvSourceIds.count == 1)
+    }
+
+    /// The bound is a DEADLINE, not a number of reads: a read that never
+    /// answers (a stalling proxy) ends at it — today's ending, nothing
+    /// removed, the add over (review I-1). No sleep: both are latches.
+    @Test func aStalledReadEndsAtTheDeadline() async {
+        let api = api(reads: [Self.task(.running)])
+        let stalled = TestLatch()
+        let deadline = TestLatch()
+        let model = LiveTvSetupModel(reader: FixedListReader(verdict: .serverWillCheck(guideAddress: nil)),
+                                     channelCheckInterval: .zero, channelCheckLimit: 1000,
+                                     channelCheckDeadline: { await deadline.wait() })
+        model.setAddress("http://127.0.0.1:8096/web/index.html")
+        model.continueFromChannels(loc: loc)
+        await model.checkTask?.value
+        model.chooseGuide(.none)
+        var counts = 0
+        let run = Task {
+            await model.addEverything(viewModel: AdminLiveTvViewModel(channelRefreshDelay: .zero), using: api,
+                                      countChannels: {
+                                          counts += 1
+                                          await stalled.wait()
+                                          return 0
+                                      }, loc: loc)
+        }
+        #expect(await eventually { counts == 1 })
+        #expect(model.isCheckingChannels)
+        deadline.open()
+        await run.value
+        #expect(model.flow.result == .channelsOnly)
+        #expect(api.removedLiveTvSourceIds.isEmpty)
+        #expect(!model.isAdding)
+        #expect(!model.isCheckingChannels)
+        stalled.open()
+    }
+
+    /// The decisive zero is read twice (review M-5): a second read that finds
+    /// a channel goes on; one that fails says nothing.
+    @Test func theDecisiveZeroIsReadAgain() async {
+        let recovering = api(reads: [Self.task(.running), Self.task(.idle, end: Self.after)])
+        let model = await summary(guide: false)
+        var answers = [0, 0, 2]
+        await model.addEverything(viewModel: AdminLiveTvViewModel(channelRefreshDelay: .zero), using: recovering,
+                                  countChannels: { answers.removeFirst() }, loc: loc)
+        #expect(model.flow.result == .channelsOnly)
+        #expect(recovering.removedLiveTvSourceIds.isEmpty)
+
+        let failing = api(reads: [Self.task(.running), Self.task(.idle, end: Self.after)])
+        let second = await summary(guide: false)
+        var calls = 0
+        await second.addEverything(viewModel: AdminLiveTvViewModel(channelRefreshDelay: .zero), using: failing,
+                                   countChannels: {
+                                       calls += 1
+                                       if calls == 3 { throw JellyfinError.notConnected }
+                                       return 0
+                                   }, loc: loc)
+        #expect(calls == 3)
+        #expect(second.flow.result == .channelsOnly)
+        #expect(failing.removedLiveTvSourceIds.isEmpty)
     }
 
     /// The removal fails: the source stays, the end page says so (no « La TV
@@ -1638,10 +1744,15 @@ struct LiveTvSetupNoChannelTests {
         let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
         let session = SessionBox("server|bench")
         viewModel.currentSession = { session.value }
+        var counts = 0
         await model.addEverything(viewModel: viewModel, using: api, countChannels: {
+            counts += 1
             session.value = "server|lea"
             return 0
         }, loc: loc)
+        // The poll stops at the change: no further read on the old client (I-3).
+        #expect(counts == 1)
+        #expect(api.scheduledTaskReadCount == 1)
         #expect(api.removedLiveTvSourceIds.isEmpty)
         #expect(model.flow.step == .summary)
         #expect(model.flow.result == nil)
@@ -1658,13 +1769,27 @@ struct LiveTvSetupNoChannelTests {
         _ = await viewModel.addSource(address: "https://h/a.m3u", name: "", tunerCount: 0, using: api, loc: loc)
         #expect(viewModel.didAddSource)
         let id = api.createdLiveTvSourceIds.first ?? ""
-        #expect(await viewModel.withdrawSetupSource(id: id, using: api, loc: loc))
+        #expect(await viewModel.withdrawSetupSource(id: id, using: api, loc: loc, stillCurrent: { true }))
         #expect(api.removedLiveTvSourceIds == [id])
         #expect(!viewModel.didAddSource)
         #expect(viewModel.sources.isEmpty)
 
         api.removeLiveTvSourceError = JellyfinError.notConnected
-        #expect(!(await viewModel.withdrawSetupSource(id: "x", using: api, loc: loc)))
+        #expect(!(await viewModel.withdrawSetupSource(id: "x", using: api, loc: loc, stillCurrent: { true })))
+    }
+
+    /// The session changed while the DELETE ran: removed, but nothing written
+    /// into the screen — no note cleared, no reload (review I-3).
+    @Test func aWithdrawalOutlivingItsSessionWritesNothing() async {
+        let api = MockAPIClient()
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        _ = await viewModel.addSource(address: "https://h/a.m3u", name: "", tunerCount: 0, using: api, loc: loc)
+        let loads = api.liveTvSourcesCallCount
+        let id = api.createdLiveTvSourceIds.first ?? ""
+        #expect(await viewModel.withdrawSetupSource(id: id, using: api, loc: loc, stillCurrent: { false }))
+        #expect(api.removedLiveTvSourceIds == [id])
+        #expect(viewModel.didAddSource)
+        #expect(api.liveTvSourcesCallCount == loads)
     }
 
     #if os(tvOS)

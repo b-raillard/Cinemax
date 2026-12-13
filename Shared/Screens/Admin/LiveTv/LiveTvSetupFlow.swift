@@ -1,6 +1,9 @@
 import Foundation
 import CinemaxKit
 import JellyfinAPI
+import OSLog
+
+private let logger = Logger(subsystem: "com.cinemax", category: "LiveTvSetup")
 
 /// The step machine of the Live TV setup assistant (channels → guide →
 /// summary). Pure: no I/O, so a table can pin every transition.
@@ -222,23 +225,47 @@ enum LiveTvSetupChannelCheck {
         return true
     }
 
+    /// A run SEEN running after the add, with the task's last end as read
+    /// while it ran: its own end, when it comes, differs from `endBefore`.
+    struct RunSeen: Equatable {
+        let endBefore: Date?
+    }
+
     /// `count` is read AFTER `task`, so a completed run's channels are in it.
-    /// A run already going at the add (`baseline.wasRunning`) is cancelled by
-    /// it — but one that ended on its own just before the POST would carry a
-    /// new end too: then only a run SEEN running after the add counts.
+    /// « none » needs PROOF that the completed run is the one the add queued
+    /// (review I-2, 13/12): the task idle before the add, then a run SEEN
+    /// running after the POST, then a Completed end other than the one read
+    /// while it ran. A new end never seen running may be another refresh (the
+    /// daily one, the web) that ended while the POST ran; a run already going
+    /// at the add may end on its own just before the POST cancels it — both
+    /// are `undetermined` (today's ending), never « none ».
     nonisolated static func verdict(count: Int?, task: TaskRead?, baseline: Baseline,
-                                    sawRunningAfterAdd: Bool) -> Verdict {
+                                    seenRun: RunSeen?) -> Verdict {
         if let count, count > 0 { return .found }
         guard let task, !task.isRunning else { return .keepWaiting }
-        guard let end = task.end, end != baseline.end,
-              sawRunningAfterAdd || !baseline.wasRunning else { return .keepWaiting }
-        switch task.result {
+        guard let end = task.end, end != baseline.end else { return .keepWaiting }
+        // A cancelled end: a new run follows (the guide add, a link POST).
+        guard task.result == .completed || task.result == .failed else { return .keepWaiting }
+        guard !baseline.wasRunning, let seenRun, end != seenRun.endBefore else { return .undetermined }
         // The run completed but the count could not be read (no user, a
         // refused or untrusted list): nothing more will tell — at once.
-        case .completed?: return count == 0 ? .none : .undetermined
-        case .failed?: return .undetermined
-        case .cancelled?, nil: return .keepWaiting
-        }
+        guard task.result == .completed, count == 0 else { return .undetermined }
+        return .none
+    }
+}
+
+/// The channel check's race: the poll and the deadline both try to finish
+/// it, the first one wins and the continuation is resumed exactly once.
+@MainActor
+private final class LiveTvSetupCheckRace {
+    var continuation: CheckedContinuation<LiveTvSetupChannelCheck.Verdict, Never>?
+    var timer: Task<Void, Never>?
+
+    func finish(_ verdict: LiveTvSetupChannelCheck.Verdict) {
+        guard let continuation else { return }
+        self.continuation = nil
+        timer?.cancel()
+        continuation.resume(returning: verdict)
     }
 }
 
@@ -302,9 +329,12 @@ final class LiveTvSetupModel {
 
     @ObservationIgnored private let reader: any LiveTvListReading
     /// The channel check's poll: every `channelCheckInterval`, at most
-    /// `channelCheckLimit` reads (~1 min), then « undetermined ».
+    /// `channelCheckLimit` reads — and never past `channelCheckDeadline`
+    /// (60 s of wall clock by default), which ends the wait even inside a
+    /// read that does not answer: then « undetermined ».
     @ObservationIgnored private let channelCheckInterval: Duration
     @ObservationIgnored private let channelCheckLimit: Int
+    @ObservationIgnored private let channelCheckDeadline: @MainActor () async -> Void
 
     /// The server's channel count, read fresh (`channelCounter`); a test
     /// scripts it.
@@ -343,10 +373,12 @@ final class LiveTvSetupModel {
     }
 
     init(reader: any LiveTvListReading = LiveTvListReader(),
-         channelCheckInterval: Duration = .seconds(1), channelCheckLimit: Int = 60) {
+         channelCheckInterval: Duration = .seconds(1), channelCheckLimit: Int = 60,
+         channelCheckDeadline: @escaping @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(60)) }) {
         self.reader = reader
         self.channelCheckInterval = channelCheckInterval
         self.channelCheckLimit = channelCheckLimit
+        self.channelCheckDeadline = channelCheckDeadline
     }
 
     func setAddress(_ value: String) {
@@ -423,7 +455,7 @@ final class LiveTvSetupModel {
     }
 
     func addEverything(viewModel: AdminLiveTvViewModel, using apiClient: any AdminAPI,
-                       countChannels: ChannelCounter, loc: LocalizationManager) async {
+                       countChannels: @escaping ChannelCounter, loc: LocalizationManager) async {
         guard !isAdding, flow.step == .summary else { return }
         isAdding = true
         defer { isAdding = false }
@@ -450,7 +482,8 @@ final class LiveTvSetupModel {
                 if let refresh {
                     isCheckingChannels = true
                     let verdict = await checkChannels(taskId: refresh.taskId, baseline: refresh.baseline,
-                                                      using: apiClient, countChannels: countChannels)
+                                                      using: apiClient, countChannels: countChannels,
+                                                      sameSession: sameSession)
                     isCheckingChannels = false
                     guard sameSession() else { return }
                     if verdict == .none {
@@ -497,25 +530,66 @@ final class LiveTvSetupModel {
         return (id, .init(end: read.end, wasRunning: read.isRunning))
     }
 
+    /// The check, raced against `channelCheckDeadline` (review I-1): the
+    /// first to finish decides. At the deadline the poll is cancelled — its
+    /// read in flight with it — and whatever it answers later is dropped, so
+    /// a read that never returns (a stalling proxy) ends the wait all the same.
+    private func checkChannels(taskId: String, baseline: LiveTvSetupChannelCheck.Baseline,
+                               using apiClient: any AdminAPI, countChannels: @escaping ChannelCounter,
+                               sameSession: @escaping () -> Bool) async -> LiveTvSetupChannelCheck.Verdict {
+        let race = LiveTvSetupCheckRace()
+        let deadline = channelCheckDeadline
+        return await withCheckedContinuation { continuation in
+            race.continuation = continuation
+            let poll = Task { @MainActor [self] in
+                race.finish(await pollChannels(taskId: taskId, baseline: baseline, using: apiClient,
+                                               countChannels: countChannels, sameSession: sameSession))
+            }
+            race.timer = Task { @MainActor in
+                await deadline()
+                guard !Task.isCancelled else { return }
+                poll.cancel()
+                race.finish(.undetermined)
+            }
+        }
+    }
+
     /// Polls the task, then the count, until `LiveTvSetupChannelCheck`
     /// decides — the first read at once, then every `channelCheckInterval`,
     /// at most `channelCheckLimit` reads. A read that fails is a read that
-    /// says nothing.
-    private func checkChannels(taskId: String, baseline: LiveTvSetupChannelCheck.Baseline,
-                               using apiClient: any AdminAPI,
-                               countChannels: ChannelCounter) async -> LiveTvSetupChannelCheck.Verdict {
-        var sawRunning = false
+    /// says nothing. The session is checked after every read: changed (sign-
+    /// out, another account or server), the poll stops — no further request
+    /// on the old client (review I-3). A decisive zero is read once more
+    /// (review M-5): a channel then goes on, a failure says nothing.
+    private func pollChannels(taskId: String, baseline: LiveTvSetupChannelCheck.Baseline,
+                              using apiClient: any AdminAPI, countChannels: ChannelCounter,
+                              sameSession: () -> Bool) async -> LiveTvSetupChannelCheck.Verdict {
+        var seenRun: LiveTvSetupChannelCheck.RunSeen?
         for poll in 0..<channelCheckLimit {
             if poll > 0 {
                 do { try await Task.sleep(for: channelCheckInterval) } catch { return .undetermined }
             }
+            guard sameSession(), !Task.isCancelled else { return .undetermined }
             let task = (try? await apiClient.getScheduledTask(id: taskId)).map(LiveTvSetupChannelCheck.TaskRead.init)
-            if task?.isRunning == true { sawRunning = true }
+            guard sameSession(), !Task.isCancelled else { return .undetermined }
+            if let task, task.isRunning { seenRun = .init(endBefore: task.end) }
             let count = try? await countChannels()
+            guard sameSession(), !Task.isCancelled else { return .undetermined }
             let verdict = LiveTvSetupChannelCheck.verdict(count: count, task: task, baseline: baseline,
-                                                          sawRunningAfterAdd: sawRunning)
-            if verdict != .keepWaiting { return verdict }
+                                                          seenRun: seenRun)
+            var decided = verdict
+            if verdict == .none {
+                let again = try? await countChannels()
+                guard sameSession(), !Task.isCancelled else { return .undetermined }
+                decided = again.map { $0 > 0 ? .found : .none } ?? .undetermined
+            }
+            if decided != .keepWaiting {
+                // Counts and states only — never the address.
+                logger.notice("channel check: \(String(describing: decided), privacy: .public) at read \(poll + 1, privacy: .public), run seen: \(seenRun != nil, privacy: .public)")
+                return decided
+            }
         }
+        logger.notice("channel check: undetermined, read limit")
         return .undetermined
     }
 
@@ -527,7 +601,7 @@ final class LiveTvSetupModel {
     private func takeBackEmptySource(id: String?, viewModel: AdminLiveTvViewModel, using apiClient: any AdminAPI,
                                      sameSession: () -> Bool, loc: LocalizationManager) async {
         if let id {
-            let removed = await viewModel.withdrawSetupSource(id: id, using: apiClient, loc: loc)
+            let removed = await viewModel.withdrawSetupSource(id: id, using: apiClient, loc: loc, stillCurrent: sameSession)
             guard sameSession() else { return }
             if removed {
                 flow.sourceWasRefused()

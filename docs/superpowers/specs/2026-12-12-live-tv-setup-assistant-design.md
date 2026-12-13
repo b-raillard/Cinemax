@@ -136,3 +136,10 @@ Built:
 - Apple TV: step 1 keeps the bar held and Menu closes; the kept-source end page is a done page (released on leaving through the bar); no « TV » without a channel.
 
 Limits: zero is tested absolutely, valid because the assistant opens only on a server with no source; channels left by a tuner removed on the web without a refresh, or a source added elsewhere meanwhile, would mask the emptiness (today's ending). Not measured on Jellyfin 12 nor on a large remote list. Rules: `Shared/Screens/Admin/CLAUDE.md`; recette ASS-07, ASS-27, ASS-28.
+
+### Fix round 1 (2026-12-13, review of db1b3a3b)
+
+- The ~1 min bound was a count of reads (60 × two requests with the session's 30 s / 60 s timeouts: up to hours behind a stalling proxy). It is now a 60 s wall-clock deadline the poll is raced against; the poll and its request in flight are cancelled at it, then today's ending.
+- « none » now needs proof the completed run is the add's: an idle task at the baseline, a run seen running after the POST, then a different Completed end. A new end never seen running, or a run already going at the add, gives today's ending. Bench, the app's timing replayed (1 s polls): the run was seen at the first read in 16 runs out of 16 (0.01–0.03 s after the POST); valid list `found`, HTML page `none`, both at ~3.1 s.
+- The poll checks the session after every read and stops on a change; the take-back writes nothing into the screen when the session changed during the DELETE.
+- The decisive zero is read twice.
