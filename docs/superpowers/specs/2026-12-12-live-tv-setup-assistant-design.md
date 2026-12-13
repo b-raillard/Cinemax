@@ -35,7 +35,7 @@ Setting up Live TV today means knowing that a « source » is an M3U address, a 
 
 ## Constraints found in the code
 
-- Jellyfin has no dry-run: `POST /LiveTv/TunerHosts` IS the check — it reads the list, refuses and saves nothing if it cannot, saves and queues the guide refresh if it can (measured on 10.11.0 only). Channels appear about 12 s after an add.
+- Jellyfin has no dry-run: `POST /LiveTv/TunerHosts` IS the check — it reads the list, refuses and saves nothing if it cannot, saves and queues the guide refresh if it can (measured on 10.11.0 only). Channels appear about 12 s after an add. (Amended 2026-12-13: it is NOT a full check — a 200 body that is not a list is saved as a tuner with zero channels; see the amendment at the end.)
 - The app may be unable to read a list the server can read (a path on the server, a plain `http://` public host blocked by transport security, a host only the server reaches).
 - No M3U parser exists in the app.
 - tvOS has no clipboard: « Coller » cannot exist on Apple TV. Pasting there goes through the iPhone's Continuity keyboard, which tvOS offers by itself.
@@ -120,3 +120,19 @@ File layout, view decomposition, exact strings (fr/en/de, counts through `loc.co
 
 - The same chain on Jellyfin 12 (the owner's server is 12.4; the local 12 bench was not running).
 - Whether the owner's own list carries a guide header.
+
+## Amendment 2026-12-13 — a list the server accepts but yields no channel from
+
+Defect (since the 2026-12-12 amendment that lets a non-list body through step 1): Jellyfin 10.11 ACCEPTS an HTML page (`http://127.0.0.1:8096/web/index.html`) as an M3U tuner, with zero channels, and the assistant ended on « La TV est prête ».
+
+Owner's ruling: after the add, if the server yields no channel, the assistant says so (« Aucune chaîne trouvée à cette adresse ») instead of « La TV est prête »; the empty ending neither leaves a dead tuner behind silently nor strands the user.
+
+Measured first (bench, 10.11.0, channel count `GET /LiveTv/Channels` + the `RefreshGuide` task polled every 0.5 s from the add): the add starts the refresh at once (a run in progress is cancelled and re-queued); a valid 2-channel list reads 2 at the end of the run (~3.1 s, 4 runs out of 4, also with a guide added right after the list), the HTML page reads 0 at the end (3 runs out of 3); the channels never lagged the run's end. So emptiness is asserted only after the refresh that follows the add has COMPLETED.
+
+Built:
+- After the list add and BEFORE the guide add, the assistant polls the task and the count (1 s, at most 60 reads). A channel at any time → go on. Completed run (a new end, seen running after the add when one was already going at it) with 0 channels → « none ». A failed run, a completed run whose count is unreadable, the bound → undetermined → today's ending, never the empty message. The count is trusted only for an account with Live TV access and no age cap (what such an account's own list answers was not measured); others end undetermined.
+- Checked: every step-1 read except a list the device read WITH entries.
+- « none »: the tuner created by this add — named by the id in the POST's answer, never guessed — is removed, and step 1 shows « Aucune chaîne trouvée à cette adresse. » with the address kept (the refused-list shape). No id, or a failed removal: the source stays (the list's « channels will appear » note cleared), the end page says so (« Aucune chaîne trouvée », no guide added) and « Terminé » leads to the sources list.
+- Apple TV: step 1 keeps the bar held and Menu closes; the kept-source end page is a done page (released on leaving through the bar); no « TV » without a channel.
+
+Limits: zero is tested absolutely, valid because the assistant opens only on a server with no source; channels left by a tuner removed on the web without a refresh, or a source added elsewhere meanwhile, would mask the emptiness (today's ending). Not measured on Jellyfin 12 nor on a large remote list. Rules: `Shared/Screens/Admin/CLAUDE.md`; recette ASS-07, ASS-27, ASS-28.

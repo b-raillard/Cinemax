@@ -539,8 +539,13 @@ public protocol AdminAPI: Sendable {
     func getLiveTvSources() async throws -> [LiveTvSource]
     /// Adds an M3U list (`POST /LiveTv/TunerHosts`). The server reads the list
     /// before saving it and queues its own guide refresh; a list it cannot read
-    /// throws `JellyfinError.liveTvSourceUnreadable` and nothing is saved.
-    func addLiveTvM3USource(url: String, name: String?, tunerCount: Int) async throws
+    /// throws `JellyfinError.liveTvSourceUnreadable` and nothing is saved. A
+    /// body that is not a list is NOT refused: 10.11 saves an HTML page as a
+    /// tuner with zero channels (bench, 13/12). Returns the saved tuner's id,
+    /// read from the POST's answer (nil if it carries none) — the only way the
+    /// setup assistant names the tuner it created.
+    @discardableResult
+    func addLiveTvM3USource(url: String, name: String?, tunerCount: Int) async throws -> String?
     /// Removes a source (`DELETE /LiveTv/TunerHosts?id=`). The server does NOT
     /// refresh the guide on a removal: its channels stay listed until the next
     /// `RefreshGuide` run — the caller starts one.

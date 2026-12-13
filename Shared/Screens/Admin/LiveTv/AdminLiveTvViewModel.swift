@@ -340,7 +340,8 @@ final class AdminLiveTvViewModel {
     /// What adding a source BY VALUE came to (the setup assistant's entry; the
     /// form's `add` maps it back onto its drafts).
     enum SourceAddOutcome: Equatable {
-        case added
+        /// `id`: the tuner the server saved, from its answer (nil if none).
+        case added(id: String?)
         case invalid(LiveTvSourceAddress.Problem)
         /// Already user-facing (« liste illisible » or a mapped error).
         case refused(message: String)
@@ -409,8 +410,9 @@ final class AdminLiveTvViewModel {
                                   onSaved: () -> Void) async -> SourceAddOutcome {
         isAdding = true
         defer { isAdding = false }
+        let id: String?
         do {
-            try await apiClient.addLiveTvM3USource(url: source.address, name: source.name, tunerCount: source.tunerCount)
+            id = try await apiClient.addLiveTvM3USource(url: source.address, name: source.name, tunerCount: source.tunerCount)
         } catch JellyfinError.liveTvSourceUnreadable {
             return .refused(message: loc.localized("admin.liveTv.add.unreadable"))
         } catch {
@@ -422,7 +424,26 @@ final class AdminLiveTvViewModel {
         await load(using: apiClient, loc: loc)
         scheduleChannelRefresh()
         linkGuidesAfterSourceChange(using: apiClient)
-        return .added
+        return .added(id: id)
+    }
+
+    /// The setup assistant takes back the tuner its add created — `id` is the
+    /// one the server answered to that POST, never another — because the
+    /// server lists no channel from it. Then reloads, so the list behind the
+    /// assistant is empty again (« Configurer la TV »), and drops the « your
+    /// channels will appear » note of the add. No guide refresh is started:
+    /// the tuner gave no channel, nothing stale is left to clear. `false` =
+    /// still on the server (logged; the assistant says so).
+    func withdrawSetupSource(id: String, using apiClient: any AdminAPI, loc: LocalizationManager) async -> Bool {
+        do {
+            try await apiClient.removeLiveTvSource(id: id)
+        } catch {
+            logger.error("Live TV setup: removing the source with no channel failed: \(error, privacy: .public)")
+            return false
+        }
+        didAddSource = false
+        await load(using: apiClient, loc: loc)
+        return true
     }
 
     // MARK: - Remove

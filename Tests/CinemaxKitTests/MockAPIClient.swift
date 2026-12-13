@@ -570,19 +570,33 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         if let error { throw error }
         return recordLock.withLock { stubbedLiveTvSources }
     }
-    func addLiveTvM3USource(url: String, name: String?, tunerCount: Int) async throws {
+    /// The ids `addLiveTvM3USource` answered, in order (the server's POST answer).
+    private(set) var createdLiveTvSourceIds: [String] = []
+    /// When set, `addLiveTvM3USource` saves the source but answers no id.
+    var addLiveTvSourceAnswersNoId = false
+    /// Thrown by `removeLiveTvSource` only.
+    var removeLiveTvSourceError: Error?
+
+    @discardableResult
+    func addLiveTvM3USource(url: String, name: String?, tunerCount: Int) async throws -> String? {
         if shouldThrow { throw stubbedError }
         if let addLiveTvSourceError { throw addLiveTvSourceError }
-        recordLock.withLock {
+        let answered: String? = recordLock.withLock {
+            let id = UUID().uuidString
             addedLiveTvSources.append((url, name, tunerCount))
             stubbedLiveTvSources.append(LiveTvSource(
-                id: UUID().uuidString, kind: .m3u, url: url, friendlyName: name, tunerCount: tunerCount
+                id: id, kind: .m3u, url: url, friendlyName: name, tunerCount: tunerCount
             ))
+            guard !addLiveTvSourceAnswersNoId else { return nil }
+            createdLiveTvSourceIds.append(id)
+            return id
         }
         if let addLiveTvSourceGate { await addLiveTvSourceGate.wait() }
+        return answered
     }
     func removeLiveTvSource(id: String) async throws {
         if shouldThrow { throw stubbedError }
+        if let removeLiveTvSourceError { throw removeLiveTvSourceError }
         recordLock.withLock {
             removedLiveTvSourceIds.append(id)
             stubbedLiveTvSources.removeAll { $0.id == id }

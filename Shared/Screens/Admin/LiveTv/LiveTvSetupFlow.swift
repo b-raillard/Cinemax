@@ -1,5 +1,6 @@
 import Foundation
 import CinemaxKit
+import JellyfinAPI
 
 /// The step machine of the Live TV setup assistant (channels → guide →
 /// summary). Pure: no I/O, so a table can pin every transition.
@@ -27,6 +28,22 @@ struct LiveTvSetupFlow: Equatable {
         case guideFailed(message: String)
         /// List added, an unreadable guide is still on the server — no retry.
         case guideStillListed(message: String)
+        /// The server took the list but found no channel in it, and the
+        /// tuner could not be taken back (or named): it stays, said so — no
+        /// guide, no retry, « Terminé » leads to the sources list.
+        case noChannels(message: String)
+    }
+
+    /// The end page of a list kept WITHOUT channels: never « La TV est prête ».
+    var endsWithoutChannels: Bool {
+        if case .noChannels = result { return true }
+        return false
+    }
+
+    /// The end page's title.
+    static func doneTitleKey(_ result: Result?) -> String {
+        if case .noChannels = result { return "admin.liveTv.setup.noChannels.title" }
+        return "admin.liveTv.setup.done.title"
     }
 
     var step: Step = .channels
@@ -107,7 +124,7 @@ struct LiveTvSetupFlow: Equatable {
     mutating func finished(_ result: Result) {
         self.result = result
         switch result {
-        case .complete, .channelsOnly, .guideStillListed: step = .done
+        case .complete, .channelsOnly, .guideStillListed, .noChannels: step = .done
         case .guideFailed: step = .summary
         }
     }
@@ -143,6 +160,85 @@ struct LiveTvSetupFlow: Equatable {
         let trimmed = guideAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         guard guideChoice == .address, !trimmed.isEmpty else { return nil }
         return LiveTvSourceAddress.displayed(trimmed)
+    }
+}
+
+/// After the list add: does the server list channels from it? Jellyfin
+/// 10.11 SAVES a 200 body that is not a list (an HTML page) as an M3U tuner
+/// with zero channels (bench, 13/12), so « Tout ajouter » alone no longer
+/// proves anything once step 1 lets such a body through (`.serverWillCheck`).
+/// The add queues the guide refresh (`RefreshGuide`; a run in progress is
+/// cancelled and re-queued — measured), and the channels of a valid list are
+/// listed by the time that run COMPLETES (measured: 2 channels at the end of
+/// a ~3 s run, 4 runs out of 4; the HTML page: 0, 3 out of 3). So « none » is
+/// said only from that point. Pure: `LiveTvSetupModel` polls, this decides.
+enum LiveTvSetupChannelCheck {
+    enum Verdict: Equatable {
+        /// A channel is listed: go on.
+        case found
+        /// The run that followed the add completed and nothing is listed.
+        case none
+        case keepWaiting
+        /// Cannot be told (a failed run, the bound reached, nothing readable):
+        /// never « none » — today's ending.
+        case undetermined
+    }
+
+    /// One read of the `RefreshGuide` task.
+    struct TaskRead: Equatable {
+        let isRunning: Bool
+        let end: Date?
+        let result: LiveTvGuideRefreshReading.LastResult?
+
+        init(isRunning: Bool, end: Date?, result: LiveTvGuideRefreshReading.LastResult?) {
+            self.isRunning = isRunning
+            self.end = end
+            self.result = result
+        }
+
+        nonisolated init(_ task: TaskInfo) {
+            isRunning = task.state == .running || task.state == .cancelling
+            end = task.lastExecutionResult?.endTimeUtc
+            result = switch task.lastExecutionResult?.status {
+            case .completed?: .completed
+            case .failed?, .aborted?: .failed
+            case .cancelled?: .cancelled
+            case nil: nil
+            }
+        }
+    }
+
+    /// The task as read just BEFORE the add.
+    struct Baseline: Equatable {
+        let end: Date?
+        let wasRunning: Bool
+    }
+
+    /// A list the device read to its end WITH entries is not checked: the
+    /// device saw them, the server reads the same address. Every other read —
+    /// « Le serveur vérifiera… », « 0 chaîne trouvée », none — is.
+    nonisolated static func applies(to verdict: LiveTvListVerdict?) -> Bool {
+        if case .read(let channels, _)? = verdict, channels > 0 { return false }
+        return true
+    }
+
+    /// `count` is read AFTER `task`, so a completed run's channels are in it.
+    /// A run already going at the add (`baseline.wasRunning`) is cancelled by
+    /// it — but one that ended on its own just before the POST would carry a
+    /// new end too: then only a run SEEN running after the add counts.
+    nonisolated static func verdict(count: Int?, task: TaskRead?, baseline: Baseline,
+                                    sawRunningAfterAdd: Bool) -> Verdict {
+        if let count, count > 0 { return .found }
+        guard let task, !task.isRunning else { return .keepWaiting }
+        guard let end = task.end, end != baseline.end,
+              sawRunningAfterAdd || !baseline.wasRunning else { return .keepWaiting }
+        switch task.result {
+        // The run completed but the count could not be read (no user, a
+        // refused or untrusted list): nothing more will tell — at once.
+        case .completed?: return count == 0 ? .none : .undetermined
+        case .failed?: return .undetermined
+        case .cancelled?, nil: return .keepWaiting
+        }
     }
 }
 
@@ -199,12 +295,58 @@ final class LiveTvSetupModel {
     private(set) var guideAddressProblem: LiveTvSourceAddress.Problem?
     /// Under the address field: not a list, or refused by the server.
     private(set) var listError: String?
+    /// After the list add, waiting to see whether the server lists channels
+    /// from it (`LiveTvSetupChannelCheck`): « Recherche des chaînes… ».
+    private(set) var isCheckingChannels = false
     @ObservationIgnored private(set) var checkTask: Task<Void, Never>?
 
     @ObservationIgnored private let reader: any LiveTvListReading
+    /// The channel check's poll: every `channelCheckInterval`, at most
+    /// `channelCheckLimit` reads (~1 min), then « undetermined ».
+    @ObservationIgnored private let channelCheckInterval: Duration
+    @ObservationIgnored private let channelCheckLimit: Int
 
-    init(reader: any LiveTvListReading = LiveTvListReader()) {
+    /// The server's channel count, read fresh (`channelCounter`); a test
+    /// scripts it.
+    typealias ChannelCounter = @MainActor () async throws -> Int
+
+    /// What both screens hand to `addEverything`: the channel list read from
+    /// the CLIENT (its cache dropped first — the store's read right after
+    /// the add may have cached the server's answer from before it), never
+    /// `LiveTvStore.channels`, which an age-capped or refused account keeps
+    /// empty. It throws — so the check ends « undetermined », never « none » —
+    /// with no user, and for an account whose OWN list may be empty while the
+    /// server has channels (`trustsChannelCount`).
+    static func channelCounter(_ client: any LiveTvAPI, userId: String?, trusted: Bool) -> ChannelCounter {
+        {
+            guard trusted, let userId, !userId.isEmpty else { throw JellyfinError.notConnected }
+            client.invalidateLiveTvChannels()
+            return try await client.getLiveTvChannels(userId: userId).count
+        }
+    }
+
+    /// The account's channel list stands for the server's only when its
+    /// policy grants Live TV access and no age cap applies (device or server,
+    /// `LiveTvStore.knownCap`): a manager without access, or capped, may be
+    /// answered an EMPTY list — unmeasured — which would take back a valid
+    /// tuner. Unknown policy = not trusted.
+    nonisolated static func trustsChannelCount(policyAllowsLiveTv: Bool?, ageCapped: Bool) -> Bool {
+        policyAllowsLiveTv == true && !ageCapped
+    }
+
+    /// The counter for the signed-in account (both screens).
+    static func channelCounter(appState: AppState) -> ChannelCounter {
+        channelCounter(appState.apiClient, userId: appState.currentUserId,
+                       trusted: trustsChannelCount(
+                           policyAllowsLiveTv: LiveTvStore.currentPolicy(appState)?.enableLiveTvAccess,
+                           ageCapped: LiveTvStore.knownCap(appState)))
+    }
+
+    init(reader: any LiveTvListReading = LiveTvListReader(),
+         channelCheckInterval: Duration = .seconds(1), channelCheckLimit: Int = 60) {
         self.reader = reader
+        self.channelCheckInterval = channelCheckInterval
+        self.channelCheckLimit = channelCheckLimit
     }
 
     func setAddress(_ value: String) {
@@ -280,7 +422,8 @@ final class LiveTvSetupModel {
         isChecking = false
     }
 
-    func addEverything(viewModel: AdminLiveTvViewModel, using apiClient: any AdminAPI, loc: LocalizationManager) async {
+    func addEverything(viewModel: AdminLiveTvViewModel, using apiClient: any AdminAPI,
+                       countChannels: ChannelCounter, loc: LocalizationManager) async {
         guard !isAdding, flow.step == .summary else { return }
         isAdding = true
         defer { isAdding = false }
@@ -291,15 +434,31 @@ final class LiveTvSetupModel {
         // Captured before the first await: what the summary showed is what is sent.
         let guideAddress = flow.guideAddress
         let session = viewModel.currentSession?()
+        func sameSession() -> Bool { viewModel.currentSession?() == session }
         if work.addSource {
+            // Read BEFORE the add: the refresh it queues must end after this.
+            let refresh = LiveTvSetupChannelCheck.applies(to: flow.verdict)
+                ? await Self.refreshBaseline(using: apiClient) : nil
             let outcome = await viewModel.addSource(address: flow.address, name: flow.name,
                                                     tunerCount: flow.tunerCount, using: apiClient, loc: loc)
             // Signed out, or another account or server, while the list was
             // added: the guide is not added in the next session, and nothing
             // lands on a screen that belongs to it.
-            guard viewModel.currentSession?() == session else { return }
+            guard sameSession() else { return }
             switch outcome {
-            case .added:
+            case .added(let id):
+                if let refresh {
+                    isCheckingChannels = true
+                    let verdict = await checkChannels(taskId: refresh.taskId, baseline: refresh.baseline,
+                                                      using: apiClient, countChannels: countChannels)
+                    isCheckingChannels = false
+                    guard sameSession() else { return }
+                    if verdict == .none {
+                        await takeBackEmptySource(id: id, viewModel: viewModel, using: apiClient,
+                                                  sameSession: sameSession, loc: loc)
+                        return
+                    }
+                }
                 flow.sourceWasAdded()
             case .refused(let message):
                 flow.sourceWasRefused()
@@ -324,6 +483,62 @@ final class LiveTvSetupModel {
             guideAddressProblem = problem
             flow.back()
         }
+    }
+
+    /// The `RefreshGuide` task as it stands before the add; nil (no such
+    /// task, an error) = no check.
+    private static func refreshBaseline(
+        using apiClient: any AdminAPI
+    ) async -> (taskId: String, baseline: LiveTvSetupChannelCheck.Baseline)? {
+        guard let tasks = try? await apiClient.getScheduledTasks(includeHidden: true),
+              let task = tasks.first(where: { $0.key == AdminLiveTvViewModel.refreshGuideTaskKey }),
+              let id = task.id else { return nil }
+        let read = LiveTvSetupChannelCheck.TaskRead(task)
+        return (id, .init(end: read.end, wasRunning: read.isRunning))
+    }
+
+    /// Polls the task, then the count, until `LiveTvSetupChannelCheck`
+    /// decides — the first read at once, then every `channelCheckInterval`,
+    /// at most `channelCheckLimit` reads. A read that fails is a read that
+    /// says nothing.
+    private func checkChannels(taskId: String, baseline: LiveTvSetupChannelCheck.Baseline,
+                               using apiClient: any AdminAPI,
+                               countChannels: ChannelCounter) async -> LiveTvSetupChannelCheck.Verdict {
+        var sawRunning = false
+        for poll in 0..<channelCheckLimit {
+            if poll > 0 {
+                do { try await Task.sleep(for: channelCheckInterval) } catch { return .undetermined }
+            }
+            let task = (try? await apiClient.getScheduledTask(id: taskId)).map(LiveTvSetupChannelCheck.TaskRead.init)
+            if task?.isRunning == true { sawRunning = true }
+            let count = try? await countChannels()
+            let verdict = LiveTvSetupChannelCheck.verdict(count: count, task: task, baseline: baseline,
+                                                          sawRunningAfterAdd: sawRunning)
+            if verdict != .keepWaiting { return verdict }
+        }
+        return .undetermined
+    }
+
+    /// The server found no channel in the list just added: the tuner THIS
+    /// add created (its id from the POST's answer — never guessed) is taken
+    /// back, and step 1 says so with the address kept, the shape of a
+    /// refused list. Not taken back (no id, the removal failed): it stays,
+    /// and the end page says so and leads to the sources list.
+    private func takeBackEmptySource(id: String?, viewModel: AdminLiveTvViewModel, using apiClient: any AdminAPI,
+                                     sameSession: () -> Bool, loc: LocalizationManager) async {
+        if let id {
+            let removed = await viewModel.withdrawSetupSource(id: id, using: apiClient, loc: loc)
+            guard sameSession() else { return }
+            if removed {
+                flow.sourceWasRefused()
+                listError = loc.localized("admin.liveTv.setup.noChannels")
+                return
+            }
+        }
+        // The list behind must not promise channels the server did not find.
+        viewModel.didAddSource = false
+        flow.sourceWasAdded()
+        flow.finished(.noChannels(message: loc.localized("admin.liveTv.setup.noChannels.stillListed")))
     }
 
     /// After `.guideFailed`: keep the list, drop the guide.

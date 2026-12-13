@@ -222,17 +222,20 @@ extension JellyfinAPIClient {
         return (options.tunerHosts ?? []).compactMap(LiveTvSource.init(host:))
     }
 
-    public func addLiveTvM3USource(url: String, name: String?, tunerCount: Int) async throws {
+    @discardableResult
+    public func addLiveTvM3USource(url: String, name: String?, tunerCount: Int) async throws -> String? {
         guard let client = getClient() else { throw JellyfinError.notConnected }
         let body = LiveTvSourceRequest.m3u(url: url, name: name, tunerCount: tunerCount)
+        let saved: TunerHostInfo
         do {
-            _ = try await client.send(Paths.addTunerHost(body))
+            saved = try await client.send(Paths.addTunerHost(body)).value
         } catch let Get.APIError.unacceptableStatusCode(code) where code == 400 || code == 404 || code == 500 {
             // The server reads the list during the POST: a missing file
             // answers 404, an unreachable address 500 (10.11, measured).
             throw JellyfinError.liveTvSourceUnreadable
         }
         cache.invalidate(prefix: "livetv-channels-")
+        return saved.id.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     public func removeLiveTvSource(id: String) async throws {

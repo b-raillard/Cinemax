@@ -502,6 +502,10 @@
 "admin.liveTv.setup.done.title" = "TV ist bereit";
 "admin.liveTv.setup.done.body" = "Die Sender erscheinen in wenigen Sekunden.";
 "admin.liveTv.setup.done.close" = "Fertig";
+"admin.liveTv.setup.checkingChannels" = "Sender werden gesucht …";
+"admin.liveTv.setup.noChannels" = "Unter dieser Adresse wurden keine Sender gefunden.";
+"admin.liveTv.setup.noChannels.title" = "Keine Sender gefunden";
+"admin.liveTv.setup.noChannels.stillListed" = "Der Server hat unter dieser Adresse keine Sender gefunden, und die Quelle konnte nicht entfernt werden: Sie steht noch in der Liste, entferne sie von Hand.";
 "admin.logs.title" = "Protokolle";
 "admin.apiKeys.title" = "API-Schlüssel";
 

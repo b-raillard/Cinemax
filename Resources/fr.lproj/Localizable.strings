@@ -749,6 +749,10 @@
 "admin.liveTv.setup.done.title" = "La TV est prête";
 "admin.liveTv.setup.done.body" = "Les chaînes apparaissent dans quelques secondes.";
 "admin.liveTv.setup.done.close" = "Terminé";
+"admin.liveTv.setup.checkingChannels" = "Recherche des chaînes…";
+"admin.liveTv.setup.noChannels" = "Aucune chaîne trouvée à cette adresse.";
+"admin.liveTv.setup.noChannels.title" = "Aucune chaîne trouvée";
+"admin.liveTv.setup.noChannels.stillListed" = "Le serveur n'a trouvé aucune chaîne à cette adresse, et la source n'a pas pu être retirée : elle reste dans la liste, retirez-la à la main.";
 "admin.logs.title" = "Journaux";
 "admin.apiKeys.title" = "Clés API";
 

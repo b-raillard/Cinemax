@@ -122,7 +122,9 @@ struct LiveTvSetupAssistantSheet: View {
                     errorText(loc.localized(problem == .empty ? "admin.liveTv.add.addressEmpty"
                                                              : "admin.liveTv.add.addressInvalid"))
                 } else if let error = model.listError {
-                    // Already user-facing: « pas une liste », « liste illisible ».
+                    // Already user-facing: « liste illisible », or « aucune
+                    // chaîne trouvée » once the server took the list (the
+                    // tuner taken back, `LiveTvSetupChannelCheck`).
                     errorText(error)
                 } else {
                     hint(loc.localized("admin.liveTv.add.addressHint"))
@@ -282,7 +284,7 @@ struct LiveTvSetupAssistantSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, CinemaSpacing.spacing3)
 
-                if model.isAdding, let progress = AdminLiveTvViewModel.guideAddProgress(viewModel.guideAddStep, loc: loc) {
+                if model.isAdding, let progress = addProgress {
                     Text(progress)
                         .font(CinemaFont.dynamicLabel(.medium))
                         .foregroundStyle(CinemaColor.onSurfaceVariant)
@@ -296,6 +298,13 @@ struct LiveTvSetupAssistantSheet: View {
     private var channelCount: Int? {
         if case .read(let channels, _) = model.flow.verdict { return channels }
         return nil
+    }
+
+    /// Under « Ajout en cours… »: the wait for the server's channels, then
+    /// the guide's linking progress.
+    private var addProgress: String? {
+        if model.isCheckingChannels { return loc.localized("admin.liveTv.setup.checkingChannels") }
+        return AdminLiveTvViewModel.guideAddProgress(viewModel.guideAddStep, loc: loc)
     }
 
     private func summaryRow(icon: String, caption: String, value: String, detail: String?) -> some View {
@@ -353,18 +362,25 @@ struct LiveTvSetupAssistantSheet: View {
     }
 
     private func addEverything() {
-        Task { await model.addEverything(viewModel: viewModel, using: appState.apiClient, loc: loc) }
+        let counter = LiveTvSetupModel.channelCounter(appState: appState)
+        Task { await model.addEverything(viewModel: viewModel, using: appState.apiClient, countChannels: counter, loc: loc) }
     }
 
     // MARK: - Done
 
     private var donePage: some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
-            Image(systemName: "checkmark.circle.fill")
+            Image(systemName: model.flow.endsWithoutChannels ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .font(.system(size: CinemaScale.pt(44)))
                 .foregroundStyle(themeManager.accent)
                 .accessibilityHidden(true)
-            pageTitle("admin.liveTv.setup.done.title", body: "admin.liveTv.setup.done.body")
+            if case .noChannels(let message) = model.flow.result {
+                // The list stays on the server with no channel: never « La TV
+                // est prête »; « Terminé » leads to the sources list.
+                pageTitle(text: loc.localized(LiveTvSetupFlow.doneTitleKey(model.flow.result)), body: message)
+            } else {
+                pageTitle("admin.liveTv.setup.done.title", body: "admin.liveTv.setup.done.body")
+            }
 
             if model.flow.result == .complete {
                 if viewModel.showsGuideRefresh, let phase = viewModel.guideRefresh {
@@ -413,13 +429,17 @@ struct LiveTvSetupAssistantSheet: View {
     // MARK: - Pieces
 
     private func pageTitle(_ titleKey: String, body bodyKey: String) -> some View {
+        pageTitle(text: loc.localized(titleKey), body: loc.localized(bodyKey))
+    }
+
+    private func pageTitle(text title: String, body: String) -> some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
-            Text(loc.localized(titleKey))
+            Text(title)
                 .font(CinemaFont.dynamicHeadline(.small))
                 .foregroundStyle(CinemaColor.onSurface)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            Text(loc.localized(bodyKey))
+            Text(body)
                 .font(CinemaFont.dynamicBody)
                 .foregroundStyle(CinemaColor.onSurfaceVariant)
                 .fixedSize(horizontal: false, vertical: true)
