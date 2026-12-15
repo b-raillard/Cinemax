@@ -10,16 +10,16 @@ extension JellyfinAPIClient {
     /// 1. Get full item → extract initial media source
     /// 2. POST PlaybackInfo with device profile
     /// 3. Build stream URL from response (transcodingURL or direct stream)
-    public func getPlaybackInfo(itemId: String, userId: String, maxBitrate: Int = 40_000_000, audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil, engine: VideoPlaybackEngine = .native, mediaSourceId: String? = nil) async throws -> PlaybackInfo {
+    public func getPlaybackInfo(itemId: String, userId: String, maxBitrate: Int = 40_000_000, audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil, mediaSourceId: String? = nil) async throws -> PlaybackInfo {
         do {
-            return try await _getPlaybackInfo(itemId: itemId, userId: userId, maxBitrate: maxBitrate, audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex, engine: engine, mediaSourceId: mediaSourceId)
+            return try await _getPlaybackInfo(itemId: itemId, userId: userId, maxBitrate: maxBitrate, audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex, mediaSourceId: mediaSourceId)
         } catch {
             notifyIfUnauthorized(error)
             throw error
         }
     }
 
-    private func _getPlaybackInfo(itemId: String, userId: String, maxBitrate: Int, audioStreamIndex: Int?, subtitleStreamIndex: Int?, engine: VideoPlaybackEngine, mediaSourceId: String? = nil, forceTranscode: Bool = false) async throws -> PlaybackInfo {
+    private func _getPlaybackInfo(itemId: String, userId: String, maxBitrate: Int, audioStreamIndex: Int?, subtitleStreamIndex: Int?, mediaSourceId: String? = nil, forceTranscode: Bool = false) async throws -> PlaybackInfo {
         guard let (client, serverURL) = getConnection() else {
             throw JellyfinError.notConnected
         }
@@ -82,25 +82,32 @@ extension JellyfinAPIClient {
         // round-trips: negotiate, discover the container, re-negotiate with the
         // transcode profile. The post-response check stays as the fallback for
         // items whose `getItem` carried no source or no container.
-        let forcedTranscode = forceTranscode
-            || (engine == .vlc && Self.isSeekHeavyContainer(initialMediaSource?.container))
+        let plan = PlaybackNegotiationPolicy.plan(
+            itemKind: item.type,
+            seekHeavyContainer: Self.isSeekHeavyContainer(initialMediaSource?.container),
+            forceTranscode: forceTranscode
+        )
+        let forcedTranscode = plan.forcesTranscode
         #if DEBUG
         if forcedTranscode, !forceTranscode {
-            debugLog("  seek-heavy container '\(initialMediaSource?.container ?? "?")' → forcing HLS transcode up front")
+            if item.type == .tvChannel {
+                debugLog("  live TV channel → forcing HLS transcode (live segments, no static fallback)")
+            } else {
+                debugLog("  seek-heavy container '\(initialMediaSource?.container ?? "?")' → forcing HLS transcode up front")
+            }
         }
         #endif
 
-        let deviceProfile: DeviceProfile = (engine == .vlc)
-            ? (forcedTranscode ? Self.buildVLCTranscodeProfile(maxBitrate: maxBitrate)
-                               : Self.buildVLCDeviceProfile(maxBitrate: maxBitrate))
-            : Self.buildAppleDeviceProfile(maxBitrate: maxBitrate)
+        let deviceProfile: DeviceProfile = forcedTranscode
+            ? Self.buildVLCTranscodeProfile(maxBitrate: maxBitrate, liveSegments: plan.usesLiveSegments)
+            : Self.buildVLCDeviceProfile(maxBitrate: maxBitrate)
         var body = PlaybackInfoDto(deviceProfile: deviceProfile)
         body.isAutoOpenLiveStream = true
         body.maxStreamingBitrate = maxBitrate
         body.userID = userId
         body.audioStreamIndex = audioStreamIndex
         body.subtitleStreamIndex = subtitleStreamIndex
-        if let initialMediaSourceId {
+        if plan.sendsMediaSourceId, let initialMediaSourceId {
             body.mediaSourceID = initialMediaSourceId
         }
 
@@ -126,6 +133,9 @@ extension JellyfinAPIClient {
             // error. Rethrow so the outer `getPlaybackInfo` wrapper runs
             // `notifyIfUnauthorized` and the session-expiry flow fires.
             if Self.isUnauthorized(error) { throw error }
+            if !plan.allowsStaticFallback {
+                throw JellyfinError.playbackFailed("No playable live stream")
+            }
             return buildDirectStreamURL(
                 itemId: effectiveItemId, serverURL: serverURL, token: token, etag: item.etag
             )
@@ -153,6 +163,9 @@ extension JellyfinAPIClient {
             // mismatch is benign and the direct-stream fallback can still work.
             guard initialMediaSource != nil else {
                 throw JellyfinError.playbackFailed("No playable media source")
+            }
+            if !plan.allowsStaticFallback {
+                throw JellyfinError.playbackFailed("No playable live stream")
             }
             #if DEBUG
             debugLog("No media source in PlaybackInfo response — using direct stream fallback")
@@ -186,8 +199,7 @@ extension JellyfinAPIClient {
         // `getItem` reported. This re-negotiation is the fallback for the case
         // that check can't cover: no media source (or no container) on the item,
         // with the response revealing a seek-heavy one.
-        if engine == .vlc, !forcedTranscode,
-           Self.isSeekHeavyContainer(mediaSource.container) {
+        if !forcedTranscode, Self.isSeekHeavyContainer(mediaSource.container) {
             #if DEBUG
             debugLog("  seek-heavy container '\(mediaSource.container ?? "?")' → forcing HLS transcode")
             #endif
@@ -197,7 +209,7 @@ extension JellyfinAPIClient {
             if let transcoded = try? await _getPlaybackInfo(
                 itemId: effectiveItemId, userId: userId, maxBitrate: maxBitrate,
                 audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex,
-                engine: engine, mediaSourceId: mediaSource.id ?? mediaSourceId, forceTranscode: true
+                mediaSourceId: mediaSource.id ?? mediaSourceId, forceTranscode: true
             ), transcoded.playMethod == .transcode {
                 return transcoded
             }
@@ -227,12 +239,20 @@ extension JellyfinAPIClient {
                     selectedSubtitleIndex: subtitleStreamIndex ?? mediaSource.defaultSubtitleStreamIndex,
                     authToken: nil, // token already embedded in Jellyfin's HLS URL
                     liveStreamId: mediaSource.liveStreamID,
-                    seriesId: item.seriesID
+                    seriesId: item.seriesID,
+                    isLive: mediaSource.isInfiniteStream == true,
+                    isChannel: item.type == .tvChannel,
+                item: item
                 )
             }
         }
 
         // Option B: Direct stream (Swiftfin uses Paths.getVideoStream with isStatic=true)
+        // A channel has no file: the static address below is a 500, so the
+        // transcode answer above is its only way to play.
+        guard plan.allowsStaticFallback else {
+            throw JellyfinError.playbackFailed("No playable live stream")
+        }
         guard let playSessionId else {
             return buildDirectStreamURL(
                 itemId: effectiveItemId, serverURL: serverURL, token: token, etag: item.etag
@@ -277,7 +297,10 @@ extension JellyfinAPIClient {
             sourceContainer: mediaSource.container,
             liveStreamId: mediaSource.liveStreamID,
             sourceSizeBytes: mediaSource.size.map(Int64.init),
-            seriesId: item.seriesID
+            seriesId: item.seriesID,
+            isLive: mediaSource.isInfiniteStream == true,
+            isChannel: item.type == .tvChannel,
+            item: item
         )
     }
 
@@ -288,6 +311,11 @@ extension JellyfinAPIClient {
     func enforceContentAgeCap(on item: BaseItemDto, userId: String) async throws {
         let maxAge = getMaxContentAge()
         guard maxAge > 0 else { return }
+        // An unrated item passes the classifier, and a channel is always
+        // unrated: with a cap active it is refused outright.
+        if PlaybackNegotiationPolicy.channelRefusedByAgeCap(itemKind: item.type, hasAgeCap: true) {
+            throw JellyfinError.contentRestricted
+        }
         var seriesRating: String?
         if item.type == .episode || item.type == .season, let seriesId = item.seriesID {
             seriesRating = try await getItem(userId: userId, itemId: seriesId).officialRating
@@ -664,115 +692,6 @@ extension JellyfinAPIClient {
         return (audio, subtitles)
     }
 
-    // Cached constant arrays — built once at class load time, reused on every playback request.
-    fileprivate static let _directPlayProfiles: [DirectPlayProfile] = [
-        DirectPlayProfile(
-            audioCodec: "aac,ac3,alac,eac3,flac",
-            container: "mp4,m4v",
-            type: .video,
-            videoCodec: "h264,hevc"
-        ),
-        DirectPlayProfile(
-            audioCodec: "aac,ac3,alac,eac3,mp3,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s24le",
-            container: "mov",
-            type: .video,
-            videoCodec: "h264,hevc,mjpeg"
-        ),
-        DirectPlayProfile(
-            audioCodec: "aac,ac3,eac3,mp3",
-            container: "mpegts",
-            type: .video,
-            videoCodec: "h264,hevc"
-        ),
-    ]
-    // hevc,h264 only — MPEG-4 ASP is not a valid HLS transcode target on Apple devices
-    // and causes Jellyfin to inject mpeg4-* URL parameters that AVFoundation doesn't recognise.
-    // enableSubtitlesInManifest = true → Jellyfin includes WebVTT renditions in the HLS manifest.
-    // AVKit shows them natively in ONE unified Subtitles menu on both iOS and tvOS.
-    // On iOS, HLSManifestLoader strips ASS/SSA tags from WebVTT segments.
-    // On tvOS, AVAssetResourceLoaderDelegate doesn't work, so ASS tags may appear in subtitles.
-    fileprivate static let _transcodingProfiles: [TranscodingProfile] = [
-        TranscodingProfile(
-            protocol: .hls,
-            audioCodec: "aac,ac3,alac,eac3,flac",
-            container: "mp4",
-            context: .streaming,
-            enableSubtitlesInManifest: true,
-            maxAudioChannels: "8",
-            minSegments: 2,
-            type: .video,
-            videoCodec: "hevc,h264"
-        ),
-    ]
-    // Without these, Jellyfin has no signal that the Apple TV / iOS device can decode
-    // HEVC Main 10 + Dolby Vision / HDR10 inside an HLS fMP4 container, so it falls back
-    // to its most conservative decision: a full 4K re-encode + DV/HDR→SDR tonemap +
-    // 10-bit→8-bit conversion. That transcode is so slow to produce segments that
-    // AVPlayer stalls, the server's kill timer keeps restarting ffmpeg at new -ss
-    // offsets, and playback freezes (see server logs: repeated "Stopping ffmpeg" /
-    // sub-second "Playback stopped" reports).
-    //
-    // Declaring the supported bit depth, level and (critically) VideoRangeType set tells
-    // Jellyfin the source is playable as-is, so for MKV sources it emits a *remux* —
-    // `-codec:v copy` into HLS fMP4 — which starts in well under a second. Apple TV 4K
-    // natively decodes HEVC Main 10 and Dolby Vision Profile 5/8 (incl. the HDR10/HLG/SDR
-    // cross-compatible variants); when DV isn't engaged the HDR10 base layer still plays.
-    fileprivate static let _codecProfiles: [CodecProfile] = [
-        CodecProfile(
-            codec: "hevc",
-            conditions: [
-                ProfileCondition(condition: .lessThanEqual, isRequired: false, property: .videoBitDepth, value: "10"),
-                ProfileCondition(condition: .lessThanEqual, isRequired: false, property: .videoLevel, value: "183"),
-                ProfileCondition(
-                    condition: .equalsAny,
-                    isRequired: false,
-                    property: .videoRangeType,
-                    value: "SDR|HDR10|HLG|HDR10Plus|DOVI|DOVIWithHDR10|DOVIWithHLG|DOVIWithSDR"
-                ),
-            ],
-            type: .video
-        ),
-        CodecProfile(
-            codec: "h264",
-            conditions: [
-                ProfileCondition(condition: .lessThanEqual, isRequired: false, property: .videoBitDepth, value: "8"),
-                ProfileCondition(condition: .lessThanEqual, isRequired: false, property: .videoLevel, value: "52"),
-                ProfileCondition(
-                    condition: .equalsAny,
-                    isRequired: false,
-                    property: .videoRangeType,
-                    value: "SDR"
-                ),
-            ],
-            type: .video
-        ),
-    ]
-    fileprivate static let _subtitleProfiles: [SubtitleProfile] = [
-        SubtitleProfile(format: "srt",    method: .hls),
-        SubtitleProfile(format: "subrip", method: .hls),
-        SubtitleProfile(format: "vtt",    method: .hls),
-        SubtitleProfile(format: "webvtt", method: .hls),
-        SubtitleProfile(format: "ass",    method: .hls),
-        SubtitleProfile(format: "ssa",    method: .hls),
-        SubtitleProfile(format: "ttml",   method: .hls),
-        SubtitleProfile(format: "pgs",    method: .encode),
-        SubtitleProfile(format: "pgssub", method: .encode),
-        SubtitleProfile(format: "dvbsub", method: .encode),
-        SubtitleProfile(format: "dvdsub", method: .encode),
-        SubtitleProfile(format: "sub",    method: .encode),
-    ]
-
-    /// Builds a DeviceProfile matching Swiftfin's native player profile.
-    static func buildAppleDeviceProfile(maxBitrate: Int = 40_000_000) -> DeviceProfile {
-        DeviceProfile(
-            codecProfiles: _codecProfiles,
-            directPlayProfiles: _directPlayProfiles,
-            maxStreamingBitrate: maxBitrate,
-            subtitleProfiles: _subtitleProfiles,
-            transcodingProfiles: _transcodingProfiles
-        )
-    }
-
     // MARK: - VLC Device Profile
 
     // libVLC decodes virtually any container/codec, so we advertise a single
@@ -825,6 +744,7 @@ extension JellyfinAPIClient {
             // so each one is real ffmpeg time added before the first frame can
             // play — the dominant cost of starting a forced-transcode AVI. One
             // segment is enough to start; `:network-caching` covers the rest.
+            // A CHANNEL asks for 3 (and 1 s segments): `_vlcLiveTranscodingProfiles`.
             minSegments: 1,
             type: .video,
             videoCodec: "hevc,h264"
@@ -901,15 +821,28 @@ extension JellyfinAPIClient {
 
     /// Transcode-forcing VLC profile: empty `directPlayProfiles` means nothing
     /// matches for DirectPlay/DirectStream, so the server hands back a linear HLS
-    /// transcode. Used only for seek-heavy containers (`isSeekHeavyContainer`)
-    /// that can't be streamed raw over HTTP from a reverse-proxied origin.
-    static func buildVLCTranscodeProfile(maxBitrate: Int = 40_000_000) -> DeviceProfile {
+    /// transcode. Used for seek-heavy containers (`isSeekHeavyContainer`)
+    /// that can't be streamed raw over HTTP from a reverse-proxied origin, and
+    /// for every channel — which then passes `liveSegments` (see
+    /// `PlaybackNegotiationPolicy.liveSegmentLengthSeconds` / `liveMinSegments`).
+    static func buildVLCTranscodeProfile(maxBitrate: Int = 40_000_000, liveSegments: Bool = false) -> DeviceProfile {
         DeviceProfile(
             directPlayProfiles: [],
             maxStreamingBitrate: maxBitrate,
             subtitleProfiles: _vlcSubtitleProfiles,
-            transcodingProfiles: _vlcTranscodingProfiles
+            transcodingProfiles: liveSegments ? _vlcLiveTranscodingProfiles : _vlcTranscodingProfiles
         )
+    }
+
+    /// The channel's transcode: `_vlcTranscodingProfiles` with short segments
+    /// and a 4-segment start. Jellyfin 10.11 carries both into the
+    /// `TranscodingUrl` (`SegmentLength=1`, `MinSegments=4` — checked on the
+    /// bench, 30/11), so nothing edits the URL afterwards.
+    fileprivate static let _vlcLiveTranscodingProfiles: [TranscodingProfile] = _vlcTranscodingProfiles.map { profile in
+        var live = profile
+        live.segmentLength = PlaybackNegotiationPolicy.liveSegmentLengthSeconds
+        live.minSegments = PlaybackNegotiationPolicy.liveMinSegments
+        return live
     }
 
     /// Containers whose index lives at EOF, so libVLC seeks constantly over HTTP

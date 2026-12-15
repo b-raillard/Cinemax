@@ -14,6 +14,7 @@ extension MenuSettingsScreen {
         // `.buttonStyle(.borderless)`, which is the documented SwiftUI
         // escape hatch to stop the List cell from stealing the inner tap.
         List {
+            hubSection
             modeSection
             if store.mode == .custom {
                 kindSection
@@ -40,6 +41,116 @@ extension MenuSettingsScreen {
                 await store.refreshAvailableViews()
             }
         }
+    }
+
+    // MARK: - Library hub section
+
+    /// The « Bibliothèque » hub switch (`MenuConfigStore.setLibraryHub`). The
+    /// whole row is the button, the indicator plain content (design-system
+    /// toggle rows). In `.custom + .library` the hub does not apply
+    /// (`libraryHubApplies`): the row is dimmed and disabled, and the footer
+    /// says why instead of describing the hub.
+    @ViewBuilder
+    private var hubSection: some View {
+        let applies = store.libraryHubApplies
+        let isOn = store.libraryHub
+        let label = loc.localized("menu.libraryHub")
+        Section {
+            Button {
+                store.setLibraryHub(!isOn)
+            } label: {
+                SettingsRowAdaptiveLayout {
+                    HStack(spacing: CinemaSpacing.spacing3) {
+                        iOSRowIcon(systemName: "books.vertical.fill", color: themeManager.accent)
+                        Text(label)
+                            .font(CinemaFont.dynamicLabel(.large))
+                            .foregroundStyle(CinemaColor.onSurface)
+                            // A Button label centres wrapped lines by default.
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } control: {
+                    CinemaToggleIndicator(isOn: isOn, accent: themeManager.accent, animated: motionEffects)
+                }
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            // `.borderless` keeps the Button reachable inside the List row,
+            // which is permanently in edit mode here.
+            .buttonStyle(.borderless)
+            .disabled(!applies)
+            // Explicit foreground styles do not dim on `.disabled`.
+            .opacity(applies ? 1 : 0.5)
+            .sensoryFeedback(.selection, trigger: isOn)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue(loc.localized(isOn ? "a11y.toggle.on" : "a11y.toggle.off"))
+            .accessibilityAddTraits(.isToggle)
+            .accessibilityAction {
+                guard applies else { return }
+                store.setLibraryHub(!isOn)
+            }
+
+            if offersLiveTvInBar {
+                liveTvInBarRow
+            }
+        } footer: {
+            VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
+                Text(loc.localized(applies ? "menu.libraryHub.footer" : "menu.libraryHub.libraryMode"))
+                if offersLiveTvInBar {
+                    Text(loc.localized("menu.liveTvInBar.footer"))
+                }
+            }
+            .font(CinemaFont.dynamicLabel(.medium))
+            .foregroundStyle(CinemaColor.onSurfaceVariant)
+        }
+    }
+
+    /// « Afficher l'onglet TV » (`MenuTabPolicy.offersLiveTvInBar`): the
+    /// default bar of an iPhone / iPad, the hub on (it frees the slot), never
+    /// a capped profile; while Live TV is available, while « TV » is already
+    /// asked for (to take it back out), or to a manager without it (owner,
+    /// 01/12). Availability is the store's: a confirmed yes survives a failed
+    /// read, so the row never leaves on a flaky foreground; while it is not
+    /// known yet (launch, an account change) a non-manager's row waits for
+    /// the answer.
+    private var offersLiveTvInBar: Bool {
+        MenuTabPolicy.offersLiveTvInBar(
+            capacity: store.capacity, mode: store.mode, libraryHub: store.libraryHub, inBar: store.liveTvInBar,
+            liveTv: LiveTvMenuInputs(available: store.liveTvAvailable, capped: store.liveTvCapped,
+                                     canManage: store.liveTvCanManage))
+    }
+
+    /// The row itself (`MenuConfigStore.setLiveTvInBar`), in the hub row's
+    /// shape: the whole row is the button, the indicator plain content.
+    private var liveTvInBarRow: some View {
+        let isOn = store.liveTvInBar
+        let label = loc.localized("menu.liveTvInBar")
+        return Button {
+            store.setLiveTvInBar(!isOn)
+        } label: {
+            SettingsRowAdaptiveLayout {
+                HStack(spacing: CinemaSpacing.spacing3) {
+                    iOSRowIcon(systemName: "antenna.radiowaves.left.and.right", color: themeManager.accent)
+                    Text(label)
+                        .font(CinemaFont.dynamicLabel(.large))
+                        .foregroundStyle(CinemaColor.onSurface)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } control: {
+                CinemaToggleIndicator(isOn: isOn, accent: themeManager.accent, animated: motionEffects)
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .sensoryFeedback(.selection, trigger: isOn)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(loc.localized(isOn ? "a11y.toggle.on" : "a11y.toggle.off"))
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityAction { store.setLiveTvInBar(!isOn) }
     }
 
     // MARK: - Mode section (native segmented picker)
@@ -154,7 +265,7 @@ extension MenuSettingsScreen {
         } footer: {
             Text(loc.localized(
                 store.customKind == .contentType
-                    ? "menu.entries.footer.contentType"
+                    ? (store.libraryHub ? "menu.entries.footer.contentType.hub" : "menu.entries.footer.contentType")
                     : "menu.entries.footer.library"
             ))
             .font(CinemaFont.dynamicLabel(.medium))
@@ -188,7 +299,7 @@ extension MenuSettingsScreen {
                 Button {
                     let result = store.toggle(entry.id)
                     if result == .refusedCapReached {
-                        toasts.info(String(format: loc.localized("menu.maxReached"), MenuConfigStore.maxEnabledTabs))
+                        toasts.info(String(format: loc.localized("menu.maxReached"), store.enableLimit(for: entry.id)))
                     }
                 } label: {
                     CinemaToggleIndicator(isOn: entry.enabled, accent: themeManager.accent, animated: motionEffects)

@@ -27,7 +27,7 @@ struct CinemaxKitTests {
         #expect(url.absoluteString.contains("maxWidth=300"))
     }
 
-    /// Locks the contract `ChapterController`/`VLCStreamPresenter` depend on:
+    /// Locks the contract `VLCStreamPresenter` depends on:
     /// the chapter thumbnail URL must carry the server's per-chapter `imageTag`
     /// as a cache-buster, else regenerated chapter images stay masked behind
     /// Nuke's disk-cache URL key (see `AuthenticatedImageFetch`) until eviction.

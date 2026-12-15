@@ -21,14 +21,31 @@ struct MainTabView: View {
     @Environment(SeerrRequestPresenter.self) private var seerrRequests
     @Environment(SeerrSession.self) private var seerr
     @Environment(ToastCenter.self) private var toasts
+    @Environment(LiveTvStore.self) private var liveTv
     @State private var selectedTabID: String = "home"
     /// Deep-link item to present modally from the tab root when the user's
     /// custom menu has no Home tab to route through (see the deep-link
     /// `onChange` below). A token so it threads through `*Cover(item:)`.
     @State private var deepLinkFallback: DeepLinkFallback?
+    /// Bumped by every deep link: only the LATEST request acts once
+    /// `dismissPresentations` hands over — two requests waiting on the same
+    /// transition get their completions in an order UIKit does not promise,
+    /// and the older one could win (review round 2, R2-m1).
+    @State private var deepLinkRequest = 0
+    /// The « Bibliothèque » hub's kept rubrique view models — above the
+    /// `TabView`, so they outlive a rubrique switch (`LibraryHubScreen`).
+    @State private var libraryHub = LibraryHubCoordinator()
 
     private struct DeepLinkFallback: Identifiable, Hashable {
-        let id: String
+        let itemId: String
+        /// A fresh identity PER REQUEST, never the item id: a second request
+        /// for the SAME item (two « Lire sur… » close together) arrives after
+        /// `dismissPresentations` has dismissed the cover through UIKit, which
+        /// SwiftUI never hears of. Re-assigning an equal value changed
+        /// nothing, SwiftUI still believed the cover up, and every later
+        /// request for that item presented nothing (bench 27/11, tvOS native
+        /// film + film). A new identity makes SwiftUI replace the cover.
+        let id = UUID()
     }
 
     #if os(tvOS)
@@ -48,6 +65,10 @@ struct MainTabView: View {
     /// frozen the entire time the editor was open and only caught up on a
     /// clean back-out, which the user reads as the control doing nothing.
     @State private var displayedTabs: [ResolvedTab] = []
+
+    /// The tvOS `TabView`'s identity, bumped when the selected tab's index
+    /// moves (`tvTabLayout`).
+    @State private var barGeneration = 0
 
     @State private var playerCoordinator = VideoPlayerCoordinator()
 
@@ -73,36 +94,72 @@ struct MainTabView: View {
         settingsNav.selectedInterfaceSub == .menu
     }
 
-    /// Which tab "back" falls through to. Normally Accueil; a custom menu can
-    /// drop it, and then the first tab plays that role — the user still needs
-    /// one screen the Menu button converges on before it gives up and suspends
-    /// the app.
-    private var tvHomeTabID: String? {
-        displayedTabs.first(where: { $0.id == MenuEntry.homeID })?.id ?? displayedTabs.first?.id
+    /// The Réglages « Nouveautés » replay is up. Its cover is hosted by the
+    /// Réglages tab, and a menu offer accepted in it (the hub) would shift
+    /// the bar: UIKit recreates that tab's hosting controller and the cover
+    /// went with it (measured, Apple TV simulator, 2026-12-02). The bar —
+    /// hidden by the cover anyway — is held, structural edit included, and
+    /// catches up when the replay closes.
+    private var isReplayingWhatsNew: Bool {
+        settingsNav.showsWhatsNewReplay
+    }
+
+    /// The Live TV setup assistant is open (Réglages → TV en direct, in
+    /// place). Its list add makes Live TV available, which puts « TV » in the
+    /// bar: UIKit recreated the Réglages tab's hosting controller and the
+    /// assistant's state went with it, mid-flow (seen 12/12, Apple TV
+    /// simulator: the partial state became step 1, focus on the bar). Held
+    /// like the replay, caught up when the assistant closes.
+    private var holdsBarForFlow: Bool {
+        settingsNav.holdsTabBar
     }
 
     /// The single Menu-button decision for the whole tvOS tab layout, in the
-    /// order the user described it:
+    /// owner's order (2026-12-01, every tab alike, Accueil included):
     ///
     /// 1. something stacked in this tab (a pushed screen, a Settings sub-page)
-    ///    → go back one level, wherever focus happens to sit. This is the fix
-    ///    for the reported bug: with focus escaped onto the tab bar, tvOS's
-    ///    default was to QUIT;
-    /// 2. a main page that isn't Accueil → go to Accueil;
-    /// 3. Accueil itself → **nil**, which hands the press back to the system
-    ///    and suspends the app. `nil` is the only way to express that:
-    ///    `UIApplication.suspend()` is private, and any non-nil handler
-    ///    consumes the press.
+    ///    → go back one level, wherever focus happens to sit — with focus
+    ///    escaped onto the tab bar, tvOS's default would QUIT;
+    /// 2. the page has a sub-menu row (`.tvSubMenu`) and focus is in neither
+    ///    the row nor the bar → focus the row;
+    /// 3. otherwise **nil**, which hands the press to the system: from the
+    ///    content it moves focus into the tab bar on the CURRENT tab, from the
+    ///    bar it suspends the app (measured 2026-12-01); from a PUSHED screen
+    ///    that forgot `.tvPushedScreen()`, the stack pops natively (measured
+    ///    2026-12-01, the modifier taken off a fiche pushed from the hub).
+    ///    Any non-nil handler consumes the press, so nil is the only way to
+    ///    get any of these.
+    ///
+    /// Computed at render time from observed state — `tvBack` (back entries,
+    /// the sub-menu and its focus flag) and `topBarHasFocus` — so the handler
+    /// is already the right one when the press arrives. Menu never switches
+    /// tab.
     private var tvExitCommand: (() -> Void)? {
         let tab = selectedTabID
         switch TVBackPolicy.decide(
-            tabID: tab,
             hasBack: tvBack.canGoBack(in: tab),
-            homeTabID: tvHomeTabID
+            hasSubMenu: tvBack.hasSubMenu(in: tab),
+            subMenuHasFocus: tvBack.subMenuHasFocus(in: tab),
+            // From the bar, Menu suspends (owner's order). `topBarHasFocus`
+            // follows `UIFocusSystem.didUpdateNotification`, recognising the
+            // bar by STRUCTURE (`TVTopBarFocus`) — the reading the account
+            // avatar has relied on since 2026-10 (the avatar counts as the
+            // bar: Menu with it focused suspends — measured 2026-12-01). What
+            // a WRONG reading costs:
+            // - stale FALSE in the bar — MEASURED 2026-12-01 (Apple TV
+            //   simulator, the flag forced false, real Menu presses): the
+            //   handler's `@FocusState` write moves focus from the bar to the
+            //   open pill; the next Menu, from the row, is `nil` and the
+            //   system puts focus back in the bar. Not a dead press — but
+            //   while the reading STAYS false, Menu alternates row ↔ bar and
+            //   never suspends (the TV button still leaves the app).
+            // - stale TRUE in the content — NOT measured, reasoned: `nil`,
+            //   the system takes focus to the bar (the row is skipped once).
+            barHasFocus: topBarHasFocus
         ) {
         case .goBack: return { tvBack.goBack(in: tab) }
-        case .switchTab(let target): return { selectedTabID = target }
-        case .suspend: return nil
+        case .focusSubMenu: return { tvBack.focusSubMenu(in: tab) }
+        case .system: return nil
         }
     }
     #endif
@@ -114,6 +171,20 @@ struct MainTabView: View {
             .onChange(of: selectedTabID, initial: true) { _, id in
                 seasonal.setCalmZone(id == MenuEntry.searchID || id == MenuEntry.settingsID)
             }
+            // The « Bibliothèque » tab left or (re)joined the bar: the kept
+            // models are dropped either way (`LibraryHubCoordinator.reset`).
+            // Leaving: nothing forwards a refresh to them any more. Joining,
+            // too: on tvOS `displayedTabs` lags while the menu editor is open,
+            // so the hub page is still mounted when the tab leaves — the leave
+            // reset remounts it (`generation`), it builds FRESH models, then
+            // unmounts when the editor closes, and those models would miss
+            // every refresh (a lowered age cap) until the tab came back.
+            // Decided on the LIVE resolved tabs, on both platforms; a reset
+            // costs one reload at most. `onChange` only fires on a change, so
+            // every call here is a transition.
+            .onChange(of: LibraryHubPolicy.isInBar(menuConfig.resolvedTabs.map(\.destination))) {
+                libraryHub.reset()
+            }
     }
 
     @ViewBuilder
@@ -123,13 +194,22 @@ struct MainTabView: View {
             tvTabLayout(tabs: displayedTabs)
                 .environment(playerCoordinator)
                 .environment(tvBack)
-                .task { playerCoordinator.localizationManager = loc }
+                .environment(libraryHub)
+                .task {
+                    playerCoordinator.localizationManager = loc
+                    // A channel's star in the player (the favourites' owner).
+                    playerCoordinator.liveTv = liveTv
+                    playerCoordinator.toasts = toasts
+                }
             #else
             // iOS / iPadOS render the live resolved list directly — no
-            // snapshot, no freeze. The 5-tab cap (`maxEnabledTabs`) keeps
-            // every live mutation inside `TabView`'s happy path, so a
-            // toggle / reorder updates the bar the instant it happens.
+            // snapshot, no freeze. The bar's capacity (`MenuConfigStore
+            // .capacity`: 5 on iPhone AND iPad — the 6th slot is Apple TV's
+            // alone, owner 30/11 — never the size class) keeps every live
+            // mutation inside `TabView`'s happy path, so a toggle / reorder
+            // updates the bar the instant it happens.
             iOSTabLayout(tabs: menuConfig.resolvedTabs)
+                .environment(libraryHub)
             #endif
         }
         // The bubble's identity came back (online again, signed in, Pro or
@@ -178,8 +258,31 @@ struct MainTabView: View {
             // the player it raises) cannot be presented over another
             // presentation — the account switcher left open made a « Lire
             // sur… » do nothing here (recette 2026-10-27, NEW-1).
+            // The playback this request asked for, held until ITS fiche
+            // exists: the slot is one value, and two « Lire sur… » of the SAME
+            // item close together set it twice — the first request's fiche,
+            // still loading, consumed it, and the second request's fiche found
+            // it empty and played nothing (bench 28/11, tvOS native film +
+            // film). TAKEN here (cleared) and re-armed only by the request
+            // that wins: left armed, a superseded request's slot was read by
+            // a later plain link of the same item as its own, or played a
+            // fiche of that item opened by tap afterwards (review of 110c2ffb).
+            let intent = appState.pendingIntentPlaybackItemId == newValue
+                ? (ticks: appState.pendingIntentPlaybackStartTicks, wanted: true)
+                : (ticks: nil, wanted: false)
+            if intent.wanted {
+                appState.pendingIntentPlaybackItemId = nil
+                appState.pendingIntentPlaybackStartTicks = nil
+            }
+            deepLinkRequest &+= 1
+            let request = deepLinkRequest
             PlayerPresentation.dismissPresentations {
-                deepLinkFallback = DeepLinkFallback(id: newValue)
+                guard request == deepLinkRequest else { return }
+                if intent.wanted {
+                    appState.pendingIntentPlaybackItemId = newValue
+                    appState.pendingIntentPlaybackStartTicks = intent.ticks
+                }
+                deepLinkFallback = DeepLinkFallback(itemId: newValue)
             }
         }
         // "See all" widget tile → just land on the tab, no push.
@@ -195,11 +298,15 @@ struct MainTabView: View {
         // tvOS: a full-screen cover dismissed with the Menu button.
         #if os(tvOS)
         .fullScreenCover(item: $deepLinkFallback) { target in
-            deepLinkDetail(target)
+            // One fiche PER REQUEST (`.id`): reused across two requests of
+            // the same item, the fiche kept its state — its playback « in
+            // flight » — and the old player's dismissal closed the NEW
+            // request's modal from it (bench 28/11).
+            deepLinkDetail(target).id(target.id)
         }
         #else
         .sheet(item: $deepLinkFallback) { target in
-            deepLinkDetail(target)
+            deepLinkDetail(target).id(target.id)
         }
         #endif
         // The root-hosted flows stand down while the modal is up, told by
@@ -222,7 +329,7 @@ struct MainTabView: View {
             // every toggle reconfigures the tab bar and rips focus off
             // the row the user is touching. The bar catches up the
             // moment they back out (handled below).
-            guard !isEditingMenu else { return }
+            guard !isEditingMenu, !holdsBarForFlow else { return }
             displayedTabs = new
         }
         .onChange(of: isEditingMenu) { _, editing in
@@ -231,6 +338,16 @@ struct MainTabView: View {
                 displayedTabs = menuConfig.resolvedTabs
             }
         }
+        .onChange(of: holdsBarForFlow) { _, held in
+            // Replay or setup assistant closed → what changed meanwhile (the
+            // offers the replay accepted, « TV » after a first source)
+            // reaches the bar.
+            if !held {
+                displayedTabs = menuConfig.resolvedTabs
+            }
+        }
+        // Not held under the « Nouveautés » replay (`isReplayingWhatsNew`): no
+        // offer changes mode, kind or profile — guard them if one ever does.
         .onChange(of: menuConfig.mode) { _, _ in
             // Mode change (default ↔ custom, including Reset which forces
             // back to default) is a *structural* edit — refresh the bar
@@ -242,6 +359,14 @@ struct MainTabView: View {
             // Switching the tab source (content type ↔ library) replaces
             // the entire set of entries — refresh the bar live so the
             // user sees what they're configuring.
+            displayedTabs = menuConfig.resolvedTabs
+        }
+        .onChange(of: menuConfig.libraryHub) { _, _ in
+            // The « Bibliothèque » hub swaps Films + Séries for one tab (and
+            // back) — structural like a kind change, so the bar follows live
+            // while the editor is open; the toggle's toast explains the jump.
+            // Not under the « Nouveautés » replay (`isReplayingWhatsNew`).
+            guard !isReplayingWhatsNew else { return }
             displayedTabs = menuConfig.resolvedTabs
         }
         .onChange(of: menuConfig.activeProfileId) { _, _ in
@@ -276,8 +401,15 @@ struct MainTabView: View {
             // has no reason left to stand: it went on covering the app, tab bar
             // included, until « Terminé » was pressed.
             MediaDetailScreen(
-                itemId: target.id,
-                onIntentPlaybackFinished: { deepLinkFallback = nil }
+                itemId: target.itemId,
+                // Only ITS OWN modal: a fiche whose playback a newer request
+                // replaced hears that player's dismissal AFTER the newer
+                // request's modal went up, and closing « the » modal then
+                // took the newer one down — its playback never started
+                // (bench 28/11, a film then a channel 0.05 s apart).
+                onIntentPlaybackFinished: {
+                    if deepLinkFallback?.id == target.id { deepLinkFallback = nil }
+                }
             )
             #if os(iOS)
                 .toolbar {
@@ -308,7 +440,9 @@ struct MainTabView: View {
     // its `selectedCategory`/`selectedInterfaceSub`, dumping the user
     // back to the Settings landing (or rendering a transient empty
     // page). The newer `Tab(value:)` builds an identity off the `value`
-    // and survives collection mutations cleanly.
+    // and survives collection mutations cleanly — except that UIKit still
+    // hands its hosting controllers out by POSITION, so a change that moves
+    // the SELECTED tab's index rebuilds the bar (`barGeneration`).
 
     #if os(tvOS)
     @ViewBuilder
@@ -336,6 +470,17 @@ struct MainTabView: View {
                 }
             }
         }
+        // Rebuilt only when the SELECTED tab's index moves
+        // (`MenuTabPolicy.selectedIndexMoved`, `barGeneration`). In place,
+        // UIKit reuses the hosting controllers by POSITION: « TV » inserted
+        // before Réglages took Recherche's controller, Recherche took the one
+        // on screen, Réglages got a new one at the end — the selection index
+        // said Réglages, the pill stayed on the controller shown
+        // (« Recherche ») and focus requests went nowhere until relaunch
+        // (probe logs, Apple TV simulator, 12/12). Any other change keeps the
+        // bar: « TV » arriving after launch, Accueil selected, must not
+        // rebuild Accueil (a second home load, measured).
+        .id(barGeneration)
         // tvOS has no SwiftUI `.badge`: the value goes on the bar's item.
         .background(TabBarBadgeTint(color: UIColor(themeManager.accentContainer),
                                     ink: UIColor(themeManager.onAccentContainer),
@@ -375,6 +520,15 @@ struct MainTabView: View {
         // ancestor handler wins over a descendant one on tvOS, so a second one
         // further down would simply never run.
         .onExitCommand(perform: tvExitCommand)
+        // The selected tab left the bar (« TV » when Live TV goes away):
+        // back to Accueil, else the first tab — never a selection naming no tab.
+        .onChange(of: tabs) { old, new in
+            // Before the repair: the decision reads the selection it makes.
+            if MenuTabPolicy.selectedIndexMoved(old: old.map(\.id), new: new.map(\.id), selected: selectedTabID) {
+                barGeneration &+= 1
+            }
+            repairSelection(in: new)
+        }
     }
 
     /// The avatar is offered to every tier (spec 2026-10-20): free lists the
@@ -410,24 +564,18 @@ struct MainTabView: View {
     private func iOSTabLayout(tabs: [ResolvedTab]) -> some View {
         TabView(selection: $selectedTabID) {
             ForEach(tabs) { tab in
-                Tab(value: tab.id) {
-                    NavigationStack {
-                        destinationView(for: tab)
-                            // Who is watching, on EVERY tab root, leading: the
-                            // avatar opens the profile switcher (multi-account),
-                            // or the account change without the Pro. On the root
-                            // only — a pushed page's leading slot is its back
-                            // button, and the player hides the bar anyway.
-                            .toolbar { AccountAvatarToolbarItem() }
-                    }
-                } label: {
-                    Label(tab.displayTitle(loc), systemImage: tab.icon)
-                        // The tab bar sets no font of its own, so it is
-                        // the one surface that really collapses at the
-                        // largest sizes — see `CinemaDynamicType`.
-                        .layoutBoundDynamicType()
+                if tab.destination == .libraryHub {
+                    // The iPad sidebar row's long-press menu of rubriques (a
+                    // long press does nothing in a bar) — the ONLY modifier a
+                    // `Tab` carries. Never a presentation modifier on a `Tab`:
+                    // UIKit asserts « UIViewController cannot be shared
+                    // between multiple UITab » when the tab set is rebuilt
+                    // (Navigation RULE).
+                    standardTab(tab)
+                        .contextMenu { hubContextMenu(tabID: tab.id) }
+                } else {
+                    standardTab(tab)
                 }
-                .badge(badge(for: tab))
             }
         }
         .background(TabBarBadgeTint(color: UIColor(themeManager.accentContainer),
@@ -436,8 +584,59 @@ struct MainTabView: View {
         .tabViewStyle(.sidebarAdaptable)
         .tint(themeManager.accentContainer)
         .sensoryFeedback(.selection, trigger: selectedTabID)
+        // The selected tab left the bar (« TV » when Live TV goes away):
+        // back to Accueil, else the first tab — never a selection naming no tab.
+        .onChange(of: tabs) { _, new in repairSelection(in: new) }
+    }
+
+    /// One tab of the bar: its own `NavigationStack` around the destination.
+    private func standardTab(_ tab: ResolvedTab) -> some TabContent<String> {
+        Tab(value: tab.id) {
+            NavigationStack {
+                destinationView(for: tab)
+                    // Who is watching, on EVERY tab root, leading: the
+                    // avatar opens the profile switcher (multi-account),
+                    // or the account change without the Pro. On the root
+                    // only — a pushed page's leading slot is its back
+                    // button, and the player hides the bar anyway.
+                    .toolbar { AccountAvatarToolbarItem() }
+            }
+        } label: {
+            Label(tab.displayTitle(loc), systemImage: tab.icon)
+                // The tab bar sets no font of its own, so it is
+                // the one surface that really collapses at the
+                // largest sizes — see `CinemaDynamicType`.
+                .layoutBoundDynamicType()
+        }
+        .badge(badge(for: tab))
+    }
+
+    /// The iPad sidebar row's long-press menu: picking a rubrique opens it
+    /// AND selects the tab. The open rubrique is checked, as in the title
+    /// menu — a `Toggle` is what a menu draws with its native checkmark; any
+    /// tap (on or off) picks its rubrique.
+    @ViewBuilder
+    private func hubContextMenu(tabID: String) -> some View {
+        let open = LibraryHubPolicy.opened(remembered: menuConfig.libraryHubRubrique)
+        ForEach(LibraryRubrique.offered) { rubrique in
+            Toggle(isOn: Binding(
+                get: { rubrique == open },
+                set: { _ in
+                    libraryHub.select(rubrique, in: menuConfig)
+                    selectedTabID = tabID
+                }
+            )) {
+                Label(loc.localized(rubrique.titleKey), systemImage: rubrique.icon)
+            }
+        }
     }
     #endif
+
+    /// `MenuTabPolicy.selection(after:in:)` — written only when it changes.
+    private func repairSelection(in tabs: [ResolvedTab]) {
+        let repaired = MenuTabPolicy.selection(after: selectedTabID, in: tabs.map(\.id))
+        if repaired != selectedTabID { selectedTabID = repaired }
+    }
 
     // MARK: - Requests waiting + reports open (Seerr managers)
 
@@ -479,6 +678,10 @@ struct MainTabView: View {
             // managed while Home's « Voir tout » could. Collections keep the
             // folder read.
             LibraryFolderBrowseScreen(source: isPlaylist ? .playlists : .parent(id), title: name, isPlaylist: isPlaylist)
+        case .liveTv:
+            LiveTvScreen()
+        case .libraryHub:
+            LibraryHubScreen()
         }
     }
 }

@@ -99,6 +99,7 @@ Added 2026-11-14 (spec `docs/superpowers/specs/2026-11-14-interface-animations-d
 | `overlaySlide` / `overlaySlideOut` / `overlaySlideDistance` | 0.3 s / 0.2 s / 26 pt | the player's skip button |
 | `glyphCrossfade` | 0.2 s | iOS HUD play/pause |
 | `countdownTick` | 0.25 s | next-up countdown number |
+| `loaderFadeOut` / `loaderCrossfade` / `loaderPosterZoom` (+ `loaderPosterZoomScale`) / `loaderSweep` | 0.45 s / 0.5 s / 16 s to 1.08× / 1.4 s | the opening screen of a channel, a film or an episode (`OpeningLoaderView`): fade over the first picture, card → poster, the poster's slow zoom (off under Reduce Motion), the indeterminate line (still under Reduce Motion) |
 
 Don't invent new durations unless you have a specific reason. Match what's next to you on the screen.
 
@@ -154,16 +155,9 @@ From CLAUDE.md, repeated here because they are easy to break:
 4. **Use `.tvSettingsFocusable(colorScheme:)` for settings-row-shaped surfaces.** It forces the correct colour scheme so `Color.dynamic` tokens don't flip to light-mode values inside focused buttons. Always pass `themeManager.darkModeEnabled ? .dark : .light`.
 5. **Back button** on detail settings uses `.focused($focusedItem, equals: .back)` and renders highlighted with `themeManager.accent`.
 
-### The "focus inside AVPlayerViewController" special case
+### Focus inside the player
 
-**Scope: the opt-in native engine only.** Online playback defaults to `VLCStreamPresenter`, a plain `UIViewController` that draws its own focusable HUD, cards and overlays and overrides `preferredFocusEnvironments` freely. What follows applies when the user has turned on Settings → Playback → "Use native player".
-
-`AVPlayerViewController` locks the focus environment on tvOS while playback is on-screen. Custom overlay views with their own `preferredFocusEnvironments` **cannot** become focusable. The only approved mechanism for in-player affordances is:
-
-- **tvOS**: `AVPlayerViewController.contextualActions = [UIAction(…)]` — appears as a small button above the transport bar.
-- **iOS**: floating `UIButton` added to `AVPlayerViewController.view` (no focus needed on touch).
-
-See the Skip Intro / Skip Credits implementation in `NativeVideoPresenter.swift`.
+`VLCStreamPresenter` is a plain `UIViewController`: it draws its own focusable HUD, cards and overlays and overrides `preferredFocusEnvironments` freely. (The `AVPlayerViewController` special case — a locked focus environment where only `contextualActions` could add a button — went with the native engine, removed 2026-12.)
 
 ---
 
@@ -196,5 +190,5 @@ Across both platforms:
 
 - Custom `@State private var isAnimating` toggles that aren't wired to `motionEnabled`.
 - `withAnimation { }` blocks without checking the flag — use `withAnimation(motionEnabled ? .default : nil) { }`.
-- tvOS: white-background focus indicators; a third focus treatment beside the two in `CinemaTVFocus`; overriding `preferredFocusEnvironments` inside `AVPlayerViewController` (the opt-in native path, where its focus environment is locked). The default VLC presenter is a plain `UIViewController` and DOES override it — that is how its HUD, its next-episode countdown and its end-of-series card take focus.
-- iOS: SwiftUI modal presentation for the video player — corrupts `TabView` focus on dismiss. Always present the player view controller via UIKit (`UIViewController.present(…)`), whichever engine it hosts.
+- tvOS: white-background focus indicators; a third focus treatment beside the two in `CinemaTVFocus`. (The VLC presenter is a plain `UIViewController` and DOES override `preferredFocusEnvironments` — that is how its HUD, its next-episode countdown and its end-of-series card take focus.)
+- iOS: SwiftUI modal presentation for the video player — corrupts `TabView` focus on dismiss. Always present the player view controller via UIKit (`UIViewController.present(…)`).

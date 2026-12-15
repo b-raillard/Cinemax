@@ -51,7 +51,19 @@ struct PlayerAccessibilityTests {
             #expect(hud.play != hud.pause)
             #expect(hud.skipBack != hud.skipForward)
             #expect(hud.previousEpisode != hud.nextEpisode)
+            #expect(hud.previousChannel != hud.nextChannel)
+            #expect(hud.previousChannel != hud.previousEpisode)
         }
+    }
+
+    @Test("a live channel's controls read as channels and the badge in words")
+    func liveLabels() {
+        let fr = Self.hud("fr")
+        #expect(fr.previousChannel == "Chaîne précédente")
+        #expect(fr.nextChannel == "Chaîne suivante")
+        #expect(fr.liveBadge == "En direct")
+        #expect(fr.programme(start: "20:30", end: "22:05") == "Programme, de 20:30 à 22:05")
+        #expect(Self.hud("en").programme(start: "8:30 PM", end: "10:05 PM") == "Programme, from 8:30 PM to 10:05 PM")
     }
 
     @Test("French and English really differ")
@@ -272,6 +284,24 @@ struct SmallTextContrastTests {
             }
         }
     }
+
+    /// The TV tab's « EN DIRECT » (accent, 13 pt bold) sits on its own pill
+    /// straight on the hero image — no veil, and no shade in iOS light mode.
+    /// A black and a white image are the two extremes.
+    @Test("the TV hero's « EN DIRECT » reads over a black and a white image")
+    func liveBadgeReadsOverAnyHero() {
+        for dark in [false, true] {
+            let mode = dark ? "dark" : "light"
+            let lowest = hex(CinemaColor.surfaceContainerLowest, dark: dark)
+            for image: UInt in [0x000000, 0xFFFFFF] {
+                let pill = over(lowest, opacity: LiveTvHeroSection.badgePillOpacity, on: image)
+                for option in AccentOption.cyclingCases {
+                    let accent = dark ? option.palette.accentDark : option.palette.accentLight
+                    #expect(ratio(accent, pill) >= 4.5, "\(mode) \(option) « EN DIRECT » on \(name(image)): \(ratio(accent, pill))")
+                }
+            }
+        }
+    }
 }
 
 // MARK: - Toasts under VoiceOver (audit 2026-09-22, U3)
@@ -372,6 +402,11 @@ struct PluralRuleTests {
                     "home.remainingTime.minutes", "movies.count", "movies.titles", "tvShows.count",
                     "person.titleCount", "syncplay.participants", "syncplay.session.more",
                     "settings.appIcon.proBanner",
+                    // Live TV guide: « N chaînes sur M ont un programme dans ce guide »,
+                    // and the status line « … ont un programme en ce moment ».
+                    "admin.liveTv.guide.linked", "admin.liveTv.guide.someFailed", "admin.liveTv.guide.coverage",
+                    // The library's « Trier et filtrer » value (fix round 3b).
+                    "library.filter.activeCount",
                     // Seerr activation (Settings → Demandes).
                     "seerr.activation.summary.enabled", "seerr.activation.summary.refused",
                     "seerr.activation.summary.failed", "seerr.activation.summary.disableFailed",
@@ -388,7 +423,11 @@ struct PluralRuleTests {
                     "seerr.settings.section.issuesCount", "seerr.hub.issues.count", "seerr.settings.issuesBubble",
                     "seerr.issues.missingEpisodes",
                     // Seerr — the arrival message.
-                    "seerr.arrival.several"]
+                    "seerr.arrival.several",
+                    // Live TV — « Toutes les chaînes ».
+                    "liveTv.channelCount",
+                    // Live TV setup assistant — « N chaînes trouvées ».
+                    "admin.liveTv.setup.found"]
         for language in AppLanguage.supported {
             let bundle = Bundle.localizedBundle(for: language)
             for key in keys {

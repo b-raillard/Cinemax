@@ -137,6 +137,22 @@ struct SeekMachineTests {
         #expect(bench.machine.pendingTargetMs == nil)
     }
 
+    @Test("Une chaîne posée au-delà de sa cible relâche la cible engagée, jamais un saut en cours")
+    func liveRestartReleasesTheCommittedTarget() {
+        // Revue 29/11, M5 : un redémarrage posé à +1,3…+4 s restait figé sur la cible.
+        let bench = Bench()
+        bench.position = 50_000
+        bench.machine.skip(bySeconds: -10)
+        bench.machine.releaseCommittedTarget() // un saut encore en cours garde sa cible
+        #expect(bench.machine.pendingTargetMs == 40_000)
+        bench.fire(upTo: SeekMachine.commitDelay)
+        bench.position = 43_000 // posé 3 s après la cible
+        #expect(bench.machine.displayPosition() == 40_000)
+        bench.machine.releaseCommittedTarget()
+        #expect(bench.machine.pendingTargetMs == nil)
+        #expect(bench.machine.displayPosition() == 43_000)
+    }
+
     // MARK: - Entonnoir
 
     @Test("L'entonnoir borne une recherche sur la fin exacte (défaut H)")

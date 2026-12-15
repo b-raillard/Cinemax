@@ -1,4 +1,5 @@
 import Foundation
+import Get
 import JellyfinAPI
 
 extension JellyfinAPIClient {
@@ -206,6 +207,151 @@ extension JellyfinAPIClient {
         _ = try await client.send(Paths.revokeKey(key: key))
     }
 
+    // MARK: - Live TV sources
+    //
+    // Uncached: the list changes at admin speed and is read right after a
+    // change. Every change drops the `livetv-channels-` cache, whose 60 s
+    // would otherwise hide the server's new channel list.
+
+    public func getLiveTvSources() async throws -> [LiveTvSource] {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        let response = try await client.send(Paths.getNamedConfiguration(key: "livetv"))
+        // Only `TunerHosts` is decoded: a quirk anywhere else in the blob (a
+        // listing provider's fields) must not blank the sources list.
+        let options = try JSONDecoder().decode(LiveTvTunerHostsOnly.self, from: response.value)
+        return (options.tunerHosts ?? []).compactMap(LiveTvSource.init(host:))
+    }
+
+    @discardableResult
+    public func addLiveTvM3USource(url: String, name: String?, tunerCount: Int) async throws -> String? {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        let body = LiveTvSourceRequest.m3u(url: url, name: name, tunerCount: tunerCount)
+        let saved: TunerHostInfo
+        do {
+            saved = try await client.send(Paths.addTunerHost(body)).value
+        } catch let Get.APIError.unacceptableStatusCode(code) where code == 400 || code == 404 || code == 500 {
+            // The server reads the list during the POST: a missing file
+            // answers 404, an unreachable address 500 (10.11, measured).
+            throw JellyfinError.liveTvSourceUnreadable
+        }
+        cache.invalidate(prefix: "livetv-channels-")
+        return saved.id.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    public func removeLiveTvSource(id: String) async throws {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        _ = try await client.send(Paths.deleteTunerHost(id: id))
+        cache.invalidate(prefix: "livetv-channels-")
+    }
+
+    // MARK: - Live TV guides
+    //
+    // Uncached like the sources. Every write drops what the guide feeds
+    // (`invalidateLiveTvGuide`); the refresh it triggers on the server is
+    // what actually changes the programmes, and the admin re-reads once it ends.
+
+    public func getLiveTvGuides() async throws -> [LiveTvGuide] {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        let response = try await client.send(Paths.getNamedConfiguration(key: "livetv"))
+        return try LiveTvGuide.list(fromLiveTvConfiguration: response.value)
+    }
+
+    public func addLiveTvXmltvGuide(url: String) async throws -> LiveTvGuide {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        let body = ListingsProviderInfo(enableAllTuners: true, path: url, type: "xmltv")
+        let saved: ListingsProviderInfo
+        do {
+            saved = try await client.send(Paths.addListingProvider(
+                parameters: Paths.AddListingProviderParameters(isValidateListings: true), body)).value
+        } catch let Get.APIError.unacceptableStatusCode(code) where code == 400 || code == 404 || code == 500 {
+            // `validateListings`: a missing server file answers 404 and is not
+            // saved (10.11, measured); an address is saved without being read.
+            throw JellyfinError.liveTvGuideUnreadable
+        }
+        invalidateLiveTvGuide()
+        guard let id = saved.id, !id.isEmpty else { throw JellyfinError.malformedRecord }
+        return LiveTvGuide(id: id, type: saved.type ?? "xmltv", path: saved.path ?? url)
+    }
+
+    public func removeLiveTvGuide(id: String) async throws {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        _ = try await client.send(Paths.deleteListingProvider(id: id))
+        invalidateLiveTvGuide()
+    }
+
+    public func getLiveTvGuideChannels(guideId: String) async throws -> LiveTvGuideChannels {
+        guard let (client, serverURL) = getConnection(),
+              var components = URLComponents(url: serverURL, resolvingAgainstBaseURL: false)
+        else { throw JellyfinError.notConnected }
+        components.setEndpointPath("/LiveTv/ChannelMappingOptions", preservingBasePathOf: serverURL)
+        components.queryItems = [URLQueryItem(name: "providerId", value: guideId)]
+        guard let url = components.url else { throw JellyfinError.notConnected }
+        var request = URLRequest(url: url)
+        request.setValue(
+            Self.mediaBrowserAuthorization(configuration: client.configuration, token: client.accessToken),
+            forHTTPHeaderField: "Authorization")
+        Self.applyAcceptLanguage(to: &request, languageCode: getPreferredLanguage())
+        request.timeoutInterval = Self.guideChannelsTimeout
+        let (data, response) = try await Self.guideChannelsSession.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard (200..<300).contains(status) else {
+            throw Self.guideChannelsError(status: status, notify: { self.notifyIfUnauthorized($0) })
+        }
+        let options = try JSONDecoder().decode(ChannelMappingOptionsDto.self, from: data)
+        return LiveTvGuideChannels(options: options)
+    }
+
+    /// A mapping-options answer that is not a 2xx. Only the ORIGIN's own
+    /// verdicts mean the server tried to read the guide and could not —
+    /// 400, 404, 500 (10.11, measured 10/12: an address that refuses → 500
+    /// in 20 ms; one that never answers → 500 after the server's own 100 s):
+    /// `liveTvGuideUnreadable`, the add removes the guide. Anything else is
+    /// NO verdict — a reverse proxy giving up while the server is still
+    /// reading a large guide (Cloudflare 524 at 100 s, nginx 504 at 60 s),
+    /// 408, 429, 502, 503, 52x… — an ordinary error: the guide is kept. A 401
+    /// is the session, not the guide: the expiry flow is told.
+    static func guideChannelsError(status: Int, notify: (Error) -> Void) -> Error {
+        switch status {
+        case 400, 404, 500:
+            return JellyfinError.liveTvGuideUnreadable
+        case 401:
+            let error = JellyfinError.unauthorized
+            notify(error)
+            return error
+        default:
+            return Get.APIError.unacceptableStatusCode(status)
+        }
+    }
+
+    /// Longer than the server's own 100 s read of a guide address that never
+    /// answers, so the SERVER's verdict (an HTTP error) arrives instead of a
+    /// client timeout that tells nothing.
+    static let guideChannelsTimeout: TimeInterval = 120
+
+    /// The mapping-options read's own session: the SDK client's resource
+    /// timeout (60 s) would cut it before the server answers. Ephemeral,
+    /// cache-less and trust-delegated like `playbackInfoSession`.
+    private static let guideChannelsSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = guideChannelsTimeout
+        config.timeoutIntervalForResource = guideChannelsTimeout + 10
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config, delegate: ServerTrustDelegate.shared, delegateQueue: nil)
+    }()
+
+    public func linkLiveTvGuideChannel(guideId: String, tunerChannelId: String, guideChannelId: String) async throws {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        let body = SetChannelMappingDto(providerChannelID: guideChannelId, providerID: guideId, tunerChannelID: tunerChannelId)
+        _ = try await client.send(Paths.setChannelMapping(body))
+    }
+
+    public func getScheduledTask(id: String) async throws -> TaskInfo {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        return try await client.send(Paths.getTask(taskID: id)).value
+    }
+
     // MARK: - Metadata editor
 
     public func updateItem(id: String, item: BaseItemDto) async throws {
@@ -312,5 +458,14 @@ extension JellyfinAPIClient {
         guard let client = getClient() else { throw JellyfinError.notConnected }
         _ = try await client.send(Paths.applySearchCriteria(itemID: itemId, isReplaceAllImages: replaceAllImages, result))
         cache.clear()
+    }
+}
+
+/// `TunerHosts` alone out of the server's `livetv` configuration.
+private struct LiveTvTunerHostsOnly: Decodable {
+    let tunerHosts: [TunerHostInfo]?
+
+    enum CodingKeys: String, CodingKey {
+        case tunerHosts = "TunerHosts"
     }
 }

@@ -49,8 +49,8 @@ enum LateSubtitles {
     /// How long the wanted subtitle may be missing before the player says so.
     static let noticeDelay: Duration = .seconds(4)
 
-    /// Ephemeral, like every session fetching token-bearing URLs
-    /// (`HLSManifestLoader`), trusting the approved certificate. The request
+    /// Ephemeral, like every session fetching token-bearing URLs, trusting the
+    /// approved certificate. The request
     /// timeout covers the extraction itself: the server answers nothing until
     /// it has read the whole file.
     private static let session: URLSession = {

@@ -39,7 +39,7 @@ For each rule, run the grep, report `file:line — rule violated — suggested f
 - **No raw `.white` / `.black`** outside the video player and elements on saturated `accentContainer`. Else use `CinemaColor.onSurface` / `.onSurfaceVariant`.
   ```bash
   grep -nE '\.foregroundStyle\(\.white\)|\.foregroundStyle\(\.black\)|\.foregroundColor\(\.white\)|\.foregroundColor\(\.black\)' $TARGETS \
-    | grep -vE 'VideoPlayer|NativeVideoPresenter|onAccent|accentContainer'
+    | grep -vE 'VideoPlayer|onAccent|accentContainer'
   ```
 - **No `CinemaColor.tertiary*`** — use `themeManager.accent` / `.accentContainer` / `.accentDim` / `.onAccent`.
   ```bash

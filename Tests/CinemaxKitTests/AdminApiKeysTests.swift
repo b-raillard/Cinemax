@@ -179,4 +179,85 @@ struct AdminUserPolicyWriteTests {
         #expect(vm.errorMessage != nil)
     }
 }
+/// Administration → TV en direct: who sees it, and the add / remove flows.
+@Suite("Admin Live TV sources")
+@MainActor
+struct AdminLiveTvTests {
+    private func policy(admin: Bool?, liveTvManagement: Bool?) -> UserPolicy {
+        var policy = UserPolicy(authenticationProviderID: "", passwordResetProviderID: "")
+        policy.isAdministrator = admin
+        policy.enableLiveTvManagement = liveTvManagement
+        return policy
+    }
+
+    @Test("only an administrator who may also manage Live TV sees the screen")
+    func gate() {
+        #expect(AdminLiveTvViewModel.canManage(policy(admin: true, liveTvManagement: true)))
+        #expect(!AdminLiveTvViewModel.canManage(policy(admin: true, liveTvManagement: false)))
+        #expect(!AdminLiveTvViewModel.canManage(policy(admin: true, liveTvManagement: nil)))
+        #expect(!AdminLiveTvViewModel.canManage(policy(admin: false, liveTvManagement: true)))
+        #expect(!AdminLiveTvViewModel.canManage(policy(admin: nil, liveTvManagement: true)))
+        #expect(!AdminLiveTvViewModel.canManage(nil))
+    }
+
+    @Test("an invalid address is refused before any request; a valid one is added and the list reloads")
+    func addFlow() async {
+        let api = MockAPIClient()
+        let vm = AdminLiveTvViewModel()
+        let loc = LocalizationManager()
+        await vm.load(using: api, loc: loc)
+        #expect(vm.isEmpty)
+
+        vm.beginAdd()
+        vm.draftAddress = "iptv.example.com/list.m3u"
+        #expect(await vm.add(using: api, loc: loc) == false)
+        #expect(vm.addressProblem == .unsupported)
+        #expect(api.addedLiveTvSources.isEmpty)
+        #expect(vm.showAddSheet)
+
+        vm.draftAddress = "  /config/livetv/test.m3u "
+        vm.draftName = "Deuxième"
+        vm.draftTunerCount = 2
+        #expect(await vm.add(using: api, loc: loc))
+        #expect(api.addedLiveTvSources.count == 1)
+        #expect(api.addedLiveTvSources.first?.url == "/config/livetv/test.m3u")
+        #expect(api.addedLiveTvSources.first?.tunerCount == 2)
+        #expect(vm.sources.count == 1)
+        #expect(vm.didAddSource)
+        #expect(!vm.showAddSheet)
+    }
+
+    @Test("a list the server cannot read keeps the form open with its own message")
+    func addUnreadable() async {
+        let api = MockAPIClient()
+        api.addLiveTvSourceError = JellyfinError.liveTvSourceUnreadable
+        let vm = AdminLiveTvViewModel()
+        let loc = LocalizationManager()
+        vm.beginAdd()
+        vm.draftAddress = "/config/livetv/nope.m3u"
+        #expect(await vm.add(using: api, loc: loc) == false)
+        #expect(vm.addErrorMessage == loc.localized("admin.liveTv.add.unreadable"))
+        #expect(vm.showAddSheet)
+        #expect(!vm.didAddSource)
+    }
+
+    @Test("a removal starts the guide refresh the server does not run on its own, then reloads")
+    func removeStartsGuideRefresh() async {
+        let api = MockAPIClient()
+        api.stubbedLiveTvSources = [
+            LiveTvSource(id: "a", kind: .m3u, url: "/a.m3u", friendlyName: nil, tunerCount: 0),
+            LiveTvSource(id: "b", kind: .hdHomeRun, url: "192.168.1.20", friendlyName: "Tuner", tunerCount: 2)
+        ]
+        api.stubbedTasks = [TaskInfo(id: "scan", key: "RefreshLibrary"), TaskInfo(id: "guide", key: "RefreshGuide")]
+        let vm = AdminLiveTvViewModel()
+        let loc = LocalizationManager()
+        await vm.load(using: api, loc: loc)
+        vm.didAddSource = true
+        #expect(await vm.remove(vm.sources[1], using: api, loc: loc))
+        #expect(!vm.didAddSource)
+        #expect(api.removedLiveTvSourceIds == ["b"])
+        #expect(api.startedTaskIds == ["guide"])
+        #expect(vm.sources.map(\.id) == ["a"])
+    }
+}
 #endif

@@ -19,8 +19,7 @@ struct PlayerEngineSurface: View {
         // bar / notch area. Without it the hosted `UIViewRepresentable`
         // shrinks inside the inset and libVLC's drawable sits in a centered
         // rectangle smaller than the screen — "video in a smaller window with
-        // black bars on all 4 sides." `AVPlayerViewController` is unaffected
-        // because it's pure UIKit and never traverses SwiftUI layout.
+        // black bars on all 4 sides."
         #if os(iOS)
         // managesAudioSession must stay false: PlaybackAudioSession is the
         // app's single AVAudioSession owner (see CLAUDE.md).

@@ -4,7 +4,7 @@ import JellyfinAPI
 // MARK: - Domain sub-protocols
 //
 // The API surface is split into cohesive domains so that narrow consumers
-// (e.g. `PlaybackReporter`, `SkipSegmentController`) can depend on just the slice
+// (e.g. `PlaybackReporter`, `NowPlayingInfoController`) can depend on just the slice
 // they need instead of the full `APIClientProtocol`. Every existing call site
 // that takes `APIClientProtocol` keeps working — it still composes all of them.
 
@@ -375,7 +375,6 @@ public protocol PlaybackAPI: Sendable {
         maxBitrate: Int,
         audioStreamIndex: Int?,
         subtitleStreamIndex: Int?,
-        engine: VideoPlaybackEngine,
         mediaSourceId: String?
     ) async throws -> PlaybackInfo
 
@@ -529,6 +528,57 @@ public protocol AdminAPI: Sendable {
     /// Revokes a key by its token value. Irreversible on the server side
     /// — clients using the revoked key start getting 401s immediately.
     func revokeApiKey(key: String) async throws
+
+    // MARK: Live TV sources
+    //
+    // The server has no list endpoint for its sources: they are read from the
+    // `livetv` named configuration (`TunerHosts`). Gated on the policy's
+    // `EnableLiveTvManagement` as well as `IsAdministrator`.
+
+    /// The channel sources (`TunerHosts`) of the server's `livetv` configuration.
+    func getLiveTvSources() async throws -> [LiveTvSource]
+    /// Adds an M3U list (`POST /LiveTv/TunerHosts`). The server reads the list
+    /// before saving it and queues its own guide refresh; a list it cannot read
+    /// throws `JellyfinError.liveTvSourceUnreadable` and nothing is saved. A
+    /// body that is not a list is NOT refused: 10.11 saves an HTML page as a
+    /// tuner with zero channels (bench, 13/12). Returns the saved tuner's id,
+    /// read from the POST's answer (nil if it carries none) — the only way the
+    /// setup assistant names the tuner it created.
+    @discardableResult
+    func addLiveTvM3USource(url: String, name: String?, tunerCount: Int) async throws -> String?
+    /// Removes a source (`DELETE /LiveTv/TunerHosts?id=`). The server does NOT
+    /// refresh the guide on a removal: its channels stay listed until the next
+    /// `RefreshGuide` run — the caller starts one.
+    func removeLiveTvSource(id: String) async throws
+
+    // MARK: Live TV guides
+    //
+    // The guides are the `ListingProviders` of the same `livetv` configuration.
+    // Linking the server's channels to a guide is the APP's job
+    // (`GuideChannelMatcher`): Jellyfin may match nothing by itself.
+
+    /// The programme guides (`ListingProviders`) of the server's `livetv` configuration.
+    func getLiveTvGuides() async throws -> [LiveTvGuide]
+    /// Adds an XMLTV guide (`POST /LiveTv/ListingProviders?validateListings=true`,
+    /// every tuner). A missing server file is refused (404) and throws
+    /// `JellyfinError.liveTvGuideUnreadable`; an unreachable ADDRESS is saved
+    /// anyway (only `getLiveTvGuideChannels` finds out). The server queues its
+    /// own guide refresh.
+    func addLiveTvXmltvGuide(url: String) async throws -> LiveTvGuide
+    /// Removes a guide (`DELETE /LiveTv/ListingProviders?id=`); the server
+    /// queues its own guide refresh (measured on 10.11).
+    func removeLiveTvGuide(id: String) async throws
+    /// The server's channels, the guide's channels and the links already held
+    /// (`GET /LiveTv/ChannelMappingOptions?providerId=`). The server reads the
+    /// guide to answer: one it cannot read throws `liveTvGuideUnreadable`.
+    func getLiveTvGuideChannels(guideId: String) async throws -> LiveTvGuideChannels
+    /// Links one server channel to one guide channel (`POST /LiveTv/ChannelMappings`).
+    /// Each call makes the server cancel a guide refresh in progress and queue
+    /// a new one.
+    func linkLiveTvGuideChannel(guideId: String, tunerChannelId: String, guideChannelId: String) async throws
+    /// One scheduled task (`GET /ScheduledTasks/{id}`) — the guide refresh's
+    /// progress is polled through it.
+    func getScheduledTask(id: String) async throws -> TaskInfo
 
     // MARK: Metadata editor (P3b)
 
@@ -818,13 +868,45 @@ public extension UserPreferencesAPI {
     }
 }
 
+/// Live TV channels. Conformance is declared in `JellyfinAPIClient+LiveTv.swift`.
+public protocol LiveTvAPI: Sendable {
+    /// The ONE channel order of the app (`LiveChannelOrder`): favourites first, then the others, each group by channel number then name — never play history.
+    func getLiveTvChannels(userId: String) async throws -> [LiveChannel]
+    /// Every programme on air now, ONE request (`GET /LiveTv/Programs?isAiring=true`), flags read on the device.
+    func getAiringPrograms(userId: String) async throws -> [LiveProgramme]
+    /// One channel, from now to `until`, sorted by start.
+    func getChannelPrograms(channelId: String, userId: String, until: Date) async throws -> [LiveProgramme]
+    /// Drops the cached channel list (`livetv-channels-`), so the next
+    /// `getLiveTvChannels` asks the server. Used before the admin's delayed
+    /// re-read after a source change: the immediate re-read had cached the
+    /// server's answer from before it finished processing the change.
+    func invalidateLiveTvChannels()
+    /// Drops everything the guide feeds: the channel list (its current
+    /// programmes), the airing list and every channel's schedule
+    /// (`livetv-channels-`, `livetv-airing-`, `livetv-programs-`). Used once a
+    /// guide refresh has ended, so the « TV » tab fills without a relaunch.
+    func invalidateLiveTvGuide()
+}
+
+public extension LiveTvAPI {
+    func getLiveTvChannels(userId: String) async throws -> [LiveChannel] { [] }
+    /// No-op default (mocks cache nothing). A requirement of the protocol, so
+    /// a call on an existential reaches the real client's witness; no default
+    /// argument (the protocol-extension trap of « Lire sur… »).
+    func invalidateLiveTvChannels() {}
+    /// No-op default, same reasons as `invalidateLiveTvChannels`.
+    func invalidateLiveTvGuide() {}
+    func getAiringPrograms(userId: String) async throws -> [LiveProgramme] { [] }
+    func getChannelPrograms(channelId: String, userId: String, until: Date) async throws -> [LiveProgramme] { [] }
+}
+
 // MARK: - Aggregate
 
 /// Umbrella protocol kept as the default dependency type — view models and
 /// screens that touch multiple domains (e.g. `HomeViewModel`,
 /// `MediaDetailViewModel`) depend on this. Leaf components should prefer the
 /// narrower sub-protocol they actually need.
-public typealias APIClientProtocol = ServerAPI & AuthAPI & LibraryAPI & PlaybackAPI & AdminAPI & SyncPlayAPI & RemoteControlAPI & PlaylistAPI & UserPreferencesAPI
+public typealias APIClientProtocol = ServerAPI & AuthAPI & LibraryAPI & PlaybackAPI & AdminAPI & SyncPlayAPI & RemoteControlAPI & PlaylistAPI & UserPreferencesAPI & LiveTvAPI
 
 // MARK: - Default arguments
 
@@ -960,13 +1042,12 @@ public extension PlaybackAPI {
         maxBitrate: Int = 40_000_000,
         audioStreamIndex: Int? = nil,
         subtitleStreamIndex: Int? = nil,
-        engine: VideoPlaybackEngine = .native,
         mediaSourceId: String? = nil
     ) async throws -> PlaybackInfo {
         try await getPlaybackInfo(
             itemId: itemId, userId: userId, maxBitrate: maxBitrate,
             audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex,
-            engine: engine, mediaSourceId: mediaSourceId
+            mediaSourceId: mediaSourceId
         )
     }
 }

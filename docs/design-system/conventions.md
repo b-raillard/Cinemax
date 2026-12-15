@@ -103,7 +103,7 @@ config.background.customView = UIVisualEffectView(effect: UIBlurEffect(style: .s
 let button = UIButton(configuration: config)
 ```
 
-Reference patterns: the Skip Intro button and the debug "End" pill in `NativeVideoPresenter.swift`.
+Reference patterns: the buttons of `NextUpCountdownView.swift` and `PlayerTransportViews.swift`.
 
 ## Free SwiftUI helpers
 
@@ -153,7 +153,7 @@ Observers: `HomeScreen`, `MediaLibraryScreen`. iOS also gets `.refreshable { rel
 
 ### Always present via UIKit modal, never SwiftUI
 
-SwiftUI `.fullScreenCover` / `.sheet` presentation of the video player corrupts `TabView` / `NavigationSplitView` focus on dismiss. Use `UIViewController.present(_:animated:)` from a `UIHostingController`'s parent chain. See `NativeVideoPresenter.swift`.
+SwiftUI `.fullScreenCover` / `.sheet` presentation of the video player corrupts `TabView` / `NavigationSplitView` focus on dismiss. Use `UIViewController.present(_:animated:)` from a `UIHostingController`'s parent chain. See `VLCStreamPresenter.present` → `PlayerPresentation.presentPlayer`.
 
 ### Always `PlayLink`, never `NavigationLink` to `VideoPlayerView`
 
@@ -161,11 +161,11 @@ SwiftUI `.fullScreenCover` / `.sheet` presentation of the video player corrupts 
 
 ### `DeviceProfile` must not include `mpeg4`
 
-Not a valid HLS transcode target on Apple platforms — causes Jellyfin to inject `mpeg4-*` URL parameters AVFoundation doesn't recognise. Transcode target is `hevc,h264` only.
+The VLC transcode target is `hevc,h264` only (`_vlcTranscodingProfiles`, locked by `DeviceProfileTests`). The reason first written for it — Jellyfin's `mpeg4-*` URL parameters, which AVFoundation rejected — went with the native engine; changing the list needs a measurement on libVLC.
 
-### One periodic time observer
+### One player tick
 
-`NativeVideoPresenter` owns a single `addPeriodicTimeObserver` (1 s interval) and fans ticks to `SkipSegmentController.onTick` + `PlaybackReporter.onTick`. Sub-controllers must never add their own observers — preserves the single-observer invariant.
+`VLCStreamPresenter` owns a single 1 s tick and fans it out (`PlaybackReporter.onTick`, `NowPlayingInfoController.update`). Sub-controllers must never add their own timers — preserves the single-tick invariant.
 
 ## Localization
 

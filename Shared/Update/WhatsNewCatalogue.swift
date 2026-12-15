@@ -57,6 +57,134 @@ enum WhatsNewOffer: Equatable, Sendable {
     case deviceLanguage
     /// The resolved form — what the pager acts on.
     case appLanguage(code: String)
+    /// Switches the « Bibliothèque » hub tab on (`MenuConfigStore.setLibraryHub`).
+    /// A MENU offer: its state is read live from the menu
+    /// (`WhatsNewMenuOffers.state`), never decided once.
+    case libraryHub
+    /// Puts « TV » in the menu (`MenuConfigStore.acceptLiveTvOffer`). A MENU
+    /// offer, like `.libraryHub`.
+    case liveTvTab
+}
+
+/// What the two menu offers need to know about the menu, read live from
+/// `MenuConfigStore.whatsNewSnapshot` — so accepting the hub on one page makes
+/// the « TV » page after it acceptable at once.
+struct WhatsNewMenuSnapshot: Equatable, Sendable {
+    /// The bar has a slot for « TV » alone (Apple TV, `MenuTabPolicy.hasLiveTvSlot`).
+    let isSixSlot: Bool
+    let mode: MenuConfigStore.Mode
+    let customKind: MenuConfigStore.CustomKind
+    let libraryHub: Bool
+    let liveTvAvailable: Bool
+    let liveTvCapped: Bool
+    /// `MenuConfigStore.liveTvRequested`: the default bar's flag, or the
+    /// active custom list's `livetv` entry on.
+    let liveTvRequested: Bool
+    /// Accepting would put « TV » in the bar: the default bar offers the row
+    /// (`MenuTabPolicy.offersLiveTvInBar` — the hub frees the slot), or the
+    /// active custom list has room for it (`enableLimit`).
+    let liveTvSlotFree: Bool
+    /// The hub off, accepting would put « TV » in the bar ONCE the hub is on
+    /// — it frees the slot: the default bar (`offersLiveTvInBar` with the
+    /// hub), or a « type de contenu » list with Films AND Séries in the bar
+    /// (owner, 02/12: « l'activer et fusionner en même temps »).
+    let liveTvSlotFreeWithHub: Bool
+    /// The account can set Live TV up (`LiveTvSettingsVisibility.canManage`):
+    /// without Live TV on the server, the « TV » page is for it alone.
+    let liveTvCanManage: Bool
+    /// « TV » is in the bar right now (`resolvedTabs`) — what « ✓ Activé »
+    /// says. Not the same as requested: a default bar's request without the
+    /// hub is not shown.
+    let liveTvShown: Bool
+}
+
+/// Where a menu offer stands for this menu.
+enum WhatsNewMenuOfferState: Equatable, Sendable {
+    /// « Activer » / « Non merci ».
+    case pending
+    /// « Activer et regrouper » / « Non merci »: no room for « TV » as the
+    /// bar is, but the hub frees it — one answer turns both on.
+    case pendingWithHub
+    /// Already on: a plain page with the « ✓ Activé » chip.
+    case enabled
+    /// Nothing to switch on (Apple TV's default bar takes « TV » by itself):
+    /// a plain page.
+    case announcement
+    /// No room: no button, a line saying where to make some.
+    case blocked(noteKey: String)
+}
+
+/// The two menu offers' rules. Pure: every input is in the snapshot.
+enum WhatsNewMenuOffers {
+    /// « Le menu est plein : faites de la place dans … » — no merge can free
+    /// a slot.
+    static let fullNoteKey = "whatsNew.offer.liveTvTab.full"
+    /// The line under `.pendingWithHub`'s body: Films and Séries will be
+    /// merged to make room.
+    static let mergeNoteKey = "whatsNew.offer.liveTvTab.merge"
+    /// `.pendingWithHub`'s button (« Activer et regrouper »).
+    static let acceptAndMergeKey = "whatsNew.offer.acceptAndMerge"
+
+    /// `nil` for a page that is not shown to this menu at all — and for an
+    /// offer that is not a menu offer (the caller leaves those alone).
+    ///
+    /// - `.libraryHub`: not shown in the custom menu « par bibliothèque »
+    ///   (every library is already its own tab, spec § 8); on → `.enabled`;
+    ///   else `.pending`.
+    /// - `.liveTvTab`: never to a capped profile (R4); without Live TV on the
+    ///   server and not asked for, to a manager alone (owner, 01/12) — and
+    ///   never on Apple TV's default bar, whose « TV » comes with Live TV only
+    ///   (`MenuTabPolicy.defaultIDs`: a request changes nothing there), so the
+    ///   page would announce a tab that does not come (owner, 02/12, final
+    ///   review M1); Apple TV's default bar takes « TV » by itself → `.announcement`; in
+    ///   the bar → `.enabled`; room for it → `.pending`; room once the hub is
+    ///   on → `.pendingWithHub` (« Activer et regrouper », owner 02/12 — also
+    ///   after « Non merci » on the hub page, or in a reel without it); else
+    ///   `.blocked`, the line naming the editor (only a custom menu gets
+    ///   there: the default bar always has the hub to free its slot).
+    static func state(for offer: WhatsNewOffer, menu: WhatsNewMenuSnapshot) -> WhatsNewMenuOfferState? {
+        switch offer {
+        case .libraryHub:
+            if menu.mode == .custom && menu.customKind == .library { return nil }
+            return menu.libraryHub ? .enabled : .pending
+        case .liveTvTab:
+            if menu.liveTvCapped { return nil }
+            if !menu.liveTvAvailable && !menu.liveTvRequested && !menu.liveTvCanManage { return nil }
+            if menu.isSixSlot && menu.mode == .default { return menu.liveTvAvailable ? .announcement : nil }
+            if menu.liveTvShown { return .enabled }
+            if menu.liveTvSlotFree { return .pending }
+            if !menu.libraryHub && menu.liveTvSlotFreeWithHub { return .pendingWithHub }
+            return .blocked(noteKey: fullNoteKey)
+        case .seasonalTheme, .deviceLanguage, .appLanguage:
+            return nil
+        }
+    }
+
+    /// `pages` without the menu pages this menu is not shown. Every other page
+    /// stays, in order. Applied by the pager on every render (the menu is read
+    /// live, so a « TV » page appears when Live TV's first answer lands) and
+    /// at launch to decide whether there is a reel at all.
+    static func resolving(_ pages: [WhatsNewPage], menu: WhatsNewMenuSnapshot) -> [WhatsNewPage] {
+        pages.filter { page in
+            guard let offer = page.offer, isMenuOffer(offer) else { return true }
+            return state(for: offer, menu: menu) != nil
+        }
+    }
+
+    static func isMenuOffer(_ offer: WhatsNewOffer) -> Bool {
+        offer == .libraryHub || offer == .liveTvTab
+    }
+}
+
+/// The pager's position. The shown pages can change under the user (a menu
+/// page appearing or leaving, `WhatsNewMenuOffers.resolving`), so the page on
+/// screen is held by its id: its index wherever it now is; if it has left,
+/// the last known index, kept within the list.
+enum WhatsNewPager {
+    static func position(of id: String?, in pages: [WhatsNewPage], fallback: Int) -> Int {
+        if let id, let index = pages.firstIndex(where: { $0.id == id }) { return index }
+        return max(0, min(fallback, pages.count - 1))
+    }
 }
 
 /// The pages one released version introduced.
@@ -77,6 +205,17 @@ enum WhatsNewCatalogue {
     static let maxPages = 6
 
     static let releases: [WhatsNewRelease] = [
+        // The « Bibliothèque » hub and the « TV » tab, each with a menu offer
+        // (`WhatsNewMenuOffers`). One page id per platform: the rubriques are
+        // chosen from the page title on iPhone / iPad, from the pills on
+        // Apple TV. Art: the owner's variants B of « Illustrations Quoi de
+        // neuf 2.9 ».
+        WhatsNewRelease(version: ServerVersion(2, 9, 0), pages: [
+            WhatsNewPage(id: "libraryHub", illustration: .libraryHub, offer: .libraryHub, platforms: [.iOS]),
+            WhatsNewPage(id: "libraryHubTV", illustration: .libraryHub, offer: .libraryHub, platforms: [.tvOS]),
+            WhatsNewPage(id: "liveTvTab", illustration: .liveTvTab, offer: .liveTvTab, platforms: [.iOS]),
+            WhatsNewPage(id: "liveTvTabTV", illustration: .liveTvTab, offer: .liveTvTab, platforms: [.tvOS])
+        ]),
         // Givre is offered on both apps, but only the iPhone page names the
         // Seerr row (owner, mockup « Nouveautés 2.8.0 », 2026-11-24): one page
         // id per platform, never platform branches inside one text.

@@ -9,6 +9,8 @@
 "tab.tvShows" = "Séries";
 "tab.search" = "Recherche";
 "tab.settings" = "Réglages";
+"tab.liveTV" = "TV";
+"tab.library" = "Bibliothèque";
 
 // MARK: - Common Actions
 
@@ -65,6 +67,8 @@
 "movies.title" = "Films";
 "movies.sortFilter" = "Trier et filtrer";
 "library.filter.button" = "Filtres";
+"library.filter.activeCount" = "%d filtres actifs";
+"library.filter.activeCount.one" = "%d filtre actif";
 "movies.count" = "%d films";
 "movies.count.one" = "%d film";
 "movies.titles" = "%d titres";
@@ -111,6 +115,9 @@
 "library.itemCount" = "%d éléments";
 "library.itemCount.one" = "%d élément";
 "library.collections" = "Collections";
+"library.playlists" = "Playlists";
+"library.hub.menu" = "Choisir une rubrique";
+"library.hub.rubriques.a11y" = "Rubriques de la bibliothèque";
 "library.collections.empty" = "Aucune collection pour le moment";
 "library.playlists.empty" = "Aucune playlist pour le moment";
 "empty.home.title" = "Votre bibliothèque est vide";
@@ -126,7 +133,6 @@
 "sleep.45" = "45 minutes";
 "sleep.60" = "1 heure";
 "sleep.90" = "1 heure 30 minutes";
-"sleep.indicator" = "Veille dans %@";
 "sleep.prompt.title" = "Toujours là ?";
 "sleep.prompt.subtitle" = "Votre minuteur de veille s'est écoulé.";
 "sleep.prompt.keepWatching" = "Continuer";
@@ -136,14 +142,83 @@
 
 "playback.error.title" = "Lecture impossible";
 "playback.error.generic" = "Une erreur est survenue pendant le chargement du flux. Réessayez ou vérifiez votre serveur Jellyfin.";
-"playback.error.network" = "La connexion au serveur a été perdue. Vérifiez votre réseau et réessayez.";
-"playback.error.transcode" = "Le serveur n'a pas pu transcoder ce fichier. Vérifiez les réglages de transcodage.";
 "playback.error.close" = "Fermer";
 "playback.error.damaged.title" = "Fichier endommagé";
 "playback.error.damaged.message" = "Ce fichier semble abîmé vers %@ : la lecture s'arrête toujours à cet endroit. Essayez de reprendre un peu plus loin, ou remplacez le fichier sur le serveur.";
 "playback.error.damaged.resume" = "Reprendre plus loin";
 "player.episodeNav.failed" = "Épisode indisponible";
 "player.episodeNav.failed.message" = "Impossible de charger cet épisode. Vérifiez votre connexion et réessayez.";
+"player.live.unresponsive.title" = "La chaîne ne répond plus";
+"player.live.retry" = "Réessayer";
+"player.live.close" = "Fermer";
+"player.live.badge" = "EN DIRECT";
+"player.live.opening" = "Ouverture de %@…";
+"player.live.loader.opening" = "Ouverture…";
+"player.live.loader.slow" = "Connexion lente, la chaîne arrive…";
+"player.loader.slow.media" = "Connexion lente, la lecture démarre bientôt…";
+"player.live.zapFailed" = "Impossible d'ouvrir %@";
+"player.live.badge.a11y" = "En direct";
+"player.live.previousChannel" = "Chaîne précédente";
+"player.live.nextChannel" = "Chaîne suivante";
+"player.live.programme.a11y" = "Programme, de %1$@ à %2$@";
+"player.live.channels" = "Chaînes";
+"player.live.channels.a11y" = "Liste des chaînes";
+"player.live.favourite.add" = "Ajouter la chaîne aux favoris";
+"player.live.favourite.remove" = "Retirer la chaîne des favoris";
+"player.live.channels.close" = "Fermer la liste des chaînes";
+"player.live.channels.loading" = "Chargement des chaînes…";
+"player.live.channels.empty" = "Aucune chaîne";
+"player.live.channels.empty.detail" = "Le serveur ne propose aucune chaîne pour le moment.";
+"player.live.channels.onAir" = "À l'écran";
+"player.live.channels.row.a11y" = "Chaîne %1$@, %2$@";
+"player.live.return" = "Direct";
+"player.live.return.a11y" = "Revenir au direct";
+"player.live.behind.a11y" = "%@ de retard sur le direct";
+
+/* TV en direct — l'onglet « TV » */
+"liveTv.watch" = "Regarder";
+"liveTv.schedule" = "Programme de la chaîne";
+"liveTv.schedule.short" = "Programme";
+"liveTv.allChannels" = "Toutes les chaînes";
+"liveTv.absent.title" = "Pas de TV en direct sur ce serveur";
+"liveTv.absent.subtitle" = "Ce serveur ne propose pas de chaînes pour le moment.";
+"liveTv.absent.subtitle.manager" = "Ajoutez une liste de chaînes pour proposer la TV en direct.";
+"liveTv.absent.configure" = "Configurer";
+"liveTv.absent.remove" = "Retirer du menu";
+"liveTv.remove.title" = "Retirer l'onglet TV ?";
+"liveTv.remove.message" = "Quand ce serveur proposera la TV en direct, vous pourrez le remettre dans %1$@ → %2$@ → %3$@.";
+"liveTv.remove.message.manager" = "Vous pourrez le remettre dans %@.";
+"liveTv.yourChannels" = "Vos chaînes favorites";
+"liveTv.onNow" = "En direct";
+"liveTv.category.movies" = "Films en direct";
+"liveTv.category.sports" = "Sport en direct";
+"liveTv.category.kids" = "Jeunesse en direct";
+"liveTv.category.news" = "Info en direct";
+"liveTv.timeRange" = "%1$@ – %2$@";
+"liveTv.card.a11y" = "%1$@, %2$@, en direct";
+"liveTv.hero.a11y" = "TV en direct, %1$@";
+"liveTv.hero.range.a11y" = "de %1$@ à %2$@";
+"liveTv.card.channelOnly.a11y" = "%@, en direct";
+"liveTv.channelCount" = "%d chaînes";
+"liveTv.channelCount.one" = "%d chaîne";
+"liveTv.filter.favourites" = "Favoris";
+"liveTv.favourites.empty.title" = "Aucune chaîne favorite";
+"liveTv.favourites.empty.subtitle" = "Ajoutez une chaîne aux favoris avec son étoile.";
+"liveTv.search" = "Rechercher";
+"liveTv.search.placeholder" = "Chaîne ou programme";
+"liveTv.search.a11y" = "Rechercher une chaîne ou un programme";
+"liveTv.search.empty.title" = "Aucune chaîne trouvée";
+"liveTv.favourite.failed" = "Impossible de modifier les favoris";
+"liveTv.schedule.today" = "Aujourd'hui";
+"liveTv.schedule.tomorrow" = "Demain";
+"liveTv.schedule.empty.title" = "Pas de programme";
+"liveTv.schedule.empty.subtitle" = "Le guide n'annonce rien sur cette chaîne d'ici demain soir.";
+"liveTv.noGuide.title" = "Aucun programme";
+"liveTv.noGuide.subtitle" = "Ce serveur n'a pas de guide, ou le guide n'annonce rien pour le moment.";
+"liveTv.noGuide.subtitle.manager" = "Ce serveur n'a pas de guide, ou le guide n'annonce rien pour le moment. Les guides se gèrent dans %1$@ → %2$@ → %3$@.";
+"liveTv.noGuide.manage" = "Gérer le guide";
+"liveTv.schedule.later.a11y" = "%1$@, à %2$@";
+"liveTv.schedule.when" = "%1$@, %2$@";
 
 // MARK: - End of Series
 
@@ -299,7 +374,6 @@
 
 "settings.debug" = "Debug";
 "settings.debug.fastSleepTimer" = "Veille rapide (15 s)";
-"settings.debug.skipToEnd" = "Bouton aller à la fin";
 "settings.debug.simulateTabletop" = "Simuler le mode table (iPhone Duo)";
 "settings.debug.exportDiagnostics" = "Exporter les diagnostics";
 "settings.debug.exportDiagnostics.subtitle" = "Journal des 30 dernières minutes de la session, sans jeton";
@@ -312,9 +386,12 @@
 "settings.debug.metricKit.summary" = "Plantages : %d · Blocages : %d · Métriques : %d";
 "settings.debug.metricKit.none" = "Aucun rapport reçu";
 "settings.debug.diagnostics.footer" = "Le rapport contient le journal de la session en cours et les rapports MetricKit, nettoyés des jetons d'accès. Rien ne quitte l'appareil sans votre partage. MetricKit ne livre ses rapports qu'aux versions TestFlight et App Store, au plus une fois par 24 h.";
-"debug.skipToEnd" = "⏭ Aller à la fin (Debug)";
 "settings.interface" = "Interface";
 "settings.playback" = "Lecture";
+"settings.liveTv" = "TV en direct (bêta)";
+"settings.liveTv.short" = "TV en direct";
+"settings.liveTv.favourites" = "Chaînes favorites";
+"settings.liveTv.sources" = "Sources et guide";
 "settings.playback.languages" = "Langues";
 "settings.playback.languages.none" = "Aucune";
 "settings.interface.menu" = "Menu principal";
@@ -331,7 +408,13 @@
 "menu.kind.library" = "Par bibliothèque";
 "menu.entries.title" = "Onglets";
 "menu.entries.footer.contentType" = "Accueil, Recherche et Réglages sont toujours présents. Films et Séries peuvent être activés ou désactivés.";
+"menu.entries.footer.contentType.hub" = "Accueil, Recherche et Réglages sont toujours présents. Bibliothèque peut être activée ou désactivée.";
 "menu.entries.footer.library" = "Accueil, Recherche et Réglages sont toujours présents. Choisissez les bibliothèques à exposer comme onglets.";
+"menu.libraryHub" = "Regrouper Films, Séries, Collections et Playlists";
+"menu.libraryHub.footer" = "Un seul onglet « Bibliothèque » remplace Films et Séries, et donne aussi accès à vos collections et à vos playlists.";
+"menu.libraryHub.libraryMode" = "Le menu par bibliothèque donne déjà un onglet à chaque bibliothèque : le regroupement ne s'y applique pas.";
+"menu.liveTvInBar" = "Afficher l'onglet TV";
+"menu.liveTvInBar.footer" = "L'onglet TV prend la place libérée par le regroupement.";
 "menu.entry.required" = "Requis";
 "menu.entry.reorder.up" = "Monter";
 "menu.entry.reorder.down" = "Descendre";
@@ -349,7 +432,6 @@
 "settings.autoPlayNextEpisode" = "Enchaîner les épisodes";
 "settings.autoSkipIntro" = "Passer l'intro automatiquement";
 "settings.autoSkipCredits" = "Passer le générique automatiquement";
-"settings.forceNativeAVPlayer" = "Lecteur natif";
 "settings.systemSettings" = "Réglages système";
 "settings.version" = "Version %@";
 "settings.deviceName" = "Nom de l'appareil";
@@ -498,11 +580,8 @@
 "player.autoSkipped.credits" = "Générique passé";
 "player.speed" = "Vitesse";
 "player.tabletop.speed" = "Vitesse";
+"player.tabletop.pip" = "PiP";
 "player.audioDelay" = "Délai audio";
-"player.audio.silentSuffix" = "(muet sur Apple)";
-"player.audio.silent.title" = "Piste muette sur Apple";
-"player.audio.silent.suggestion" = "Apple ne propose aucune sortie Dolby TrueHD : cette piste restera silencieuse. Essayez « %@ ».";
-"player.audio.silent.noAlternative" = "Apple ne propose aucune sortie Dolby TrueHD : cette piste restera silencieuse.";
 "player.subtitleDelay" = "Délai des sous-titres";
 "player.delay.reset" = "Réinitialiser (0 ms)";
 "player.stats" = "Statistiques";
@@ -532,8 +611,6 @@
 "accessibility.clearRecentSearches" = "Effacer les recherches récentes";
 "accessibility.searchAgainFor" = "Rechercher à nouveau %@";
 "accessibility.stopVoiceSearch" = "Arrêter la recherche vocale";
-"accessibility.previousEpisode" = "Épisode précédent";
-"accessibility.nextEpisode" = "Épisode suivant";
 
 // MARK: - Easter eggs
 
@@ -574,6 +651,108 @@
 "admin.catalog.title" = "Catalogue d'extensions";
 "admin.tasks.title" = "Tâches planifiées";
 "admin.network.title" = "Réseau";
+
+// MARK: - Admin → TV en direct (sources)
+
+"admin.liveTv.title" = "TV en direct";
+"admin.liveTv.subtitle" = "Sources des chaînes : listes M3U, HDHomeRun.";
+"admin.liveTv.sources" = "Sources";
+"admin.liveTv.empty.title" = "Aucune source";
+"admin.liveTv.empty.subtitle" = "Une liste de chaînes M3U suffit pour proposer la TV en direct.";
+"admin.liveTv.add" = "Ajouter une source";
+"admin.liveTv.add.address" = "Adresse de la liste";
+"admin.liveTv.add.addressPlaceholder" = "http://… ou /chemin/liste.m3u";
+"admin.liveTv.add.addressHint" = "Une adresse http(s):// ou le chemin du fichier sur le serveur.";
+"admin.liveTv.add.addressEmpty" = "L'adresse de la liste est obligatoire.";
+"admin.liveTv.add.addressInvalid" = "Adresse non reconnue : une adresse http(s):// ou un chemin sur le serveur, commençant par / (ou C:\\ sur Windows).";
+"admin.liveTv.add.name" = "Nom (facultatif)";
+"admin.liveTv.add.namePlaceholder" = "Ma liste";
+"admin.liveTv.add.streams" = "Flux simultanés";
+"admin.liveTv.add.streams.increase" = "Un flux de plus";
+"admin.liveTv.add.streams.decrease" = "Un flux de moins";
+"admin.liveTv.add.streamsUnlimited" = "Illimité";
+"admin.liveTv.add.streamsHint" = "Combien de chaînes le serveur peut ouvrir en même temps. « Illimité » si la liste n'en impose pas.";
+"admin.liveTv.add.submit" = "Ajouter";
+"admin.liveTv.add.unreadable" = "Le serveur n'a pas pu lire cette liste : l'adresse est peut-être fausse, ou injoignable depuis le serveur.";
+"admin.liveTv.add.success" = "Source ajoutée";
+"admin.liveTv.add.note" = "Les chaînes apparaîtront dès que le serveur aura lu la liste (cela peut prendre un moment), dans %1$@.";
+"admin.liveTv.add.where.tab" = "l'onglet « %1$@ »";
+"admin.liveTv.add.where.menu" = "le menu personnalisé (%1$@ → %2$@ → %3$@)";
+"admin.liveTv.type.m3u" = "Liste M3U";
+"admin.liveTv.type.unknown" = "Autre";
+"admin.liveTv.streams" = "%d flux simultanés";
+"admin.liveTv.streams.one" = "%d flux simultané";
+"admin.liveTv.streams.unlimited" = "Flux illimités";
+"admin.liveTv.actions" = "Actions pour %@";
+"admin.liveTv.remove" = "Retirer";
+"admin.liveTv.remove.title" = "Retirer cette source ?";
+"admin.liveTv.remove.message" = "« %@ » et ses chaînes disparaîtront du serveur.";
+"admin.liveTv.remove.notReAddable" = "Seules les listes M3U s'ajoutent depuis l'app : cette source ne pourra être rajoutée que depuis l'interface web de Jellyfin.";
+"admin.liveTv.remove.confirm" = "Retirer la source";
+"admin.liveTv.remove.success" = "Source retirée";
+"admin.liveTv.guides" = "Guide";
+"admin.liveTv.guides.empty" = "Aucun guide : les chaînes s'affichent sans leurs programmes.";
+"admin.liveTv.guide.add" = "Ajouter un guide";
+"admin.liveTv.guide.add.address" = "Adresse du guide XMLTV";
+"admin.liveTv.guide.add.addressPlaceholder" = "http://… ou /chemin/guide.xml";
+"admin.liveTv.guide.add.addressHint" = "Une adresse http(s):// ou le chemin du fichier sur le serveur. Ses programmes sont associés à vos chaînes par leur nom.";
+"admin.liveTv.guide.add.addressEmpty" = "L'adresse du guide est obligatoire.";
+"admin.liveTv.guide.add.unreadable" = "Le serveur n'a pas pu lire ce guide : l'adresse est peut-être fausse, ou injoignable depuis le serveur.";
+"admin.liveTv.guide.add.unreadableStillListed" = "Le serveur n'a pas pu lire ce guide, et il n'a pas pu être retiré : il reste dans la liste, retirez-le à la main.";
+"admin.liveTv.guide.add.linking" = "Association des programmes : %1$d sur %2$d";
+"admin.liveTv.guide.linked" = "%1$d chaînes sur %2$d ont un programme dans ce guide.";
+"admin.liveTv.guide.linked.one" = "%1$d chaîne sur %2$d a un programme dans ce guide.";
+"admin.liveTv.guide.noMatch" = "Aucune chaîne de ce guide ne correspond à vos chaînes.";
+"admin.liveTv.guide.added" = "Guide ajouté";
+"admin.liveTv.guide.loadingNote" = "Le guide se charge, cela peut prendre plusieurs minutes.";
+"admin.liveTv.guide.someFailed" = "%d chaînes n'ont pas reçu leurs programmes : « Actualiser les programmes » réessaie.";
+"admin.liveTv.guide.someFailed.one" = "%d chaîne n'a pas reçu ses programmes : « Actualiser les programmes » réessaie.";
+"admin.liveTv.guide.linkFailed" = "Les programmes de ce guide n'ont pas pu être associés à vos chaînes. Réessayez avec « Actualiser les programmes ».";
+"admin.liveTv.guide.linkFailed.added" = "Guide ajouté, mais ses programmes n'ont pas pu être associés à vos chaînes. Réessayez avec « Actualiser les programmes ».";
+"admin.liveTv.guide.refreshProgrammes" = "Actualiser les programmes";
+"admin.liveTv.guide.reading" = "Lecture du guide…";
+"admin.liveTv.guide.coverage" = "%1$d chaînes sur %2$d ont un programme en ce moment.";
+"admin.liveTv.guide.coverage.one" = "%1$d chaîne sur %2$d a un programme en ce moment.";
+"admin.liveTv.guide.actions.hint" = "Actualiser les programmes ou retirer le guide";
+"admin.liveTv.guide.type.xmltv" = "Guide XMLTV";
+"admin.liveTv.guide.refreshing" = "Le guide se charge…";
+"admin.liveTv.guide.refreshing.percent" = "Le guide se charge… %d %%";
+"admin.liveTv.guide.refreshed" = "Le serveur a fini de charger le guide";
+"admin.liveTv.guide.refreshFailed" = "Le serveur n'a pas pu charger le guide.";
+"admin.liveTv.guide.remove.title" = "Retirer ce guide ?";
+"admin.liveTv.guide.remove.message" = "Les programmes de « %@ » disparaîtront des chaînes.";
+"admin.liveTv.guide.remove.confirm" = "Retirer le guide";
+"admin.liveTv.guide.remove.success" = "Guide retiré";
+"admin.liveTv.setup.start" = "Configurer la TV";
+"admin.liveTv.setup.step" = "Étape %d sur 3";
+"admin.liveTv.setup.channels.title" = "Vos chaînes";
+"admin.liveTv.setup.channels.body" = "Collez l'adresse de votre liste de chaînes (M3U). Elle vient de votre fournisseur.";
+"admin.liveTv.setup.channels.body.tv" = "Saisissez l'adresse de votre liste de chaînes (M3U). Elle vient de votre fournisseur.";
+"admin.liveTv.setup.paste" = "Coller";
+"admin.liveTv.setup.continue" = "Continuer";
+"admin.liveTv.setup.checking" = "Lecture de la liste…";
+"admin.liveTv.setup.found" = "%d chaînes trouvées";
+"admin.liveTv.setup.found.one" = "%d chaîne trouvée";
+"admin.liveTv.setup.serverWillCheck" = "Le serveur vérifiera la liste à l'ajout.";
+"admin.liveTv.setup.advanced" = "Options avancées";
+"admin.liveTv.setup.guide.title" = "Le guide des programmes";
+"admin.liveTv.setup.guide.body" = "Le guide indique ce qui passe sur chaque chaîne. Son adresse (XMLTV) vient aussi de votre fournisseur.";
+"admin.liveTv.setup.guide.found" = "Trouvé dans la liste";
+"admin.liveTv.setup.guide.none" = "Sans guide";
+"admin.liveTv.setup.summary.title" = "Récapitulatif";
+"admin.liveTv.setup.summary.noGuide" = "Aucun guide";
+"admin.liveTv.setup.addAll" = "Tout ajouter";
+"admin.liveTv.setup.addGuideOnly" = "Ajouter le guide";
+"admin.liveTv.setup.adding" = "Ajout en cours…";
+"admin.liveTv.setup.partial.title" = "Chaînes ajoutées, guide non ajouté";
+"admin.liveTv.setup.partial.continue" = "Continuer sans guide";
+"admin.liveTv.setup.done.title" = "La TV est prête";
+"admin.liveTv.setup.done.body" = "Les chaînes apparaissent dans quelques secondes.";
+"admin.liveTv.setup.done.close" = "Terminé";
+"admin.liveTv.setup.checkingChannels" = "Recherche des chaînes…";
+"admin.liveTv.setup.noChannels" = "Aucune chaîne trouvée à cette adresse.";
+"admin.liveTv.setup.noChannels.title" = "Aucune chaîne trouvée";
+"admin.liveTv.setup.noChannels.stillListed" = "Le serveur n'a trouvé aucune chaîne à cette adresse, et la source n'a pas pu être retirée : elle reste dans la liste, retirez-la à la main.";
 "admin.logs.title" = "Journaux";
 "admin.apiKeys.title" = "Clés API";
 
@@ -1056,8 +1235,6 @@
 "syncplay.session.more.one" = "%@, %@ et %d autre";
 "syncplay.session.unknownTitle" = "Séance en cours";
 "syncplay.session.a11y" = "Séance : %@, avec %@. Rejoindre.";
-"syncplay.needsVLC" = "Regarder ensemble ne fonctionne qu'avec le lecteur VLC. Désactivez « Lecteur natif » dans Réglages → Lecture.";
-"syncplay.needsVLC.footnote" = "« Lecteur natif » est activé : pour rejoindre une séance, désactivez-le dans Réglages → Lecture.";
 "syncplay.session.mine" = "Vous y êtes · avec %@";
 "syncplay.session.mine.alone" = "Vous y êtes · personne d'autre";
 "syncplay.session.a11y.mine" = "Séance en cours : %@, avec %@. Quitter.";
@@ -1356,6 +1533,14 @@
 "whatsNew.rememberedTracks.body" = "Choisissez l'audio et les sous-titres une fois : JellyGlass les garde pour toute la série, et un film repris s'ouvre dans les langues choisies, sur tous vos appareils. Vos langues préférées se règlent dans Réglages → Lecture → Langues.";
 "whatsNew.requestFiche.title" = "Voir avant de demander*";
 "whatsNew.requestFiche.body" = "Un titre à demander s'ouvre maintenant sur sa fiche : image, résumé, distribution et infos, pour savoir ce que vous demandez avant de l'envoyer.";
+"whatsNew.libraryHub.title" = "Tout au même endroit";
+"whatsNew.libraryHub.body" = "Films, Séries, Collections et Playlists réunis dans un seul onglet « Bibliothèque ». Touchez le titre de la page pour changer de rubrique.";
+"whatsNew.libraryHubTV.title" = "Tout au même endroit";
+"whatsNew.libraryHubTV.body" = "Films, Séries, Collections et Playlists réunis dans un seul onglet « Bibliothèque ». Changez de rubrique en haut de la page.";
+"whatsNew.liveTvTab.title" = "Un onglet pour la TV en direct";
+"whatsNew.liveTvTab.body" = "Vos chaînes, le programme en cours et vos favorites, directement dans le menu. La TV en direct est encore en bêta : dites-nous ce qui manque.";
+"whatsNew.liveTvTabTV.title" = "Un onglet pour la TV en direct";
+"whatsNew.liveTvTabTV.body" = "Vos chaînes, le programme en cours et vos favorites, directement dans le menu. La TV en direct est encore en bêta : dites-nous ce qui manque.";
 "whatsNew.footnote.seerr" = "* Nécessite un serveur Seerr";
 "whatsNew.accounts.title" = "Qui regarde ?";
 "whatsNew.accounts.body" = "Chacun garde son compte sur le même appareil, avec ses reprises et ses réglages. Votre avatar, en haut à gauche, passe de l’un à l’autre, et un code peut protéger chaque compte.";
@@ -1372,6 +1557,7 @@
 "whatsNew.offer.window" = "Éphémère · %1$@ → %2$@";
 "whatsNew.offer.enabled" = "Activé";
 "whatsNew.offer.accept" = "Activer";
+"whatsNew.offer.acceptAndMerge" = "Activer et regrouper";
 "whatsNew.language.title" = "JellyGlass en français";
 "whatsNew.language.body" = "Votre appareil est réglé en %@. JellyGlass peut s'afficher dans cette langue ; vous pourrez toujours la changer dans Réglages → Apparence.";
 "whatsNew.tableMode.title" = "Films sur table";
@@ -1387,6 +1573,8 @@
 "whatsNew.offer.decline" = "Non merci";
 "whatsNew.offer.accepted" = "Thème éphémère activé";
 "whatsNew.offer.startsOn" = "Il arrive le %@.";
+"whatsNew.offer.liveTvTab.full" = "Le menu est plein : faites de la place dans %1$@ → %2$@ → %3$@.";
+"whatsNew.offer.liveTvTab.merge" = "Le menu est plein : Films et Séries seront regroupés dans l'onglet « Bibliothèque » pour lui faire une place.";
 "whatsNew.accessibility.title" = "Plus accessible";
 "whatsNew.accessibility.body" = "VoiceOver annonce si un titre est vu ou en cours, et nomme la série, la saison et l'épisode des cartes « Reprendre » et « À suivre ». Les sous-titres des cartes sont plus lisibles, et les panneaux translucides suivent Réduire la transparence et Augmenter le contraste.";
 "whatsNew.underTheHood.title" = "Sous le capot";

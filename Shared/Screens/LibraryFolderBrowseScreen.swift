@@ -11,7 +11,8 @@ import JellyfinAPI
 /// Playlists get the playlist card (poster-stack cover, a count line that is
 /// always laid out), its rename / delete menu, a « Nouvelle playlist » action
 /// and a reload on `.cinemaxPlaylistsChanged`. Collections keep the plain
-/// poster grid, unchanged.
+/// poster grid, unchanged. The « Bibliothèque » hub's Collections rubrique
+/// is this screen on `.collections`: every collection of the user.
 struct LibraryFolderBrowseScreen: View {
     /// Where the folders come from.
     ///
@@ -20,40 +21,68 @@ struct LibraryFolderBrowseScreen: View {
     /// directly. That was the second of the two conditions that made a created
     /// playlist unfindable — the first being that only a `.custom + .library`
     /// menu could reach this screen at all.
+    ///
+    /// `.collections` is the user's collections wherever they live — no
+    /// `parentId`, so it needs no server Collections view either: the
+    /// « Bibliothèque » hub's rubrique, Home's « Collections » rail query
+    /// without its limit.
     enum Source: Hashable {
         case parent(String)
         case playlists
+        case collections
     }
 
     let source: Source
     let title: String
     /// Drives the empty-state copy + icon (Playlists vs Collections).
     let isPlaylist: Bool
+    /// A rubrique of the « Bibliothèque » hub: its view model is kept by the
+    /// hub (`LibraryHubCoordinator`), so an attach loads only when the model
+    /// is stale (`loadIfNeeded`) instead of on every attach; iOS draws the
+    /// title inline, where the hub's rubrique menu hangs; Apple TV draws no
+    /// in-scroll title row — the hub's pinned pill row stands in for it and
+    /// carries « Nouvelle playlist » (raised through the model's
+    /// `managementRequest`).
+    let inHub: Bool
 
     @Environment(AppState.self) private var appState
     @Environment(LocalizationManager.self) private var loc
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    @State private var viewModel = FolderBrowseViewModel()
+    /// The given model is the `@State`'s INITIAL value, so a remount gets the
+    /// kept one back; without one the screen builds its own, as before.
+    @State private var viewModel: FolderBrowseViewModel
+
+    init(
+        source: Source,
+        title: String,
+        isPlaylist: Bool,
+        viewModel: FolderBrowseViewModel? = nil,
+        inHub: Bool = false
+    ) {
+        self.source = source
+        self.title = title
+        self.isPlaylist = isPlaylist
+        self.inHub = inHub
+        _viewModel = State(initialValue: viewModel ?? FolderBrowseViewModel())
+    }
     /// Hoisted out of the `LazyVGrid` so `navigationDestination(item:)` is honored
     /// — SwiftUI silently ignores it inside lazy containers (see CLAUDE.md).
     @State private var selection: FolderSelection?
-    /// Rename / delete / create — screen-level for the same reason: a dialog
-    /// attached to a grid cell dies when the cell is recycled.
-    @State private var playlistManagement: PlaylistManagementRequest?
 
     var body: some View {
-        content
-            .navigationTitle(title)
+        titled(content)
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.large)
+            // Inline in the hub: the rubrique menu hangs from the title
+            // (`LibraryHubScreen`'s `toolbarTitleMenu`), the same bar as Films.
+            .navigationBarTitleDisplayMode(inHub ? .inline : .large)
             .toolbar {
                 if isPlaylist {
                     ToolbarItem(placement: .topBarTrailing) {
                         // No glass button style of its own: iOS 26 already
                         // draws toolbar items in Liquid Glass (toolbar RULE).
                         Button {
-                            playlistManagement = .create
+                            viewModel.managementRequest = .create
                         } label: {
                             Label(loc.localized("playlist.new.label"), systemImage: "plus")
                         }
@@ -76,7 +105,11 @@ struct LibraryFolderBrowseScreen: View {
                 }
             }
             .task(id: source) {
-                await viewModel.load(source: source, using: appState)
+                if inHub {
+                    await viewModel.loadIfNeeded(source: source, using: appState)
+                } else {
+                    await viewModel.load(source: source, using: appState)
+                }
             }
             // A playlist created, renamed or deleted — here or anywhere else.
             // `load` keeps the grid on screen while it refetches.
@@ -84,7 +117,25 @@ struct LibraryFolderBrowseScreen: View {
                 guard isPlaylist else { return }
                 Task { await viewModel.load(source: source, using: appState) }
             }
-            .playlistManagement($playlistManagement)
+            .playlistManagement($viewModel.managementRequest)
+    }
+
+    /// The navigation title — except on Apple TV inside the « Bibliothèque »
+    /// hub: there tvOS DRAWS it (a large grey « Playlists » centred above the
+    /// page, seen 2026-12-01), above the hub's pinned pill row, which it
+    /// pushed ~150 pt lower on Playlists than on Films. The pills name the
+    /// rubrique already.
+    @ViewBuilder
+    private func titled(_ page: some View) -> some View {
+        #if os(tvOS)
+        if inHub {
+            page
+        } else {
+            page.navigationTitle(title)
+        }
+        #else
+        page.navigationTitle(title)
+        #endif
     }
 
     @ViewBuilder
@@ -92,9 +143,12 @@ struct LibraryFolderBrowseScreen: View {
         switch viewModel.state {
         case .loading:
             LoadingStateView()
-        case .failed:
+        case .failed(let failure):
+            // Mapped like Films (`MediaLibraryViewModel`): an unreachable
+            // server reads « Serveur injoignable… » here too, not the generic
+            // line it used to show beside Films in the same hub (sweep D-1).
             ErrorStateView(
-                message: loc.localized("error.generic"),
+                message: failure.map { loc.userFacingMessage(for: $0) } ?? loc.localized("error.generic"),
                 retryTitle: loc.localized("action.retry")
             ) {
                 Task { await viewModel.load(source: source, using: appState) }
@@ -106,7 +160,7 @@ struct LibraryFolderBrowseScreen: View {
                     systemImage: "music.note.list",
                     title: loc.localized("library.playlists.empty"),
                     actionTitle: loc.localized("playlist.new.label"),
-                    onAction: { playlistManagement = .create }
+                    onAction: { viewModel.managementRequest = .create }
                 )
             } else {
                 EmptyStateView(
@@ -122,26 +176,32 @@ struct LibraryFolderBrowseScreen: View {
     private func grid(_ folders: [BaseItemDto]) -> some View {
         ScrollView {
             #if os(tvOS)
-            // tvOS renders no navigation bar, so `.navigationTitle` above draws
-            // nothing at all — the page arrived untitled. Same in-scroll title
+            // The page's own title, in the scroll: as a library tab the page
+            // arrived untitled (the reason it was added — the navigation
+            // title did not show there). Same in-scroll title
             // `FavoritesScreen` carries. Playlists put their « Nouvelle
             // playlist » beside it (iOS has it in the toolbar), in its own
-            // focus section so an up-press from the grid reaches it.
-            HStack(alignment: .center, spacing: CinemaSpacing.spacing4) {
-                Text(title)
-                    .font(CinemaFont.display(.small))
-                    .foregroundStyle(CinemaColor.onSurface)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if isPlaylist {
-                    CinemaButton(title: loc.localized("playlist.new.label"), style: .ghost, icon: "plus") {
-                        playlistManagement = .create
+            // focus section so an up-press from the grid reaches it. In the
+            // « Bibliothèque » hub neither title is drawn: the pinned pill row
+            // takes this place, and tvOS DID draw the navigation title there,
+            // above the row (`titled(_:)`).
+            if !inHub {
+                HStack(alignment: .center, spacing: CinemaSpacing.spacing4) {
+                    Text(title)
+                        .font(CinemaFont.display(.small))
+                        .foregroundStyle(CinemaColor.onSurface)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if isPlaylist {
+                        CinemaButton(title: loc.localized("playlist.new.label"), style: .ghost, icon: "plus") {
+                            viewModel.managementRequest = .create
+                        }
+                        .frame(width: CinemaTVLayout.ctaWidth)
                     }
-                    .frame(width: CinemaTVLayout.ctaWidth)
                 }
+                .focusSection()
+                .padding(.horizontal, gridPadding)
+                .padding(.top, CinemaSpacing.spacing5)
             }
-            .focusSection()
-            .padding(.horizontal, gridPadding)
-            .padding(.top, CinemaSpacing.spacing5)
             #endif
 
             LazyVGrid(columns: columns, spacing: gridSpacing) {
@@ -165,7 +225,10 @@ struct LibraryFolderBrowseScreen: View {
             .padding(.top, CinemaSpacing.spacing3)
         }
         #if os(tvOS)
-        .scrollClipDisabled()
+        // Clipped in the « Bibliothèque » hub: a row scrolled up under the
+        // pinned pills, hidden by the hub's mask only, stayed a focus
+        // candidate above them (sweep D1 — `MediaLibraryScreen.browseView`).
+        .scrollClipDisabled(!inHub)
         #else
         // Pull-to-refresh has no gesture on a remote — the modifier is inert
         // on tvOS and only reads as if a refresh were available.
@@ -192,7 +255,7 @@ struct LibraryFolderBrowseScreen: View {
                 )
             }
         } onManage: { request in
-            playlistManagement = request
+            viewModel.managementRequest = request
         }
     }
 
@@ -269,20 +332,58 @@ final class FolderBrowseViewModel {
         case loading
         case loaded([BaseItemDto])
         case empty
-        case failed
+        /// The error the read threw, for `userFacingMessage`; `nil` when no
+        /// read was made (no signed-in user).
+        case failed((any Error)?)
     }
 
     private(set) var state: State = .loading
+    /// Rename / delete / create — raised here, hosted by the screen's
+    /// `.playlistManagement`, outside the grid (a dialog attached to a grid
+    /// cell dies when the cell is recycled). On the model so the
+    /// « Bibliothèque » hub's Apple TV pill row, outside this screen, can
+    /// raise « Nouvelle playlist ».
+    var managementRequest: PlaylistManagementRequest?
     /// Three callers can overlap (`.task`, pull-to-refresh, and the
     /// `.cinemaxPlaylistsChanged` reload): only the newest load may write, or
     /// a slower, older answer could bring back a playlist just deleted.
     @ObservationIgnored private var loadGeneration = 0
+    /// Whether the next `loadIfNeeded` must fetch: true until a load starts,
+    /// again after a failure or `markStale()`. Not observed: nothing draws it.
+    @ObservationIgnored private var isStale = true
+
+    /// Loads only when nothing loaded yet, the last load failed, or the model
+    /// was marked stale — the « Bibliothèque » hub's attach, where the model
+    /// outlives its screen (`LibraryHubCoordinator`). The read is the MODEL's,
+    /// not the attach's: an unstructured task the attach's cancellation does
+    /// not reach. A pick from the iPad sidebar's menu cancelled the page's
+    /// `.task` ~50 ms after it started, with no second attach — the read
+    /// died with it and the page sat on « Une erreur est survenue »
+    /// (simulator, 2026-12-01).
+    ///
+    /// `isStale` is cleared HERE, before the task is spawned: `load` clears it
+    /// too, but only once its task runs, so two calls in the same turn would
+    /// both pass the guard and start two fetches.
+    func loadIfNeeded(source: LibraryFolderBrowseScreen.Source, using appState: AppState) async {
+        guard isStale else { return }
+        isStale = false
+        await Task { await self.load(source: source, using: appState) }.value
+    }
+
+    /// What it shows may be out of date — the next `loadIfNeeded` refetches.
+    func markStale() {
+        isStale = true
+    }
 
     func load(source: LibraryFolderBrowseScreen.Source, using appState: AppState) async {
         loadGeneration += 1
         let generation = loadGeneration
+        // Cleared before the first await, so a second `loadIfNeeded` arriving
+        // meanwhile does not start a parallel load.
+        isStale = false
         guard let userId = appState.currentUserId else {
-            state = .failed
+            state = .failed(nil)
+            isStale = true
             return
         }
         if case .loaded = state {} else { state = .loading }
@@ -301,12 +402,31 @@ final class FolderBrowseViewModel {
                 ).items
             case .playlists:
                 folders = try await appState.apiClient.getPlaylists(userId: userId)
+            case .collections:
+                // Every collection, wherever it lives (no `parentId`): Home's
+                // « Collections » rail query (`HomeViewModel`) without its
+                // `limit: 20` — the rubrique lists them all.
+                folders = try await appState.apiClient.getItems(
+                    userId: userId,
+                    includeItemTypes: [.boxSet],
+                    sortBy: [.sortName],
+                    sortOrder: [.ascending],
+                    enableTotalRecordCount: false,
+                    fieldSet: .card
+                ).items
             }
             guard generation == loadGeneration else { return }
             state = folders.isEmpty ? .empty : .loaded(folders)
+            // The server answered: the account too, if the launch never got it.
+            appState.ensureCurrentUserKnown()
         } catch {
             guard generation == loadGeneration else { return }
-            state = .failed
+            isStale = true // the next attach retries
+            // A read cut short because its page left is not a failure: the
+            // error state with « Réessayer » stayed on screen after a pick
+            // from the iPad sidebar's menu (2026-12-01). The next attach loads.
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+            state = .failed(error)
         }
     }
 }

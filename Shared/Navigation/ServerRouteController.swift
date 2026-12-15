@@ -244,7 +244,7 @@ final class ServerRouteController {
     /// The URL the ACTIVE server is dialled on (its entry, else the session's
     /// identity); `nil` with no server at all. Read by Settings' route line.
     var activeDialURL: URL? {
-        transportURL(identity: activeAddresses?.identity ?? appState?.serverURL)
+        transportURL(identity: activeIdentity ?? appState?.serverURL)
     }
 
     /// The ACTIVE server's indication — the servers list's active card,
@@ -283,14 +283,11 @@ final class ServerRouteController {
         waiters.forEach { $0.resume() }
     }
 
-    /// The ACTIVE server's identity and LAN address, whatever the current
-    /// route — what the native engine needs to never play a LAN URL
-    /// (`NativeVideoPresenter.nativePlayURL`), even once the dial has gone back
-    /// to the identity.
-    var activeAddresses: (identity: URL, local: URL?)? {
+    /// The ACTIVE server's identity, whatever the current route.
+    var activeIdentity: URL? {
         guard let appState, let id = appState.activeServerId,
               let entry = appState.servers.first(where: { $0.id == id }) else { return nil }
-        return (entry.url, entry.localURL)
+        return entry.url
     }
 
     // MARK: - Private

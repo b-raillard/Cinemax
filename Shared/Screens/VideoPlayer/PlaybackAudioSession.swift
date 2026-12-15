@@ -11,7 +11,7 @@ private let logger = Logger(subsystem: "com.cinemax", category: "AudioSession")
 /// "This method can lead to UI unresponsiveness…", `SessionCore.mm:631`) and
 /// stall the player's open / teardown for the duration.
 ///
-/// Both presenters used to call them inline on `@MainActor`. The work now runs
+/// The players used to call them inline on `@MainActor`. The work now runs
 /// on one serial queue, and `activate()` *suspends* its caller instead of
 /// blocking it — so the ordering the engines depend on (session configured AND
 /// active **before** the audio output opens) is enforced by the queue rather
@@ -34,8 +34,8 @@ enum PlaybackAudioSession {
 
     /// Configure `.playback` / `.moviePlayback` and activate, returning only once
     /// the session is live. A failure is logged and still returns — playback is
-    /// attempted regardless, since libVLC and AVKit both try to activate the
-    /// session themselves and may well succeed.
+    /// attempted regardless, since libVLC tries to activate the session itself
+    /// and may well succeed.
     ///
     /// `.playback` + `.moviePlayback` is the Apple-recommended pairing for a video
     /// player: audio keeps flowing over AirPlay when the ringer is silent or the

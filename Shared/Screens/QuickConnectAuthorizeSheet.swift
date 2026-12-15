@@ -31,9 +31,11 @@ struct QuickConnectAuthorizeSheet: View {
         }
         #if os(iOS)
         // Bring up the number pad straight away — the user came here to type a
-        // code. On tvOS we DON'T auto-focus: it would force-open the full-screen
-        // keyboard over the instructions before the user can read them (matches
-        // LoginScreen / SearchScreen, which also let the user open it on demand).
+        // code. iOS only: on tvOS focusing a `TextField` does NOT open the
+        // full-screen keyboard (measured 2026-12-12, Apple TV simulator: the
+        // cover opens with the focus already on this field and no keyboard,
+        // and `SearchScreen` setting its field's focus by code raises none
+        // either) — select opens it, so tvOS needs no focus request here.
         .onAppear { codeFieldFocused = true }
         #endif
         .onChange(of: viewModel.didAuthorize) { _, done in
@@ -210,6 +212,21 @@ struct QuickConnectAuthorizeSheet: View {
         #if os(iOS)
         .keyboardType(.numberPad)
         .textInputAutocapitalization(.never)
+        #endif
+        #if os(tvOS)
+        // Menu on the keyboard inside this `fullScreenCover` hides the
+        // keyboard WITHOUT ending the edit (measured 2026-12-12: focus back
+        // on a field still `isEditing` and first responder, its text held but
+        // drawn as a blank white pill, select ignored). Focus never lands on
+        // the field while the keyboard is up, so an edit still open when it
+        // does is the one UIKit left behind: end it. Same fix as
+        // `LiveTvSearchField`; tvOS only — iOS raises the number pad by
+        // focusing this field.
+        .onChange(of: codeFieldFocused) { _, isFocused in
+            guard isFocused else { return }
+            UIApplication.shared.sendAction(
+                #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
         #endif
         .padding(.vertical, CinemaSpacing.spacing4)
         .padding(.horizontal, CinemaSpacing.spacing6)

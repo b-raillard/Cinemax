@@ -103,12 +103,12 @@ extension JellyfinAPIClient: RemoteControlAPI {
     /// never target Cinemax on the Apple TV, the feature's main use case.
     ///
     /// **No `deviceProfile` is sent, deliberately.** The profile this app plays
-    /// with is engine-dependent (`buildVLCDeviceProfile` vs
-    /// `buildAppleDeviceProfile`, chosen from `forceNativeAVPlayer` at playback
-    /// time) and this app always negotiates its own `PlaybackInfo` when playback
-    /// actually starts. A profile pinned here would be a second, staler copy of
+    /// with depends on the item (`buildVLCDeviceProfile`, or
+    /// `buildVLCTranscodeProfile` for a seek-heavy container or a channel) and
+    /// this app always negotiates its own `PlaybackInfo` when playback actually
+    /// starts. A profile pinned here would be a second, staler copy of
     /// that decision — the exact incoherence that makes a server pre-transcode
-    /// for the wrong engine.
+    /// for the wrong profile.
     ///
     /// `supportedCommands` lists only `DisplayMessage`, and that restraint is
     /// the point: advertising a `GeneralCommandType` the app doesn't execute

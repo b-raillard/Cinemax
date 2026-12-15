@@ -35,8 +35,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "2.8.1"
-    CURRENT_PROJECT_VERSION: "2.8.1"
+    MARKETING_VERSION: "2.9.0"
+    CURRENT_PROJECT_VERSION: "2.9.0"
     # Distribution signing: Xcode auto-creates an "iOS App Store" / "tvOS App
     # Store" provisioning profile on first archive once DEVELOPMENT_TEAM is set.
     # It is deliberately NOT set here: set it per machine (Xcode › Signing &
@@ -165,9 +165,9 @@ targets:
         # compliance. Auto-answers the App Store Connect questionnaire so we
         # don't have to reconfirm it on every TestFlight upload.
         ITSAppUsesNonExemptEncryption: false
-        # `audio` keeps playback alive when the iPhone locks mid-cast — that
-        # covers AirPlay too (AirPlay is not its own background mode value;
-        # the App Store validator rejects `airplay` as invalid).
+        # `audio` keeps playback alive when the iPhone locks — and an AirPlay
+        # AUDIO route (AirPlay is not its own background mode value; the App
+        # Store validator rejects `airplay` as invalid). No AirPlay video: libVLC.
         UIBackgroundModes:
           - audio
         # Launch screen. The key itself is mandatory from the iOS 27 SDK on (a

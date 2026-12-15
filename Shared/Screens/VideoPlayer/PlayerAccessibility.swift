@@ -26,7 +26,21 @@ struct PlayerHUDAccessibility {
     let pictureInPicture: String
     let stats: String
     let close: String
+    /// Previous / next on a live channel: they zap, they do not change episode.
+    let previousChannel: String
+    let nextChannel: String
+    /// The « EN DIRECT » badge, read in words rather than spelled out.
+    let liveBadge: String
+    /// The « Chaînes » button of a channel's HUD (it opens the channel list).
+    let channels: String
+    /// « Direct » behind the live edge — the whole action, « Revenir au direct ».
+    let returnToLive: String
+    /// The channel's star (iOS HUD): the ACTION it performs, as the glyph says.
+    let addFavourite: String
+    let removeFavourite: String
     private let positionFormat: String
+    private let behindLiveFormat: String
+    private let programmeFormat: String
 
     init(localize: (String) -> String) {
         skipBack = String(format: localize("player.a11y.skipBack"), PlayerSkipConfig.intervalSeconds)
@@ -44,12 +58,34 @@ struct PlayerHUDAccessibility {
         stats = localize("player.stats")
         close = localize("action.done")
         positionFormat = localize("player.a11y.position")
+        previousChannel = localize("player.live.previousChannel")
+        nextChannel = localize("player.live.nextChannel")
+        liveBadge = localize("player.live.badge.a11y")
+        channels = localize("player.live.channels.a11y")
+        programmeFormat = localize("player.live.programme.a11y")
+        returnToLive = localize("player.live.return.a11y")
+        behindLiveFormat = localize("player.live.behind.a11y")
+        addFavourite = localize("player.live.favourite.add")
+        removeFavourite = localize("player.live.favourite.remove")
     }
 
     /// Every control label — what `PlayerAccessibilityTests` walks.
     var controlLabels: [String] {
         [skipBack, skipForward, play, pause, loading, scrubBar, previousEpisode,
-         nextEpisode, audio, subtitles, speed, pictureInPicture, stats, close]
+         nextEpisode, audio, subtitles, speed, pictureInPicture, stats, close,
+         previousChannel, nextChannel, liveBadge, channels, returnToLive,
+         addFavourite, removeFavourite]
+    }
+
+    /// The badge and the bar behind the live edge — « 1 minute et 24 secondes
+    /// de retard sur le direct », words rather than « −1:24 ».
+    func behindLive(_ spokenOffset: String) -> String {
+        String(format: behindLiveFormat, spokenOffset)
+    }
+
+    /// The live programme bar — « Programme, de 20:30 à 22:05 ».
+    func programme(start: String, end: String) -> String {
+        String(format: programmeFormat, start, end)
     }
 
     /// The scrub control's VoiceOver value — « 12 minutes et 4 secondes sur

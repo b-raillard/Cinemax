@@ -153,49 +153,17 @@ struct VLCPinnedHostProxyTests {
     }
 }
 
-/// R13 / R16 — AVPlayer cannot honour a pin: a stream on the server's LAN
-/// address plays from the IDENTITY (public) URL, never with trust disabled —
-/// whatever the route dialled now.
-@Suite("Native engine plays the identity")
-struct NativeStreamRouteTests {
+/// A retry after a route change re-negotiates on the current route.
+@Suite("Retry after a route change")
+struct RouteChangeRetryTests {
     private let identity = URL(string: "https://media.example.com")!
     private let local = URL(string: "https://192.168.1.10:8920")!
 
-    @Test("a stream on the LAN address is rewritten to the identity, path and query kept")
-    func lanStreamPlaysIdentity() throws {
-        let lan = try #require(URL(string: "https://192.168.1.10:8920/Videos/1/master.m3u8?PlaySessionId=abc&ApiKey=t"))
-        #expect(NativeVideoPresenter.nativePlayURL(lan, identity: identity, local: local)
-                == URL(string: "https://media.example.com/Videos/1/master.m3u8?PlaySessionId=abc&ApiKey=t"))
-    }
-
-    @Test("identity and LAN base paths are both respected")
-    func basePaths() throws {
-        let subPathIdentity = try #require(URL(string: "https://example.org/jellyfin"))
-        let lan = try #require(URL(string: "https://192.168.1.10:8920/Videos/1/stream?static=true"))
-        #expect(NativeVideoPresenter.nativePlayURL(lan, identity: subPathIdentity, local: local)
-                == URL(string: "https://example.org/jellyfin/Videos/1/stream?static=true"))
-    }
-
-    @Test("no LAN address, a stream elsewhere, or a LAN address equal to the identity: played as negotiated")
-    func untouched() throws {
-        let publicStream = try #require(URL(string: "https://media.example.com/Videos/1/stream"))
-        let otherLAN = try #require(URL(string: "https://192.168.1.50:8920/Videos/1/stream"))
-        #expect(NativeVideoPresenter.nativePlayURL(publicStream, identity: identity, local: local) == publicStream)
-        #expect(NativeVideoPresenter.nativePlayURL(otherLAN, identity: identity, local: local) == otherLAN)
-        #expect(NativeVideoPresenter.nativePlayURL(publicStream, identity: identity, local: nil) == publicStream)
-        #expect(NativeVideoPresenter.nativePlayURL(publicStream, identity: identity, local: identity) == publicStream)
-        let lan = try #require(URL(string: "https://192.168.1.10:8920/Videos/1/stream"))
-        #expect(NativeVideoPresenter.nativePlayURL(lan, identity: nil, local: local) == lan)
-    }
-
     /// Leave home: negotiated on the LAN, the dial is back on the identity.
-    @Test("after leaving home the retry re-negotiates, and never plays the LAN url raw")
+    @Test("after leaving home the retry re-negotiates")
     func leaveHomeRenegotiates() throws {
         let lan = try #require(URL(string: "https://192.168.1.10:8920/Videos/1/stream?static=true"))
         #expect(PlaybackRetryPolicy.routeChanged(negotiated: lan, currentDial: identity))
-        // Even with no LAN dial active, the LAN url is played from the identity.
-        #expect(NativeVideoPresenter.nativePlayURL(lan, identity: identity, local: local)
-                == URL(string: "https://media.example.com/Videos/1/stream?static=true"))
     }
 
     /// At home: negotiated on the LAN, still dialling the LAN.
@@ -223,26 +191,8 @@ struct DeviceProfileTests {
         Set((list ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
     }
 
-    // MARK: - Native (AVPlayer)
-
-    @Test("the native HLS transcode targets hevc/h264 only — never mpeg4")
-    func nativeTranscodeHasNoMpeg4() throws {
-        let profile = JellyfinAPIClient.buildAppleDeviceProfile()
-        let transcodes = try #require(profile.transcodingProfiles)
-        #expect(!transcodes.isEmpty)
-        for t in transcodes {
-            #expect(codecs(t.videoCodec) == ["hevc", "h264"])
-            #expect(!codecs(t.videoCodec).contains("mpeg4"))
-            #expect(t.protocol == .hls)
-        }
-        for d in profile.directPlayProfiles ?? [] {
-            #expect(!codecs(d.videoCodec).contains("mpeg4"))
-        }
-    }
-
     @Test("maxBitrate reaches the profile")
     func bitrateIsCarried() {
-        #expect(JellyfinAPIClient.buildAppleDeviceProfile(maxBitrate: 20_000_000).maxStreamingBitrate == 20_000_000)
         #expect(JellyfinAPIClient.buildVLCDeviceProfile(maxBitrate: 120_000_000).maxStreamingBitrate == 120_000_000)
         #expect(JellyfinAPIClient.buildVLCTranscodeProfile(maxBitrate: 20_000_000).maxStreamingBitrate == 20_000_000)
     }
@@ -287,6 +237,25 @@ struct DeviceProfileTests {
             let firstSrt = try #require(subtitles.first { $0.format == "srt" })
             #expect(firstSrt.method == .external)
         }
+    }
+
+    @Test("a channel's transcode profile asks for 1 s segments and a 4-segment start, the rest unchanged")
+    func vlcLiveTranscodeSegments() throws {
+        let live = try #require(JellyfinAPIClient.buildVLCTranscodeProfile(liveSegments: true).transcodingProfiles?.first)
+        #expect(live.segmentLength == PlaybackNegotiationPolicy.liveSegmentLengthSeconds)
+        #expect(live.minSegments == PlaybackNegotiationPolicy.liveMinSegments)
+        #expect(live.segmentLength == 1)
+        #expect(live.minSegments == 4)
+        // Same codecs, container and protocol as the regular transcode.
+        let regular = try #require(JellyfinAPIClient.buildVLCTranscodeProfile().transcodingProfiles?.first)
+        #expect(regular.segmentLength == nil)
+        #expect(regular.minSegments == 1)
+        var normalised = live
+        normalised.segmentLength = nil
+        normalised.minSegments = regular.minSegments
+        #expect(normalised == regular)
+        #expect(JellyfinAPIClient.buildVLCTranscodeProfile(liveSegments: true).directPlayProfiles?.isEmpty == true)
+        #expect(JellyfinAPIClient.buildVLCTranscodeProfile(maxBitrate: 9, liveSegments: true).maxStreamingBitrate == 9)
     }
 
     @Test("the forced-transcode profile offers no DirectPlay at all")

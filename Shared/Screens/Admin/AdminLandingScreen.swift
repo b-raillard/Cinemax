@@ -6,8 +6,10 @@ import CinemaxKit
 /// « Admin avancée »). Four sections, in this order: Serveur, Utilisateurs,
 /// Bibliothèque, Configuration. Every row carries a one-line subtitle saying
 /// what the screen is for. A new admin screen goes into one of these sections,
-/// never a second landing.
+/// never a second landing. « TV en direct » (Configuration) shows only when
+/// the policy also grants Live TV management.
 struct AdminLandingScreen: View {
+    @Environment(AppState.self) private var appState
     @Environment(LocalizationManager.self) private var loc
     @Environment(ThemeManager.self) private var themeManager
 
@@ -116,6 +118,18 @@ struct AdminLandingScreen: View {
                         subtitle: loc.localized("admin.network.subtitle"),
                         destination: AdminNetworkScreen()
                     )
+                    // Only with the policy's « Gérer la TV en direct » too: the
+                    // server refuses the source calls without it.
+                    if AdminLiveTvViewModel.canManage(appState.currentUser?.policy) {
+                        iOSSettingsDivider
+                        adminNavRow(
+                            icon: "antenna.radiowaves.left.and.right",
+                            tint: themeManager.accent,
+                            label: loc.localized("admin.liveTv.title"),
+                            subtitle: loc.localized("admin.liveTv.subtitle"),
+                            destination: AdminLiveTvScreen()
+                        )
+                    }
                 }
             }
             .padding(.horizontal, CinemaSpacing.spacing3)

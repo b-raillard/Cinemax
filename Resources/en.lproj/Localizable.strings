@@ -9,6 +9,8 @@
 "tab.tvShows" = "TV Shows";
 "tab.search" = "Search";
 "tab.settings" = "Settings";
+"tab.liveTV" = "Live TV";
+"tab.library" = "Library";
 
 // MARK: - Common Actions
 
@@ -65,6 +67,8 @@
 "movies.title" = "Movies";
 "movies.sortFilter" = "Sort & Filter";
 "library.filter.button" = "Filters";
+"library.filter.activeCount" = "%d active filters";
+"library.filter.activeCount.one" = "%d active filter";
 "movies.count" = "%d Movies";
 "movies.count.one" = "%d Movie";
 "movies.titles" = "%d titles";
@@ -111,6 +115,9 @@
 "library.itemCount" = "%d items";
 "library.itemCount.one" = "%d item";
 "library.collections" = "Collections";
+"library.playlists" = "Playlists";
+"library.hub.menu" = "Choose a section";
+"library.hub.rubriques.a11y" = "Library sections";
 "library.collections.empty" = "No collections here yet";
 "library.playlists.empty" = "No playlists here yet";
 "empty.home.title" = "Your library is empty";
@@ -126,7 +133,6 @@
 "sleep.45" = "45 minutes";
 "sleep.60" = "1 hour";
 "sleep.90" = "1 hour 30 minutes";
-"sleep.indicator" = "Sleep in %@";
 "sleep.prompt.title" = "Still watching?";
 "sleep.prompt.subtitle" = "Your sleep timer ended.";
 "sleep.prompt.keepWatching" = "Keep watching";
@@ -136,14 +142,83 @@
 
 "playback.error.title" = "Couldn't play this video";
 "playback.error.generic" = "Something went wrong while loading the stream. Try again or check your Jellyfin server.";
-"playback.error.network" = "The connection to your server was lost. Check your network and retry.";
-"playback.error.transcode" = "The server couldn't transcode this file. Check your server's transcoding settings.";
 "playback.error.close" = "Close";
 "playback.error.damaged.title" = "Damaged file";
 "playback.error.damaged.message" = "This file seems damaged around %@: playback always stops at that point. Try resuming a little further on, or replace the file on the server.";
 "playback.error.damaged.resume" = "Resume further on";
 "player.episodeNav.failed" = "Episode unavailable";
 "player.episodeNav.failed.message" = "Couldn't load this episode. Check your connection and try again.";
+"player.live.unresponsive.title" = "The channel isn't responding";
+"player.live.retry" = "Try Again";
+"player.live.close" = "Close";
+"player.live.badge" = "LIVE";
+"player.live.opening" = "Opening %@…";
+"player.live.loader.opening" = "Opening…";
+"player.live.loader.slow" = "Slow connection, the channel is on its way…";
+"player.loader.slow.media" = "Slow connection, playback is about to start…";
+"player.live.zapFailed" = "Couldn't open %@";
+"player.live.badge.a11y" = "Live";
+"player.live.previousChannel" = "Previous channel";
+"player.live.nextChannel" = "Next channel";
+"player.live.programme.a11y" = "Programme, from %1$@ to %2$@";
+"player.live.channels" = "Channels";
+"player.live.channels.a11y" = "Channel list";
+"player.live.favourite.add" = "Add channel to favorites";
+"player.live.favourite.remove" = "Remove channel from favorites";
+"player.live.channels.close" = "Close the channel list";
+"player.live.channels.loading" = "Loading channels…";
+"player.live.channels.empty" = "No channels";
+"player.live.channels.empty.detail" = "The server has no channels to offer right now.";
+"player.live.channels.onAir" = "On screen";
+"player.live.channels.row.a11y" = "Channel %1$@, %2$@";
+"player.live.return" = "Go live";
+"player.live.return.a11y" = "Back to live";
+"player.live.behind.a11y" = "%@ behind live";
+
+/* Live TV — the « TV » tab */
+"liveTv.watch" = "Watch";
+"liveTv.schedule" = "Channel schedule";
+"liveTv.schedule.short" = "Schedule";
+"liveTv.allChannels" = "All channels";
+"liveTv.absent.title" = "No live TV on this server";
+"liveTv.absent.subtitle" = "This server offers no channels for now.";
+"liveTv.absent.subtitle.manager" = "Add a channel list to offer live TV.";
+"liveTv.absent.configure" = "Set up";
+"liveTv.absent.remove" = "Remove from menu";
+"liveTv.remove.title" = "Remove the Live TV tab?";
+"liveTv.remove.message" = "Once this server offers live TV, you can put it back in %1$@ → %2$@ → %3$@.";
+"liveTv.remove.message.manager" = "You can put it back in %@.";
+"liveTv.yourChannels" = "Your favorite channels";
+"liveTv.onNow" = "Live";
+"liveTv.category.movies" = "Live movies";
+"liveTv.category.sports" = "Live sport";
+"liveTv.category.kids" = "Live for kids";
+"liveTv.category.news" = "Live news";
+"liveTv.timeRange" = "%1$@ – %2$@";
+"liveTv.card.a11y" = "%1$@, %2$@, live";
+"liveTv.hero.a11y" = "Live TV, %1$@";
+"liveTv.hero.range.a11y" = "from %1$@ to %2$@";
+"liveTv.card.channelOnly.a11y" = "%@, live";
+"liveTv.channelCount" = "%d channels";
+"liveTv.channelCount.one" = "%d channel";
+"liveTv.filter.favourites" = "Favorites";
+"liveTv.favourites.empty.title" = "No favorite channels";
+"liveTv.favourites.empty.subtitle" = "Star a channel to find it here.";
+"liveTv.search" = "Search";
+"liveTv.search.placeholder" = "Channel or program";
+"liveTv.search.a11y" = "Search channels and programs";
+"liveTv.search.empty.title" = "No channels found";
+"liveTv.favourite.failed" = "Couldn't update favorites";
+"liveTv.schedule.today" = "Today";
+"liveTv.schedule.tomorrow" = "Tomorrow";
+"liveTv.schedule.empty.title" = "No schedule";
+"liveTv.schedule.empty.subtitle" = "The guide lists nothing on this channel until tomorrow night.";
+"liveTv.noGuide.title" = "No programs";
+"liveTv.noGuide.subtitle" = "This server has no guide, or the guide lists nothing right now.";
+"liveTv.noGuide.subtitle.manager" = "This server has no guide, or the guide lists nothing right now. Guides are managed in %1$@ → %2$@ → %3$@.";
+"liveTv.noGuide.manage" = "Manage the guide";
+"liveTv.schedule.later.a11y" = "%1$@, at %2$@";
+"liveTv.schedule.when" = "%1$@, %2$@";
 
 // MARK: - End of Series
 
@@ -329,6 +404,108 @@
 "admin.catalog.title" = "Plugin catalog";
 "admin.tasks.title" = "Scheduled tasks";
 "admin.network.title" = "Network";
+
+// MARK: - Admin → Live TV (sources)
+
+"admin.liveTv.title" = "Live TV";
+"admin.liveTv.subtitle" = "Channel sources: M3U lists, HDHomeRun.";
+"admin.liveTv.sources" = "Sources";
+"admin.liveTv.empty.title" = "No sources";
+"admin.liveTv.empty.subtitle" = "An M3U channel list is all it takes to offer live TV.";
+"admin.liveTv.add" = "Add a source";
+"admin.liveTv.add.address" = "List address";
+"admin.liveTv.add.addressPlaceholder" = "http://… or /path/list.m3u";
+"admin.liveTv.add.addressHint" = "An http(s):// address or the file's path on the server.";
+"admin.liveTv.add.addressEmpty" = "The list address is required.";
+"admin.liveTv.add.addressInvalid" = "Address not recognised: an http(s):// address or a path on the server, starting with / (or C:\\ on Windows).";
+"admin.liveTv.add.name" = "Name (optional)";
+"admin.liveTv.add.namePlaceholder" = "My list";
+"admin.liveTv.add.streams" = "Simultaneous streams";
+"admin.liveTv.add.streams.increase" = "One more stream";
+"admin.liveTv.add.streams.decrease" = "One fewer stream";
+"admin.liveTv.add.streamsUnlimited" = "Unlimited";
+"admin.liveTv.add.streamsHint" = "How many channels the server may open at once. “Unlimited” if the list sets none.";
+"admin.liveTv.add.submit" = "Add";
+"admin.liveTv.add.unreadable" = "The server could not read this list: the address may be wrong, or out of the server's reach.";
+"admin.liveTv.add.success" = "Source added";
+"admin.liveTv.add.note" = "Channels will appear once the server has read the list (this can take a moment), in %1$@.";
+"admin.liveTv.add.where.tab" = "the “%1$@” tab";
+"admin.liveTv.add.where.menu" = "the custom menu (%1$@ → %2$@ → %3$@)";
+"admin.liveTv.type.m3u" = "M3U list";
+"admin.liveTv.type.unknown" = "Other";
+"admin.liveTv.streams" = "%d simultaneous streams";
+"admin.liveTv.streams.one" = "%d simultaneous stream";
+"admin.liveTv.streams.unlimited" = "Unlimited streams";
+"admin.liveTv.actions" = "Actions for %@";
+"admin.liveTv.remove" = "Remove";
+"admin.liveTv.remove.title" = "Remove this source?";
+"admin.liveTv.remove.message" = "“%@” and its channels will be removed from the server.";
+"admin.liveTv.remove.notReAddable" = "Only M3U lists can be added from the app: this source can only be added back from Jellyfin's web interface.";
+"admin.liveTv.remove.confirm" = "Remove source";
+"admin.liveTv.remove.success" = "Source removed";
+"admin.liveTv.guides" = "Guide";
+"admin.liveTv.guides.empty" = "No guide: channels show without their programs.";
+"admin.liveTv.guide.add" = "Add a guide";
+"admin.liveTv.guide.add.address" = "XMLTV guide address";
+"admin.liveTv.guide.add.addressPlaceholder" = "http://… or /path/guide.xml";
+"admin.liveTv.guide.add.addressHint" = "An http(s):// address or the file's path on the server. Its programs are matched to your channels by name.";
+"admin.liveTv.guide.add.addressEmpty" = "The guide address is required.";
+"admin.liveTv.guide.add.unreadable" = "The server could not read this guide: the address may be wrong, or out of the server's reach.";
+"admin.liveTv.guide.add.unreadableStillListed" = "The server could not read this guide, and it could not be removed: it is still listed, remove it by hand.";
+"admin.liveTv.guide.add.linking" = "Matching programs: %1$d of %2$d";
+"admin.liveTv.guide.linked" = "%1$d of %2$d channels have a program in this guide.";
+"admin.liveTv.guide.linked.one" = "%1$d of %2$d channels has a program in this guide.";
+"admin.liveTv.guide.noMatch" = "No channel in this guide matches your channels.";
+"admin.liveTv.guide.added" = "Guide added";
+"admin.liveTv.guide.loadingNote" = "The guide is loading, this may take several minutes.";
+"admin.liveTv.guide.someFailed" = "%d channels did not get their programs: “Refresh programs” tries again.";
+"admin.liveTv.guide.someFailed.one" = "%d channel did not get its programs: “Refresh programs” tries again.";
+"admin.liveTv.guide.linkFailed" = "This guide's programs could not be matched to your channels. Try again with “Refresh programs”.";
+"admin.liveTv.guide.linkFailed.added" = "Guide added, but its programs could not be matched to your channels. Try again with “Refresh programs”.";
+"admin.liveTv.guide.refreshProgrammes" = "Refresh programs";
+"admin.liveTv.guide.reading" = "Reading the guide…";
+"admin.liveTv.guide.coverage" = "%1$d of %2$d channels have a program right now.";
+"admin.liveTv.guide.coverage.one" = "%1$d of %2$d channels has a program right now.";
+"admin.liveTv.guide.actions.hint" = "Refresh the programs or remove the guide";
+"admin.liveTv.guide.type.xmltv" = "XMLTV guide";
+"admin.liveTv.guide.refreshing" = "Loading the guide…";
+"admin.liveTv.guide.refreshing.percent" = "Loading the guide… %d%%";
+"admin.liveTv.guide.refreshed" = "The server has finished loading the guide";
+"admin.liveTv.guide.refreshFailed" = "The server could not load the guide.";
+"admin.liveTv.guide.remove.title" = "Remove this guide?";
+"admin.liveTv.guide.remove.message" = "The programs from “%@” will disappear from the channels.";
+"admin.liveTv.guide.remove.confirm" = "Remove guide";
+"admin.liveTv.guide.remove.success" = "Guide removed";
+"admin.liveTv.setup.start" = "Set up TV";
+"admin.liveTv.setup.step" = "Step %d of 3";
+"admin.liveTv.setup.channels.title" = "Your channels";
+"admin.liveTv.setup.channels.body" = "Paste the address of your channel list (M3U). Your provider gives it to you.";
+"admin.liveTv.setup.channels.body.tv" = "Enter the address of your channel list (M3U). Your provider gives it to you.";
+"admin.liveTv.setup.paste" = "Paste";
+"admin.liveTv.setup.continue" = "Continue";
+"admin.liveTv.setup.checking" = "Reading the list…";
+"admin.liveTv.setup.found" = "%d channels found";
+"admin.liveTv.setup.found.one" = "%d channel found";
+"admin.liveTv.setup.serverWillCheck" = "The server will check the list when it is added.";
+"admin.liveTv.setup.advanced" = "Advanced options";
+"admin.liveTv.setup.guide.title" = "The program guide";
+"admin.liveTv.setup.guide.body" = "The guide shows what is on each channel. Its address (XMLTV) also comes from your provider.";
+"admin.liveTv.setup.guide.found" = "Found in the list";
+"admin.liveTv.setup.guide.none" = "No guide";
+"admin.liveTv.setup.summary.title" = "Summary";
+"admin.liveTv.setup.summary.noGuide" = "No guide";
+"admin.liveTv.setup.addAll" = "Add everything";
+"admin.liveTv.setup.addGuideOnly" = "Add the guide";
+"admin.liveTv.setup.adding" = "Adding…";
+"admin.liveTv.setup.partial.title" = "Channels added, guide not added";
+"admin.liveTv.setup.partial.continue" = "Skip the guide";
+"admin.liveTv.setup.done.title" = "TV is ready";
+"admin.liveTv.setup.done.body" = "The channels appear in a few seconds.";
+"admin.liveTv.setup.done.close" = "Done";
+"admin.liveTv.setup.checkingChannels" = "Looking for channels…";
+"admin.liveTv.setup.noChannels" = "No channels found at this address.";
+"admin.liveTv.setup.noChannels.title" = "No channels found";
+"admin.liveTv.setup.noChannels.stillListed" = "The server found no channels at this address, and the source could not be removed: it is still listed, remove it by hand.";
 "admin.logs.title" = "Logs";
 "admin.apiKeys.title" = "API Keys";
 
@@ -719,7 +896,6 @@
 
 "settings.debug" = "Debug";
 "settings.debug.fastSleepTimer" = "Fast sleep timer (15 s)";
-"settings.debug.skipToEnd" = "Skip-to-end button";
 "settings.debug.simulateTabletop" = "Simulate table mode (iPhone Duo)";
 "settings.debug.exportDiagnostics" = "Export diagnostics";
 "settings.debug.exportDiagnostics.subtitle" = "Last 30 minutes of this session's log, tokens removed";
@@ -732,9 +908,12 @@
 "settings.debug.metricKit.summary" = "Crashes: %d · Hangs: %d · Metrics: %d";
 "settings.debug.metricKit.none" = "No report received yet";
 "settings.debug.diagnostics.footer" = "The report holds this session's log and the MetricKit reports, with access tokens removed. Nothing leaves the device unless you share it. MetricKit delivers its reports to TestFlight and App Store builds only, at most once every 24 hours.";
-"debug.skipToEnd" = "⏭ Skip to end (Debug)";
 "settings.interface" = "Interface";
 "settings.playback" = "Playback";
+"settings.liveTv" = "Live TV (beta)";
+"settings.liveTv.short" = "Live TV";
+"settings.liveTv.favourites" = "Favorite channels";
+"settings.liveTv.sources" = "Sources and guide";
 "settings.playback.languages" = "Languages";
 "settings.playback.languages.none" = "None";
 "settings.interface.menu" = "Main Menu";
@@ -751,7 +930,13 @@
 "menu.kind.library" = "By library";
 "menu.entries.title" = "Tabs";
 "menu.entries.footer.contentType" = "Home, Search and Settings are always present. Movies and TV Shows can be toggled.";
+"menu.entries.footer.contentType.hub" = "Home, Search and Settings are always present. Library can be toggled.";
 "menu.entries.footer.library" = "Home, Search and Settings are always present. Pick which libraries appear as tabs.";
+"menu.libraryHub" = "Group Movies, TV Shows, Collections and Playlists";
+"menu.libraryHub.footer" = "A single “Library” tab replaces Movies and TV Shows, and also opens your collections and playlists.";
+"menu.libraryHub.libraryMode" = "The by-library menu already gives each library its own tab: grouping does not apply there.";
+"menu.liveTvInBar" = "Show the Live TV tab";
+"menu.liveTvInBar.footer" = "The Live TV tab takes the slot freed by grouping.";
 "menu.entry.required" = "Required";
 "menu.entry.reorder.up" = "Move up";
 "menu.entry.reorder.down" = "Move down";
@@ -769,7 +954,6 @@
 "settings.autoPlayNextEpisode" = "Auto-play Next Episode";
 "settings.autoSkipIntro" = "Auto-skip Intro";
 "settings.autoSkipCredits" = "Auto-skip Credits";
-"settings.forceNativeAVPlayer" = "Use Native Player";
 "settings.systemSettings" = "System Settings";
 "settings.version" = "Version %@";
 "settings.deviceName" = "Device Name";
@@ -918,11 +1102,8 @@
 "player.autoSkipped.credits" = "Credits skipped";
 "player.speed" = "Speed";
 "player.tabletop.speed" = "Speed";
+"player.tabletop.pip" = "PiP";
 "player.audioDelay" = "Audio delay";
-"player.audio.silentSuffix" = "(silent on Apple)";
-"player.audio.silent.title" = "Silent on Apple";
-"player.audio.silent.suggestion" = "Apple offers no Dolby TrueHD output, so this track will stay silent. Try “%@”.";
-"player.audio.silent.noAlternative" = "Apple offers no Dolby TrueHD output, so this track will stay silent.";
 "player.subtitleDelay" = "Subtitle delay";
 "player.delay.reset" = "Reset (0 ms)";
 "player.stats" = "Statistics";
@@ -952,8 +1133,6 @@
 "accessibility.clearRecentSearches" = "Clear recent searches";
 "accessibility.searchAgainFor" = "Search again for %@";
 "accessibility.stopVoiceSearch" = "Stop voice search";
-"accessibility.previousEpisode" = "Previous episode";
-"accessibility.nextEpisode" = "Next episode";
 
 // MARK: - Easter eggs
 
@@ -1080,8 +1259,6 @@
 "syncplay.leaveConfirm.message" = "Closing the player takes you out of the session. The other participants will carry on without you.";
 "syncplay.leaveConfirm.leave" = "Leave session";
 "syncplay.lobby.leaveConfirm.message" = "Going back takes you out of the session. The other participants will carry on without you.";
-"syncplay.needsVLC" = "Watch Together only works with the VLC player. Turn off \"Native player\" in Settings → Playback.";
-"syncplay.needsVLC.footnote" = "\"Native player\" is on: to join a session, turn it off in Settings → Playback.";
 
 // MARK: - Continue Watching & detail UX
 "home.continueWatching.remove" = "Remove from Continue Watching";
@@ -1354,6 +1531,14 @@
 "whatsNew.rememberedTracks.body" = "Pick the audio and subtitles once: JellyGlass keeps them for the whole show, and a film you resume opens in the languages you chose, on all your devices. Set your preferred languages in Settings → Playback → Languages.";
 "whatsNew.requestFiche.title" = "See it before you ask*";
 "whatsNew.requestFiche.body" = "A title to request now opens on its own page: picture, summary, cast and details, so you know what you're asking for before you send it.";
+"whatsNew.libraryHub.title" = "All in one place";
+"whatsNew.libraryHub.body" = "Movies, TV Shows, Collections and Playlists together in a single “Library” tab. Tap the page title to change section.";
+"whatsNew.libraryHubTV.title" = "All in one place";
+"whatsNew.libraryHubTV.body" = "Movies, TV Shows, Collections and Playlists together in a single “Library” tab. Change section at the top of the page.";
+"whatsNew.liveTvTab.title" = "A tab for Live TV";
+"whatsNew.liveTvTab.body" = "Your channels, what's on now and your favorites, right in the menu. Live TV is still in beta: tell us what is missing.";
+"whatsNew.liveTvTabTV.title" = "A tab for Live TV";
+"whatsNew.liveTvTabTV.body" = "Your channels, what's on now and your favorites, right in the menu. Live TV is still in beta: tell us what is missing.";
 "whatsNew.footnote.seerr" = "* Requires a Seerr server";
 "whatsNew.accounts.title" = "Who’s watching?";
 "whatsNew.accounts.body" = "Everyone keeps their own account on the same device, with their own progress and settings. Your avatar, top left, switches between them, and a code can protect each account.";
@@ -1370,6 +1555,7 @@
 "whatsNew.offer.window" = "Limited time · %1$@ → %2$@";
 "whatsNew.offer.enabled" = "On";
 "whatsNew.offer.accept" = "Turn on";
+"whatsNew.offer.acceptAndMerge" = "Turn on and group";
 "whatsNew.language.title" = "JellyGlass in English";
 "whatsNew.language.body" = "Your device is set to %@. JellyGlass can speak it too; you can always change it in Settings → Appearance.";
 "whatsNew.tableMode.title" = "Put your movies on the table";
@@ -1385,6 +1571,8 @@
 "whatsNew.offer.decline" = "No thanks";
 "whatsNew.offer.accepted" = "Limited-time theme on";
 "whatsNew.offer.startsOn" = "It starts on %@.";
+"whatsNew.offer.liveTvTab.full" = "The menu is full: make room in %1$@ → %2$@ → %3$@.";
+"whatsNew.offer.liveTvTab.merge" = "The menu is full: Movies and TV Shows will be grouped in the “Library” tab to make room for it.";
 "whatsNew.accessibility.title" = "More accessible";
 "whatsNew.accessibility.body" = "VoiceOver tells you whether a title is watched or in progress, and names the series, season and episode on Continue Watching and Next Up cards. Card subtitles are easier to read, and translucent panels follow Reduce Transparency and Increase Contrast.";
 "whatsNew.underTheHood.title" = "Under the hood";

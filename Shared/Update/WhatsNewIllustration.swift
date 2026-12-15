@@ -10,7 +10,7 @@ import SwiftUI
 /// dark/light and scale through `CinemaScale`. Most motifs are still; the ones
 /// that move have their own views, whose motion Motion Effects and Reduce
 /// Motion both stop: `.halloweenNight` (`WhatsNewHalloweenScene`), `.duoTable`
-/// (`WhatsNewDuoScene`) and the four 2.6.0 motifs (`WhatsNewAnimatedMotif`).
+/// (`WhatsNewDuoScene`) and the 2.6.0, 2.8.0 and 2.9.0 motifs (`WhatsNewAnimatedMotif`).
 /// The onboarding draws its pages with this enum too.
 ///
 /// Kept apart from `CinemaIllustration` on purpose: that enum is the vocabulary
@@ -72,6 +72,64 @@ enum WhatsNewIllustration: Equatable, Sendable, CaseIterable {
     case rememberedTracks
     /// The Seerr request fiche — a card opening into its page (animated).
     case requestFiche
+    /// The « Bibliothèque » hub — two tabs of the bar merge into one and a
+    /// slot is freed (animated; mock-up 2.9, variant B « La barre »).
+    case libraryHub
+    /// The « TV » tab — a new tab drops into the bar (animated; mock-up 2.9,
+    /// variant B « Le nouvel onglet »).
+    case liveTvTab
+}
+
+extension WhatsNewIllustration {
+    /// The wide season scenes — aspect-fit canvases, the only art that can
+    /// be drawn smaller without being redrawn.
+    var isSeasonScene: Bool { self == .halloweenNight || self == .christmasFrost }
+
+    /// The smallest a season scene is drawn, as a share of its own height:
+    /// a quarter smaller still reads as the scene; below that it gives way.
+    static let sceneMinimumScale: CGFloat = 0.75
+
+    /// The height the illustration is shown at on a page (iPhone / iPad)
+    /// with `room` left beside its text, or `nil` = it gives way (fix round
+    /// 3, D2): its own `natural` height when that fits; a season scene
+    /// otherwise shrinks to the room left, down to `sceneMinimumScale` —
+    /// the Givre page replayed with « ✓ Activé » lost its whole scene for
+    /// 13 pt (measured 2026-12-15, iPhone 17 Pro, French, default size). A
+    /// motif or the Duo scene gives way at once, as before.
+    func fittedHeight(natural: CGFloat, room: CGFloat) -> CGFloat? {
+        if natural <= room { return natural }
+        guard isSeasonScene, room >= natural * Self.sceneMinimumScale else { return nil }
+        return room
+    }
+}
+
+/// How a page lays its illustration out (iPhone / iPad), from
+/// `WhatsNewIllustration.fittedHeight`: its own size, a season scene drawn
+/// smaller, or given way. A shown illustration is ONE shape for the page —
+/// `height`, `nil` at its own size — so the page draws it in a single
+/// branch: going from its own size to smaller (the text measured after the
+/// first frame, Dynamic Type, rotation) keeps the same view, its animation
+/// running, instead of recreating the scene.
+enum WhatsNewIllustrationFit: Equatable {
+    case natural
+    case shrunk(CGFloat)
+    case hidden
+
+    init(kind: WhatsNewIllustration, natural: CGFloat, room: CGFloat) {
+        switch kind.fittedHeight(natural: natural, room: room) {
+        case nil: self = .hidden
+        case let height? where height < natural: self = .shrunk(height)
+        default: self = .natural
+        }
+    }
+
+    var isShown: Bool { self != .hidden }
+
+    /// The height to draw it at; `nil` = its own.
+    var height: CGFloat? {
+        if case .shrunk(let height) = self { return height }
+        return nil
+    }
 }
 
 struct WhatsNewIllustrationView: View {
@@ -81,6 +139,20 @@ struct WhatsNewIllustrationView: View {
 
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.self) private var environment
+
+    /// The height this view takes for `kind`, from its known size — what the
+    /// pager reads to let the illustration give way (`WhatsNewScreen`): the
+    /// motif square, the Duo scene's box, or a season scene fitted by its
+    /// aspect ratio to the text column (`columnWidth`).
+    static func height(of kind: WhatsNewIllustration, baseSize: CGFloat, columnWidth: CGFloat) -> CGFloat {
+        let side = CinemaScale.pt(baseSize)
+        switch kind {
+        case .halloweenNight: return columnWidth / WhatsNewHalloweenScene.aspectRatio
+        case .christmasFrost: return columnWidth / WhatsNewFrostScene.aspectRatio
+        case .duoTable: return WhatsNewDuoScene.boxHeight(side: side)
+        default: return side
+        }
+    }
 
     var body: some View {
         switch kind {
@@ -125,6 +197,13 @@ struct WhatsNewIllustrationView: View {
                 MotifCanvas(kind: kind, ink: ink)
             case .localAddress, .episodeQuality, .seerrRequests, .missingEpisodes, .rememberedTracks, .requestFiche:
                 WhatsNewAnimatedMotif(kind: kind, ink: ink)
+            case .libraryHub, .liveTvTab:
+                // The 2.9.0 bars run edge to edge of the mock-up's motif box,
+                // its halo 18 % beyond: drawn in that box (`side`), so the
+                // bar starts on the title's leading edge instead of the
+                // halo's.
+                WhatsNewAnimatedMotif(kind: kind, ink: ink)
+                    .frame(width: side, height: side)
             case .halloweenNight, .christmasFrost, .duoTable: EmptyView()   // drawn by `body` as scenes
             }
         }
@@ -140,7 +219,7 @@ struct WhatsNewIllustrationView: View {
             MotifInk.mix(CinemaColor.onSurface, amount, into: CinemaColor.surface, in: environment)
         }
         return MotifInk(tile: mix(0.14), tileHigh: mix(0.22), mark: CinemaColor.onSurfaceVariant,
-                        accent: themeManager.accent, text: CinemaColor.onSurface)
+                        accent: themeManager.accent, text: CinemaColor.onSurface, onAccent: themeManager.onAccent)
     }
 
     // MARK: - Motifs
@@ -348,6 +427,9 @@ struct MotifInk {
     let mark: Color
     let accent: Color
     let text: Color
+    /// Marks drawn ON the accent (the 2.9.0 mock-up's `on-acc`): `onAccent`,
+    /// which pairs with `accent` — near-black in dark mode, white in light.
+    let onAccent: Color
 
     /// `color-mix(in srgb, a amount, b)`, resolved for this environment.
     static func mix(_ a: Color, _ amount: Double, into b: Color, in environment: EnvironmentValues) -> Color {

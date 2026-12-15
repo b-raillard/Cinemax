@@ -35,16 +35,21 @@ struct TrackPreferenceTests {
         #expect(TrackPreferencePolicy.audioOrdinal(for: wanted, in: Array(tracks.prefix(2))) == 1)
     }
 
-    @Test("a silent pick never opens the next episode silent")
-    func silentPickFallsToAudibleSameLanguage() {
+    /// Rewritten 2026-11-30: TrueHD plays (`TrueHDTempoPolicy`), so a TrueHD
+    /// pick is remembered and found again like any other track — it used to be
+    /// skipped so the next episode could not open silent.
+    @Test("a TrueHD pick opens the next episode on TrueHD again")
+    func trueHDPickIsRememberedLikeAnyTrack() {
         let wanted = TrackPreference.Audio(language: "eng", label: "English - TrueHD Atmos", codec: "truehd")
         let tracks = [
             track(1, "Français - DTS", language: "fre", codec: "dts"),
             track(2, "English - TrueHD Atmos", language: "eng", codec: "truehd"),
             track(3, "English - AC3", language: "eng"),
         ]
-        #expect(TrackPreferencePolicy.audioOrdinal(for: wanted, in: tracks) == 2)
-        #expect(TrackPreferencePolicy.audioOrdinal(for: wanted, in: Array(tracks.prefix(2))) == nil)
+        #expect(TrackPreferencePolicy.audioOrdinal(for: wanted, in: tracks) == 1)
+        #expect(TrackPreferencePolicy.audioOrdinal(for: wanted, in: Array(tracks.prefix(2))) == 1)
+        // Another version with no TrueHD: the same language in another codec.
+        #expect(TrackPreferencePolicy.audioOrdinal(for: wanted, in: [tracks[0], tracks[2]]) == 1)
     }
 
     @Test("no track of that language: the server decides")

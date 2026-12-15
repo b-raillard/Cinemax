@@ -10,6 +10,7 @@ extension MenuSettingsScreen {
         // the user reorder via dedicated buttons. Matches the pattern used
         // for action rows elsewhere in Settings.
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing5) {
+            hubRow
             modeRow
             if store.mode == .custom {
                 kindRow
@@ -29,6 +30,37 @@ extension MenuSettingsScreen {
     // see `SettingsScreen+tvOS.tvGlassToggle`). Two pills per section
     // are collapsed to one toggle: ON encodes the secondary value
     // (`.custom` for Mode, `.library` for Kind), OFF the default.
+
+    /// The « Bibliothèque » hub switch (`MenuConfigStore.setLibraryHub`). It
+    /// rebuilds the bar like Mode / Kind (`MainTabView` refreshes on
+    /// `libraryHub` even while this editor is open), hence the same toast.
+    /// In `.custom + .library` the hub does not apply (`libraryHubApplies`):
+    /// the row is dimmed and not focusable, its explanation line under it.
+    private var hubRow: some View {
+        let applies = store.libraryHubApplies
+        let isOn = store.libraryHub
+        return VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
+            tvMenuToggleRow(
+                id: "menu.libraryHub.toggle",
+                icon: "books.vertical.fill",
+                label: loc.localized("menu.libraryHub"),
+                isOn: isOn,
+                onToggle: {
+                    store.setLibraryHub(!isOn)
+                    toasts.success(loc.localized("menu.refresh.confirm"))
+                }
+            )
+            .disabled(!applies)
+            .opacity(applies ? 1 : 0.5)
+
+            if !applies {
+                Text(loc.localized("menu.libraryHub.libraryMode"))
+                    .font(.system(size: CinemaScale.pt(16), weight: .regular))
+                    .foregroundStyle(CinemaColor.onSurfaceVariant)
+                    .padding(.horizontal, CinemaSpacing.spacing4)
+            }
+        }
+    }
 
     private var modeRow: some View {
         let isCustom = store.mode == .custom
@@ -200,9 +232,7 @@ extension MenuSettingsScreen {
             if store.customKind == .library && store.availableViews.isEmpty && !store.isLoadingViews {
                 tvEmptyCollectionRow
             } else {
-                let entries = store.customKind == .contentType
-                    ? store.contentTypeEntries
-                    : store.libraryEntries
+                let entries = activeEntries
                 ForEach(Array(entries.enumerated()), id: \.element.id) { idx, entry in
                     tvEntryRow(entry, index: idx, total: entries.count)
                 }
@@ -245,9 +275,17 @@ extension MenuSettingsScreen {
             } else {
                 let isFocused = focusedItem == .toggle(toggleKey)
                 Button {
+                    let neighbour = neighbourFocus(of: entry)
                     let result = store.toggle(entry.id)
                     if result == .refusedCapReached {
-                        toasts.info(String(format: loc.localized("menu.maxReached"), MenuConfigStore.maxEnabledTabs))
+                        toasts.info(String(format: loc.localized("menu.maxReached"), store.enableLimit(for: entry.id)))
+                    }
+                    // The row can leave the list under the focus (« TV »
+                    // switched off by a non-manager on a server without Live
+                    // TV, `MenuTabPolicy.hiddenEntryIDs`): focus its
+                    // neighbour, never the top of the page.
+                    if let neighbour, !activeEntries.contains(where: { $0.id == entry.id }) {
+                        focusedItem = neighbour
                     }
                 } label: {
                     CinemaToggleIndicator(isOn: entry.enabled, accent: themeManager.accent, animated: motionEffects)
@@ -292,6 +330,21 @@ extension MenuSettingsScreen {
         )
         .accessibilityLabel(entryLabel(entry))
         .accessibilityIdentifier(key)
+    }
+
+    /// The first focusable of the row after `entry` (else before it) in the
+    /// visible list: its toggle, or — a mandatory row has none — its enabled
+    /// move button.
+    private func neighbourFocus(of entry: MenuEntry) -> SettingsFocus? {
+        let entries = activeEntries
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return nil }
+        let at = index + 1 < entries.count ? index + 1 : index - 1
+        guard entries.indices.contains(at) else { return nil }
+        let neighbour = entries[at]
+        // Its index once `entry` has left the list.
+        let newIndex = at > index ? at - 1 : at
+        if !neighbour.isMandatory { return .toggle("menu.toggle.\(neighbour.id)") }
+        return .toggle(newIndex > 0 ? "menu.up.\(neighbour.id)" : "menu.down.\(neighbour.id)")
     }
 
     @ViewBuilder

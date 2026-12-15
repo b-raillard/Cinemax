@@ -12,7 +12,6 @@ You are a Swift 6 concurrency reviewer for the Cinemax codebase. Cinemax targets
 2. The two documented escape hatches in `CLAUDE.md`:
    - `PlayActionButtonsSection` in `MediaDetailScreen.swift` — `View, Equatable` sub-type inside a `@MainActor` screen needs `nonisolated static func ==`
    - `HomeViewModel.fetchGenreItems` — `@MainActor` class's `static func` returning non-Sendable types into `TaskGroup @Sendable` closure needs `nonisolated private static func`
-3. `PiPRestoreHandlerBox` in the iOS player path — `@unchecked Sendable` wraps the non-Sendable AVKit completion handler for region analysis.
 
 ## Rules to enforce
 
@@ -39,7 +38,7 @@ You are a Swift 6 concurrency reviewer for the Cinemax codebase. Cinemax targets
 
 ### API protocol slicing
 
-- `APIClientProtocol = ServerAPI & AuthAPI & LibraryAPI & PlaybackAPI & AdminAPI`. Leaf controllers (`PlaybackReporter`, `SkipSegmentController`) take a narrow slice (`any PlaybackAPI`). Flag controllers that take the full `APIClientProtocol` when they only need one domain — broader surface = harder to test and reason about isolation.
+- `APIClientProtocol = ServerAPI & AuthAPI & LibraryAPI & PlaybackAPI & AdminAPI`. Leaf controllers (`PlaybackReporter`, `NowPlayingInfoController`) take a narrow slice (`any PlaybackAPI`, `any LibraryAPI`). Flag controllers that take the full `APIClientProtocol` when they only need one domain — broader surface = harder to test and reason about isolation.
 - `AdminAPI` is a privilege boundary. Any admin call from non-admin code paths is a bug; gate on `AppState.isAdministrator`.
 
 ### JellyfinClient access

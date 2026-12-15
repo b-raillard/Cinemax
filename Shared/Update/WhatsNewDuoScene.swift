@@ -25,12 +25,19 @@ struct WhatsNewDuoScene: View {
 
     /// The device's width — the mockup's 78 % of the motif square (72 % on
     /// the television).
-    private var w: CGFloat {
+    private var w: CGFloat { Self.width(side: side) }
+
+    private static func width(side: CGFloat) -> CGFloat {
         #if os(tvOS)
         side * 0.72
         #else
         side * 0.78
         #endif
+    }
+
+    /// The scene's height for a motif square of `side` — its frame below.
+    static func boxHeight(side: CGFloat) -> CGFloat {
+        width(side: side) * DuoFoldProjection.boxRatio
     }
     private var h: CGFloat { w * DuoFoldProjection.halfRatio }
     private var bezel: CGFloat { w * 0.035 }
@@ -332,8 +339,9 @@ enum DuoFoldTimeline {
     static let easeOut = bezier(0, 0, 0.58, 1)
     static let easeInOut = bezier(0.42, 0, 0.58, 1)
 
-    /// CSS `cubic-bezier(x1, y1, x2, y2)`.
-    private static func bezier(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) -> @Sendable (Double) -> Double {
+    /// CSS `cubic-bezier(x1, y1, x2, y2)` — also the 2.9.0 drop's overshoot
+    /// (`MotifMotion.drop`).
+    static func bezier(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) -> @Sendable (Double) -> Double {
         { x in
             func curve(_ t: Double, _ a: Double, _ b: Double) -> Double {
                 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t

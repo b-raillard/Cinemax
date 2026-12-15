@@ -126,10 +126,7 @@ enum SeerrArrivalWatcher {
     /// « Voir »: the Settings tab, on Réglages → Demandes — any deeper
     /// Settings page closed first.
     static func openRequests(appState: AppState, settingsNav: SettingsNavCoordinator) {
-        settingsNav.selectedInterfaceSub = nil
-        settingsNav.showsAppIconPage = false
-        settingsNav.requestsUserId = nil
-        settingsNav.requestsPage = nil
+        settingsNav.closeSubPages()
         settingsNav.selectedCategory = .requests
         appState.pendingDeepLinkTabId = MenuEntry.settingsID
     }

@@ -26,6 +26,12 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     case appearance
     case interface
     case playback
+    // Live TV (plan Task 9): « Chaînes favorites » and, for a manager on
+    // iPhone / iPad, the door to « Sources et guide ». Shown where Live TV is
+    // available, and to an iOS manager whose server has no channel yet
+    // (Conflict C3) — the caller computes it (`LiveTvSettingsVisibility`) and
+    // passes `showsLiveTV`. Not a Pro entry, not admin-only.
+    case liveTV
     case account
     // Seerr requests (spec 2026-11-06), right after Compte, both platforms.
     // Listed for a Jellyfin admin always (to set it up) and for anyone else
@@ -54,6 +60,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .appearance:     "paintpalette"
         case .interface:      "tv"
         case .playback:       "play.rectangle"
+        case .liveTV:         "antenna.radiowaves.left.and.right"
         case .account:        "person"
         case .requests:       "tray.and.arrow.down"
         case .server:         "server.rack"
@@ -68,12 +75,20 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .appearance:     loc.localized("settings.appearance")
         case .interface:      loc.localized("settings.interface")
         case .playback:       loc.localized("settings.playback")
+        case .liveTV:         loc.localized("settings.liveTv")
         case .account:        loc.localized("settings.account")
         case .requests:       loc.localized("settings.requests")
         case .server:         loc.localized("settings.server")
         case .administration: loc.localized("admin.landing.title")
         case .debug:          loc.localized("settings.debug")
         }
+    }
+
+    /// A shorter name for the iOS landing row when the full one does not fit
+    /// on its line (accessibility text sizes): « TV en direct » without its
+    /// « (bêta) » — a short label, never a truncated one. nil = no other name.
+    @MainActor func shortName(_ loc: LocalizationManager) -> String? {
+        self == .liveTV ? loc.localized("settings.liveTv.short") : nil
     }
 
     @MainActor func subtitle(_ loc: LocalizationManager, themeManager: ThemeManager) -> String? {
@@ -142,15 +157,18 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         #endif
     }
 
-    /// Filters `allCases` by admin visibility, platform, the Debug decision and
-    /// the Requests one (`SeerrAccess.showsSettingsCategory`, computed by the
-    /// caller). Use this instead of raw `allCases` in rendering code — keeps
+    /// Filters `allCases` by admin visibility, platform, the Debug decision,
+    /// the Requests one (`SeerrAccess.showsSettingsCategory`) and the Live TV
+    /// one (`LiveTvSettingsVisibility.showsCategory`), both computed by the
+    /// caller. Use this instead of raw `allCases` in rendering code — keeps
     /// gating in one place.
-    @MainActor static func visibleCases(isAdmin: Bool, isTVOS: Bool, showsDebug: Bool, showsRequests: Bool) -> [Self] {
+    @MainActor static func visibleCases(isAdmin: Bool, isTVOS: Bool, showsDebug: Bool, showsRequests: Bool,
+                                        showsLiveTV: Bool) -> [Self] {
         allCases.filter { category in
             if category == .pro { return false }
             if category == .debug { return showsDebug }
             if category == .requests { return showsRequests }
+            if category == .liveTV { return showsLiveTV }
             if isTVOS && category.isAdminOnly { return false }
             if category.isAdminOnly && !isAdmin { return false }
             return true
@@ -256,6 +274,12 @@ struct SettingsScreen: View {
     /// Whether « Demandes » is listed (both platforms) — read at render, so the
     /// row follows the account's Seerr configuration and age cap.
     @Environment(SeerrSession.self) var seerr
+    /// Whether « TV en direct » is listed (both platforms) and, on tvOS, what
+    /// its page shows — read at render, so the row follows availability.
+    @Environment(LiveTvStore.self) var liveTv
+    /// Handed to the « Nouveautés » replay, whose two menu offers act on it.
+    /// Optional: without it the replay shows those pages as plain pages.
+    @Environment(MenuConfigStore.self) private var menuConfig: MenuConfigStore?
     @State var showLogOutAlert = false
     @State var showLicenses = false
     @State var showUserSwitch = false
@@ -275,6 +299,18 @@ struct SettingsScreen: View {
     var showsRequestsCategory: Bool {
         SeerrAccess.showsSettingsCategory(ageCapped: seerr.isAgeCapped, isAdmin: appState.isAdministrator,
                                           config: seerr.config)
+    }
+
+    /// The signed-in account may manage the server's Live TV sources.
+    var canManageLiveTv: Bool {
+        LiveTvSettingsVisibility.canManage(LiveTvStore.currentPolicy(appState))
+    }
+
+    /// « TV en direct »: wherever Live TV is available, and to a manager
+    /// whose server has no channel yet (Conflict C3), on both platforms. A
+    /// capped profile reads `isAvailable == false` (the store applies both caps).
+    var showsLiveTVCategory: Bool {
+        LiveTvSettingsVisibility.showsCategory(available: liveTv.isAvailable, canManage: canManageLiveTv)
     }
 
     /// The « Seerr » entry's bubble: « 3 », « 99+ », or nothing
@@ -316,8 +352,20 @@ struct SettingsScreen: View {
     /// « Quoi de neuf », re-opened from Réglages. A replay shows the WHOLE
     /// catalogue (`WhatsNewCatalogue.allPages()`), not the slice this user had
     /// left to see, and stamps nothing — somebody asking for it has not just
-    /// updated, they are looking something up.
+    /// updated, they are looking something up. LOCAL state on purpose:
+    /// `settingsNav.showsWhatsNewReplay` only MIRRORS it (the tvOS bar holds
+    /// while it is up, `whatsNewReplayMirror`; the flag cleared from outside
+    /// closes it, never opens it). Bound to the root-lifetime
+    /// flag instead (round 1), it was read by an outgoing `SettingsScreen` too
+    /// — the instance a bar rebuild leaves alive after its `onDisappear` —
+    /// which presented its own cover from outside the window; the live
+    /// instance's cover was then dropped and the flag written back to false:
+    /// the first press after a hub toggle opened nothing (sweep D2, probe
+    /// logs 2026-12-02).
     @State var showWhatsNew = false
+    /// TV en direct → « Chaînes favorites » (tvOS: a full-screen cover; iOS
+    /// pushes it from `LiveTvSettingsScreen`).
+    @State var showLiveTvFavourites = false
     /// « Noter JellyGlass », on the landing of both platforms — what
     /// `AppUpdateChecker.rateAppURL` resolved when the landing appeared; `nil`
     /// hides the row.
@@ -371,7 +419,6 @@ struct SettingsScreen: View {
     @AppStorage(SettingsKey.autoPlayNextEpisode) var autoPlayNextEpisode: Bool = SettingsKey.Default.autoPlayNextEpisode
     @AppStorage(SettingsKey.autoSkipIntro) var autoSkipIntro: Bool = SettingsKey.Default.autoSkipIntro
     @AppStorage(SettingsKey.autoSkipCredits) var autoSkipCredits: Bool = SettingsKey.Default.autoSkipCredits
-    @AppStorage(SettingsKey.forceNativeAVPlayer) var forceNativeAVPlayer: Bool = SettingsKey.Default.forceNativeAVPlayer
     @AppStorage(SettingsKey.remoteControlEnabled) var remoteControlEnabled: Bool = SettingsKey.Default.remoteControlEnabled
     @AppStorage(SettingsKey.homeShowContinueWatching) var showContinueWatching: Bool = SettingsKey.Default.homeShowContinueWatching
     @AppStorage(SettingsKey.homeShowNextUp) var showNextUp: Bool = SettingsKey.Default.homeShowNextUp
@@ -389,7 +436,6 @@ struct SettingsScreen: View {
     @AppStorage(SettingsKey.dimUnfocusedPosters) var dimUnfocusedPosters: Bool = SettingsKey.Default.dimUnfocusedPosters
     @AppStorage(SettingsKey.sleepTimerDefaultMinutes) var sleepTimerMinutes: Int = SettingsKey.Default.sleepTimerDefaultMinutes
     @AppStorage(SettingsKey.debugFastSleepTimer) var debugFastSleepTimer: Bool = SettingsKey.Default.debugFastSleepTimer
-    @AppStorage(SettingsKey.debugShowSkipToEnd) var debugShowSkipToEnd: Bool = SettingsKey.Default.debugShowSkipToEnd
     @AppStorage(SettingsKey.debugSimulateTabletop) var debugSimulateTabletop: Bool = SettingsKey.Default.debugSimulateTabletop
     /// READ through `@AppStorage`, written through `seasonal.setForcedSeason`: the
     /// Debug rows live in a pushed destination, which re-renders on an
@@ -463,7 +509,7 @@ struct SettingsScreen: View {
     // consume these arrays via `iOSToggleRowsJoined` / inline `ForEach`.
     // Adding or renaming a toggle is now a single-file change.
 
-    /// Playback toggles (4K rendering, auto-play next, native player, remote
+    /// Playback toggles (4K rendering, auto-play next, auto-skip, remote
     /// control). The sleep timer picker is a non-boolean row appended per
     /// platform.
     var playbackToggleRows: [SettingsToggleRow] {
@@ -474,7 +520,6 @@ struct SettingsScreen: View {
             // press itself (once per segment — see `AutoSkipPolicy`).
             .init(id: "autoSkipIntro", icon: "forward.frame", label: loc.localized("settings.autoSkipIntro"), value: $autoSkipIntro),
             .init(id: "autoSkipCredits", icon: "forward.end.alt", label: loc.localized("settings.autoSkipCredits"), value: $autoSkipCredits),
-            .init(id: "nativePlayer", icon: "play.rectangle.on.rectangle", label: loc.localized("settings.forceNativeAVPlayer"), value: $forceNativeAVPlayer),
             // Both platforms: an iPhone is a legitimate (if rarer) target too,
             // and the opt-out has to exist wherever the capability is published.
             .init(id: "remoteControl", icon: "tv.badge.wifi", label: loc.localized("settings.playback.remoteControl"), value: $remoteControlEnabled)
@@ -536,8 +581,7 @@ struct SettingsScreen: View {
 
     var debugToggleRows: [SettingsToggleRow] {
         [
-            .init(id: "debugFastSleep", icon: "moon.zzz.fill", label: loc.localized("settings.debug.fastSleepTimer"), value: $debugFastSleepTimer, tint: .orange),
-            .init(id: "debugSkipToEnd", icon: "forward.end.fill", label: loc.localized("settings.debug.skipToEnd"), value: $debugShowSkipToEnd, tint: .orange)
+            .init(id: "debugFastSleep", icon: "moon.zzz.fill", label: loc.localized("settings.debug.fastSleepTimer"), value: $debugFastSleepTimer, tint: .orange)
         ] + debugTabletopRows + SeasonalThemeCatalogue.all.map { theme in
             .init(
                 id: "debugSeason.\(theme.id)",
@@ -624,8 +668,42 @@ struct SettingsScreen: View {
         .fullScreenCover(isPresented: $showOnboarding) { onboardingSheet }
         .whatsNewPresentation(isPresented: $showWhatsNew) { whatsNewSheet }
         .fullScreenCover(isPresented: $showProfile) { profileSheet }
+        .fullScreenCover(isPresented: $showLiveTvFavourites) { liveTvFavouritesSheet }
         #endif
+        .onChange(of: showWhatsNew) { _, up in whatsNewReplayMirror(up) }
+        // « Configurer »'s request belongs to « TV en direct » alone.
+        .onChange(of: settingsNav.selectedCategory) { _, category in settingsNav.categoryDidChange(to: category) }
+        .onChange(of: settingsNav.showsWhatsNewReplay) { _, up in
+            // The way back is a CLOSE only: `endWhatsNewReplay()` from an
+            // account change or a sign-in / sign-out still closes the
+            // replay. Never an open — an outgoing instance must not present.
+            if !up, showWhatsNew { showWhatsNew = false }
+        }
     }
+
+    /// The replay's open state, mirrored into `settingsNav` for the tvOS bar
+    /// hold. Read back for a close only (the `onChange` above), never to
+    /// present.
+    private func whatsNewReplayMirror(_ up: Bool) {
+        if up { settingsNav.showsWhatsNewReplay = true } else { settingsNav.endWhatsNewReplay() }
+    }
+
+    #if os(tvOS)
+    /// TV en direct → « Chaînes favorites »: a modal does not inherit the
+    /// root's environment here — the same re-injection as
+    /// `watchedHistorySheet`, the coordinator included, plus the
+    /// store the list reads and the presenter its rows' menus read.
+    private var liveTvFavouritesSheet: some View {
+        LiveTvFavouritesCover()
+            .environment(appState)
+            .environment(themeManager)
+            .environment(loc)
+            .environment(toasts)
+            .environment(liveTv)
+            .environment(cardActions)
+            .environment(playerCoordinator)
+    }
+    #endif
 
     private var licensesSheet: some View {
         LicensesView()
@@ -691,11 +769,15 @@ struct SettingsScreen: View {
         WhatsNewScreen(pages: WhatsNewCatalogue.resolvingOffers(
             WhatsNewCatalogue.allPages(), appLanguage: loc.languageCode, preferredLanguages: AppLanguage.deviceLanguages()
         )) { showWhatsNew = false }
+            // Torn down without its binding written back (a UIKit dismiss,
+            // the Réglages tab unmounted): the flag must not outlive it.
+            .onDisappear { settingsNav.endWhatsNewReplay() }
             .environment(appState)
             .environment(themeManager)
             .environment(loc)
             .environment(toasts)
             .environment(seasonal)
+            .environment(menuConfig)
     }
 
     private var serversSheet: some View {

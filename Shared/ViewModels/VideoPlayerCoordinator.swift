@@ -1,5 +1,4 @@
 import SwiftUI
-import AVKit
 import OSLog
 import UIKit
 import CinemaxKit
@@ -9,7 +8,7 @@ private let logger = Logger(subsystem: "com.cinemax", category: "Playback")
 // MARK: - Video Player Coordinator (tvOS)
 
 /// Coordinates playback on tvOS. Fetches the stream URL via the API client,
-/// then presents the native AVPlayerViewController via NativeVideoPresenter.
+/// then presents the VLC player (`VLCStreamPresenter`).
 #if os(tvOS)
 @MainActor @Observable
 final class VideoPlayerCoordinator {
@@ -17,13 +16,14 @@ final class VideoPlayerCoordinator {
     @AppStorage(SettingsKey.render4K) private var render4K: Bool = SettingsKey.Default.render4K
     @ObservationIgnored
     @AppStorage(SettingsKey.autoPlayNextEpisode) private var autoPlayNextEpisode: Bool = SettingsKey.Default.autoPlayNextEpisode
-    @ObservationIgnored
-    @AppStorage(SettingsKey.forceNativeAVPlayer) private var forceNativeAVPlayer: Bool = SettingsKey.Default.forceNativeAVPlayer
 
     var localizationManager: LocalizationManager?
+    /// The favourites' ONE owner and the toast center its toggle reports
+    /// through — set with `localizationManager`; a channel played with its
+    /// list gets its star in the player from them. `nil` ⇒ no star.
+    var liveTv: LiveTvStore?
+    var toasts: ToastCenter?
     /// Retained so the presenter isn't deallocated during playback.
-    private var presenter: NativeVideoPresenter?
-    /// VLC engine presenter (default online path). Same lifetime contract.
     private var vlcPresenter: VLCStreamPresenter?
     private var playTask: Task<Void, Never>?
     /// Monotonic counter used to identify the current play session. Incremented each
@@ -42,6 +42,12 @@ final class VideoPlayerCoordinator {
     /// the playback ends, so should it.
     private(set) var playerDismissals: Int = 0
 
+    /// Bumped when a `play()` ends WITHOUT a player — the negotiation threw and
+    /// the error alert went up instead. Same contract as `playerDismissals`: a
+    /// host-presentation signal, never a refresh hook. Its one reader is the
+    /// fiche that held a spinner for an inbound channel playback.
+    private(set) var playbackFailures: Int = 0
+
     var maxBitrate: Int { render4K ? 120_000_000 : 20_000_000 }
 
     func play(
@@ -54,6 +60,9 @@ final class VideoPlayerCoordinator {
         /// Runs once, when playback has really started (the presenter's first
         /// confirmed open) — « Reprendre ici » stops the other device then.
         onPlaybackStarted: (@MainActor () -> Void)? = nil,
+        /// A live TV channel's list, re-fetched on demand — `nil` for anything
+        /// else.
+        liveChannels: LiveChannelProvider? = nil,
         using appState: AppState
     ) {
         guard let loc = localizationManager else {
@@ -62,14 +71,15 @@ final class VideoPlayerCoordinator {
         }
         let bitrate = maxBitrate
         let apiClient = appState.apiClient
+        let liveFavourites: LivePlayerFavourites? = {
+            guard liveChannels != nil, let liveTv, let toasts else { return nil }
+            return LivePlayerFavourites(store: liveTv, appState: appState, toasts: toasts, loc: loc)
+        }()
         playTask?.cancel()
         // Drop any previous presenter reference before starting a new session, so a
         // stuck presenter (onDismiss never fired — crash, hardware back, edge cases)
         // doesn't linger on the coordinator indefinitely.
-        presenter = nil
         vlcPresenter = nil
-        let useVLC = !forceNativeAVPlayer
-        let engine: VideoPlaybackEngine = useVLC ? .vlc : .native
         currentGeneration &+= 1
         let generation = currentGeneration
         playTask = Task { [self] in
@@ -81,61 +91,59 @@ final class VideoPlayerCoordinator {
                 // Never negotiate on a route about to be abandoned: a LAN probe
                 // in flight (bounded by its own timeout) decides the base.
                 await ServerRouteController.shared.awaitPendingProbe()
+                // Superseded while waiting for the probe: negotiate nothing —
+                // a stale negotiation would hold a channel's stream open while
+                // the newer one asks for it (a one-stream tuner refuses).
+                guard self.currentGeneration == generation else { return }
                 // The account's track choices, merged in while the stream
                 // negotiates (bounded) — the player reads the device's copy.
-                // VLC only: the native engine keeps the server's picks.
-                async let tracksSynced: Void = useVLC
-                    ? TrackPreferenceSync.pull(api: apiClient, userId: userId, store: TrackPreferenceStore(defaults: .standard))
-                    : ()
-                let info = try await apiClient.getPlaybackInfo(
-                    itemId: itemId, userId: userId, maxBitrate: bitrate, engine: engine,
-                    mediaSourceId: CardPlayTargetResolver.sourceToOpen(
-                        itemId: itemId, explicitSourceId: mediaSourceId, startTime: startTime
-                    )
+                async let tracksSynced: Void = TrackPreferenceSync.pull(
+                    api: apiClient, userId: userId, store: TrackPreferenceStore(defaults: .standard)
                 )
+                // In an unstructured task whose value is awaited, as iOS's
+                // `VideoPlayerView.negotiate` does: a second `play()` cancels
+                // this one, and a cancelled POST threw after the server had
+                // opened the session (a channel's live stream: +1 consumer for
+                // good). Let it land; the stale guards below release it.
+                let sourceToOpen = CardPlayTargetResolver.sourceToOpen(
+                    itemId: itemId, explicitSourceId: mediaSourceId, startTime: startTime
+                )
+                let info = try await Task {
+                    try await apiClient.getPlaybackInfo(
+                        itemId: itemId, userId: userId, maxBitrate: bitrate,
+                        mediaSourceId: sourceToOpen
+                    )
+                }.value
                 await tracksSynced
                 #if DEBUG
-                logger.info("tvOS play: engine=\(engine.rawValue), method=\(info.playMethod.rawValue), url=\(redactedURL(info.url))")
+                logger.info("tvOS play: method=\(info.playMethod.rawValue), url=\(redactedURL(info.url))")
                 #endif
-                if useVLC {
-                    let v = VLCStreamPresenter(
-                        itemId: itemId, title: title, startTime: startTime,
-                        previousEpisode: previousEpisode, nextEpisode: nextEpisode,
-                        episodeNavigator: episodeNavigator,
-                        apiClient: apiClient, userId: userId,
-                        autoPlayNext: autoPlayNextEpisode, maxBitrate: bitrate,
-                        imageBuilder: appState.imageBuilder, loc: loc,
-                        accountPreferences: UserPlaybackPreferences(configuration: appState.currentUser?.configuration),
-                        onDismiss: { [weak self] in
-                            guard let self, self.currentGeneration == generation else { return }
-                            self.vlcPresenter = nil
-                            self.playerDismissals &+= 1
-                        }
-                    )
-                    guard self.currentGeneration == generation else { return }
-                    v.onPlaybackStarted = onPlaybackStarted
-                    self.vlcPresenter = v
-                    v.present(info: info)
-                    return
-                }
-                let p = NativeVideoPresenter(
+                let v = VLCStreamPresenter(
                     itemId: itemId, title: title, startTime: startTime,
                     previousEpisode: previousEpisode, nextEpisode: nextEpisode,
                     episodeNavigator: episodeNavigator,
                     apiClient: apiClient, userId: userId,
-                    maxBitrate: bitrate, loc: loc,
-                    autoPlayNextEpisode: autoPlayNextEpisode,
-                    imageBuilder: appState.imageBuilder,
+                    autoPlayNext: autoPlayNextEpisode, maxBitrate: bitrate,
+                    imageBuilder: appState.imageBuilder, loc: loc,
+                    accountPreferences: UserPlaybackPreferences(configuration: appState.currentUser?.configuration),
+                    liveChannels: liveChannels,
+                    liveFavourites: liveFavourites,
                     onDismiss: { [weak self] in
                         guard let self, self.currentGeneration == generation else { return }
-                        self.presenter = nil
+                        self.vlcPresenter = nil
                         self.playerDismissals &+= 1
                     }
                 )
-                guard self.currentGeneration == generation else { return }
-                p.onPlaybackStarted = onPlaybackStarted
-                self.presenter = p
-                p.present(info: info)
+                guard self.currentGeneration == generation else {
+                    self.releaseSupersededNegotiation(info, apiClient: apiClient)
+                    return
+                }
+                v.onPlaybackStarted = onPlaybackStarted
+                // Re-asked if the present has to wait behind another
+                // player's: a newer `play()` wins (review M-1).
+                v.isStillWanted = { [weak self] in self?.currentGeneration == generation }
+                self.vlcPresenter = v
+                v.present(info: info)
             } catch {
                 // Surface the failure to the user. Without this, a thrown
                 // getPlaybackInfo (no playable media, server 500, network drop,
@@ -145,9 +153,20 @@ final class VideoPlayerCoordinator {
                 // there's no SwiftUI error surface here; present a native alert.
                 logger.error("tvOS playback error: \(error.localizedDescription)")
                 guard self.currentGeneration == generation else { return }
+                self.playbackFailures &+= 1
                 self.presentPlaybackError(loc.userFacingMessage(for: error))
             }
         }
+    }
+
+    /// A newer `play()` superseded this one after its negotiation landed: the
+    /// info was never handed to a presenter (so no reporter will ever stop
+    /// it), and this is its only release — iOS's `abandonNegotiation`. A
+    /// channel's live stream is closed (a one-stream tuner would refuse the
+    /// next channel otherwise); a film's encoding nobody watches is stopped.
+    private func releaseSupersededNegotiation(_ info: PlaybackInfo, apiClient: any PlaybackAPI) {
+        logger.notice("tvOS play: superseded during negotiation — session released")
+        PlayerPresentation.releaseServerSession(info, client: apiClient)
     }
 
     /// Presents a native error alert from the top-most view controller. Used by

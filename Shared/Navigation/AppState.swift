@@ -307,8 +307,12 @@ final class AppState {
     /// flips to `false` on an explicit successful fetch that says so, or on
     /// logout.
     func refreshCurrentUser() async {
+        currentUserRefreshesInFlight += 1
         // Fires on every exit, the signed-out early return below included.
-        defer { onCurrentUserRefreshed() }
+        defer {
+            currentUserRefreshesInFlight -= 1
+            onCurrentUserRefreshed()
+        }
         // Single hook covering all three session-establishing paths (login,
         // user switch, restore): hand the session to the widget / Top Shelf
         // extensions via the App Group.
@@ -352,6 +356,51 @@ final class AppState {
         } catch {
             // Network blip — keep last-known values.
         }
+    }
+
+    /// How many `refreshCurrentUser` calls are out (launch, foreground, socket
+    /// frame, `ensureCurrentUserKnown`). Not observed: nothing draws it.
+    @ObservationIgnored private var currentUserRefreshesInFlight = 0
+    /// The re-ask `ensureCurrentUserKnown` started, until it ends — set in the
+    /// same turn as the guard, so two callers of one turn start one request.
+    @ObservationIgnored private var currentUserRecovery: Task<Void, Never>?
+
+    /// Re-asks the account — and the server's info — when the session has none:
+    /// `restoreSession`'s one refresh failed with the server down at launch,
+    /// and nothing re-ran it short of a background / foreground cycle, so the
+    /// avatar stayed « ? » after the server came back (sweep D-2). The ONE
+    /// owner of that recovery: the screens call it once a load of theirs got
+    /// an answer (Home, the library rubriques, Collections / Playlists — their
+    /// « Réessayer », their pulls and their automatic loads alike). A no-op
+    /// when the account is known, signed out, or a refresh is already out;
+    /// `refreshCurrentUser` keeps its stale-answer guard. Its own task: a
+    /// pull-to-refresh's is cancelled by SwiftUI almost at once. Returned for
+    /// tests only.
+    @discardableResult
+    func ensureCurrentUserKnown() -> Task<Void, Never>? {
+        guard Self.needsCurrentUserRecovery(
+            signedIn: isAuthenticated && currentUserId != nil,
+            userKnown: currentUser != nil,
+            refreshInFlight: currentUserRefreshesInFlight > 0 || currentUserRecovery != nil
+        ) else { return nil }
+        // The launch fetches it beside the user and lost it the same way.
+        let needsServerInfo = serverInfo == nil
+        let serverId = activeServerId
+        let task = Task { [weak self] in
+            guard let self else { return }
+            defer { self.currentUserRecovery = nil }
+            async let info = needsServerInfo ? try? self.apiClient.fetchServerInfo() : nil
+            await self.refreshCurrentUser()
+            // Not another server's answer (a switch nils it, then refills it).
+            if let info = await info, self.serverInfo == nil, self.activeServerId == serverId { self.serverInfo = info }
+        }
+        currentUserRecovery = task
+        return task
+    }
+
+    /// Pure reading of `ensureCurrentUserKnown`'s guard.
+    nonisolated static func needsCurrentUserRecovery(signedIn: Bool, userKnown: Bool, refreshInFlight: Bool) -> Bool {
+        signedIn && !userKnown && !refreshInFlight
     }
 
     /// What a return to `.active` owes the session.
@@ -1132,6 +1181,7 @@ final class AppState {
         // that library's queries on the device.
         SearchHistoryStore.clearServer(serverId: entry.id)
         AccountSettingsStore.removeServer(serverId: entry.id, defaults: settingsDefaults)
+        LiveTvCapMemory.forgetServer(entry.id, defaults: settingsDefaults)
         // So does its Home snapshot (`HomeSnapshot`): the cached rails of a
         // library nothing can sign into any more.
         HomeSnapshotStore.standard.clear(serverId: entry.id)
@@ -1324,9 +1374,11 @@ final class AppState {
     }
 
     /// Everything that followed an account leaving this device for good: its
-    /// settings snapshot, its search history, and — through the hook — its code.
+    /// settings snapshot, its last known server cap, its search history, and —
+    /// through the hook — its code.
     private func forgetAccountData(_ key: String) {
         AccountSettingsStore.remove(accountKey: key, defaults: settingsDefaults)
+        LiveTvCapMemory.forget(key, defaults: settingsDefaults)
         SearchHistoryStore.clear(serverId: key)
         onAccountForgotten(key)
     }

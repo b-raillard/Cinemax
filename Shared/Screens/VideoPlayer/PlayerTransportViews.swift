@@ -326,6 +326,29 @@ struct SideColumnReach: Equatable {
     }
 }
 
+/// The live player's « EN DIRECT » badge: a capsule label with padding of
+/// its own (a bare `UILabel` draws its text edge to edge). Not hit-testable,
+/// as every `UILabel`: a tap on it falls through to the video like one on
+/// the HUD's empty area.
+final class LiveBadgeLabel: UILabel {
+    private let insets = UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9)
+
+    override var intrinsicContentSize: CGSize {
+        let size = super.intrinsicContentSize
+        return CGSize(width: size.width + insets.left + insets.right,
+                      height: size.height + insets.top + insets.bottom)
+    }
+
+    override func drawText(in rect: CGRect) {
+        super.drawText(in: rect.inset(by: insets))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.height / 2
+    }
+}
+
 /// HUD container that lets taps on its own (scrim/empty) area fall through to
 /// the video view beneath — which hosts the tap recognizer. Taps that land on
 /// an actual control (button / slider / chapter strip) are returned normally,
@@ -362,7 +385,8 @@ final class TVOptionPanel: UIView {
         let title: String
         let isSelected: Bool
         /// SF Symbol drawn at the row's TRAILING edge — a property of the option
-        /// itself (the TrueHD « muet sur Apple » tag), independent of selection.
+        /// itself, independent of selection. (Its one user, the TrueHD « muet
+        /// sur Apple » tag, went away on 2026-11-30: TrueHD now plays.)
         var badgeSymbol: String? = nil
         let action: () -> Void
     }
@@ -502,9 +526,10 @@ final class TVOptionPanel: UIView {
         button.configuration = cfg
         if let symbol = option.badgeSymbol {
             // Trailing, NOT the leading image slot: that slot is the selection
-            // mark, and a silent track can be the one currently selected.
-            // Decorative — the row's accessibility label already carries the
-            // suffix text that says the same thing.
+            // mark, and a badged option can be the one currently selected.
+            // Decorative: whoever adds a badge must also put its meaning in the
+            // option's title, which is the row's accessibility label (the
+            // TrueHD tag did; no option carries a badge since 2026-11-30).
             let badge = UIImageView(image: UIImage(
                 systemName: symbol,
                 withConfiguration: UIImage.SymbolConfiguration(textStyle: .body)

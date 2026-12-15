@@ -14,15 +14,15 @@ struct PlaybackSnapshot: Sendable, Equatable {
         case proxy
     }
 
-    let engine: String          // "vlc" | "native"
+    let engine: String          // "vlc" (the only engine; "native" in reports from older builds)
     let playMethod: String      // `PlayMethod.rawValue`
     let container: String?      // server-reported source container (DirectPlay/DirectStream only)
-    let route: Route?           // VLC only — the AVPlayer path has no loopback proxy
+    let route: Route?           // direct, or through the loopback proxy
     let openedAt: Date
 }
 
-/// Process-lifetime holder of the last `PlaybackSnapshot`. Written by the two
-/// presenters at the point they hand a URL to their engine (every fresh open,
+/// Process-lifetime holder of the last `PlaybackSnapshot`. Written by the
+/// player at the point it hands a URL to its engine (every fresh open,
 /// retry, episode swap and wake re-resolve), read by the export.
 @MainActor
 enum PlaybackDiagnostics {

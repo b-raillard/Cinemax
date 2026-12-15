@@ -701,6 +701,8 @@ final class HomeViewModel {
             return
         }
         loadFailure = nil
+        // The server answered: the account too, if the launch never got it.
+        if anySucceeded { appState.ensureCurrentUserKnown() }
 
         // Progressive render: the hero + rails are ready, so drop the skeleton
         // now. Genre rows, active sessions, and the episode-nav maps keep filling

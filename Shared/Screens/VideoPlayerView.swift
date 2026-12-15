@@ -12,7 +12,6 @@ struct VideoPlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(SettingsKey.autoPlayNextEpisode) private var autoPlayNextEpisode: Bool = SettingsKey.Default.autoPlayNextEpisode
     @AppStorage(SettingsKey.render4K) private var render4K: Bool = SettingsKey.Default.render4K
-    @AppStorage(SettingsKey.forceNativeAVPlayer) private var forceNativeAVPlayer: Bool = SettingsKey.Default.forceNativeAVPlayer
 
     let itemId: String
     let title: String
@@ -26,19 +25,31 @@ struct VideoPlayerView: View {
     /// Handed to the presenter: runs once, when playback has really started
     /// here (`PlayLink.onStart`, « Reprendre ici »).
     var onPlaybackStarted: (@MainActor () -> Void)?
+    /// A live TV channel's list, re-fetched on demand — `nil` for anything
+    /// else.
+    var liveChannels: LiveChannelProvider?
 
     #if os(iOS)
-    @State private var presenter: NativeVideoPresenter?
-    // VLC presenter for the online stream path.
+    /// The player — VLC is the only online engine.
     @State private var vlcStreamPresenter: VLCStreamPresenter?
     @State private var didPresent = false
     /// Bumped by Retry so the negotiation re-runs through `.task(id:)`, which
     /// SwiftUI cancels when the cover closes — an unstructured `Task` would
     /// outlive the ✕ and present a player over whatever is on screen by then.
     @State private var attempt = 0
+    /// Whether this shell is still on screen — a present that waits behind
+    /// another player's (`PlayerPresentation`) re-asks it, so a shell closed
+    /// with ✕ meanwhile gets no player (review M-1).
+    @State private var presence = ShellPresence()
     /// Optional on purpose: a presentation that re-injects its environment by
     /// hand and forgets this one must cost a rating request, never a crash.
     @Environment(ReviewPromptTracker.self) private var reviewPrompt: ReviewPromptTracker?
+    /// A channel's star in the player goes through the ONE favourites owner
+    /// (`LiveTvStore.favourites`). Optional on purpose, like `reviewPrompt`: a
+    /// host that re-injects its environment by hand and forgets them costs the
+    /// star, never a crash.
+    @Environment(LiveTvStore.self) private var liveTv: LiveTvStore?
+    @Environment(ToastCenter.self) private var toasts: ToastCenter?
     #endif
 
     @State private var errorMessage: String?
@@ -56,7 +67,7 @@ struct VideoPlayerView: View {
             Color.black.ignoresSafeArea()
 
             #if os(iOS)
-            // iOS: present AVPlayerViewController full-screen modally
+            // iOS: a loading shell; the VLC player is presented over it.
             if let error = errorMessage {
                 iOSErrorView(error: error)
             } else {
@@ -92,11 +103,9 @@ struct VideoPlayerView: View {
         #if os(iOS)
         .overlay(alignment: .topTrailing) {
             // Escape hatch, not a feature: this loading shell is normally
-            // covered by the presented player within a beat, but on the
-            // opt-in native-AVPlayer path, starting PiP makes
-            // `PlayerHostingVC.shouldFireOnDismiss` return `false` — `dismiss()`
-            // is never called, and this `fullScreenCover` shell (no toolbar,
-            // no swipe) is what the user is left looking at. Shown whenever
+            // covered by the presented player within a beat; if it ever is not
+            // (a negotiation that hangs), this `fullScreenCover` shell (no
+            // toolbar, no swipe) must still have a way out. Shown whenever
             // there's no error to keep it unobtrusive rather than reasoning
             // about which loading moment is "the stuck one".
             if errorMessage == nil {
@@ -107,7 +116,11 @@ struct VideoPlayerView: View {
         .toolbar(.hidden, for: .tabBar)
         // A player opening cancels a rating request still waiting out its
         // 1 s delay — see `ReviewPromptTracker.playerDidOpen`.
-        .onAppear { reviewPrompt?.playerDidOpen() }
+        .onAppear {
+            presence.isOnScreen = true
+            reviewPrompt?.playerDidOpen()
+        }
+        .onDisappear { presence.isOnScreen = false }
         .task(id: attempt) { await startIOSPlayback() }
         #endif
     }
@@ -115,6 +128,12 @@ struct VideoPlayerView: View {
     // MARK: - iOS Playback
 
     #if os(iOS)
+    /// The star of a channel opened with its list; `nil` for anything else.
+    private var liveFavourites: LivePlayerFavourites? {
+        guard liveChannels != nil, let liveTv, let toasts else { return nil }
+        return LivePlayerFavourites(store: liveTv, appState: appState, toasts: toasts, loc: loc)
+    }
+
     private func startIOSPlayback() async {
         guard !didPresent else { return }
         guard let userId = appState.currentUserId else {
@@ -124,68 +143,42 @@ struct VideoPlayerView: View {
 
         do {
             let bitrate = render4K ? 120_000_000 : 20_000_000
-            let info: PlaybackInfo
-            if !forceNativeAVPlayer {
-                // Default online path: VLC DirectPlays the raw file (no server
-                // transcode → no freeze, 4K/HEVC/Dolby Vision preserved).
-                // The account's track choices (VLC only — the native engine
-                // keeps the server's picks), merged in while the stream
-                // negotiates, bounded; after the LAN probe, like `negotiate`, so
-                // it never dials a route about to be dropped.
-                let api = appState.apiClient
-                await ServerRouteController.shared.awaitPendingProbe()
-                async let tracksSynced: Void = TrackPreferenceSync.pull(
-                    api: api, userId: userId, store: TrackPreferenceStore(defaults: .standard)
-                )
-                let vlcInfo = try await negotiate(userId: userId, bitrate: bitrate, engine: .vlc)
-                await tracksSynced
-                guard !Task.isCancelled else {
-                    abandonNegotiation(vlcInfo)
-                    return
-                }
-                #if DEBUG
-                logger.info("iOS play: engine=vlc, method=\(vlcInfo.playMethod.rawValue), url=\(redactedURL(vlcInfo.url))")
-                #endif
-                let v = VLCStreamPresenter(
-                    itemId: itemId, title: title, startTime: startTime,
-                    previousEpisode: previousEpisode, nextEpisode: nextEpisode,
-                    episodeNavigator: episodeNavigator,
-                    apiClient: appState.apiClient, userId: userId,
-                    autoPlayNext: autoPlayNextEpisode, maxBitrate: bitrate,
-                    imageBuilder: appState.imageBuilder, loc: loc,
-                    accountPreferences: UserPlaybackPreferences(configuration: appState.currentUser?.configuration),
-                    onDismiss: { reviewPrompt?.playerDidClose(); dismiss() }
-                )
-                v.onPlaybackStarted = onPlaybackStarted
-                vlcStreamPresenter = v
-                didPresent = true
-                v.present(info: vlcInfo)
+            // VLC DirectPlays the raw file (no server transcode → no freeze,
+            // 4K/HEVC/Dolby Vision preserved). The account's track choices,
+            // merged in while the stream negotiates, bounded; after the LAN
+            // probe, like `negotiate`, so it never dials a route about to be
+            // dropped.
+            let api = appState.apiClient
+            await ServerRouteController.shared.awaitPendingProbe()
+            async let tracksSynced: Void = TrackPreferenceSync.pull(
+                api: api, userId: userId, store: TrackPreferenceStore(defaults: .standard)
+            )
+            let info = try await negotiate(userId: userId, bitrate: bitrate)
+            await tracksSynced
+            guard !Task.isCancelled else {
+                abandonNegotiation(info)
                 return
-            } else {
-                info = try await negotiate(userId: userId, bitrate: bitrate, engine: .native)
-                guard !Task.isCancelled else {
-                    abandonNegotiation(info)
-                    return
-                }
-                #if DEBUG
-                logger.info("iOS play: engine=native, method=\(info.playMethod.rawValue), url=\(redactedURL(info.url))")
-                #endif
             }
-
-            let p = NativeVideoPresenter(
+            #if DEBUG
+            logger.info("iOS play: method=\(info.playMethod.rawValue), url=\(redactedURL(info.url))")
+            #endif
+            let v = VLCStreamPresenter(
                 itemId: itemId, title: title, startTime: startTime,
                 previousEpisode: previousEpisode, nextEpisode: nextEpisode,
                 episodeNavigator: episodeNavigator,
                 apiClient: appState.apiClient, userId: userId,
-                maxBitrate: bitrate, loc: loc,
-                autoPlayNextEpisode: autoPlayNextEpisode,
-                imageBuilder: appState.imageBuilder,
-                onDismiss: { reviewPrompt?.playerDidClose(); dismiss() }
+                autoPlayNext: autoPlayNextEpisode, maxBitrate: bitrate,
+                imageBuilder: appState.imageBuilder, loc: loc,
+                accountPreferences: UserPlaybackPreferences(configuration: appState.currentUser?.configuration),
+                liveChannels: liveChannels,
+                liveFavourites: liveFavourites,
+                onDismiss: { closeShell() }
             )
-            p.onPlaybackStarted = onPlaybackStarted
-            presenter = p
+            v.onPlaybackStarted = onPlaybackStarted
+            v.isStillWanted = { [presence] in presence.isOnScreen }
+            vlcStreamPresenter = v
             didPresent = true
-            p.present(info: info)
+            v.present(info: info)
         } catch {
             // Closed while negotiating: there is no screen left to show it on.
             guard !Task.isCancelled else { return }
@@ -194,13 +187,23 @@ struct VideoPlayerView: View {
         }
     }
 
+    /// The player went away: close this shell. A player closed because a NEW
+    /// playback replaced it (`PlayerPresentation.isReplacingPlayer`) does not
+    /// count as « a player was closed » for the rating request — that runs
+    /// after the new shell's `playerDidOpen`, and would raise the request
+    /// over the new player (review M-2).
+    private func closeShell() {
+        if !PlayerPresentation.isReplacingPlayer { reviewPrompt?.playerDidClose() }
+        dismiss()
+    }
+
     /// `getPlaybackInfo`, run to completion even when this shell's `.task` is
     /// cancelled (✕, swipe): awaiting an unstructured task's value does not
     /// forward the cancellation. Cancelled mid-POST, the request itself threw
     /// `URLError.cancelled` while the server had already opened the session —
     /// a live stream or transcode nobody would ever close (review of 3619595).
     /// Finishing it hands `abandonNegotiation` the ids to release.
-    private func negotiate(userId: String, bitrate: Int, engine: VideoPlaybackEngine) async throws -> PlaybackInfo {
+    private func negotiate(userId: String, bitrate: Int) async throws -> PlaybackInfo {
         let api = appState.apiClient
         let itemId = itemId
         // A resume opens the source that owns the position (M2-15).
@@ -212,7 +215,7 @@ struct VideoPlayerView: View {
             // by its own timeout): never negotiate on a route about to change.
             await ServerRouteController.shared.awaitPendingProbe()
             return try await api.getPlaybackInfo(
-                itemId: itemId, userId: userId, maxBitrate: bitrate, engine: engine,
+                itemId: itemId, userId: userId, maxBitrate: bitrate,
                 mediaSourceId: mediaSourceId
             )
         }.value
@@ -291,3 +294,12 @@ struct VideoPlayerView: View {
     }
     #endif
 }
+
+#if os(iOS)
+/// `VideoPlayerView.presence`: a reference, so the presenter's
+/// `isStillWanted` reads the shell's CURRENT state, not a copy.
+@MainActor
+private final class ShellPresence {
+    var isOnScreen = true
+}
+#endif

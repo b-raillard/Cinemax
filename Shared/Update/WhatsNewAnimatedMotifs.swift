@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The four 2.6.0 motifs and the two 2.8.0 ones, which MOVE: drawn on the same
-/// 100 × 100 grid and in the same ink as `MotifCanvas`, from the approved
-/// mockups' SVG (« Nouveautés 2.6.0 », « Nouveautés 2.8.0 »), each looping
+/// The four 2.6.0 motifs, the two 2.8.0 ones and the two 2.9.0 ones, which
+/// MOVE: drawn on the same 100 × 100 grid and in the same ink as `MotifCanvas`,
+/// from the approved mockups' SVG (« Nouveautés 2.6.0 », « Nouveautés 2.8.0 »,
+/// « Illustrations Quoi de neuf 2.9 » variants B), each looping
 /// its own small story. With Motion Effects off or Reduce Motion they
 /// rest on the static drawing (`MotifMotion` at `nil`). The halo is drawn
 /// around them by `WhatsNewIllustrationView`, like every motif.
@@ -177,6 +178,49 @@ enum MotifMotion {
                         scale: ease(p, [(0, 0.6), (0.52, 0.6), (0.60, 1.06), (0.66, 1), (0.74, 0.9), (0.80, 1), (1, 1)])))
     }
 
+    // MARK: « La barre » (2.9.0) — 4 s, ease-in-out, delay -2.4 s
+
+    /// Two tabs of the bar (Films, Séries) slide together and fade, the
+    /// accent « Bibliothèque » tab appears, then the freed slot.
+    struct Hub: Equatable {
+        var left = Layer()
+        var right = Layer()
+        var merged = Layer()
+        var ghost = Layer()
+    }
+
+    static let hubPeriod: Double = 4
+    /// The CSS `animation-delay: -2.4s`: the loop starts 2.4 s in, merged.
+    static let hubLead: Double = 2.4
+
+    static func hub(at elapsed: Double?) -> Hub {
+        guard let elapsed else { return Hub() }
+        let p = phase(elapsed + hubLead, period: hubPeriod)
+        let apart: (Double) -> [(Double, Double)] = { x in [(0, x), (0.18, x), (0.40, 0), (1, 0)] }
+        let fadeOut: [(Double, Double)] = [(0, 1), (0.18, 1), (0.40, 0), (1, 0)]
+        return Hub(
+            left: Layer(opacity: easeInOut(p, fadeOut), dx: easeInOut(p, apart(-7))),
+            right: Layer(opacity: easeInOut(p, fadeOut), dx: easeInOut(p, apart(17))),
+            merged: Layer(opacity: easeInOut(p, [(0, 0), (0.34, 0), (0.46, 1), (1, 1)])),
+            ghost: Layer(opacity: easeInOut(p, [(0, 0), (0.46, 0), (0.60, 1), (1, 1)])))
+    }
+
+    // MARK: « Le nouvel onglet » (2.9.0) — 3.6 s, cubic-bezier(.3,1.4,.5,1), delay -1.6 s
+
+    static let dropPeriod: Double = 3.6
+    static let dropLead: Double = 1.6
+    private static let dropEase = DuoFoldTimeline.bezier(0.3, 1.4, 0.5, 1)
+
+    /// The « TV » tab falling into its slot; it overshoots a little (the
+    /// curve's 1.4), its opacity held within 0…1.
+    static func drop(at elapsed: Double?) -> Layer {
+        guard let elapsed else { return Layer() }
+        let p = phase(elapsed + dropLead, period: dropPeriod)
+        let opacity = DuoFoldTimeline.value(p, [(0, 0), (0.15, 0), (0.38, 1), (1, 1)], dropEase)
+        return Layer(opacity: min(1, max(0, opacity)),
+                     dy: DuoFoldTimeline.value(p, [(0, -22), (0.15, -22), (0.38, 0), (1, 0)], dropEase))
+    }
+
     // MARK: Clock
 
     /// Where `time` falls in a loop of `period` seconds, 0 ..< 1.
@@ -213,6 +257,8 @@ private struct MotifMotionDrawing {
         case .episodeQuality: quality(MotifMotion.tags(at: elapsed), &ctx)
         case .rememberedTracks: tracks(MotifMotion.tracks(at: elapsed), &ctx)
         case .requestFiche: fiche(MotifMotion.fiche(at: elapsed), &ctx)
+        case .libraryHub: hub(MotifMotion.hub(at: elapsed), &ctx)
+        case .liveTvTab: drop(MotifMotion.drop(at: elapsed), &ctx)
         default: break
         }
     }
@@ -342,6 +388,58 @@ private struct MotifMotionDrawing {
         let mark: Color
         let markOpacity: Double
         let width: CGFloat
+    }
+
+    /// The mock-up's `translate(50 50) scale(1.13) translate(-50 -50)`
+    /// around both 2.9.0 bars: they are drawn at 1.13 about the centre.
+    private func barScaled(_ ctx: inout GraphicsContext, _ body: (inout GraphicsContext) -> Void) {
+        var g = ctx
+        g.translateBy(x: 50, y: 50)
+        g.scaleBy(x: 1.13, y: 1.13)
+        g.translateBy(x: -50, y: -50)
+        body(&g)
+    }
+
+    /// « La barre »: a tab bar whose two middle tabs merge into the accent
+    /// « Bibliothèque » tab, and the slot they free, outlined in dashes.
+    private func hub(_ pose: MotifMotion.Hub, _ ctx: inout GraphicsContext) {
+        barScaled(&ctx) { g in
+            rect(&g, box(6, 37, 88, 26), 13, ink.tile)
+            dot(&g, 17.5, 50, 4.4, ink.tileHigh)
+            for pill in [pose.left, pose.right] {
+                layer(&g, pill, around: CGPoint(x: 36, y: 50)) { h in
+                    rect(&h, box(30, 45, 12, 10), 5, ink.tileHigh)
+                }
+            }
+            layer(&g, pose.merged, around: CGPoint(x: 40, y: 50)) { h in
+                rect(&h, box(28, 44, 24, 12), 6, ink.accent)
+                rect(&h, box(35.6, 46.6, 1.9, 6.8), 0.9, ink.onAccent)
+                rect(&h, box(39, 47.8, 1.9, 5.6), 0.9, ink.onAccent)
+                rect(&h, box(42.4, 46.6, 1.9, 6.8), 0.9, ink.onAccent)
+            }
+            layer(&g, pose.ghost, around: CGPoint(x: 62.3, y: 50)) { h in
+                h.stroke(Path(roundedRect: box(56.8, 44.8, 11, 10.4), cornerRadius: 5.2),
+                         with: .color(ink.accent), style: StrokeStyle(lineWidth: 1.6, dash: [3, 2.4]))
+            }
+            dot(&g, 75, 50, 4.4, ink.tileHigh)
+            dot(&g, 86, 50, 4.4, ink.tileHigh)
+        }
+    }
+
+    /// « Le nouvel onglet »: the accent « TV » tab, a small screen on its
+    /// stand, drops into the bar between the library tab and the last one.
+    private func drop(_ tab: MotifMotion.Layer, _ ctx: inout GraphicsContext) {
+        barScaled(&ctx) { g in
+            rect(&g, box(6, 37, 88, 26), 13, ink.tile)
+            dot(&g, 19, 50, 5, ink.tileHigh)
+            rect(&g, box(28, 44, 22, 12), 6, ink.tileHigh)
+            layer(&g, tab, around: CGPoint(x: 63, y: 50)) { h in
+                rect(&h, box(54, 43, 18, 14), 7, ink.accent)
+                rect(&h, box(58.6, 46.8, 8.8, 5.6), 1.4, ink.onAccent)
+                rect(&h, box(61, 53.2, 4, 1.2), 0.6, ink.onAccent)
+            }
+            dot(&g, 82, 50, 5, ink.tileHigh)
+        }
     }
 
     // MARK: Primitives

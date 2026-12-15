@@ -106,6 +106,12 @@ enum PlaybackEndPolicy {
     ///   - isAdaptiveStream: the media is an HLS playlist (forced transcode).
     ///   - engineStopped: the engine is in a terminal state. Always true for a
     ///     `.stopped` event; a `.recheck` passes the engine's state at that time.
+    ///   - isLive: a live TV channel. It has no end, so a stop is never `.ended`:
+    ///     libVLC reports a length that GROWS with the live HLS playlist, which
+    ///     makes "near the end" true at every instant (and a length of 0 says
+    ///     nothing either way). An opened live stream that stops is an upstream
+    ///     death — `.unexpectedStop`; the teardown, swap and never-opened
+    ///     guards above still apply unchanged.
     static func decide(
         isTearingDown: Bool,
         secondsSincePlayStart: TimeInterval?,
@@ -113,7 +119,8 @@ enum PlaybackEndPolicy {
         lengthMs: Int64,
         mediaConfirmedOpen: Bool,
         isAdaptiveStream: Bool = false,
-        engineStopped: Bool = true
+        engineStopped: Bool = true,
+        isLive: Bool = false
     ) -> PlaybackEndDecision {
         // Teardown is owned elsewhere, and an engine that is opening or playing
         // again has not stopped, whatever the event that got us here said.
@@ -131,6 +138,9 @@ enum PlaybackEndPolicy {
         }
         // Media swaps must stay silent.
         guard secondsSincePlayStart > minPlayDuration else { return .ignore }
+        // A live stream never ends (see `isLive`): no length test, whatever
+        // length libVLC reports.
+        if isLive { return mediaConfirmedOpen ? .unexpectedStop : .ignore }
         // Without a runtime we cannot call an arrest premature — say nothing
         // rather than guess. This also covers a non-HLS stream that never
         // opened, whose recovery belongs to the open watchdog.

@@ -423,6 +423,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
     func startTask(id: String) async throws {
         if shouldThrow { throw stubbedError }
+        recordLock.withLock { startedTaskIds.append(id) }
     }
     func stopTask(id: String) async throws {
         if shouldThrow { throw stubbedError }
@@ -471,6 +472,221 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
     func revokeApiKey(key: String) async throws {
         if shouldThrow { throw stubbedError }
+    }
+
+    // MARK: - Live TV (channels, programmes)
+
+    var stubbedLiveChannels: [LiveChannel] = []
+    /// Thrown by `getLiveTvChannels` when set (the other calls are unaffected).
+    var liveChannelsError: Error?
+    private(set) var liveChannelsCallCount = 0
+    var stubbedAiringPrograms: [LiveProgramme] = []
+    var airingProgramsError: Error?
+    private(set) var airingProgramsCallCount = 0
+
+    /// Runs inside every `getLiveTvChannels`, after it is counted and before it
+    /// answers, so a test can hold the read open with a `TestLatch`.
+    var onGetLiveTvChannels: (@Sendable () async -> Void)?
+
+    /// Honours cancellation like a real request (NSURLErrorDomain -999), on
+    /// entry and once the held read lets go: a read made from a cancelled
+    /// task must fail here as it does against a server.
+    func getLiveTvChannels(userId: String) async throws -> [LiveChannel] {
+        let hook = recordLock.withLock {
+            liveChannelsCallCount += 1
+            return onGetLiveTvChannels
+        }
+        try Task.checkCancellation()
+        if let hook { await hook() }
+        try Task.checkCancellation()
+        return try recordLock.withLock {
+            if let liveChannelsError { throw liveChannelsError }
+            return stubbedLiveChannels
+        }
+    }
+    /// Every `invalidateLiveTvChannels` call (the mock caches nothing).
+    private(set) var liveChannelsInvalidationCount = 0
+    /// Runs inside every `invalidateLiveTvChannels`, after it is counted.
+    var onInvalidateLiveTvChannels: (@Sendable () -> Void)?
+
+    func invalidateLiveTvChannels() {
+        let hook = recordLock.withLock {
+            liveChannelsInvalidationCount += 1
+            return onInvalidateLiveTvChannels
+        }
+        hook?()
+    }
+    /// Honours cancellation like a real request (see `getLiveTvChannels`).
+    func getAiringPrograms(userId: String) async throws -> [LiveProgramme] {
+        recordLock.withLock { airingProgramsCallCount += 1 }
+        try Task.checkCancellation()
+        return try recordLock.withLock {
+            if let airingProgramsError { throw airingProgramsError }
+            return stubbedAiringPrograms
+        }
+    }
+
+    var stubbedChannelPrograms: [LiveProgramme] = []
+    var channelProgramsError: Error?
+    /// Every `getChannelPrograms` call, in order: the channel and the `until` asked.
+    private(set) var channelProgramsRequests: [(channelId: String, until: Date)] = []
+
+    func getChannelPrograms(channelId: String, userId: String, until: Date) async throws -> [LiveProgramme] {
+        try recordLock.withLock {
+            channelProgramsRequests.append((channelId, until))
+            if let channelProgramsError { throw channelProgramsError }
+            return stubbedChannelPrograms
+        }
+    }
+
+    // MARK: - Admin Live TV sources
+
+    var stubbedLiveTvSources: [LiveTvSource] = []
+    /// Thrown by `addLiveTvM3USource` only (the list itself still loads).
+    var addLiveTvSourceError: Error?
+    private(set) var addedLiveTvSources: [(url: String, name: String?, tunerCount: Int)] = []
+    /// When set, `addLiveTvM3USource` records the add, then suspends here.
+    var addLiveTvSourceGate: TestLatch?
+    /// When set, `addLiveTvXmltvGuide` records the add, then suspends here.
+    var addLiveTvGuideGate: TestLatch?
+    private(set) var removedLiveTvSourceIds: [String] = []
+    private(set) var startedTaskIds: [String] = []
+
+    /// Per-call scripting of `getLiveTvSources` (0-based call index): call N
+    /// suspends on `liveTvSourcesGates[N]` when set, then throws
+    /// `liveTvSourcesErrors[N]` when set — two overlapping loads, held open.
+    var liveTvSourcesGates: [Int: TestLatch] = [:]
+    var liveTvSourcesErrors: [Int: Error] = [:]
+    private(set) var liveTvSourcesCallCount = 0
+
+    func getLiveTvSources() async throws -> [LiveTvSource] {
+        if shouldThrow { throw stubbedError }
+        let (gate, error): (TestLatch?, Error?) = recordLock.withLock {
+            let index = liveTvSourcesCallCount
+            liveTvSourcesCallCount += 1
+            return (liveTvSourcesGates[index], liveTvSourcesErrors[index])
+        }
+        if let gate { await gate.wait() }
+        if let error { throw error }
+        return recordLock.withLock { stubbedLiveTvSources }
+    }
+    /// The ids `addLiveTvM3USource` answered, in order (the server's POST answer).
+    private(set) var createdLiveTvSourceIds: [String] = []
+    /// When set, `addLiveTvM3USource` saves the source but answers no id.
+    var addLiveTvSourceAnswersNoId = false
+    /// Thrown by `removeLiveTvSource` only.
+    var removeLiveTvSourceError: Error?
+
+    @discardableResult
+    func addLiveTvM3USource(url: String, name: String?, tunerCount: Int) async throws -> String? {
+        if shouldThrow { throw stubbedError }
+        if let addLiveTvSourceError { throw addLiveTvSourceError }
+        let answered: String? = recordLock.withLock {
+            let id = UUID().uuidString
+            addedLiveTvSources.append((url, name, tunerCount))
+            stubbedLiveTvSources.append(LiveTvSource(
+                id: id, kind: .m3u, url: url, friendlyName: name, tunerCount: tunerCount
+            ))
+            guard !addLiveTvSourceAnswersNoId else { return nil }
+            createdLiveTvSourceIds.append(id)
+            return id
+        }
+        if let addLiveTvSourceGate { await addLiveTvSourceGate.wait() }
+        return answered
+    }
+    func removeLiveTvSource(id: String) async throws {
+        if shouldThrow { throw stubbedError }
+        if let removeLiveTvSourceError { throw removeLiveTvSourceError }
+        recordLock.withLock {
+            removedLiveTvSourceIds.append(id)
+            stubbedLiveTvSources.removeAll { $0.id == id }
+        }
+    }
+
+    // MARK: - Admin Live TV guides
+
+    var stubbedLiveTvGuides: [LiveTvGuide] = []
+    /// Thrown by `getLiveTvGuides` only (the sources still load).
+    var liveTvGuidesError: Error?
+    /// Thrown by `addLiveTvXmltvGuide` only.
+    var addLiveTvGuideError: Error?
+    /// Answered by `getLiveTvGuideChannels`; thrown instead when set.
+    var stubbedGuideChannels = LiveTvGuideChannels(tunerChannels: [], guideChannels: [], mappedTunerChannelIds: [])
+    var guideChannelsError: Error?
+    /// Tuner channel ids whose link POST fails.
+    var failingGuideLinkTunerIds: Set<String> = []
+    private(set) var addedLiveTvGuideURLs: [String] = []
+    private(set) var removedLiveTvGuideIds: [String] = []
+    private(set) var linkedGuideChannels: [(guideId: String, tunerChannelId: String, guideChannelId: String)] = []
+    /// Every `getLiveTvGuideChannels` call (the mapping-options read), by guide id.
+    private(set) var guideChannelsReadIds: [String] = []
+    /// Guide ids whose mapping-options read throws `stubbedError`.
+    var unreadableGuideIds: Set<String> = []
+    /// `getScheduledTask` answers these in order, then repeats the last one.
+    var stubbedTaskReads: [TaskInfo] = []
+    private(set) var scheduledTaskReadCount = 0
+    private(set) var liveTvGuideInvalidationCount = 0
+
+    func getLiveTvGuides() async throws -> [LiveTvGuide] {
+        if shouldThrow { throw stubbedError }
+        return try recordLock.withLock {
+            if let liveTvGuidesError { throw liveTvGuidesError }
+            return stubbedLiveTvGuides
+        }
+    }
+    func addLiveTvXmltvGuide(url: String) async throws -> LiveTvGuide {
+        if shouldThrow { throw stubbedError }
+        if let addLiveTvGuideError { throw addLiveTvGuideError }
+        let guide = recordLock.withLock {
+            addedLiveTvGuideURLs.append(url)
+            let guide = LiveTvGuide(id: "guide-\(addedLiveTvGuideURLs.count)", type: "xmltv", path: url)
+            stubbedLiveTvGuides.append(guide)
+            return guide
+        }
+        if let addLiveTvGuideGate { await addLiveTvGuideGate.wait() }
+        return guide
+    }
+    /// Thrown by `removeLiveTvGuide` only.
+    var removeLiveTvGuideError: Error?
+
+    func removeLiveTvGuide(id: String) async throws {
+        if shouldThrow { throw stubbedError }
+        if let removeLiveTvGuideError { throw removeLiveTvGuideError }
+        recordLock.withLock {
+            removedLiveTvGuideIds.append(id)
+            stubbedLiveTvGuides.removeAll { $0.id == id }
+        }
+    }
+    func getLiveTvGuideChannels(guideId: String) async throws -> LiveTvGuideChannels {
+        if shouldThrow { throw stubbedError }
+        return try recordLock.withLock {
+            guideChannelsReadIds.append(guideId)
+            if let guideChannelsError { throw guideChannelsError }
+            if unreadableGuideIds.contains(guideId) { throw stubbedError }
+            return stubbedGuideChannels
+        }
+    }
+    /// Runs at the start of every `linkLiveTvGuideChannel`.
+    var onLinkGuideChannel: (@MainActor @Sendable () -> Void)?
+
+    func linkLiveTvGuideChannel(guideId: String, tunerChannelId: String, guideChannelId: String) async throws {
+        if let hook = recordLock.withLock({ onLinkGuideChannel }) { await hook() }
+        if shouldThrow { throw stubbedError }
+        try recordLock.withLock {
+            if failingGuideLinkTunerIds.contains(tunerChannelId) { throw stubbedError }
+            linkedGuideChannels.append((guideId, tunerChannelId, guideChannelId))
+        }
+    }
+    func getScheduledTask(id: String) async throws -> TaskInfo {
+        if shouldThrow { throw stubbedError }
+        return recordLock.withLock {
+            defer { scheduledTaskReadCount += 1 }
+            guard !stubbedTaskReads.isEmpty else { return TaskInfo(id: id, key: "RefreshGuide", state: .idle) }
+            return stubbedTaskReads[min(scheduledTaskReadCount, stubbedTaskReads.count - 1)]
+        }
+    }
+    func invalidateLiveTvGuide() {
+        recordLock.withLock { liveTvGuideInvalidationCount += 1 }
     }
 
     // MARK: - Admin P3b (Metadata)
@@ -562,6 +778,9 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     /// asked for and not just how it was paginated. Kept separate from
     /// `getItemsCalls` so existing pagination assertions stay untouched.
     private(set) var getItemsQueries: [(
+        /// The `parentId` asked for — nil for a query over the whole user
+        /// (Home's rails, the hub's Collections rubrique).
+        parentId: String?,
         includeItemTypes: [BaseItemKind]?,
         sortBy: [ItemSortBy]?,
         sortOrder: [JellyfinAPI.SortOrder]?,
@@ -636,6 +855,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
             lastNameAnchor = nameStartsWithOrGreater
             getItemsCalls.append((startIndex: startIndex, limit: limit))
             getItemsQueries.append((
+                parentId: parentId,
                 includeItemTypes: includeItemTypes, sortBy: sortBy,
                 sortOrder: sortOrder, isFavorite: isFavorite, limit: limit,
                 enableTotalRecordCount: enableTotalRecordCount, genres: genres,
@@ -665,6 +885,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     ) async throws -> [BaseItemDto] {
         recordLock.withLock {
             getItemsQueries.append((
+                parentId: nil,
                 includeItemTypes: includeItemTypes, sortBy: [.dateCreated],
                 sortOrder: [.descending], isFavorite: nil, limit: limit,
                 enableTotalRecordCount: false, genres: nil,
@@ -732,8 +953,15 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     }
 
     private(set) var getPlaylistsCallCount = 0
+    /// Holds `getPlaylists` open until opened; a caller cancelled meanwhile
+    /// then throws, as a cancelled `URLSession` read does.
+    var playlistsGate: TestLatch?
     func getPlaylists(userId: String) async throws -> [BaseItemDto] {
         recordLock.withLock { getPlaylistsCallCount += 1 }
+        if let playlistsGate {
+            await playlistsGate.wait()
+            try Task.checkCancellation()
+        }
         if shouldThrow { throw stubbedError }
         return stubbedPlaylists
     }
@@ -946,7 +1174,21 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     private(set) var markUnplayedCalls: [String] = []
     func markItemUnplayed(itemId: String, userId: String) async throws { recordLock.withLock { markUnplayedCalls.append(itemId) } }
     func markItemPlayed(itemId: String, userId: String) async throws { recordLock.withLock { markPlayedCalls.append(itemId) } }
-    func setFavorite(itemId: String, userId: String, favorite: Bool) async throws {}
+    /// Thrown by `setFavorite` when set (after the call is recorded).
+    var setFavoriteError: Error?
+    /// Every `setFavorite`, in order.
+    private(set) var setFavoriteCalls: [(itemId: String, favorite: Bool)] = []
+    /// Runs inside every `setFavorite`, after it is recorded and before it
+    /// answers, so a test can hold the write open with a `TestLatch`.
+    var onSetFavorite: (@Sendable () async -> Void)?
+    func setFavorite(itemId: String, userId: String, favorite: Bool) async throws {
+        let hook = recordLock.withLock {
+            setFavoriteCalls.append((itemId, favorite))
+            return onSetFavorite
+        }
+        if let hook { await hook() }
+        if let error = recordLock.withLock({ setFavoriteError }) { throw error }
+    }
     /// `includeProviderIds` / `limit` of every `getPersonItems` call, in order.
     private(set) var personItemsProviderIdFlags: [Bool] = []
     private(set) var personItemsLimits: [Int] = []
@@ -990,7 +1232,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     func getPlaybackInfo(
         itemId: String, userId: String, maxBitrate: Int,
         audioStreamIndex: Int?, subtitleStreamIndex: Int?,
-        engine: VideoPlaybackEngine, mediaSourceId: String?
+        mediaSourceId: String?
     ) async throws -> PlaybackInfo {
         if shouldThrow { throw stubbedError }
         return PlaybackInfo(

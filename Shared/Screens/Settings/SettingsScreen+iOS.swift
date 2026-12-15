@@ -98,11 +98,24 @@ extension SettingsScreen {
         VStack(spacing: CinemaSpacing.spacing2) {
             ForEach(SettingsCategory.visibleCases(isAdmin: appState.isAdministrator, isTVOS: false,
                                                   showsDebug: showsDebugCategory,
-                                                  showsRequests: showsRequestsCategory)) { category in
+                                                  showsRequests: showsRequestsCategory,
+                                                  showsLiveTV: showsLiveTVCategory)) { category in
                 iOSCategoryButton(category)
             }
         }
         .padding(.horizontal, CinemaSpacing.spacing4)
+    }
+
+    /// A landing row's name: one line that shrinks — at the largest text
+    /// sizes a long word (« Administration ») wrapped mid-word. Half size at
+    /// the largest still reads bigger than the default size.
+    func iOSCategoryLabel(_ name: String, isFirst: Bool) -> some View {
+        Text(name)
+            .font(CinemaFont.dynamicSystem(18, weight: .semibold, relativeTo: .headline))
+            .tracking(-0.3)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .foregroundStyle(isFirst ? themeManager.onAccentContainer : CinemaColor.onSurface)
     }
 
     @ViewBuilder
@@ -129,15 +142,22 @@ extension SettingsScreen {
                 }
 
                 // Label
-                Text(category.localizedName(loc))
-                    .font(CinemaFont.dynamicSystem(18, weight: .semibold, relativeTo: .headline))
-                    .tracking(-0.3)
-                    // One line that shrinks: at the largest text sizes a long
-                    // word (« Administration ») wrapped mid-word. Half size at
-                    // the largest still reads bigger than the default size.
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .foregroundStyle(isFirst ? themeManager.onAccentContainer : CinemaColor.onSurface)
+                if let short = category.shortName(loc) {
+                    // « TV en direct (bêta) », the longest name, overflows
+                    // even at half size at AX5 on a 375 pt iPhone. The full
+                    // name while it fits unshrunk (to ~AX1 on a 402 pt
+                    // iPhone), else the short one — never a truncated one.
+                    // One VoiceOver label, the full name (`ViewThatFits`
+                    // keeps both texts).
+                    ViewThatFits(in: .horizontal) {
+                        iOSCategoryLabel(category.localizedName(loc), isFirst: isFirst)
+                        iOSCategoryLabel(short, isFirst: isFirst)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(category.localizedName(loc))
+                } else {
+                    iOSCategoryLabel(category.localizedName(loc), isFirst: isFirst)
+                }
 
                 Spacer()
 
@@ -287,6 +307,11 @@ extension SettingsScreen {
             // A standalone view: a pushed destination only redraws on
             // `@Observable` changes it reads itself (root RULE).
             RequestsSettingsScreen()
+        case .liveTV:
+            // Standalone: its rows follow `LiveTvStore.isAvailable` and the
+            // account's policy, which a pushed destination only redraws on
+            // when it reads them itself (root RULE).
+            LiveTvSettingsScreen()
         default:
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: CinemaSpacing.spacing5) {
@@ -303,7 +328,7 @@ extension SettingsScreen {
                         iOSPlaybackDetail
                     case .debug:
                         iOSDebugDetail
-                    case .pro, .administration, .requests:
+                    case .pro, .administration, .requests, .liveTV:
                         EmptyView() // handled above
                     }
                 }

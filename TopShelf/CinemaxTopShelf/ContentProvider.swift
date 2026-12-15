@@ -64,7 +64,7 @@ final class ContentProvider: TVTopShelfContentProvider {
     }
 
     /// Wraps the framework's non-Sendable completion so it can cross into the
-    /// fetch Task (same pattern as the app's `PiPRestoreHandlerBox`). Safe:
+    /// fetch Task (`@unchecked Sendable` box around a once-called handler). Safe:
     /// the handler is invoked exactly once, and TVServices documents no queue
     /// affinity for it.
     private final class HandlerBox: @unchecked Sendable {

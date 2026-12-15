@@ -219,6 +219,62 @@ struct PlaybackEndDecisionTests {
             isAdaptiveStream: true
         ) == .unexpectedStop)
     }
+
+    // MARK: - Direct (TV en direct)
+
+    @Test("Un arrêt près de la durée croissante d'un direct n'est pas une fin")
+    func liveStopNearItsGrowingLengthIsNotAnEnd() {
+        #expect(PlaybackEndPolicy.decide(
+            isTearingDown: false, secondsSincePlayStart: 30,
+            currentMs: 29_500, lengthMs: 30_000, mediaConfirmedOpen: true,
+            isAdaptiveStream: true, isLive: true
+        ) == .unexpectedStop)
+        #expect(PlaybackEndPolicy.decide(
+            isTearingDown: false, secondsSincePlayStart: 30,
+            currentMs: 29_500, lengthMs: 30_000, mediaConfirmedOpen: true,
+            isAdaptiveStream: true, isLive: false
+        ) == .ended)
+    }
+
+    @Test("Un direct ne se termine jamais, même sans durée")
+    func liveNeverEnds() {
+        #expect(PlaybackEndPolicy.decide(
+            isTearingDown: false, secondsSincePlayStart: 30,
+            currentMs: 0, lengthMs: 0, mediaConfirmedOpen: true,
+            isAdaptiveStream: true, isLive: true
+        ) == .unexpectedStop)
+    }
+
+    @Test("Un direct garde les garde-fous : démontage, ouverture ratée")
+    func liveKeepsTheGuards() {
+        #expect(PlaybackEndPolicy.decide(
+            isTearingDown: true, secondsSincePlayStart: 30,
+            currentMs: 0, lengthMs: 0, mediaConfirmedOpen: true,
+            isAdaptiveStream: true, isLive: true
+        ) == .ignore)
+        guard case .recheck = PlaybackEndPolicy.decide(
+            isTearingDown: false, secondsSincePlayStart: 0.2,
+            currentMs: 0, lengthMs: 0, mediaConfirmedOpen: false,
+            isAdaptiveStream: true, isLive: true
+        ) else { Issue.record("expected .recheck"); return }
+        #expect(PlaybackEndPolicy.decide(
+            isTearingDown: false, secondsSincePlayStart: 5,
+            currentMs: 0, lengthMs: 0, mediaConfirmedOpen: false,
+            isAdaptiveStream: true, isLive: true
+        ) == .failedOpen)
+        // A stop within the swap window is the outgoing media's, live or not.
+        #expect(PlaybackEndPolicy.decide(
+            isTearingDown: false, secondsSincePlayStart: PlaybackEndPolicy.minPlayDuration / 2,
+            currentMs: 0, lengthMs: 0, mediaConfirmedOpen: true,
+            isAdaptiveStream: true, isLive: true
+        ) == .ignore)
+        // The engine is opening or playing again: it has not stopped.
+        #expect(PlaybackEndPolicy.decide(
+            isTearingDown: false, secondsSincePlayStart: 30,
+            currentMs: 0, lengthMs: 0, mediaConfirmedOpen: true,
+            isAdaptiveStream: true, engineStopped: false, isLive: true
+        ) == .ignore)
+    }
 }
 
 /// Verrouille la carte « Épisode suivant dans N s ».

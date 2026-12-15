@@ -68,6 +68,15 @@ enum CinemaMotion {
     static let overlaySlideDistance: CGFloat = 26
     /// The player's play/pause glyph crossfading into the other one.
     static let glyphCrossfade: TimeInterval = 0.2
+    /// The live opening screen (`OpeningLoaderView`): its fade-out over
+    /// the first picture, the channel card → programme poster crossfade, the
+    /// poster's slow zoom (none under Reduce Motion) and the indeterminate
+    /// line's sweep.
+    static let loaderFadeOut: TimeInterval = 0.45
+    static let loaderCrossfade: TimeInterval = 0.5
+    static let loaderPosterZoom: TimeInterval = 16
+    static let loaderPosterZoomScale: CGFloat = 1.08
+    static let loaderSweep: TimeInterval = 1.4
     /// The next-up countdown's number changing (a crossfade: only the digits
     /// differ, so the rest of the sentence does not visibly move).
     static let countdownTick: TimeInterval = 0.25

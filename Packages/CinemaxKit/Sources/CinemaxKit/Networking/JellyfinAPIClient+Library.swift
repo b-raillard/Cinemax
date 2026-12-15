@@ -836,16 +836,23 @@ extension JellyfinAPIClient {
             } else {
                 _ = try await client.send(Paths.unmarkFavoriteItem(itemID: itemId, userID: userId))
             }
-            // The Favorites row refetches uncached; the cached surfaces carrying
-            // favorite state are the resume list's userData and this item's
-            // short-TTL getItem entry. Scope the invalidation to those rather
-            // than nuking genres / latest / serverInfo.
-            cache.invalidate(prefix: "resume-")
-            cache.invalidate(prefix: "item-\(itemId)-")
+            for prefix in Self.favoriteInvalidationPrefixes(itemId: itemId) {
+                cache.invalidate(prefix: prefix)
+            }
         } catch {
             notifyIfUnauthorized(error)
             throw error
         }
+    }
+
+    /// What a favourite write drops, and nothing else. The Favorites row
+    /// refetches uncached; the cached surfaces carrying favourite state are the
+    /// resume list's userData, this item's short-TTL getItem entry and the Live
+    /// TV channel list (favourites first — `livetv-channels-` is OUTSIDE
+    /// `userDataCachePrefixes`, so it is dropped here BY NAME). Scoped to those
+    /// rather than nuking genres / latest / serverInfo.
+    internal static func favoriteInvalidationPrefixes(itemId: String) -> [String] {
+        ["resume-", "item-\(itemId)-", "livetv-channels-"]
     }
 
     // MARK: - Persons
@@ -1016,7 +1023,7 @@ extension JellyfinAPIClient {
     /// Returns `[]` — without touching the network — below
     /// `ServerVersion.mediaSegments` and while the version hasn't been learned
     /// yet, the same shape as `getItemUserData`. An empty list is already what
-    /// the sole consumer (`SkipSegmentController`) treats as "no skip buttons",
+    /// the sole consumer (`VLCStreamPresenter`'s skip button) treats as "no skip buttons",
     /// which is also what a 10.9 server's 404 produced: the gate removes a
     /// failed request and a log line per playback, and changes nothing the user
     /// can see. The Intro Skipper plugin is a separate precondition — a 12.0

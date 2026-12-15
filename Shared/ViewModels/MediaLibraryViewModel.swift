@@ -26,6 +26,37 @@ struct LibrarySortFilterState: Equatable {
     }
 }
 
+// MARK: - Deferred refresh
+
+/// The two refresh tiers a library page answers (Settings RULE « two-tier
+/// catalogue refresh »): tier-1 `.cinemaxShouldRefreshCatalogue` → a full
+/// reload, tier-2 `.cinemaxItemUserDataChanged` → the in-place refresh.
+enum LibraryRefreshTier: Equatable, Sendable {
+    case catalogue, userData
+}
+
+/// A refresh that arrived while the page was not on screen, run once on its
+/// next appearance. Several collapse into one, and a pending full reload
+/// subsumes a pending userData refresh.
+///
+/// Held by the VIEW MODEL, not the screen: the « Bibliothèque » hub keeps the
+/// view model of a rubrique that is not mounted (`LibraryHubCoordinator`), so a
+/// refresh noted while it was away must survive until the screen comes back.
+struct LibraryPendingRefresh: Equatable, Sendable {
+    private var tier: LibraryRefreshTier?
+
+    mutating func note(_ tier: LibraryRefreshTier) {
+        if self.tier == .catalogue { return }
+        self.tier = tier
+    }
+
+    /// The pending tier, if any — and clears it.
+    mutating func take() -> LibraryRefreshTier? {
+        defer { tier = nil }
+        return tier
+    }
+}
+
 // MARK: - View Model
 
 @MainActor @Observable
@@ -40,6 +71,12 @@ final class MediaLibraryViewModel {
     /// custom-menu library mode so each tab shows only its own library
     /// rather than the entire catalogue.
     let parentId: String?
+
+    /// The sort-and-filter sheet is up. On the model, not the screen: on
+    /// Apple TV the « Bibliothèque » hub's pill row — outside the rubrique's
+    /// screen — carries the sort and « Filtres » buttons, while the sheet
+    /// still presents from the screen (`MediaLibraryScreen`).
+    var isSortFilterPresented = false
 
     // Hero
     var heroItem: BaseItemDto?
@@ -88,6 +125,10 @@ final class MediaLibraryViewModel {
 
     // Sort & filter
     var sortFilter = LibrarySortFilterState()
+
+    /// A refresh noted while the page was hidden — `MediaLibraryScreen` runs it
+    /// on its next `.onAppear`. Not observed: nothing draws it.
+    @ObservationIgnored var pendingRefresh = LibraryPendingRefresh()
 
     // Internal
     private let genreItemLimit = 12
@@ -307,6 +348,8 @@ final class MediaLibraryViewModel {
             // land with the hero anyway (146 ms against 144 on the LAN).
             isLoading = false
             hasPresentedContent = true
+            // The server answered: the account too, if the launch never got it.
+            appState.ensureCurrentUserKnown()
         } catch {
             if Self.isCancellation(error) {
                 logger.debug("Library load cancelled — leaving state for the superseding load")

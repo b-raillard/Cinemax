@@ -34,7 +34,7 @@ extension SettingsScreen {
                         // a local `.onExitCommand`: `MainTabView` now carries
                         // one on the `TabView`, and on tvOS the ANCESTOR wins —
                         // a handler here would simply never run, and Menu would
-                        // jump to Accueil from inside a settings sub-page.
+                        // skip the sub-page: focus would go up into the tab bar.
                         tvInterfaceSubDetailView(for: sub)
                             .tvBackAction { selectedInterfaceSub = nil }
                     } else if let category = selectedCategory {
@@ -63,7 +63,17 @@ extension SettingsScreen {
                 if offset != tvLandingScrollY { tvLandingScrollY = offset }
                 if metrics.visibleHeight != tvLandingVisibleHeight { tvLandingVisibleHeight = metrics.visibleHeight }
             }
+            // Another account: its Live TV sources are another list (another
+            // server, perhaps) — the page closes (Demandes' account-change
+            // reset). On the layout, not the category, so it runs whatever
+            // the Settings page on screen.
+            .onChange(of: appState.activeAccountKey) { _, _ in
+                settingsNav.closeAccountScopedPages()
+            }
             .onChange(of: selectedCategory) { _, newValue in
+                // The sources page belongs to « TV en direct » alone: any
+                // other category (or none) closes it.
+                if newValue != .liveTV { settingsNav.liveTvSourcesPage = nil }
                 // When a category is closed (newValue == nil), bring the page
                 // back to the top so the tab bar resurfaces naturally.
                 if newValue == nil {
@@ -284,7 +294,7 @@ extension SettingsScreen {
     /// (`showsRequestsCategory`), its admin rows living inside the page.
     var tvLandingCategories: [SettingsCategory] {
         SettingsCategory.visibleCases(isAdmin: false, isTVOS: true, showsDebug: showsDebugCategory,
-                                      showsRequests: showsRequestsCategory)
+                                      showsRequests: showsRequestsCategory, showsLiveTV: showsLiveTVCategory)
     }
 
     @ViewBuilder
@@ -451,6 +461,11 @@ extension SettingsScreen {
                         settingsNav.requestsUserId = nil
                     } else if category == .requests, settingsNav.requestsPage != nil {
                         settingsNav.requestsPage = nil
+                    } else if category == .liveTV, canManageLiveTv, settingsNav.liveTvSourcesPage != nil {
+                        // TV en direct → Sources → its forms: closed one
+                        // level at a time, like Menu; the setup assistant
+                        // walks its steps and ignores it mid-add.
+                        settingsNav.liveTvSourcesBack()
                     } else {
                         selectedCategory = nil
                     }
@@ -501,6 +516,8 @@ extension SettingsScreen {
                     tvInterfaceDetail
                 case .playback:
                     tvPlaybackDetail
+                case .liveTV:
+                    tvLiveTvDetail
                 case .debug:
                     tvDebugDetail
                 case .requests:
@@ -719,6 +736,63 @@ extension SettingsScreen {
                 .padding(.top, CinemaSpacing.spacing4)
         }
     }
+
+    // MARK: Live TV Detail (tvOS)
+
+    /// Page « TV en direct »: « Chaînes favorites » (a full-screen cover,
+    /// `LiveTvFavouritesCover`) while Live TV is available, then — for a
+    /// manager — the door to the sources, drawn IN PLACE of the rows
+    /// (`LiveTvSourcesTVPage`, its list then its form; Demandes' pattern).
+    /// Menu walks back through `.tvBackAction` only — form → list → the
+    /// category's rows — reading the level at the press (the closure is
+    /// captured once, at appear), and focus returns to the door. Gated on
+    /// `canManageLiveTv` too, so a stale page never stays on screen (or
+    /// registered) for an account that cannot manage.
+    @ViewBuilder
+    var tvLiveTvDetail: some View {
+        VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
+            if canManageLiveTv, let page = settingsNav.liveTvSourcesPage {
+                LiveTvSourcesTVPage(page: page)
+                    // The page — its view model, its list — belongs to ONE
+                    // account: a new account is a new page.
+                    .id(appState.activeAccountKey)
+                    .tvBackAction { [settingsNav] in
+                        settingsNav.liveTvSourcesBack()
+                    }
+            } else {
+                if liveTv.isAvailable {
+                    tvActionRow(
+                        id: "liveTvFavourites",
+                        icon: "star",
+                        label: loc.localized("settings.liveTv.favourites"),
+                        showsChevron: true,
+                        action: { showLiveTvFavourites = true }
+                    )
+                }
+                if LiveTvSettingsVisibility.showsSourcesDoor(canManage: canManageLiveTv) {
+                    // No `ProFeatureAccess`, no badge: the sources are not a
+                    // Pro feature (Conflict C3).
+                    tvActionRow(
+                        id: Self.liveTvSourcesRowID,
+                        icon: "antenna.radiowaves.left.and.right",
+                        label: loc.localized("settings.liveTv.sources"),
+                        showsChevron: true,
+                        action: { settingsNav.liveTvSourcesPage = .list }
+                    )
+                }
+            }
+        }
+        // Back from the sources (Menu or the « ‹ TV en direct » row): focus
+        // returns to the door once the rows are drawn again.
+        .onChange(of: settingsNav.liveTvSourcesPage) { closed, now in
+            // Only while the category is on screen: a page closed with the
+            // category (or by a route elsewhere) has no door to return to.
+            guard now == nil, closed != nil, selectedCategory == .liveTV else { return }
+            Task { @MainActor in focusedItem = .toggle(Self.liveTvSourcesRowID) }
+        }
+    }
+
+    static let liveTvSourcesRowID = "liveTvSources"
 
     // MARK: Debug Detail (tvOS)
 

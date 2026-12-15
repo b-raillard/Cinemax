@@ -36,5 +36,140 @@ final class SettingsNavCoordinator {
     /// user's page and before the category; iOS pushes the page instead.
     var requestsPage: RequestsPage?
 
+    /// Réglages → Serveur → « Nouveautés »: the replay is up — a MIRROR of
+    /// the visible `SettingsScreen`'s own `showWhatsNew`, never what presents
+    /// the replay (an outgoing `SettingsScreen` read it too, sweep D2). Its
+    /// tvOS cover is hosted by the Réglages tab, and a menu offer accepted in
+    /// it (the hub) shifts the bar — UIKit would recreate that tab's hosting
+    /// controller and the cover would go with it, so `MainTabView` holds the
+    /// tvOS bar while this is true and catches up when the replay closes.
+    var showsWhatsNewReplay = false
+
+    /// « Configurer » (the « TV » tab's empty state) asked for the Live TV
+    /// setup assistant: set by `LiveTvSettingsRoute.open`, TAKEN once by the
+    /// sources screen when no load runs (`takePendingLiveTvSetup` — iOS
+    /// `AdminLiveTvScreen`, tvOS `LiveTvSourcesTVPage`, through
+    /// `LiveTvSetupArrival.decision`), which opens the assistant only while
+    /// nothing is configured. Dropped by `closeSubPages()`,
+    /// `closeAccountScopedPages()`, `categoryDidChange(to:)` (another
+    /// category), on tvOS the sources page closing to the rows
+    /// (`liveTvSourcesBack`) and, on iOS, a pop of the sources or a lost door
+    /// (`LiveTvSettingsScreen`). Never holds the tvOS bar: only the open
+    /// assistant does (`holdsTabBar`).
+    var pendingLiveTvSetup = false
+
+    /// The pending request, cleared — `true` once per « Configurer ». Writes
+    /// nothing when there is none (an `@Observable` write always notifies).
+    func takePendingLiveTvSetup() -> Bool {
+        guard pendingLiveTvSetup else { return false }
+        pendingLiveTvSetup = false
+        return true
+    }
+
+    /// The category on screen changed (`SettingsScreen`, both platforms): a
+    /// request belongs to « TV en direct » alone — left there, it would open
+    /// the assistant unprompted on a later visit (and a stuck `true` would
+    /// hide the next « Configurer » from every `onChange`).
+    func categoryDidChange(to category: SettingsCategory?) {
+        if category != .liveTV, pendingLiveTvSetup { pendingLiveTvSetup = false }
+    }
+
+    /// Another account became active, or the user signed in / out
+    /// (`AppNavigation`'s handlers, both platforms; also the tvOS Settings
+    /// layout): a pending « Configurer » is dropped and, on tvOS, the sources
+    /// page is closed — its list, and an id a removal would send, belonged to
+    /// the previous account (possibly another server). Demandes does the
+    /// same for its pages (`RequestsSettingsScreen`). The coordinator
+    /// outlives a sign-out, and an assistant left open would otherwise hold
+    /// the next session's bar (`holdsTabBar`).
+    func closeAccountScopedPages() {
+        pendingLiveTvSetup = false
+        #if os(tvOS)
+        liveTvSourcesPage = nil
+        #endif
+    }
+
+    /// Closes every Réglages sub-page — Interface sub-page, app-icon page,
+    /// Demandes pages, the tvOS sources page — and drops a pending
+    /// « Configurer », so a route can land on a category
+    /// (`LiveTvSettingsRoute.open`, which sets its flag AFTER this,
+    /// `SeerrArrivalWatcher.openRequests`). ONE place, so the next sub-page
+    /// cannot be forgotten by one of them.
+    func closeSubPages() {
+        selectedInterfaceSub = nil
+        showsAppIconPage = false
+        requestsUserId = nil
+        requestsPage = nil
+        pendingLiveTvSetup = false
+        #if os(tvOS)
+        liveTvSourcesPage = nil
+        #endif
+    }
+
+    /// The replay is gone — closed, its presenter torn down, or the account /
+    /// sign-in state changed under it. Idempotent. Without it a replay torn
+    /// down without its binding written back would hold the tvOS bar for the
+    /// rest of the process. The flag only MIRRORS `SettingsScreen`'s local
+    /// state (sweep D2): clearing it closes an open replay, and a leftover
+    /// `true` never re-opens one.
+    func endWhatsNewReplay() {
+        if showsWhatsNewReplay { showsWhatsNewReplay = false }
+    }
+
+    #if os(tvOS)
+    /// tvOS: TV en direct → the sources page (`.list`), then its forms
+    /// (`.add`, `.addGuide`) or the setup assistant (`.setup`), drawn in
+    /// place. Closed by Menu or the « ‹ TV en direct » row one level at a
+    /// time — form / assistant, list, then the category; iOS pushes
+    /// `AdminLiveTvScreen` instead. « Configurer » lands on `.list`
+    /// (`LiveTvSettingsRoute.open`).
+    var liveTvSourcesPage: LiveTvSourcesTVPage.Page?
+
+    /// The setup assistant's own back step (`LiveTvSetupTVBack`), handed in
+    /// by `LiveTvSetupTVPages` while it is on screen. Kept here so the
+    /// sources page's ONE back entry runs it: a second `.tvBackAction` for the
+    /// assistant lost to its parent's after a return to the tab — Menu on
+    /// step 2 closed the whole assistant (seen 12/12, Apple TV simulator).
+    /// The token keeps an outgoing view from clearing a newer one's slot.
+    @ObservationIgnored private var liveTvSetupBack: (token: UUID, action: () -> Void)?
+
+    func setLiveTvSetupBack(_ token: UUID, action: @escaping () -> Void) {
+        liveTvSetupBack = (token, action)
+    }
+
+    func clearLiveTvSetupBack(_ token: UUID) {
+        if liveTvSetupBack?.token == token { liveTvSetupBack = nil }
+    }
+
+    /// Menu and the « ‹ TV en direct » row on the sources page: the
+    /// assistant decides for itself while it is open (a step back, nothing
+    /// during an add, or closing), every other page goes to its parent.
+    func liveTvSourcesBack() {
+        if liveTvSourcesPage == .setup, let back = liveTvSetupBack?.action {
+            back()
+        } else {
+            liveTvSourcesPage = liveTvSourcesPage?.parent
+            // Back to the rows with « Configurer » not taken yet (Menu during
+            // the page's first load): the category stays, so
+            // `categoryDidChange` never drops it — the next « Sources et
+            // guide » would open the assistant unprompted.
+            if liveTvSourcesPage == nil, pendingLiveTvSetup { pendingLiveTvSetup = false }
+        }
+    }
+
+    /// Whether the tvOS bar must stay as it is (`MainTabView`): during the
+    /// « Nouveautés » replay (its cover lives in Réglages) and while the
+    /// Live TV setup assistant is open (its first add brings « TV » into the
+    /// bar, which rebuilt Réglages mid-flow). Pure.
+    nonisolated static func holdsTabBar(replayingWhatsNew: Bool, liveTvSourcesPage: LiveTvSourcesTVPage.Page?) -> Bool {
+        replayingWhatsNew || liveTvSourcesPage == .setup
+    }
+
+    var holdsTabBar: Bool {
+        Self.holdsTabBar(replayingWhatsNew: showsWhatsNewReplay, liveTvSourcesPage: liveTvSourcesPage)
+    }
+
+    #endif
+
     init() {}
 }

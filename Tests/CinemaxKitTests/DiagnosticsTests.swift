@@ -250,8 +250,8 @@ struct DiagnosticsReportTests {
         #expect(header.contains("server_version: unknown"))
         #expect(header.contains("last_playback: none this launch"))
         #expect(header.contains("metrickit: unavailable on this platform"))
-        let native = PlaybackSnapshot(engine: "native", playMethod: "Transcode", container: nil, route: nil, openedAt: utcDate(2026, 9, 11, 10, 0, 0))
-        #expect(DiagnosticsReport.describe(native).hasSuffix("engine=native method=Transcode container=n/a route=n/a"))
+        let bare = PlaybackSnapshot(engine: "vlc", playMethod: "Transcode", container: nil, route: nil, openedAt: utcDate(2026, 9, 11, 10, 0, 0))
+        #expect(DiagnosticsReport.describe(bare).hasSuffix("engine=vlc method=Transcode container=n/a route=n/a"))
     }
 
     @Test("the document scrubs log lines AND MetricKit payloads")
