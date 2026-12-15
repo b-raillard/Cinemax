@@ -1304,3 +1304,44 @@ struct WhatsNewAccountOfferTests {
         #expect(WhatsNewAccountOffers.stamp(for: "b", in: defaults) == "9.0.0")
     }
 }
+
+/// Ce que l'illustration d'une page devient quand la page manque de place
+/// (iPhone / iPad). Mesuré le 15/12 sur l'iPhone 17 Pro, en français, à la
+/// taille de texte par défaut : la page « Noël sous le givre » rejouée depuis
+/// Réglages, thème accepté (« ✓ Activé » sous les dates), avait 175,7 pt pour
+/// une scène de 188,9 pt — et perdait la scène entière pour 13 pt.
+@Suite("Illustration qui cède la place")
+struct WhatsNewIllustrationFitTests {
+
+    @Test("Une illustration qui tient garde sa taille")
+    func fitsKeepsItsHeight() {
+        for kind in WhatsNewIllustration.allCases {
+            #expect(kind.fittedHeight(natural: 132, room: 132) == 132)
+            #expect(kind.fittedHeight(natural: 132, room: 400) == 132)
+        }
+    }
+
+    @Test("Une scène de saison rétrécit à la place qui reste plutôt que de disparaître")
+    func sceneShrinksToTheRoomLeft() {
+        #expect(WhatsNewIllustration.christmasFrost.fittedHeight(natural: 188.9, room: 175.7) == 175.7)
+        #expect(WhatsNewIllustration.halloweenNight.fittedHeight(natural: 188.9, room: 175.7) == 175.7)
+    }
+
+    @Test("Trop petite, la scène cède la place comme les autres")
+    func sceneGivesWayBelowItsFloor() {
+        let natural: CGFloat = 200
+        let floor = natural * WhatsNewIllustration.sceneMinimumScale
+        #expect(WhatsNewIllustration.christmasFrost.fittedHeight(natural: natural, room: floor) == floor)
+        #expect(WhatsNewIllustration.christmasFrost.fittedHeight(natural: natural, room: floor - 1) == nil)
+        #expect(WhatsNewIllustration.christmasFrost.fittedHeight(natural: natural, room: -20) == nil)
+    }
+
+    @Test("Un motif ou la scène du Duo ne rétrécit pas : il cède la place (D2 inchangé)")
+    func motifsStillGiveWay() {
+        let scenes: Set<WhatsNewIllustration> = [.halloweenNight, .christmasFrost]
+        for kind in WhatsNewIllustration.allCases where !scenes.contains(kind) {
+            #expect(kind.fittedHeight(natural: 132, room: 131) == nil)
+        }
+        #expect(WhatsNewIllustration.allCases.filter(\.isSeasonScene) == [.halloweenNight, .christmasFrost])
+    }
+}

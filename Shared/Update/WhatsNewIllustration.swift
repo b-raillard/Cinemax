@@ -80,6 +80,29 @@ enum WhatsNewIllustration: Equatable, Sendable, CaseIterable {
     case liveTvTab
 }
 
+extension WhatsNewIllustration {
+    /// The wide season scenes — aspect-fit canvases, the only art that can
+    /// be drawn smaller without being redrawn.
+    var isSeasonScene: Bool { self == .halloweenNight || self == .christmasFrost }
+
+    /// The smallest a season scene is drawn, as a share of its own height:
+    /// a quarter smaller still reads as the scene; below that it gives way.
+    static let sceneMinimumScale: CGFloat = 0.75
+
+    /// The height the illustration is shown at on a page (iPhone / iPad)
+    /// with `room` left beside its text, or `nil` = it gives way (fix round
+    /// 3, D2): its own `natural` height when that fits; a season scene
+    /// otherwise shrinks to the room left, down to `sceneMinimumScale` —
+    /// the Givre page replayed with « ✓ Activé » lost its whole scene for
+    /// 13 pt (measured 2026-12-15, iPhone 17 Pro, French, default size). A
+    /// motif or the Duo scene gives way at once, as before.
+    func fittedHeight(natural: CGFloat, room: CGFloat) -> CGFloat? {
+        if natural <= room { return natural }
+        guard isSeasonScene, room >= natural * Self.sceneMinimumScale else { return nil }
+        return room
+    }
+}
+
 struct WhatsNewIllustrationView: View {
     let kind: WhatsNewIllustration
     /// Edge of the square canvas in points, before `CinemaScale`.

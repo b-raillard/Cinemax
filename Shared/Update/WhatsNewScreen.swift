@@ -63,7 +63,7 @@ struct WhatsNewScreen: View {
     @State private var pageViewportWidth: CGFloat = 0
     /// The page's text (badges, title, body, the offer's line), measured
     /// WITHOUT the illustration so the illustration can give way without
-    /// changing what decides it (`showsIllustration`). Keyed by the page it
+    /// changing what decides it (`illustrationFit`). Keyed by the page it
     /// was measured on: another page's height never decides (fix round 3b).
     @State private var pageTextMeasure: PageTextMeasure?
 
@@ -296,17 +296,23 @@ struct WhatsNewScreen: View {
     }
     #endif
 
-    private var showsIllustration: Bool {
+    /// How the illustration is laid out: `.natural` (its own size), `.shrunk`
+    /// (a season scene drawn to a smaller height) or `.hidden` (it gave way).
+    private enum IllustrationFit { case natural, shrunk(CGFloat), hidden }
+
+    private var illustrationFit: IllustrationFit {
         #if os(iOS)
         // Unknown (the first layout of a page, before its text is measured):
         // SHOWN, deliberately — the layout every page had before, so a page
         // that fits (the common case) never moves; a long page's first frame
         // falls inside the page crossfade.
-        guard pageViewportHeight > 0, let page, let text = currentPageTextHeight else { return true }
-        let room = pageViewportHeight - 2 * CinemaSpacing.spacing4
-        return text + CinemaSpacing.spacing5 + illustrationHeight(of: page.illustration) <= room
+        guard pageViewportHeight > 0, let page, let text = currentPageTextHeight else { return .natural }
+        let room = pageViewportHeight - 2 * CinemaSpacing.spacing4 - text - CinemaSpacing.spacing5
+        let natural = illustrationHeight(of: page.illustration)
+        guard let height = page.illustration.fittedHeight(natural: natural, room: room) else { return .hidden }
+        return height < natural ? .shrunk(height) : .natural
         #else
-        return true
+        return .natural
         #endif
     }
 
@@ -314,8 +320,15 @@ struct WhatsNewScreen: View {
     private var pageContent: some View {
         if let page {
             VStack(alignment: .leading, spacing: CinemaSpacing.spacing5) {
-                if showsIllustration {
+                switch illustrationFit {
+                case .natural:
                     WhatsNewIllustrationView(kind: page.illustration, baseSize: illustrationSize)
+                case .shrunk(let height):
+                    // An aspect-fit scene: the fixed height narrows it too.
+                    WhatsNewIllustrationView(kind: page.illustration, baseSize: illustrationSize)
+                        .frame(height: height)
+                case .hidden:
+                    EmptyView()
                 }
                 pageText(page)
             }
