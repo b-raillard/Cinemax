@@ -123,19 +123,38 @@ struct SeasonRow: Sendable, Equatable {
     /// files series under no « Horror » genre — « Mercredi » is « Mystère,
     /// Comédie » — so without them the row was films only.
     let tagCandidates: [String]
-    /// `false` (Halloween): the genre OR the keywords — two queries, merged.
-    /// `true` (« Noël en famille »): a keyword AND one of the genres, in ONE
-    /// query (the server ANDs `tags` with `genres`). The genres then only
-    /// NARROW the keyword: they are not the row's own, so Home keeps their
-    /// genre rows.
-    let requiresBoth: Bool
+    /// `nil` (Halloween): the genre OR the keywords — two queries, merged.
+    /// Set (« Films de Noël »): ONE keyword query, read on the device by
+    /// `SeasonRowFilter.keeps` — the server can neither leave a genre out nor
+    /// AND two tags. `genreCandidates` / `tagCandidates` are then unused, and
+    /// the filter's genres are not the row's own: Home keeps their genre rows.
+    let filter: SeasonRowFilter?
 
-    init(titleKey: String, genreCandidates: [String], tagCandidates: [String] = [], requiresBoth: Bool = false) {
+    init(titleKey: String, genreCandidates: [String], tagCandidates: [String] = [], filter: SeasonRowFilter? = nil) {
         self.titleKey = titleKey
         self.genreCandidates = genreCandidates
         self.tagCandidates = tagCandidates
-        self.requiresBoth = requiresBoth
+        self.filter = filter
     }
+}
+
+/// A keyword's hits, sorted on the device (« Films de Noël », owner
+/// 2026-11-30): TMDb hands `christmas` to the Harry Potter films and Iron Man 3,
+/// and to horror. A title is kept when it carries `keyword`, has none of the
+/// `excludedGenres`, and shows ONE more sign of the season: a `signGenres`
+/// genre, ANOTHER tag containing one of `signTagFragments`, or a name
+/// (localized or original) containing one of `titleWords`. Every comparison
+/// folds case and accents (`SeasonRowMatcher.fold`). DATA — the decision is
+/// `keeps(name:originalTitle:genres:tags:)`.
+struct SeasonRowFilter: Sendable, Equatable {
+    /// The one tag the server is asked for.
+    let keyword: String
+    let excludedGenres: [String]
+    let signGenres: [String]
+    /// Matched INSIDE a tag (`saving christmas`, `holiday road trip`), the
+    /// bare `keyword` itself never counting as its own second sign.
+    let signTagFragments: [String]
+    let titleWords: [String]
 }
 
 /// A season's SECOND Home row: films the library does not have, offered for

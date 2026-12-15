@@ -139,6 +139,9 @@
 "playback.error.network" = "La connexion au serveur a été perdue. Vérifiez votre réseau et réessayez.";
 "playback.error.transcode" = "Le serveur n'a pas pu transcoder ce fichier. Vérifiez les réglages de transcodage.";
 "playback.error.close" = "Fermer";
+"playback.error.damaged.title" = "Fichier endommagé";
+"playback.error.damaged.message" = "Ce fichier semble abîmé vers %@ : la lecture s'arrête toujours à cet endroit. Essayez de reprendre un peu plus loin, ou remplacez le fichier sur le serveur.";
+"playback.error.damaged.resume" = "Reprendre plus loin";
 "player.episodeNav.failed" = "Épisode indisponible";
 "player.episodeNav.failed.message" = "Impossible de charger cet épisode. Vérifiez votre connexion et réessayez.";
 
@@ -1346,9 +1349,9 @@
 "whatsNew.missingEpisodes.title" = "Les épisodes manquants*";
 "whatsNew.missingEpisodes.body" = "Dans une saison incomplète, les épisodes absents apparaissent à leur place, avec leur image. Un bouton les signale à votre admin, qui les retrouve dans Seerr.";
 "whatsNew.christmasFrost.title" = "Noël sous le givre";
-"whatsNew.christmasFrost.body" = "Jusqu'au 6 janvier, l'app se couvre de givre : bleu nuit, titres gravés, givre aux coins de l'écran et neige qui tombe. À l'accueil, une rangée « Noël en famille », et des films à demander pour Noël*. Après les fêtes, tout redevient comme avant.";
+"whatsNew.christmasFrost.body" = "Jusqu'au 6 janvier, l'app se couvre de givre : bleu nuit, titres gravés, givre aux coins de l'écran et neige qui tombe. À l'accueil, une rangée « Films de Noël », et des films à demander pour Noël*. Après les fêtes, tout redevient comme avant.";
 "whatsNew.christmasFrostTV.title" = "Noël sous le givre";
-"whatsNew.christmasFrostTV.body" = "Jusqu'au 6 janvier, l'app se couvre de givre : bleu nuit, titres gravés, givre aux coins de l'écran et neige qui tombe, avec une rangée « Noël en famille » à l'accueil. Après les fêtes, tout redevient comme avant.";
+"whatsNew.christmasFrostTV.body" = "Jusqu'au 6 janvier, l'app se couvre de givre : bleu nuit, titres gravés, givre aux coins de l'écran et neige qui tombe, avec une rangée « Films de Noël » à l'accueil. Après les fêtes, tout redevient comme avant.";
 "whatsNew.rememberedTracks.title" = "Vos langues suivent la série";
 "whatsNew.rememberedTracks.body" = "Choisissez l'audio et les sous-titres une fois : JellyGlass les garde pour toute la série, et un film repris s'ouvre dans les langues choisies, sur tous vos appareils. Vos langues préférées se règlent dans Réglages → Lecture → Langues.";
 "whatsNew.requestFiche.title" = "Voir avant de demander*";
@@ -1431,7 +1434,7 @@
 "settings.seasonal.choice.halloween" = "Halloween";
 "settings.seasonal.choice.halloween.detail" = "Toute l'année";
 "season.christmas.name" = "Givre";
-"season.christmas.row" = "Noël en famille";
+"season.christmas.row" = "Films de Noël";
 "season.christmas.requestRow" = "À demander pour Noël";
 "settings.seasonal.choice.christmas" = "Givre";
 "settings.seasonal.choice.christmas.detail" = "Toute l'année";
