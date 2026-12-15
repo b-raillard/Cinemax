@@ -1345,3 +1345,43 @@ struct WhatsNewIllustrationFitTests {
         #expect(WhatsNewIllustration.allCases.filter(\.isSeasonScene) == [.halloweenNight, .christmasFrost])
     }
 }
+
+/// Comment la page pose l'illustration : à sa taille, rétrécie (une scène de
+/// saison) ou absente. UNE seule forme pour « montrée » (`height` à `nil` =
+/// sa taille) : la page la dessine dans une seule branche, pour que passer de
+/// la taille pleine à la taille réduite ne recrée pas la scène.
+@Suite("Pose de l'illustration")
+struct WhatsNewIllustrationLayoutTests {
+
+    @Test("Qui tient : à sa taille")
+    func fitsIsNatural() {
+        let fit = WhatsNewIllustrationFit(kind: .christmasFrost, natural: 188.9, room: 200)
+        #expect(fit == .natural)
+        #expect(fit.isShown)
+        #expect(fit.height == nil)
+    }
+
+    @Test("Une scène entre le plancher et sa taille : rétrécie à la place qui reste")
+    func sceneBetweenFloorAndNaturalIsShrunk() {
+        let fit = WhatsNewIllustrationFit(kind: .christmasFrost, natural: 188.9, room: 175.7)
+        #expect(fit == .shrunk(175.7))
+        #expect(fit.isShown)
+        #expect(fit.height == 175.7)
+        #expect(WhatsNewIllustrationFit(kind: .halloweenNight, natural: 200, room: 150) == .shrunk(150))
+    }
+
+    @Test("Une scène sous le plancher : absente")
+    func sceneUnderFloorIsHidden() {
+        let fit = WhatsNewIllustrationFit(kind: .christmasFrost, natural: 200, room: 149)
+        #expect(fit == .hidden)
+        #expect(!fit.isShown)
+    }
+
+    @Test("Un motif ou le Duo : à sa taille ou absent, jamais rétréci")
+    func otherKindsNeverShrink() {
+        for kind in WhatsNewIllustration.allCases where !kind.isSeasonScene {
+            #expect(WhatsNewIllustrationFit(kind: kind, natural: 132, room: 132) == .natural)
+            #expect(WhatsNewIllustrationFit(kind: kind, natural: 132, room: 131) == .hidden)
+        }
+    }
+}

@@ -296,11 +296,9 @@ struct WhatsNewScreen: View {
     }
     #endif
 
-    /// How the illustration is laid out: `.natural` (its own size), `.shrunk`
-    /// (a season scene drawn to a smaller height) or `.hidden` (it gave way).
-    private enum IllustrationFit { case natural, shrunk(CGFloat), hidden }
-
-    private var illustrationFit: IllustrationFit {
+    /// How the illustration is laid out (`WhatsNewIllustrationFit`, pure):
+    /// its own size, a season scene drawn smaller, or given way.
+    private var illustrationFit: WhatsNewIllustrationFit {
         #if os(iOS)
         // Unknown (the first layout of a page, before its text is measured):
         // SHOWN, deliberately — the layout every page had before, so a page
@@ -308,9 +306,8 @@ struct WhatsNewScreen: View {
         // falls inside the page crossfade.
         guard pageViewportHeight > 0, let page, let text = currentPageTextHeight else { return .natural }
         let room = pageViewportHeight - 2 * CinemaSpacing.spacing4 - text - CinemaSpacing.spacing5
-        let natural = illustrationHeight(of: page.illustration)
-        guard let height = page.illustration.fittedHeight(natural: natural, room: room) else { return .hidden }
-        return height < natural ? .shrunk(height) : .natural
+        return WhatsNewIllustrationFit(kind: page.illustration, natural: illustrationHeight(of: page.illustration),
+                                       room: room)
         #else
         return .natural
         #endif
@@ -320,15 +317,20 @@ struct WhatsNewScreen: View {
     private var pageContent: some View {
         if let page {
             VStack(alignment: .leading, spacing: CinemaSpacing.spacing5) {
-                switch illustrationFit {
-                case .natural:
+                let fit = illustrationFit
+                // ONE branch for a shown illustration, at its own size or
+                // smaller: the same view either way, so the scene is not
+                // recreated (its animation restarted) when the text measure
+                // lands after the first frame or the text size changes.
+                if fit.isShown {
                     WhatsNewIllustrationView(kind: page.illustration, baseSize: illustrationSize)
-                case .shrunk(let height):
-                    // An aspect-fit scene: the fixed height narrows it too.
-                    WhatsNewIllustrationView(kind: page.illustration, baseSize: illustrationSize)
-                        .frame(height: height)
-                case .hidden:
-                    EmptyView()
+                        // A shrunk scene is aspect-fit: the fixed height
+                        // narrows it too…
+                        .frame(height: fit.height)
+                        // …and it sits on the text's leading edge, like the
+                        // other illustrations — explicitly. At its own size
+                        // the frame is transparent (no width constraint).
+                        .frame(maxWidth: fit.height == nil ? nil : .infinity, alignment: .leading)
                 }
                 pageText(page)
             }

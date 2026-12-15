@@ -103,6 +103,35 @@ extension WhatsNewIllustration {
     }
 }
 
+/// How a page lays its illustration out (iPhone / iPad), from
+/// `WhatsNewIllustration.fittedHeight`: its own size, a season scene drawn
+/// smaller, or given way. A shown illustration is ONE shape for the page —
+/// `height`, `nil` at its own size — so the page draws it in a single
+/// branch: going from its own size to smaller (the text measured after the
+/// first frame, Dynamic Type, rotation) keeps the same view, its animation
+/// running, instead of recreating the scene.
+enum WhatsNewIllustrationFit: Equatable {
+    case natural
+    case shrunk(CGFloat)
+    case hidden
+
+    init(kind: WhatsNewIllustration, natural: CGFloat, room: CGFloat) {
+        switch kind.fittedHeight(natural: natural, room: room) {
+        case nil: self = .hidden
+        case let height? where height < natural: self = .shrunk(height)
+        default: self = .natural
+        }
+    }
+
+    var isShown: Bool { self != .hidden }
+
+    /// The height to draw it at; `nil` = its own.
+    var height: CGFloat? {
+        if case .shrunk(let height) = self { return height }
+        return nil
+    }
+}
+
 struct WhatsNewIllustrationView: View {
     let kind: WhatsNewIllustration
     /// Edge of the square canvas in points, before `CinemaScale`.
