@@ -65,6 +65,30 @@ struct LiveChannelPanelTests {
         #expect(LiveChannelRow.initials(of: "  ") == "")
     }
 
+    /// Recette 16/12 (IPH3-2): a numbered name keeps its WHOLE number — one
+    /// digit made « Chaîne 1 », 10 and 100 all « C1 », and « France 2 » /
+    /// « France 24 » both « F2 ». Up to 4 digits; a longer number falls back
+    /// to the two first letters' rule.
+    @Test func initialsKeepTheWholeNumber() {
+        #expect(LiveChannelRow.initials(of: "Chaîne 1") == "C1")
+        #expect(LiveChannelRow.initials(of: "Chaîne 10") == "C10")
+        #expect(LiveChannelRow.initials(of: "Chaîne 100") == "C100")
+        #expect(LiveChannelRow.initials(of: "Chaîne 380") == "C380")
+        #expect(LiveChannelRow.initials(of: "France 24") == "F24")
+        #expect(LiveChannelRow.initials(of: "Chaîne 1000") == "C1000")
+        #expect(LiveChannelRow.initials(of: "Chaîne 12345") == "C1")
+        #expect(LiveChannelRow.initials(of: "France 3 Paris") == "F3")
+    }
+
+    /// Recette 16/12 (IPH3-3): « Toutes les chaînes » sizes its number column
+    /// on the list's own numbers — every shape, digits as « 0 », so « 5.1 »
+    /// and « 100 » both count — and nothing for a list without numbers.
+    @Test func numberColumnShapes() {
+        #expect(LiveChannelNumberColumn.shapes(of: ["1", "2", "10", nil, " ", "5.1", "100", "139"])
+                == ["0", "00", "0.0", "000"])
+        #expect(LiveChannelNumberColumn.shapes(of: [nil, ""]) == [])
+    }
+
     // MARK: Phase
 
     @Test func phaseNeverBlank() {

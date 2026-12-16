@@ -1901,9 +1901,30 @@ struct OpeningMediaTests {
         #expect(media.title == "Deux hommes morts")
         #expect(media.seriesName == "Andor")
         #expect(media.seasonEpisode == "S02:E05")
-        #expect(media.resumeMinutesLeft == 30)
+        // 50 min − 20 min 30 s = 29 min 30 s: the fiche's whole minutes, 29.
+        #expect(media.resumeMinutesLeft == 29)
         let key = try #require(OpeningLoaderPolicy.imageKey(built))
         #expect(key == .init(ownerId: "e5", imageItemId: "s1", tag: "sb", isBackdrop: true))
+    }
+
+    /// Recette 16/12 (ATV-2 / IPHONE-2): what is left counts in WHOLE
+    /// minutes, as the fiche and Accueil do (`jellyfinMinutes`) — « Relais »
+    /// (10:00.02) resumed at 5:00 read « 6 min » here and « 5 min » there.
+    /// Never below 1.
+    @Test func whatIsLeftReadsAsTheFiche() {
+        var dto = BaseItemDto()
+        dto.id = "r1"
+        dto.name = "Relais"
+        dto.type = .movie
+        dto.runTimeTicks = 6_000_210_000
+        let left = { (start: Double) in
+            OpeningLoaderPolicy.mediaContent(itemId: "r1", item: dto, fallbackTitle: "x", startSeconds: start)
+                .media?.resumeMinutesLeft
+        }
+        #expect(left(300) == (6_000_210_000 - 3_000_000_000).jellyfinMinutes)
+        #expect(left(300) == 5)
+        #expect(left(600.021 - 254) == 4)
+        #expect(left(590) == 1)
     }
 
     @Test func noBackdropIsTheCard() {

@@ -407,9 +407,9 @@
 "menu.kind.contentType" = "Par type de contenu";
 "menu.kind.library" = "Par bibliothèque";
 "menu.entries.title" = "Onglets";
-"menu.entries.footer.contentType" = "Accueil, Recherche et Réglages sont toujours présents. Films et Séries peuvent être activés ou désactivés.";
-"menu.entries.footer.contentType.hub" = "Accueil, Recherche et Réglages sont toujours présents. Bibliothèque peut être activée ou désactivée.";
-"menu.entries.footer.library" = "Accueil, Recherche et Réglages sont toujours présents. Choisissez les bibliothèques à exposer comme onglets.";
+"menu.entries.footer.contentType" = "Réglages est toujours présent. Les autres onglets peuvent être activés ou désactivés.";
+"menu.entries.footer.contentType.hub" = "Réglages est toujours présent. Bibliothèque et les autres onglets peuvent être activés ou désactivés.";
+"menu.entries.footer.library" = "Réglages est toujours présent. Choisissez les bibliothèques à exposer comme onglets.";
 "menu.libraryHub" = "Regrouper Films, Séries, Collections et Playlists";
 "menu.libraryHub.footer" = "Un seul onglet « Bibliothèque » remplace Films et Séries, et donne aussi accès à vos collections et à vos playlists.";
 "menu.libraryHub.libraryMode" = "Le menu par bibliothèque donne déjà un onglet à chaque bibliothèque : le regroupement ne s'y applique pas.";
@@ -1373,6 +1373,8 @@
 "intent.param.item.prompt" = "Quel titre voulez-vous regarder ?";
 "intent.param.series" = "Série";
 "intent.param.query" = "Recherche";
+"intent.search.noTab.message" = "Ajoutez-le dans %1$@ → %2$@ → %3$@.";
+"intent.search.noTab" = "L'onglet Recherche n'est pas dans votre menu.";
 
 "intent.resume.title" = "Reprendre ma lecture";
 "intent.resume.description" = "Relance le dernier titre commencé.";

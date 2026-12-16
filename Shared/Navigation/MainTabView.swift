@@ -289,8 +289,19 @@ struct MainTabView: View {
         .onChange(of: appState.pendingDeepLinkTabId) { _, newValue in
             guard let newValue else { return }
             appState.pendingDeepLinkTabId = nil
-            if menuConfig.resolvedTabs.contains(where: { $0.id == newValue }) {
-                selectedTabID = newValue
+            switch MenuTabPolicy.deepLinkTab(newValue, in: menuConfig.resolvedTabs.map(\.id)) {
+            case .select(let id):
+                selectedTabID = id
+            case .searchUnavailable:
+                // A Siri / Shortcuts search with Search out of the menu: said
+                // now and dropped, never run at the tab's next opening.
+                appState.pendingIntentSearchQuery = nil
+                toasts.info(loc.localized("intent.search.noTab"),
+                            message: loc.localized("intent.search.noTab.message", loc.localized("tab.settings"),
+                                                   loc.localized("settings.interface"),
+                                                   loc.localized("settings.interface.menu")))
+            case .ignore:
+                break
             }
         }
         // Fallback presentation for menus without a Home tab (see the

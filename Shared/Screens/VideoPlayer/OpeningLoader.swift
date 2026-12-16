@@ -254,9 +254,14 @@ enum OpeningLoaderPolicy {
         }
         let title = item.name.flatMap { $0.isEmpty ? nil : $0 } ?? fallbackTitle
         let runtimeSeconds = item.runTimeTicks.map { Double($0) / 10_000_000 }
+        // Whole minutes left, as the fiche and Accueil count them
+        // (`jellyfinMinutes` of the ticks left — recette 16/12: rounded up
+        // here, « Relais » at 5:00 read « 6 min » against the fiche's « 5 »);
+        // never below 1.
         let resumeLeft: Int? = {
-            guard let start = startSeconds, start > 0, let runtimeSeconds, runtimeSeconds > start else { return nil }
-            return max(1, Int(((runtimeSeconds - start) / 60).rounded(.up)))
+            guard let start = startSeconds, start > 0, let ticks = item.runTimeTicks, let runtimeSeconds,
+                  runtimeSeconds > start else { return nil }
+            return max(1, (ticks - Int((start * 10_000_000).rounded())).jellyfinMinutes)
         }()
         // A resume at or past the end: no time line rather than a wrong one.
         let resumesPastEnd = (startSeconds ?? 0) > 0 && resumeLeft == nil

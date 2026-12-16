@@ -931,9 +931,9 @@
 "menu.kind.contentType" = "Nach Inhaltstyp";
 "menu.kind.library" = "Nach Mediathek";
 "menu.entries.title" = "Tabs";
-"menu.entries.footer.contentType" = "Start, Suche und Einstellungen sind immer vorhanden. Filme und Serien können ein- oder ausgeblendet werden.";
-"menu.entries.footer.contentType.hub" = "Start, Suche und Einstellungen sind immer vorhanden. Mediathek kann ein- oder ausgeblendet werden.";
-"menu.entries.footer.library" = "Start, Suche und Einstellungen sind immer vorhanden. Wähle aus, welche Mediatheken als Tabs erscheinen.";
+"menu.entries.footer.contentType" = "Der Tab Einstellungen ist immer vorhanden. Die anderen Tabs können ein- oder ausgeblendet werden.";
+"menu.entries.footer.contentType.hub" = "Der Tab Einstellungen ist immer vorhanden. Mediathek und die anderen Tabs können ein- oder ausgeblendet werden.";
+"menu.entries.footer.library" = "Der Tab Einstellungen ist immer vorhanden. Wähle aus, welche Mediatheken als Tabs erscheinen.";
 "menu.libraryHub" = "Filme, Serien, Sammlungen und Playlists zusammenfassen";
 "menu.libraryHub.footer" = "Ein einziger Tab „Mediathek“ ersetzt Filme und Serien und öffnet auch deine Sammlungen und Playlists.";
 "menu.libraryHub.libraryMode" = "Das Menü nach Mediathek gibt schon jeder Mediathek einen eigenen Tab: Die Zusammenfassung gilt dort nicht.";
@@ -1371,6 +1371,8 @@
 "intent.param.item.prompt" = "Was möchtest du ansehen?";
 "intent.param.series" = "Serie";
 "intent.param.query" = "Suche";
+"intent.search.noTab.message" = "Füge ihn hinzu unter %1$@ → %2$@ → %3$@.";
+"intent.search.noTab" = "Der Tab Suche ist nicht in deinem Menü.";
 
 "intent.resume.title" = "Wiedergabe fortsetzen";
 "intent.resume.description" = "Setzt den zuletzt begonnenen Titel fort.";

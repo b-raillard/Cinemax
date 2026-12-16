@@ -931,9 +931,9 @@
 "menu.kind.contentType" = "By content type";
 "menu.kind.library" = "By library";
 "menu.entries.title" = "Tabs";
-"menu.entries.footer.contentType" = "Home, Search and Settings are always present. Movies and TV Shows can be toggled.";
-"menu.entries.footer.contentType.hub" = "Home, Search and Settings are always present. Library can be toggled.";
-"menu.entries.footer.library" = "Home, Search and Settings are always present. Pick which libraries appear as tabs.";
+"menu.entries.footer.contentType" = "Settings is always present. The other tabs can be toggled.";
+"menu.entries.footer.contentType.hub" = "Settings is always present. Library and the other tabs can be toggled.";
+"menu.entries.footer.library" = "Settings is always present. Pick which libraries appear as tabs.";
 "menu.libraryHub" = "Group Movies, TV Shows, Collections and Playlists";
 "menu.libraryHub.footer" = "A single “Library” tab replaces Movies and TV Shows, and also opens your collections and playlists.";
 "menu.libraryHub.libraryMode" = "The by-library menu already gives each library its own tab: grouping does not apply there.";
@@ -1371,6 +1371,8 @@
 "intent.param.item.prompt" = "What would you like to watch?";
 "intent.param.series" = "Series";
 "intent.param.query" = "Search";
+"intent.search.noTab.message" = "Add it in %1$@ → %2$@ → %3$@.";
+"intent.search.noTab" = "The Search tab isn't in your menu.";
 
 "intent.resume.title" = "Resume watching";
 "intent.resume.description" = "Picks up the last title you started.";
