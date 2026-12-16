@@ -43,10 +43,28 @@ struct LiveTvSetupFlow: Equatable {
         return false
     }
 
-    /// The end page's title.
-    static func doneTitleKey(_ result: Result?) -> String {
+    /// The server listed a channel after the list add (`LiveTvSetupChannelCheck`
+    /// said `found`). Only then does the end page say « La TV est prête ».
+    private(set) var channelsConfirmed = false
+
+    mutating func channelsWereFound() { channelsConfirmed = true }
+
+    /// The end page's title: « La TV est prête » only once the server listed
+    /// a channel; a check that could not tell (the bound, a failed run, a
+    /// count it may not trust, no refresh task) says « Liste ajoutée ».
+    var doneTitleKey: String {
         if case .noChannels = result { return "admin.liveTv.setup.noChannels.title" }
-        return "admin.liveTv.setup.done.title"
+        return channelsConfirmed ? "admin.liveTv.setup.done.title" : "admin.liveTv.setup.unconfirmed.title"
+    }
+
+    /// The end page's text when the list stays (`.noChannels` carries its own).
+    var doneBodyKey: String {
+        channelsConfirmed ? "admin.liveTv.setup.done.body" : "admin.liveTv.setup.unconfirmed.body"
+    }
+
+    var doneIconName: String {
+        if endsWithoutChannels { return "exclamationmark.triangle.fill" }
+        return channelsConfirmed ? "checkmark.circle.fill" : "clock.fill"
     }
 
     var step: Step = .channels
@@ -183,7 +201,7 @@ enum LiveTvSetupChannelCheck {
         case none
         case keepWaiting
         /// Cannot be told (a failed run, the bound reached, nothing readable):
-        /// never « none » — today's ending.
+        /// never « none »: the list is kept, the end page says « Liste ajoutée ».
         case undetermined
     }
 
@@ -217,14 +235,6 @@ enum LiveTvSetupChannelCheck {
         let wasRunning: Bool
     }
 
-    /// A list the device read to its end WITH entries is not checked: the
-    /// device saw them, the server reads the same address. Every other read —
-    /// « Le serveur vérifiera… », « 0 chaîne trouvée », none — is.
-    nonisolated static func applies(to verdict: LiveTvListVerdict?) -> Bool {
-        if case .read(let channels, _)? = verdict, channels > 0 { return false }
-        return true
-    }
-
     /// A run SEEN running after the add, with the task's last end as read
     /// while it ran: its own end, when it comes, differs from `endBefore`.
     struct RunSeen: Equatable {
@@ -238,7 +248,7 @@ enum LiveTvSetupChannelCheck {
     /// while it ran. A new end never seen running may be another refresh (the
     /// daily one, the web) that ended while the POST ran; a run already going
     /// at the add may end on its own just before the POST cancels it — both
-    /// are `undetermined` (today's ending), never « none ».
+    /// are `undetermined` (« Liste ajoutée »), never « none ».
     nonisolated static func verdict(count: Int?, task: TaskRead?, baseline: Baseline,
                                     seenRun: RunSeen?) -> Verdict {
         if let count, count > 0 { return .found }
@@ -469,8 +479,9 @@ final class LiveTvSetupModel {
         func sameSession() -> Bool { viewModel.currentSession?() == session }
         if work.addSource {
             // Read BEFORE the add: the refresh it queues must end after this.
-            let refresh = LiveTvSetupChannelCheck.applies(to: flow.verdict)
-                ? await Self.refreshBaseline(using: apiClient) : nil
+            // Every list is checked, also one the device read with entries:
+            // the server may be served another body (bench, 16/12).
+            let refresh = await Self.refreshBaseline(using: apiClient)
             let outcome = await viewModel.addSource(address: flow.address, name: flow.name,
                                                     tunerCount: flow.tunerCount, using: apiClient, loc: loc)
             // Signed out, or another account or server, while the list was
@@ -486,6 +497,7 @@ final class LiveTvSetupModel {
                                                       sameSession: sameSession)
                     isCheckingChannels = false
                     guard sameSession() else { return }
+                    if verdict == .found { flow.channelsWereFound() }
                     if verdict == .none {
                         await takeBackEmptySource(id: id, viewModel: viewModel, using: apiClient,
                                                   sameSession: sameSession, loc: loc)

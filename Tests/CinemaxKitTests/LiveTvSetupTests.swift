@@ -34,6 +34,21 @@ struct LiveTvSetupM3UProbeTests {
         #expect(M3UProbe.read("#EXTINF:-1,A\nhttp://h/a\n")?.channelCount == 1)
     }
 
+    /// Jellyfin's own rule (`M3uParser`, 10.11 and 12.x): an address makes a
+    /// channel only after a `#EXTINF:` with text, one address per entry, and
+    /// only a stream address. Bare addresses made « 2 chaînes trouvées » on a
+    /// list the server read as EMPTY (bench, 16/12).
+    @Test func onlyEntriesTheServerKeepsAreCounted() {
+        #expect(M3UProbe.read("#EXTM3U\nhttp://h/a\nhttp://h/b\n") == .init(channelCount: 0, guideAddress: nil))
+        #expect(M3UProbe.read("#EXTM3U\n#EXTINF\nhttp://h/a\n")?.channelCount == 0)          // no colon
+        #expect(M3UProbe.read("#EXTM3U\n#EXTINF:  \nhttp://h/a\n")?.channelCount == 0)       // nothing after it
+        #expect(M3UProbe.read("#EXTINF:-1,A\n#EXTINF:\nhttp://h/a\n")?.channelCount == 0)    // an empty one disarms
+        #expect(M3UProbe.read("#EXTINF:-1,A\n#EXTVLCOPT:x=y\nhttp://h/a\n")?.channelCount == 1)
+        #expect(M3UProbe.read("#EXTINF:-1,A\nhttp://h/a\nhttp://h/b\n")?.channelCount == 1) // one address per entry
+        #expect(M3UProbe.read("#EXTINF:-1,A\n/srv/tv/a.ts\n#EXTINF:-1,B\nudp://@239.0.0.1:1234\n#EXTINF:-1,C\nRTSP://cam/1\n")?
+            .channelCount == 2)
+    }
+
     @Test func headerOnlyIsAnEmptyList() {
         #expect(M3UProbe.read("#EXTM3U\n") == .init(channelCount: 0, guideAddress: nil))
     }
@@ -1369,16 +1384,6 @@ struct LiveTvSetupNoChannelTests {
 
     // MARK: Pure
 
-    /// A list the device read to its end WITH entries is not checked again;
-    /// everything else is (the server may read another body, and « 0 chaîne
-    /// trouvée » moves on too).
-    @Test func whichReadsAreChecked() {
-        #expect(!LiveTvSetupChannelCheck.applies(to: .read(channels: 5, guideAddress: nil)))
-        #expect(LiveTvSetupChannelCheck.applies(to: .read(channels: 0, guideAddress: nil)))
-        #expect(LiveTvSetupChannelCheck.applies(to: .serverWillCheck(guideAddress: nil)))
-        #expect(LiveTvSetupChannelCheck.applies(to: nil))
-    }
-
     @Test func theVerdictTable() {
         typealias Check = LiveTvSetupChannelCheck
         let idle = Check.Baseline(end: Self.before, wasRunning: false)
@@ -1443,9 +1448,17 @@ struct LiveTvSetupNoChannelTests {
         flow.finished(.noChannels(message: "m"))
         #expect(flow.step == .done)
         #expect(flow.endsWithoutChannels)
-        #expect(LiveTvSetupFlow.doneTitleKey(flow.result) == "admin.liveTv.setup.noChannels.title")
-        #expect(LiveTvSetupFlow.doneTitleKey(.complete) == "admin.liveTv.setup.done.title")
-        #expect(LiveTvSetupFlow.doneTitleKey(.channelsOnly) == "admin.liveTv.setup.done.title")
+        #expect(flow.doneTitleKey == "admin.liveTv.setup.noChannels.title")
+        #expect(flow.doneIconName == "exclamationmark.triangle.fill")
+        // « La TV est prête » only once the server listed a channel.
+        var ready = LiveTvSetupFlow()
+        ready.finished(.channelsOnly)
+        #expect(ready.doneTitleKey == "admin.liveTv.setup.unconfirmed.title")
+        #expect(ready.doneBodyKey == "admin.liveTv.setup.unconfirmed.body")
+        ready.channelsWereFound()
+        #expect(ready.doneTitleKey == "admin.liveTv.setup.done.title")
+        #expect(ready.doneBodyKey == "admin.liveTv.setup.done.body")
+        #expect(ready.doneIconName == "checkmark.circle.fill")
         #expect(!flow.refusesSwipeDismiss(isAdding: false))
         #expect(flow.pendingWork == (false, false))
     }
@@ -1499,21 +1512,40 @@ struct LiveTvSetupNoChannelTests {
         #expect(checkingSeen)
         #expect(!model.isCheckingChannels)
         #expect(model.flow.result == .complete)
+        #expect(model.flow.doneTitleKey == "admin.liveTv.setup.done.title")
         #expect(model.flow.step == .done)
         #expect(api.removedLiveTvSourceIds.isEmpty)
         #expect(api.addedLiveTvGuideURLs == ["https://g/x.xml"])
     }
 
-    /// A list the device read with entries: no check, no wait.
-    @Test func aListReadWithEntriesIsNotChecked() async {
-        let api = api(reads: [Self.task(.idle, end: Self.after)])
-        let model = await summary(.read(channels: 4, guideAddress: nil), guide: false)
+    /// A list the device read WITH entries is checked too: the bench served
+    /// the app two channels and the server an empty list (16/12) — « La TV est
+    /// prête » on a server with no channel. Taken back like any empty list.
+    @Test func aListTheDeviceReadIsCheckedToo() async {
+        let api = api(reads: [Self.task(.running), Self.task(.idle, end: Self.after)])
+        let model = await summary(.read(channels: 2, guideAddress: nil), guide: false)
         let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
-        var counts = 0
-        await model.addEverything(viewModel: viewModel, using: api, countChannels: { counts += 1; return 0 }, loc: loc)
-        #expect(counts == 0)
+        await model.addEverything(viewModel: viewModel, using: api, countChannels: { 0 }, loc: loc)
+        #expect(model.flow.step == .channels)
+        #expect(model.listError == loc.localized("admin.liveTv.setup.noChannels"))
+        #expect(api.removedLiveTvSourceIds == api.createdLiveTvSourceIds)
+        #expect(api.removedLiveTvSourceIds.count == 1)
+    }
+
+    /// A big or slow list the device read: the server lists nothing before
+    /// the bound. The source is KEPT and nothing says it failed — but never
+    /// « La TV est prête » either: « Liste ajoutée », the server still reading.
+    @Test func aSlowListTheDeviceReadIsKeptUnconfirmed() async {
+        let api = api(reads: [Self.task(.running)])
+        let model = await summary(.read(channels: 400, guideAddress: nil), guide: false, limit: 3)
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        await model.addEverything(viewModel: viewModel, using: api, countChannels: { 0 }, loc: loc)
         #expect(model.flow.result == .channelsOnly)
+        #expect(model.flow.step == .done)
+        #expect(model.flow.doneTitleKey == "admin.liveTv.setup.unconfirmed.title")
+        #expect(model.listError == nil)
         #expect(api.removedLiveTvSourceIds.isEmpty)
+        #expect(viewModel.didAddSource)
     }
 
     /// « 0 chaîne trouvée » by the device IS checked.
@@ -1526,13 +1558,14 @@ struct LiveTvSetupNoChannelTests {
         #expect(api.removedLiveTvSourceIds.count == 1)
     }
 
-    /// A failed refresh says nothing about the list: today's ending, the source kept.
+    /// A failed refresh says nothing about the list: the source kept, « Liste ajoutée ».
     @Test func aFailedRefreshNeverSaysEmpty() async {
         let api = api(reads: [Self.task(.running), Self.task(.idle, end: Self.after, .failed)])
         let model = await summary(guide: false)
         let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
         await model.addEverything(viewModel: viewModel, using: api, countChannels: { 0 }, loc: loc)
         #expect(model.flow.result == .channelsOnly)
+        #expect(model.flow.doneTitleKey == "admin.liveTv.setup.unconfirmed.title")
         #expect(api.removedLiveTvSourceIds.isEmpty)
     }
 
@@ -1548,7 +1581,7 @@ struct LiveTvSetupNoChannelTests {
         #expect(api.removedLiveTvSourceIds.count == 1)
     }
 
-    /// No end within the bound: never « none » — today's ending, the source kept.
+    /// No end within the bound: never « none » — the source kept, « Liste ajoutée ».
     @Test func noEndWithinTheBoundKeepsTheSource() async {
         let api = api(reads: [Self.task(.running)])
         let model = await summary(guide: false, limit: 3)
@@ -1557,11 +1590,12 @@ struct LiveTvSetupNoChannelTests {
         await model.addEverything(viewModel: viewModel, using: api, countChannels: { counts += 1; return 0 }, loc: loc)
         #expect(counts == 3)
         #expect(model.flow.result == .channelsOnly)
+        #expect(model.flow.doneTitleKey == "admin.liveTv.setup.unconfirmed.title")
         #expect(api.removedLiveTvSourceIds.isEmpty)
     }
 
     /// The count unreadable (no user, an untrusted account, a refused
-    /// read): never « none », and today's ending as soon as the run completed
+    /// read): never « none », and « Liste ajoutée » as soon as the run completed
     /// — not after the bound.
     @Test func anUnreadableCountNeverSaysEmpty() async {
         let api = api(reads: [Self.task(.running), Self.task(.idle, end: Self.after)])
@@ -1574,6 +1608,7 @@ struct LiveTvSetupNoChannelTests {
         }, loc: loc)
         #expect(counts == 2)
         #expect(model.flow.result == .channelsOnly)
+        #expect(model.flow.doneTitleKey == "admin.liveTv.setup.unconfirmed.title")
         #expect(api.removedLiveTvSourceIds.isEmpty)
     }
 
@@ -1595,7 +1630,8 @@ struct LiveTvSetupNoChannelTests {
         #expect(api.liveChannelsInvalidationCount == 1)
     }
 
-    /// No `RefreshGuide` task to follow: no check at all.
+    /// No `RefreshGuide` task to follow: no check at all — and so nothing
+    /// confirmed: « Liste ajoutée », never « La TV est prête ».
     @Test func noRefreshTaskMeansNoCheck() async {
         let api = MockAPIClient()
         let model = await summary(guide: false)
@@ -1604,6 +1640,7 @@ struct LiveTvSetupNoChannelTests {
         await model.addEverything(viewModel: viewModel, using: api, countChannels: { counts += 1; return 0 }, loc: loc)
         #expect(counts == 0)
         #expect(model.flow.result == .channelsOnly)
+        #expect(model.flow.doneTitleKey == "admin.liveTv.setup.unconfirmed.title")
     }
 
     /// A refresh already running at the add: its end may be its own, not the
@@ -1628,7 +1665,7 @@ struct LiveTvSetupNoChannelTests {
     /// An idle refresh at the baseline read, a new completed end at the first
     /// look, never seen running: another refresh (the daily one, the web) may
     /// have ended while the POST ran — a VALID tuner must not be taken back
-    /// (review I-2a): today's ending, at once (no wait for the deadline).
+    /// (review I-2a): « Liste ajoutée », at once (no wait for the deadline).
     /// A run seen running AFTER such an end (its end read while it ran), then
     /// completed with a later end: that one is the add's — none.
     @Test func aNewEndNeverSeenRunningIsNotTheAdds() async {
@@ -1650,7 +1687,7 @@ struct LiveTvSetupNoChannelTests {
     }
 
     /// The bound is a DEADLINE, not a number of reads: a read that never
-    /// answers (a stalling proxy) ends at it — today's ending, nothing
+    /// answers (a stalling proxy) ends at it — « Liste ajoutée », nothing
     /// removed, the add over (review I-1). No sleep: both are latches.
     @Test func aStalledReadEndsAtTheDeadline() async {
         let api = api(reads: [Self.task(.running)])

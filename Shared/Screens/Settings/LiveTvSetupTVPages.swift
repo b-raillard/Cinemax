@@ -397,16 +397,17 @@ struct LiveTvSetupTVPages: View {
 
     private var donePage: some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
-            Image(systemName: model.flow.endsWithoutChannels ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+            Image(systemName: model.flow.doneIconName)
                 .font(.system(size: CinemaScale.pt(56)))
                 .foregroundStyle(themeManager.accent)
                 .accessibilityHidden(true)
             if case .noChannels(let message) = model.flow.result {
                 // The list stays on the server with no channel: never « La TV
                 // est prête »; « Terminé » leads to the sources list.
-                pageTitle(text: loc.localized(LiveTvSetupFlow.doneTitleKey(model.flow.result)), body: message)
+                pageTitle(text: loc.localized(model.flow.doneTitleKey), body: message)
             } else {
-                pageTitle("admin.liveTv.setup.done.title", body: "admin.liveTv.setup.done.body")
+                // « La TV est prête » only once the server listed a channel.
+                pageTitle(model.flow.doneTitleKey, body: model.flow.doneBodyKey)
             }
 
             if model.flow.result == .complete {

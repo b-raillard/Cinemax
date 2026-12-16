@@ -452,7 +452,7 @@
 "admin.liveTv.guide.add.addressEmpty" = "The guide address is required.";
 "admin.liveTv.guide.add.unreadable" = "The server could not read this guide: the address may be wrong, or out of the server's reach.";
 "admin.liveTv.guide.add.unreadableStillListed" = "The server could not read this guide, and it could not be removed: it is still listed, remove it by hand.";
-"admin.liveTv.guide.add.linking" = "Matching programs: %1$d of %2$d";
+"admin.liveTv.guide.add.linking" = "Matching programs…";
 "admin.liveTv.guide.linked" = "%1$d of %2$d channels have a program in this guide.";
 "admin.liveTv.guide.linked.one" = "%1$d of %2$d channels has a program in this guide.";
 "admin.liveTv.guide.noMatch" = "No channel in this guide matches your channels.";
@@ -506,6 +506,8 @@
 "admin.liveTv.setup.noChannels" = "No channels found at this address.";
 "admin.liveTv.setup.noChannels.title" = "No channels found";
 "admin.liveTv.setup.noChannels.stillListed" = "The server found no channels at this address, and the source could not be removed: it is still listed, remove it by hand.";
+"admin.liveTv.setup.unconfirmed.title" = "List added";
+"admin.liveTv.setup.unconfirmed.body" = "The app could not confirm this list's channels on the server yet. A long list can take a few minutes; if no channel appears, check the address in the sources.";
 "admin.logs.title" = "Logs";
 "admin.apiKeys.title" = "API Keys";
 

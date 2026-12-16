@@ -98,8 +98,8 @@ final class AdminLiveTvViewModel {
     enum GuideAddStep: Equatable {
         /// `POST /LiveTv/ListingProviders`, then the server reading the guide.
         case adding
-        /// Posting link number `done` (1-based) of `total`.
-        case linking(done: Int, total: Int)
+        /// The guide's links being written — in ONE write, so no « n of N ».
+        case linking
     }
 
     struct GuideLinkResult: Equatable {
@@ -635,32 +635,36 @@ final class AdminLiveTvViewModel {
         return next.linked == 0 ? current : next
     }
 
-    /// Posts the matcher's links ONE BY ONE (each makes the server cancel
-    /// and re-queue its refresh), reporting `.linking(done:total:)` 1-based;
-    /// stops posting once `stillCurrent` turns false. The result reads as
-    /// after an add (`afterAdd`'s default; a re-link sets it false); `posted`
-    /// = the links the server accepted.
+    /// Writes the matcher's links in ONE save of the guide
+    /// (`linkLiveTvGuideChannels`; a per-channel POST made the server download
+    /// every tuner's whole list again — 200 links, 200 downloads), reporting
+    /// `.linking` while it runs; nothing is written once `stillCurrent` is
+    /// false. All or nothing: a refused write fails every link it carried.
+    /// The result reads as after an add (`afterAdd`'s default; a re-link sets
+    /// it false); `posted` = the links this write added (a refresh is started
+    /// only for them; links the fresh configuration already held count as
+    /// linked, not posted).
     static func postLinks(
         _ channels: LiveTvGuideChannels, guideId: String, using apiClient: any AdminAPI,
         stillCurrent: () -> Bool, step: (GuideAddStep) -> Void
     ) async -> (result: GuideLinkResult, posted: Int) {
         let links = GuideChannelMatcher.links(for: channels)
         var posted = 0
-        for (index, link) in links.enumerated() {
-            guard stillCurrent() else { break }
-            step(.linking(done: index + 1, total: links.count))
+        var held = 0
+        if !links.isEmpty, stillCurrent() {
+            step(.linking)
             do {
-                try await apiClient.linkLiveTvGuideChannel(
-                    guideId: guideId, tunerChannelId: link.tunerChannelId, guideChannelId: link.guideChannelId)
-                posted += 1
+                let outcome = try await apiClient.linkLiveTvGuideChannels(guideId: guideId, links: links)
+                posted = outcome.written
+                held = outcome.alreadyHeld
             } catch {
-                logger.error("Live TV guide link failed: \(error, privacy: .public)")
+                logger.error("Live TV guide links write failed: \(error, privacy: .public)")
             }
         }
         let result = GuideLinkResult(
-            linked: GuideChannelMatcher.alreadyLinkedCount(channels) + posted,
+            linked: GuideChannelMatcher.alreadyLinkedCount(channels) + posted + held,
             total: channels.tunerChannels.count,
-            failed: links.count - posted)
+            failed: links.count - posted - held)
         return (result, posted)
     }
 
@@ -718,15 +722,15 @@ final class AdminLiveTvViewModel {
         }
     }
 
-    /// The progress line while the links are posted: « 1 sur N » to « N sur N ».
+    /// The progress line while the links are written.
     static func guideAddProgress(_ step: GuideAddStep?, loc: LocalizationManager) -> String? {
-        guard case .linking(let done, let total)? = step, total > 0 else { return nil }
-        return loc.localized("admin.liveTv.guide.add.linking", min(max(done, 1), total), total)
+        guard step == .linking else { return nil }
+        return loc.localized("admin.liveTv.guide.add.linking")
     }
 
     /// A guide row while its channels are linked again (manual or automatic):
-    /// the post count, else — during the mapping-options read — « Lecture du
-    /// guide… ». nil when the row is not being linked.
+    /// « Association des programmes… », else — during the mapping-options
+    /// read — « Lecture du guide… ». nil when the row is not being linked.
     static func guideRowProgress(relinking: Bool, step: GuideAddStep?, loc: LocalizationManager) -> String? {
         guard relinking else { return nil }
         return guideAddProgress(step, loc: loc) ?? loc.localized("admin.liveTv.guide.reading")

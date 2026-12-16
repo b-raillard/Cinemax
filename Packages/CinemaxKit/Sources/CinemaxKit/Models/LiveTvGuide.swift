@@ -259,3 +259,66 @@ public enum LiveTvGuideRefreshReading {
         return .finished(succeeded: last.result != .failed)
     }
 }
+
+/// A guide's links written in ONE save of the guide itself (`POST
+/// /LiveTv/ListingProviders` with its `ChannelMappings` filled), never one
+/// `POST /LiveTv/ChannelMappings` per channel: the server reads the WHOLE
+/// channel list of every tuner again on each of those (Jellyfin 10.11 and 12.x
+/// `ListingsManager.SetChannelMapping` → `GetChannelsForListingsProvider`) —
+/// 200 links were 200 downloads of the provider's M3U on the bench. The save
+/// replaces the guide's entry with what is sent, so the entry is taken from
+/// a configuration read RIGHT BEFORE the write and sent back whole, as JSON,
+/// every field kept (the way jellyfin-web's own guide form saves it). Pure.
+public enum LiveTvGuideLinkWrite {
+    public struct Outcome: Sendable, Equatable {
+        /// Links added to the guide's mappings by this write.
+        public let written: Int
+        /// Links the fresh configuration already held for those channels
+        /// (added elsewhere since the mapping options were read) — kept, never
+        /// overwritten, and fed all the same.
+        public let alreadyHeld: Int
+
+        public init(written: Int, alreadyHeld: Int) {
+            self.written = written
+            self.alreadyHeld = alreadyHeld
+        }
+    }
+
+    /// The guide entry of a `livetv` configuration with `links` added to its
+    /// `ChannelMappings` (`Name` = the server channel id, `Value` = the guide
+    /// channel id, ids compared case-insensitively like the server). A
+    /// channel that already has a mapping keeps it; a link to the channel's
+    /// own id is not written (the server matches it by id itself). nil when
+    /// the configuration does not list the guide (removed meanwhile).
+    public static func merged(
+        configuration: AnyJSON, guideId: String, links: [GuideChannelMatcher.Link]
+    ) -> (provider: AnyJSON, outcome: Outcome)? {
+        guard case .object(let root) = configuration,
+              case .array(let providers)? = root["ListingProviders"] else { return nil }
+        let wanted = guideId.lowercased()
+        for case .object(var provider) in providers {
+            guard case .string(let id)? = provider["Id"], id.lowercased() == wanted else { continue }
+            var mappings: [AnyJSON] = []
+            if case .array(let existing)? = provider["ChannelMappings"] { mappings = existing }
+            var held = Set(mappings.compactMap { mapping -> String? in
+                guard case .object(let pair) = mapping, case .string(let name)? = pair["Name"] else { return nil }
+                return name.lowercased()
+            })
+            var written = 0
+            var alreadyHeld = 0
+            for link in links {
+                let tuner = link.tunerChannelId.lowercased()
+                if held.contains(tuner) || tuner == link.guideChannelId.lowercased() {
+                    alreadyHeld += 1
+                    continue
+                }
+                mappings.append(.object(["Name": .string(link.tunerChannelId), "Value": .string(link.guideChannelId)]))
+                held.insert(tuner)
+                written += 1
+            }
+            provider["ChannelMappings"] = .array(mappings)
+            return (.object(provider), Outcome(written: written, alreadyHeld: alreadyHeld))
+        }
+        return nil
+    }
+}

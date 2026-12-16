@@ -613,7 +613,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     /// Answered by `getLiveTvGuideChannels`; thrown instead when set.
     var stubbedGuideChannels = LiveTvGuideChannels(tunerChannels: [], guideChannels: [], mappedTunerChannelIds: [])
     var guideChannelsError: Error?
-    /// Tuner channel ids whose link POST fails.
+    /// Tuner channel ids that make the WHOLE link write fail.
     var failingGuideLinkTunerIds: Set<String> = []
     private(set) var addedLiveTvGuideURLs: [String] = []
     private(set) var removedLiveTvGuideIds: [String] = []
@@ -666,15 +666,24 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
             return stubbedGuideChannels
         }
     }
-    /// Runs at the start of every `linkLiveTvGuideChannel`.
+    /// Runs at the start of every `linkLiveTvGuideChannels` (one per write).
     var onLinkGuideChannel: (@MainActor @Sendable () -> Void)?
 
-    func linkLiveTvGuideChannel(guideId: String, tunerChannelId: String, guideChannelId: String) async throws {
+    /// Calls of `linkLiveTvGuideChannels` — one per guide linked, whatever
+    /// the number of links.
+    private(set) var guideLinkWriteCount = 0
+
+    /// The ONE write of a guide's links: the hook runs once before it, and a
+    /// failing tuner id fails the whole write (all or nothing, like the save
+    /// of the guide on the server).
+    func linkLiveTvGuideChannels(guideId: String, links: [GuideChannelMatcher.Link]) async throws -> LiveTvGuideLinkWrite.Outcome {
         if let hook = recordLock.withLock({ onLinkGuideChannel }) { await hook() }
         if shouldThrow { throw stubbedError }
-        try recordLock.withLock {
-            if failingGuideLinkTunerIds.contains(tunerChannelId) { throw stubbedError }
-            linkedGuideChannels.append((guideId, tunerChannelId, guideChannelId))
+        return try recordLock.withLock {
+            guideLinkWriteCount += 1
+            if links.contains(where: { failingGuideLinkTunerIds.contains($0.tunerChannelId) }) { throw stubbedError }
+            linkedGuideChannels += links.map { (guideId, $0.tunerChannelId, $0.guideChannelId) }
+            return LiveTvGuideLinkWrite.Outcome(written: links.count, alreadyHeld: 0)
         }
     }
     func getScheduledTask(id: String) async throws -> TaskInfo {
