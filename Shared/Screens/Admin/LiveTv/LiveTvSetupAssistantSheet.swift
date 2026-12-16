@@ -21,8 +21,12 @@ struct LiveTvSetupAssistantSheet: View {
     @Environment(LiveTvStore.self) private var liveTv
     @Environment(\.dismiss) private var dismiss
 
+    /// An add's outcome once the sheet is gone (`announceOutcome`).
+    @Environment(ToastCenter.self) private var toasts
+
     @State private var model = LiveTvSetupModel()
     @State private var showsAdvanced = false
+    @State private var presence = Presence()
 
     init(viewModel: AdminLiveTvViewModel) {
         self.viewModel = viewModel
@@ -80,7 +84,10 @@ struct LiveTvSetupAssistantSheet: View {
         // leaves an add running.
         .interactiveDismissDisabled(model.flow.refusesSwipeDismiss(isAdding: model.isAdding))
         // Every way out (« Annuler », « Terminé », a swipe): the list read stops.
-        .onDisappear { model.cancel() }
+        .onDisappear {
+            model.cancel()
+            presence.isUp = false
+        }
     }
 
     @ViewBuilder
@@ -363,7 +370,21 @@ struct LiveTvSetupAssistantSheet: View {
 
     private func addEverything() {
         let counter = LiveTvSetupModel.channelCounter(appState: appState)
-        Task { await model.addEverything(viewModel: viewModel, using: appState.apiClient, countChannels: counter, loc: loc) }
+        let session = appState.activeAccountKey
+        Task { [model, viewModel, appState, toasts, loc, presence] in
+            await model.addEverything(viewModel: viewModel, using: appState.apiClient, countChannels: counter, loc: loc)
+            // Dismissed meanwhile (« Voir » of a Seerr arrival closes what is
+            // presented): the outcome as a toast — never in another session.
+            if !presence.isUp, appState.activeAccountKey == session {
+                model.announceOutcome(toasts: toasts, loc: loc)
+            }
+        }
+    }
+
+    /// Whether this sheet is still on screen, for an add that ends after it
+    /// was dismissed (read by the add's task, after its awaits).
+    @MainActor private final class Presence {
+        var isUp = true
     }
 
     // MARK: - Done

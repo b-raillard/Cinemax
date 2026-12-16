@@ -482,6 +482,8 @@ final class LiveTvSetupModel {
             // Every list is checked, also one the device read with entries:
             // the server may be served another body (bench, 16/12).
             let refresh = await Self.refreshBaseline(using: apiClient)
+            // Another session by now: the list would be added to it.
+            guard sameSession() else { return }
             let outcome = await viewModel.addSource(address: flow.address, name: flow.name,
                                                     tunerCount: flow.tunerCount, using: apiClient, loc: loc)
             // Signed out, or another account or server, while the list was
@@ -519,7 +521,10 @@ final class LiveTvSetupModel {
             flow.finished(.channelsOnly)
             return
         }
-        switch await viewModel.addGuide(address: guideAddress, using: apiClient, loc: loc) {
+        let guideOutcome = await viewModel.addGuide(address: guideAddress, using: apiClient, loc: loc)
+        // Another session meanwhile: its screen gets nothing of this add.
+        guard sameSession() else { return }
+        switch guideOutcome {
         case .added:
             flow.finished(.complete)
         case .failed(let message, let stillListed):
@@ -631,5 +636,50 @@ final class LiveTvSetupModel {
     func continueWithoutGuide() {
         guard !isAdding else { return }
         flow.finished(.channelsOnly)
+    }
+
+    /// What a toast says of the add that just ended, for an assistant no
+    /// longer on screen to show it (Apple TV: « Retirer du menu » closed it;
+    /// iPhone / iPad: « Voir » of a Seerr arrival dismissed the sheet) — the
+    /// assistant's own texts. nil: nothing to say (no add ended here).
+    struct OutcomeToast: Equatable {
+        let isError: Bool
+        let title: String
+        let message: String?
+    }
+
+    func outcomeToast(loc: LocalizationManager) -> OutcomeToast? {
+        switch flow.step {
+        case .done:
+            switch flow.result {
+            case .noChannels(let message), .guideStillListed(let message):
+                return OutcomeToast(isError: true, title: loc.localized(flow.doneTitleKey), message: message)
+            default:
+                return OutcomeToast(isError: false, title: loc.localized(flow.doneTitleKey), message: nil)
+            }
+        case .summary:
+            guard case .guideFailed(let message) = flow.result else { return nil }
+            return OutcomeToast(isError: true, title: loc.localized("admin.liveTv.setup.partial.title"), message: message)
+        case .channels:
+            if let listError { return OutcomeToast(isError: true, title: listError, message: nil) }
+            guard let addressProblem else { return nil }
+            return OutcomeToast(isError: true, title: loc.localized(
+                addressProblem == .empty ? "admin.liveTv.add.addressEmpty" : "admin.liveTv.add.addressInvalid"), message: nil)
+        case .guide:
+            guard let guideAddressProblem else { return nil }
+            return OutcomeToast(isError: true, title: loc.localized(
+                guideAddressProblem == .empty ? "admin.liveTv.guide.add.addressEmpty" : "admin.liveTv.add.addressInvalid"),
+                message: nil)
+        }
+    }
+
+    /// Shows `outcomeToast`, if any.
+    func announceOutcome(toasts: ToastCenter, loc: LocalizationManager) {
+        guard let toast = outcomeToast(loc: loc) else { return }
+        if toast.isError {
+            toasts.error(toast.title, message: toast.message)
+        } else {
+            toasts.success(toast.title, message: toast.message)
+        }
     }
 }

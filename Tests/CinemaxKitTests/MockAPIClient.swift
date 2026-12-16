@@ -417,8 +417,18 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     func installPackage(name: String, assemblyGuid: String?, version: String?, repositoryURL: String?) async throws {
         if shouldThrow { throw stubbedError }
     }
+    /// Per-call scripting of `getScheduledTasks` (0-based call index): call N
+    /// suspends on `scheduledTasksGates[N]` when set, then answers.
+    var scheduledTasksGates: [Int: TestLatch] = [:]
+    private(set) var scheduledTasksCallCount = 0
+
     func getScheduledTasks(includeHidden: Bool) async throws -> [TaskInfo] {
         if shouldThrow { throw stubbedError }
+        let gate = recordLock.withLock {
+            defer { scheduledTasksCallCount += 1 }
+            return scheduledTasksGates[scheduledTasksCallCount]
+        }
+        if let gate { await gate.wait() }
         return stubbedTasks
     }
     func startTask(id: String) async throws {
@@ -576,6 +586,8 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     var addLiveTvSourceAnswersNoId = false
     /// Thrown by `removeLiveTvSource` only.
     var removeLiveTvSourceError: Error?
+    /// When set, `removeLiveTvSource` records the removal, then suspends here.
+    var removeLiveTvSourceGate: TestLatch?
 
     @discardableResult
     func addLiveTvM3USource(url: String, name: String?, tunerCount: Int) async throws -> String? {
@@ -601,6 +613,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
             removedLiveTvSourceIds.append(id)
             stubbedLiveTvSources.removeAll { $0.id == id }
         }
+        if let removeLiveTvSourceGate { await removeLiveTvSourceGate.wait() }
     }
 
     // MARK: - Admin Live TV guides
@@ -657,10 +670,18 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
             stubbedLiveTvGuides.removeAll { $0.id == id }
         }
     }
+    /// When set, `getLiveTvGuideChannels` records the read, then suspends
+    /// here before answering (the server's ~100 s read of a dead guide).
+    var guideChannelsGate: TestLatch?
+
     func getLiveTvGuideChannels(guideId: String) async throws -> LiveTvGuideChannels {
         if shouldThrow { throw stubbedError }
-        return try recordLock.withLock {
+        let gate = recordLock.withLock {
             guideChannelsReadIds.append(guideId)
+            return guideChannelsGate
+        }
+        if let gate { await gate.wait() }
+        return try recordLock.withLock {
             if let guideChannelsError { throw guideChannelsError }
             if unreadableGuideIds.contains(guideId) { throw stubbedError }
             return stubbedGuideChannels

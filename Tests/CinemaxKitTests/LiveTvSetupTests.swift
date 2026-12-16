@@ -1841,6 +1841,335 @@ struct LiveTvSetupNoChannelTests {
     #endif
 }
 
+/// An add or a removal still running when the account or the server changes
+/// (TV-3, recette 16/12): the API client is ONE object repointed in place, so
+/// every call made after the change goes to the NEW session. Once the session
+/// has changed, the operation stops: no write reaches the new session — not
+/// the rollback DELETE, not the link write, not the refresh start, not the
+/// automatic linking of the new server's guides.
+@Suite("Live TV admin: a session change mid-operation")
+@MainActor
+struct LiveTvSessionChangeTests {
+    private let loc = LocalizationManager()
+
+    private func matchingChannels() -> LiveTvGuideChannels {
+        LiveTvGuideChannels(
+            tunerChannels: [.init(id: "m3u_1", name: "TF1 (1080p)", linkedGuideChannelId: nil)],
+            guideChannels: [.init(id: "tf1.fr", name: "TF1")],
+            mappedTunerChannelIds: [])
+    }
+
+    private func viewModel(_ session: SessionBox) -> AdminLiveTvViewModel {
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero, guideRefreshPollInterval: .zero)
+        viewModel.currentSession = { session.value }
+        return viewModel
+    }
+
+    /// The guide's channels read (up to ~100 s on a dead address) ends after
+    /// the change: the links are not written and no refresh is started.
+    @Test func aGuideAddDoesNotLinkInTheNextSession() async {
+        let api = MockAPIClient()
+        api.stubbedGuideChannels = matchingChannels()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let gate = TestLatch()
+        api.guideChannelsGate = gate
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await vm.addGuide(address: "https://g/x.xml", using: api, loc: loc) }
+        #expect(await eventually { api.guideChannelsReadIds.count == 1 })
+        session.value = "other|lea"
+        gate.open()
+        _ = await run.value
+        #expect(api.guideLinkWriteCount == 0)
+        #expect(api.startedTaskIds.isEmpty)
+    }
+
+    /// The same read answers « unreadable » after the change: the rollback
+    /// DELETE would hit the new server — the guide stays where it was added,
+    /// and the outcome says it is still listed.
+    @Test func anUnreadableGuideIsNotRolledBackInTheNextSession() async {
+        let api = MockAPIClient()
+        api.guideChannelsError = JellyfinError.liveTvGuideUnreadable
+        let gate = TestLatch()
+        api.guideChannelsGate = gate
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await vm.addGuide(address: "https://g/x.xml", using: api, loc: loc) }
+        #expect(await eventually { api.guideChannelsReadIds.count == 1 })
+        session.value = nil
+        gate.open()
+        let outcome = await run.value
+        #expect(api.removedLiveTvGuideIds.isEmpty)
+        #expect(outcome == .failed(message: loc.localized("admin.liveTv.guide.add.unreadableStillListed"),
+                                   stillListed: true))
+    }
+
+    /// The change lands during the link write itself (its read and its POST go
+    /// out on one client, `linkLiveTvGuideChannels`): no refresh is started
+    /// on the new server afterwards.
+    @Test func aChangeDuringTheLinkWriteStartsNoRefresh() async {
+        let api = MockAPIClient()
+        api.stubbedGuideChannels = matchingChannels()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let session = SessionBox("server|bench")
+        api.onLinkGuideChannel = { @MainActor in session.value = "other|lea" }
+        let vm = viewModel(session)
+        _ = await vm.addGuide(address: "https://g/x.xml", using: api, loc: loc)
+        #expect(api.guideLinkWriteCount == 1)
+        #expect(api.startedTaskIds.isEmpty)
+    }
+
+    /// A list added in the old session: the new server's sources and guides
+    /// are not read into this screen, and its guides are not linked.
+    @Test func aSourceAddDoesNotLinkTheNextServersGuides() async {
+        let api = MockAPIClient()
+        api.stubbedLiveTvGuides = [LiveTvGuide(id: "theirs", type: "xmltv", path: "/config/livetv/guide.xml")]
+        api.stubbedGuideChannels = matchingChannels()
+        let gate = TestLatch()
+        api.addLiveTvSourceGate = gate
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await vm.addSource(address: "https://h/a.m3u", name: "", tunerCount: 0, using: api, loc: loc) }
+        #expect(await eventually { api.addedLiveTvSources.count == 1 })
+        session.value = "other|lea"
+        gate.open()
+        _ = await run.value
+        await vm.guideLinker.autoTask?.value
+        #expect(api.liveTvSourcesCallCount == 0)
+        #expect(api.guideChannelsReadIds.isEmpty)
+        #expect(api.guideLinkWriteCount == 0)
+    }
+
+    /// A removal whose DELETE ends after the change: no refresh started and no
+    /// linking on the new server.
+    @Test func aRemovalStartsNothingInTheNextSession() async {
+        let api = MockAPIClient()
+        let source = LiveTvSource(id: "a", kind: .m3u, url: "/a.m3u", friendlyName: nil, tunerCount: 0)
+        api.stubbedLiveTvSources = [source]
+        api.stubbedLiveTvGuides = [LiveTvGuide(id: "theirs", type: "xmltv", path: "/config/livetv/guide.xml")]
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let gate = TestLatch()
+        api.removeLiveTvSourceGate = gate
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await vm.remove(source, using: api, loc: loc) }
+        #expect(await eventually { api.removedLiveTvSourceIds == ["a"] })
+        session.value = "other|lea"
+        gate.open()
+        _ = await run.value
+        await vm.guideLinker.autoTask?.value
+        #expect(api.startedTaskIds.isEmpty)
+        #expect(api.guideLinkWriteCount == 0)
+    }
+
+    /// The refresh is started by a READ then a WRITE: the change landing
+    /// during the read (the guide add's follow-up, a removal's own start)
+    /// starts nothing on the new server — the task id is the same everywhere.
+    @Test func noRefreshStartAfterTheTaskReadOfAGuideAdd() async {
+        let api = MockAPIClient()
+        api.stubbedGuideChannels = matchingChannels()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let gate = TestLatch()
+        api.scheduledTasksGates = [0: gate]
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await vm.addGuide(address: "https://g/x.xml", using: api, loc: loc) }
+        #expect(await eventually { api.scheduledTasksCallCount == 1 })
+        session.value = "other|lea"
+        gate.open()
+        _ = await run.value
+        #expect(api.guideLinkWriteCount == 1)
+        #expect(api.startedTaskIds.isEmpty)
+    }
+
+    @Test func noRefreshStartAfterTheTaskReadOfARemoval() async {
+        let api = MockAPIClient()
+        let source = LiveTvSource(id: "a", kind: .m3u, url: "/a.m3u", friendlyName: nil, tunerCount: 0)
+        api.stubbedLiveTvSources = [source]
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let gate = TestLatch()
+        api.scheduledTasksGates = [0: gate]
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await vm.remove(source, using: api, loc: loc) }
+        #expect(await eventually { api.scheduledTasksCallCount == 1 })
+        session.value = "other|lea"
+        gate.open()
+        _ = await run.value
+        #expect(api.startedTaskIds.isEmpty)
+    }
+
+    /// The assistant reads the refresh task before its list add: a change
+    /// during that read adds no list to the new server.
+    @Test func theAssistantAddsNoListAfterItsBaselineRead() async {
+        let api = MockAPIClient()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let gate = TestLatch()
+        api.scheduledTasksGates = [0: gate]
+        let model = LiveTvSetupModel(reader: FixedListReader(verdict: .read(channels: 2, guideAddress: nil)))
+        model.setAddress("https://h/list.m3u")
+        model.continueFromChannels(loc: loc)
+        await model.checkTask?.value
+        model.chooseGuide(.none)
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await model.addEverything(viewModel: vm, using: api, countChannels: { 2 }, loc: loc) }
+        #expect(await eventually { api.scheduledTasksCallCount == 1 })
+        session.value = nil
+        gate.open()
+        await run.value
+        #expect(api.addedLiveTvSources.isEmpty)
+        #expect(model.flow.result == nil)
+    }
+
+    /// The assistant's guide add outlives the session: « La TV est prête »
+    /// never lands on the flow.
+    @Test func theAssistantWritesNoResultAfterTheGuideAdd() async {
+        let api = MockAPIClient()
+        let gate = TestLatch()
+        api.addLiveTvGuideGate = gate
+        let model = LiveTvSetupModel(reader: FixedListReader(verdict: .read(channels: 2, guideAddress: nil)))
+        model.setAddress("https://h/list.m3u")
+        model.continueFromChannels(loc: loc)
+        await model.checkTask?.value
+        model.setGuideAddress("https://g/x.xml")
+        model.chooseGuide(.address)
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await model.addEverything(viewModel: vm, using: api, countChannels: { 2 }, loc: loc) }
+        #expect(await eventually { api.addedLiveTvGuideURLs.count == 1 })
+        session.value = "other|lea"
+        gate.open()
+        await run.value
+        #expect(model.flow.result == nil)
+        #expect(api.guideChannelsReadIds.isEmpty)
+    }
+}
+
+/// Recette 16/12 (ATV2-1, ATV2-2): the assistant open in Réglages while the
+/// user acts from the « TV » tab. « Configurer » during an add goes back to
+/// the assistant as it is; « Retirer du menu » closes it (it holds the bar);
+/// an add that ends with the assistant gone says its outcome in a toast.
+@Suite("Live TV setup: the assistant seen from the TV tab")
+@MainActor
+struct LiveTvSetupFromTheTabTests {
+    private let loc = LocalizationManager()
+
+    #if os(tvOS)
+    private func makeApp() -> AppState {
+        let app = AppState(apiClient: MockAPIClient(), keychain: MockKeychain())
+        app.settingsDefaults = .isolatedForTesting()
+        return app
+    }
+
+    @Test func configureGoesBackToTheAssistantOnlyWhileItAdds() {
+        typealias Nav = SettingsNavCoordinator
+        #expect(Nav.configureReturnsToSetup(page: .setup, isAdding: true))
+        #expect(!Nav.configureReturnsToSetup(page: .setup, isAdding: false))
+        for page in [LiveTvSourcesTVPage.Page.list, .add, .addGuide] {
+            #expect(!Nav.configureReturnsToSetup(page: page, isAdding: true))
+        }
+        #expect(!Nav.configureReturnsToSetup(page: nil, isAdding: true))
+    }
+
+    /// The add runs: « Configurer » brings Réglages forward on the assistant,
+    /// raises no request (a reload would race the add's own), keeps the bar
+    /// held. Once the add has ended, the usual route.
+    @Test func configureDuringAnAddKeepsTheAssistant() {
+        let app = makeApp()
+        let nav = SettingsNavCoordinator()
+        nav.selectedCategory = .liveTV
+        nav.liveTvSourcesPage = .setup
+        let token = nav.beginLiveTvSetupAdd()
+        LiveTvSettingsRoute.open(appState: app, settingsNav: nav)
+        #expect(nav.liveTvSourcesPage == .setup)
+        #expect(!nav.pendingLiveTvSetup)
+        #expect(nav.selectedCategory == .liveTV)
+        #expect(app.pendingDeepLinkTabId == MenuEntry.settingsID)
+        #expect(nav.holdsTabBar)
+
+        nav.endLiveTvSetupAdd(token)
+        LiveTvSettingsRoute.open(appState: app, settingsNav: nav)
+        #expect(nav.liveTvSourcesPage == .list)
+        #expect(nav.pendingLiveTvSetup)
+    }
+
+    /// An account change drops the add's mark; the old add's end clears
+    /// nothing of a newer one.
+    @Test func theAddMarkBelongsToItsSession() {
+        let nav = SettingsNavCoordinator()
+        let old = nav.beginLiveTvSetupAdd()
+        nav.closeAccountScopedPages()
+        nav.liveTvSourcesPage = .setup
+        #expect(!nav.configureReturnsToSetup)
+        let new = nav.beginLiveTvSetupAdd()
+        nav.endLiveTvSetupAdd(old)
+        #expect(nav.configureReturnsToSetup)
+        nav.endLiveTvSetupAdd(new)
+        #expect(!nav.configureReturnsToSetup)
+    }
+
+    /// « Retirer du menu »: the assistant closes onto the sources list, so the
+    /// hold ends and « TV » leaves the bar; no other page is touched.
+    @Test func removingTheTabClosesTheAssistant() {
+        let nav = SettingsNavCoordinator()
+        nav.liveTvSourcesPage = .setup
+        #expect(nav.holdsTabBar)
+        nav.closeLiveTvSetupForRemoval()
+        #expect(nav.liveTvSourcesPage == .list)
+        #expect(!nav.holdsTabBar)
+        for page in [LiveTvSourcesTVPage.Page.list, .add, .addGuide] {
+            nav.liveTvSourcesPage = page
+            nav.closeLiveTvSetupForRemoval()
+            #expect(nav.liveTvSourcesPage == page)
+        }
+    }
+    #endif
+
+    private func onSummary(guide: String?) async -> LiveTvSetupModel {
+        let model = LiveTvSetupModel(reader: FixedListReader(verdict: .read(channels: 2, guideAddress: nil)))
+        model.setAddress("https://h/list.m3u")
+        model.continueFromChannels(loc: loc)
+        await model.checkTask?.value
+        if let guide {
+            model.setGuideAddress(guide)
+            model.chooseGuide(.address)
+        } else {
+            model.chooseGuide(.none)
+        }
+        return model
+    }
+
+    /// The toast an add's end gives when the assistant is gone: the
+    /// assistant's own texts, an error for every partial or failed end.
+    @Test func theOutcomeToastSaysWhatTheAssistantWouldHave() async {
+        #expect(LiveTvSetupModel().outcomeToast(loc: loc) == nil)
+
+        let complete = await onSummary(guide: "https://g/x.xml")
+        await complete.addEverything(viewModel: AdminLiveTvViewModel(channelRefreshDelay: .zero),
+                                     using: MockAPIClient(), countChannels: { 0 }, loc: loc)
+        #expect(complete.outcomeToast(loc: loc)
+                == .init(isError: false, title: loc.localized(complete.flow.doneTitleKey), message: nil))
+
+        let api = MockAPIClient()
+        api.guideChannelsError = JellyfinError.liveTvGuideUnreadable
+        let partial = await onSummary(guide: "https://g/x.xml")
+        await partial.addEverything(viewModel: AdminLiveTvViewModel(channelRefreshDelay: .zero),
+                                    using: api, countChannels: { 0 }, loc: loc)
+        #expect(partial.outcomeToast(loc: loc)
+                == .init(isError: true, title: loc.localized("admin.liveTv.setup.partial.title"),
+                         message: loc.localized("admin.liveTv.guide.add.unreadable")))
+
+        let refusing = MockAPIClient()
+        refusing.addLiveTvSourceError = JellyfinError.liveTvSourceUnreadable
+        let refused = await onSummary(guide: nil)
+        await refused.addEverything(viewModel: AdminLiveTvViewModel(channelRefreshDelay: .zero),
+                                    using: refusing, countChannels: { 0 }, loc: loc)
+        #expect(refused.outcomeToast(loc: loc)
+                == .init(isError: true, title: loc.localized("admin.liveTv.add.unreadable"), message: nil))
+    }
+}
+
 /// A session a test can switch under a running add.
 @MainActor
 private final class SessionBox {

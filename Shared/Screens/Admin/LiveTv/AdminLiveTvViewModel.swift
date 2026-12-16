@@ -130,9 +130,18 @@ final class AdminLiveTvViewModel {
     /// airing list, toast. nil (a test) does nothing.
     @ObservationIgnored var onGuideRefreshEnded: (@MainActor @Sendable (GuideRefreshOutcome) async -> Void)?
     /// The signed-in session (`AppState.activeAccountKey`, server + user),
-    /// wired by the screen: the watch stops by itself once it changes. nil (a
-    /// test) checks nothing.
+    /// wired by the screen: the watch stops by itself once it changes, and so
+    /// does an add or a removal (`stillIn`). nil (a test) checks nothing.
     @ObservationIgnored var currentSession: LiveTvGuideRefreshMonitor.SessionNow?
+
+    /// Whether the session is still `session` — read at the start of an add
+    /// or a removal, checked after each of its awaits. The API client is ONE
+    /// object repointed in place on an account or server switch, so a call
+    /// made after the change goes to the NEW session: once it changed, the
+    /// operation stops — no further read, no write (TV-3, 16/12).
+    func stillIn(_ session: String?) -> Bool {
+        currentSession.map { $0() == session } ?? true
+    }
 
     /// The scheduled task that rebuilds the channel list and the guide.
     nonisolated static let refreshGuideTaskKey = "RefreshGuide"
@@ -404,12 +413,14 @@ final class AdminLiveTvViewModel {
     }
 
     /// The one sequence behind both entries. `onSaved` runs right after the
-    /// server accepted the source, BEFORE the reload.
+    /// server accepted the source, BEFORE the reload. Another session by the
+    /// time the POST answers: added (where it was sent), nothing more.
     private func performAddSource(_ source: PendingSource,
                                   using apiClient: any AdminAPI, loc: LocalizationManager,
                                   onSaved: () -> Void) async -> SourceAddOutcome {
         isAdding = true
         defer { isAdding = false }
+        let session = currentSession?()
         let id: String?
         do {
             id = try await apiClient.addLiveTvM3USource(url: source.address, name: source.name, tunerCount: source.tunerCount)
@@ -419,9 +430,12 @@ final class AdminLiveTvViewModel {
             logger.error("Live TV source add failed: \(error, privacy: .public)")
             return .refused(message: loc.userFacingMessage(for: error))
         }
+        guard stillIn(session) else { return .added(id: id) }
         didAddSource = true
         onSaved()
         await load(using: apiClient, loc: loc)
+        // The linking below would read the NEW session and link its guides.
+        guard stillIn(session) else { return .added(id: id) }
         scheduleChannelRefresh()
         linkGuidesAfterSourceChange(using: apiClient)
         return .added(id: id)
@@ -459,6 +473,7 @@ final class AdminLiveTvViewModel {
         isRemoving = true
         removeErrorMessage = nil
         defer { isRemoving = false }
+        let session = currentSession?()
         do {
             try await apiClient.removeLiveTvSource(id: source.id)
         } catch {
@@ -466,11 +481,15 @@ final class AdminLiveTvViewModel {
             removeErrorMessage = loc.userFacingMessage(for: error)
             return false
         }
+        // Another session by now: removed, nothing started on the next one.
+        guard stillIn(session) else { return true }
         // The « channels will appear » note was about an add; it would read
         // as wrong right after a removal.
         didAddSource = false
-        await startGuideRefresh(using: apiClient)
+        await startGuideRefresh(using: apiClient, session: session)
+        guard stillIn(session) else { return true }
         await load(using: apiClient, loc: loc)
+        guard stillIn(session) else { return true }
         scheduleChannelRefresh()
         linkGuidesAfterSourceChange(using: apiClient)
         return true
@@ -538,7 +557,9 @@ final class AdminLiveTvViewModel {
 
     /// The one sequence behind both entries; the caller has checked the guide
     /// operation is not busy. `onSaved` runs once the guide is saved and read,
-    /// BEFORE the guides reload.
+    /// BEFORE the guides reload. Another session after an await: it stops
+    /// there — the guide stays where it was added (an unreadable one still
+    /// listed, said so), nothing is read, linked or started on the next one.
     private func performAddGuide(validatedAddress address: String, using apiClient: any AdminAPI,
                                  loc: LocalizationManager, onSaved: () -> Void) async -> GuideAddOutcome {
         guideAddStep = .adding
@@ -550,16 +571,23 @@ final class AdminLiveTvViewModel {
             // A source change that waited for this add starts now.
             guideLinker.endGuideAdd(addToken)
         }
+        let session = currentSession?()
+        let stillCurrent = { [self] in stillIn(session) }
         let guide: LiveTvGuide
         do {
             guide = try await apiClient.addLiveTvXmltvGuide(url: address)
         } catch {
             return .failed(message: Self.guideAddMessage(for: error, loc: loc), stillListed: false)
         }
+        guard stillCurrent() else { return .added }
         let channels: LiveTvGuideChannels
         do {
             channels = try await apiClient.getLiveTvGuideChannels(guideId: guide.id)
         } catch JellyfinError.liveTvGuideUnreadable {
+            // The rollback would delete on the NEXT server: the guide stays.
+            guard stillCurrent() else {
+                return .failed(message: loc.localized("admin.liveTv.guide.add.unreadableStillListed"), stillListed: true)
+            }
             var message = loc.localized("admin.liveTv.guide.add.unreadable")
             var stillListed = false
             // Saved but unusable (an unreachable address is saved without
@@ -570,22 +598,28 @@ final class AdminLiveTvViewModel {
                 message = loc.localized("admin.liveTv.guide.add.unreadableStillListed")
                 stillListed = true
             }
-            await loadGuides(using: apiClient, loc: loc)
+            if stillCurrent() { await loadGuides(using: apiClient, loc: loc) }
             return .failed(message: message, stillListed: stillListed)
         } catch {
+            guard stillCurrent() else { return .added }
             logger.error("Live TV guide channels read failed after an add: \(error, privacy: .public)")
             if guideLinker.owns(addToken) { guideLinkResult = GuideLinkResult(unreadable: true, afterAdd: true) }
             onSaved()
             await loadGuides(using: apiClient, loc: loc)
             // The add queued the server's refresh itself.
-            await followGuideRefresh(.expect, using: apiClient)
+            if stillCurrent() { await followGuideRefresh(.expect, using: apiClient) }
             return .added
         }
+        // Nothing is written once `stillCurrent` turns false, and
+        // `linkLiveTvGuideChannels` takes the client ONCE: its configuration
+        // read and its POST go to the same server.
         let linked = await Self.postLinks(channels, guideId: guide.id, using: apiClient,
-                                          stillCurrent: { true }, step: { self.guideAddStep = $0 })
+                                          stillCurrent: stillCurrent, step: { self.guideAddStep = $0 })
+        guard stillCurrent() else { return .added }
         if guideLinker.owns(addToken) { guideLinkResult = linked.result }
         onSaved()
         await loadGuides(using: apiClient, loc: loc)
+        guard stillCurrent() else { return .added }
         // Nothing posted: the add's own queued refresh is all there is.
         await followGuideRefresh(linked.posted > 0 ? .start : .expect, using: apiClient)
         return .added
@@ -790,6 +824,7 @@ final class AdminLiveTvViewModel {
         isRemovingGuide = true
         removeGuideErrorMessage = nil
         defer { isRemovingGuide = false }
+        let session = currentSession?()
         do {
             try await apiClient.removeLiveTvGuide(id: guide.id)
         } catch {
@@ -797,6 +832,8 @@ final class AdminLiveTvViewModel {
             removeGuideErrorMessage = loc.userFacingMessage(for: error)
             return false
         }
+        // Another session by now: nothing read or watched on the next one.
+        guard stillIn(session) else { return true }
         guideLinkResult = nil
         await loadGuides(using: apiClient, loc: loc)
         await followGuideRefresh(.expect, using: apiClient)
@@ -840,10 +877,15 @@ final class AdminLiveTvViewModel {
         let onEnded: LiveTvGuideRefreshMonitor.EndAction?
 
         /// `announces` = a guide is on the server (its end is toasted).
+        /// The session is read BEFORE the tasks: changed by the time they
+        /// answer, nothing is started or watched (the task id is the same on
+        /// every server).
         @MainActor
         func follow(_ mode: GuideRefreshFollow, announces: Bool, using apiClient: any AdminAPI) async {
+            let session = currentSession?()
             do {
                 let tasks = try await apiClient.getScheduledTasks(includeHidden: true)
+                if let currentSession, currentSession() != session { return }
                 guard let task = tasks.first(where: { $0.key == AdminLiveTvViewModel.refreshGuideTaskKey }),
                       let id = task.id else {
                     logger.notice("RefreshGuide task not found; the guide loads on the next scheduled run")
@@ -855,7 +897,7 @@ final class AdminLiveTvViewModel {
                 // No guide (a source change, the last guide removed, the daily
                 // run): the caches are still re-read at the end, nothing is said.
                 monitor.watch(.init(taskId: id, baselineEnd: task.lastExecutionResult?.endTimeUtc,
-                                    sawRunning: running, announces: announces, session: currentSession?()),
+                                    sawRunning: running, announces: announces, session: session),
                               using: apiClient, currentSession: currentSession, onEnded: onEnded)
             } catch {
                 // A run cancelled (a newer source change, a reset) is no failure.
@@ -897,9 +939,11 @@ final class AdminLiveTvViewModel {
     }
 
     /// Best effort: a failure here never reports the removal as failed.
-    private func startGuideRefresh(using apiClient: any AdminAPI) async {
+    /// Nothing is started once the session is no longer `session`.
+    private func startGuideRefresh(using apiClient: any AdminAPI, session: String?) async {
         do {
             let tasks = try await apiClient.getScheduledTasks(includeHidden: true)
+            guard stillIn(session) else { return }
             guard let id = tasks.first(where: { $0.key == Self.refreshGuideTaskKey })?.id else {
                 logger.notice("RefreshGuide task not found; channels refresh on the next scheduled run")
                 return
