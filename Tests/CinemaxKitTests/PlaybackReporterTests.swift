@@ -766,6 +766,37 @@ struct PlaybackReporterTests {
         #expect(held(reliable: true, lastKnown: 164_449) == nil)
     }
 
+    @Test("Abandon (« Lecture impossible ») : l'horloge remise à 0 n'est plus fiable, même média « ouvert »")
+    func gaveUpClockIsNotReliable() {
+        // Recette 2026-12-16 (IPH2-1) : « Tronque », coupé à 59,7 s. Après
+        // l'abandon `mediaConfirmedOpen` reste vrai, SwiftVLC lit 0, et
+        // « Fermer » envoyait « Stopped at 0 ms ».
+        #expect(!PlaybackReporter.engineClockReliable(mediaConfirmedOpen: true, rebuildNegotiating: false, gaveUp: true))
+        #expect(PlaybackReporter.engineClockReliable(mediaConfirmedOpen: true, rebuildNegotiating: false, gaveUp: false))
+        #expect(!PlaybackReporter.engineClockReliable(mediaConfirmedOpen: false, rebuildNegotiating: false, gaveUp: false))
+        #expect(!PlaybackReporter.engineClockReliable(mediaConfirmedOpen: true, rebuildNegotiating: true, gaveUp: false))
+    }
+
+    @Test("Abandon de bout en bout : « Fermer » envoie la dernière position jouée, pas 0")
+    func stopAfterGiveUpKeepsLastPlayedPosition() async throws {
+        let mock = CountingPlaybackAPI()
+        let reporter = PlaybackReporter(
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
+            timeSource: { (seconds: 0, isPaused: true) },
+            pendingResume: { PlaybackReporter.heldPositionSeconds(
+                endedAtMs: nil, pendingResumeSeconds: nil, settlingTargetMs: nil,
+                engineClockReliable: PlaybackReporter.engineClockReliable(
+                    mediaConfirmedOpen: true, rebuildNegotiating: false, gaveUp: true
+                ),
+                lastKnownMs: 59_700
+            ) }
+        )
+
+        reporter.reportStop()
+        await reporter.drain()
+        #expect(mock.lastStopTicks == 597_000_000)
+    }
+
     @Test("Fin naturelle de bout en bout : le serveur reçoit les ticks de fin malgré une horloge à 0")
     func stopAfterEndCarriesEndTicks() async throws {
         let mock = CountingPlaybackAPI()

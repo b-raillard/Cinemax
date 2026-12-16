@@ -99,6 +99,34 @@ struct SeekMachineTests {
         #expect(bench.paints.last == 70_000)
     }
 
+    @Test("Pendant l'ouverture, un saut est refusé : rien de peint, rien de validé, la reprise tient")
+    func skipDuringOpeningIsRefused() {
+        // Recette 2026-12-16 (IPAD-1) : « Relais » repris à 5:00, cinq → au
+        // clavier pendant l'écran d'ouverture. Le saut partait de ~0, sa
+        // validation tombait après le seek de reprise : 300000 puis 50000.
+        let bench = Bench()
+        var opening = true
+        bench.machine.acceptsUserSeek = { !opening }
+        bench.position = 246
+        for _ in 0..<5 { #expect(!bench.machine.skip(bySeconds: 10)) }
+        #expect(!bench.machine.accumulate(toAbsoluteMs: 60_000))   // un chapitre
+        #expect(bench.paints.isEmpty)
+        #expect(bench.machine.pendingTargetMs == nil)
+        #expect(bench.armedTimers == 0)
+
+        bench.machine.engineSeek(300_000)                           // le seek de reprise
+        bench.fire(upTo: SeekMachine.commitDelay)
+        #expect(bench.engineSeeks == [300_000])
+        #expect(bench.userSeeks.isEmpty)
+
+        // L'écran parti, le saut repart de la reprise, pas de 0.
+        opening = false
+        #expect(bench.machine.skip(bySeconds: 10))
+        #expect(bench.paints == [310_000])
+        bench.fire(upTo: SeekMachine.commitDelay)
+        #expect(bench.userSeeks == [310_000])
+    }
+
     @Test("Un saut ne dépasse jamais la marge de fin")
     func skipClampsBeforeTheEnd() {
         let bench = Bench()

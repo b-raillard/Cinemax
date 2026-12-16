@@ -190,6 +190,20 @@ final class PlaybackReporter {
         return nil
     }
 
+    /// Whether the engine clock may be reported as is (`heldPositionSeconds`'s
+    /// `engineClockReliable`). Not before a demuxer exists, not while a
+    /// rebuild negotiates, and not once playback has GIVEN UP (« Lecture
+    /// impossible », « Fichier endommagé »): the failed media stays « open »
+    /// but SwiftVLC has reset its clock to 0, and « Fermer » sent
+    /// « Stopped at 0 ms » over the resume point (recette 2026-12-16).
+    nonisolated static func engineClockReliable(
+        mediaConfirmedOpen: Bool,
+        rebuildNegotiating: Bool,
+        gaveUp: Bool
+    ) -> Bool {
+        mediaConfirmedOpen && !rebuildNegotiating && !gaveUp
+    }
+
     /// Converts a playback position in seconds to Jellyfin's 100 ns ticks.
     ///
     /// `Int(seconds * 10_000_000)` **traps** ("Double value cannot be converted

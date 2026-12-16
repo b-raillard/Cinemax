@@ -160,10 +160,11 @@ enum OpeningLoaderPolicy {
         !liveSwapInFlight && !mediaSwapAwaitingPlay
     }
 
-    /// No tvOS user seek (hidden-HUD ±10 s, the scrub bar's commit) while the
-    /// screen is up, nor while the resume's start seek is still to be sent (a
-    /// pause during the open lets the screen go before it): built from ~0, it
-    /// overrode the resume position. Select, play / pause and Menu untouched.
+    /// No user seek, iOS or tvOS (every entry goes through the presenter's
+    /// `userSeeksAllowed`), while the screen is up, nor while the resume's
+    /// start seek is still to be sent (a pause during the open lets the screen
+    /// go before it): built from ~0, it overrode the resume position.
+    /// Select, play / pause and Menu untouched.
     static func acceptsUserSeek(screenUp: Bool, startSeekPending: Bool) -> Bool {
         !screenUp && !startSeekPending
     }
