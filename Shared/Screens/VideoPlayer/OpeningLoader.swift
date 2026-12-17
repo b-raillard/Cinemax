@@ -365,6 +365,53 @@ enum OpeningLoaderPolicy {
     }
 }
 
+/// What the resume's start seek does on a time tick: go out, keep waiting,
+/// or be GIVEN UP. It goes out on the first tick with a known length (the
+/// near-end clamp needs it). While it waits, `startSeekPending` refuses every
+/// viewer seek (`OpeningLoaderPolicy.acceptsUserSeek`) and holds the spinner.
+/// A re-open that never reports a length (« Abime », re-opened through the
+/// loopback proxy, recette 2026-12-17) waited for ever: the film played from
+/// 0 under a spinner and only ✕ got the viewer out. So once THIS open has
+/// really played `giveUpAfterPlayedMs` with no length, the seek is given up,
+/// for good on that open — a late length must not land it under a seek the
+/// viewer has made since. A normal open has its length before its first tick,
+/// so the guard still covers a resume about to be sent (5:00 → 1:05, iPad
+/// arrow keys, recette 2026-12-16). Never a channel (no resume), never in a
+/// Watch Together group: a `Ready` sent from a clock near 0 rebuilt the
+/// group's clock around it (`SyncPlayReadyPolicy`).
+enum ResumeSeekPolicy {
+    enum Decision: Equatable, Sendable {
+        case wait
+        case send
+        case giveUp
+    }
+
+    /// Playback of this open, measured on the engine clock from its first
+    /// tick, after which a resume still waiting for a length is given up.
+    /// Under `OpeningLoaderPolicy.resumeFallback` (10 s), the screen's own
+    /// bound.
+    static let giveUpAfterPlayedMs: Int32 = 5000
+
+    /// - Parameters:
+    ///   - resumePending: `startSeekPending` (a resume asked, not sent yet).
+    ///   - playedMs: engine clock now minus its first tick on this open, nil
+    ///     before that tick — taken only once the open is CONFIRMED
+    ///     (`mediaConfirmedOpen`), so nil also covers a media not open yet.
+    static func decide(
+        resumePending: Bool,
+        isLive: Bool,
+        lengthMs: Int32,
+        playedMs: Int32?,
+        inSyncPlayGroup: Bool
+    ) -> Decision {
+        guard resumePending, !isLive else { return .wait }
+        if lengthMs > 0 { return .send }
+        guard !inSyncPlayGroup, let playedMs,
+              playedMs >= giveUpAfterPlayedMs else { return .wait }
+        return .giveUp
+    }
+}
+
 /// The numbers the opening screen's text contrast rests on — checked on a
 /// WHITE programme image for every accent (`OpeningLoaderContrastTests`).
 enum OpeningLoaderStyle {

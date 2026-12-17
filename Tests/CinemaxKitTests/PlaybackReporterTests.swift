@@ -797,6 +797,53 @@ struct PlaybackReporterTests {
         #expect(mock.lastStopTicks == 597_000_000)
     }
 
+    @Test("Reprise abandonnée (aucune durée) : les rapports gardent 2:10, pas l'horloge repartie de 0")
+    func givenUpResumeIsHeld() {
+        // Recette 2026-12-17 : « Abime » rouvert sans durée, la reprise à
+        // 2:10 abandonnée après 5 s de lecture (`ResumeSeekPolicy.giveUp`).
+        // Le film joue alors depuis 0 : sans cette retenue, le rapport de
+        // progression suivant écrivait ~0:07 sur le point de reprise.
+        #expect(PlaybackReporter.heldResumeSeconds(pending: nil, givenUp: 130) == 130)
+        #expect(PlaybackReporter.heldResumeSeconds(pending: 130, givenUp: nil) == 130)
+        // Une nouvelle relance réarmée plus bas ne descend pas sous la reprise abandonnée.
+        #expect(PlaybackReporter.heldResumeSeconds(pending: 20, givenUp: 130) == 130)
+        #expect(PlaybackReporter.heldResumeSeconds(pending: nil, givenUp: nil) == nil)
+        #expect(PlaybackReporter.heldResumeSeconds(pending: 0, givenUp: .nan) == nil)
+        let held = PlaybackReporter.heldPositionSeconds(
+            endedAtMs: nil,
+            pendingResumeSeconds: PlaybackReporter.heldResumeSeconds(pending: nil, givenUp: 130),
+            settlingTargetMs: nil, engineClockReliable: true, lastKnownMs: 7_000
+        )
+        #expect(held == 130)
+    }
+
+    @Test("Reprise abandonnée : lâchée une fois la tête de lecture revenue à elle, pas avant")
+    func givenUpResumeReleasedOnceReached() {
+        #expect(PlaybackReporter.givenUpResumeKept(130, playheadMs: 7_000) == 130)
+        #expect(PlaybackReporter.givenUpResumeKept(130, playheadMs: 129_999) == 130)
+        #expect(PlaybackReporter.givenUpResumeKept(130, playheadMs: 130_000) == nil)
+        #expect(PlaybackReporter.givenUpResumeKept(130, playheadMs: 187_000) == nil)
+        #expect(PlaybackReporter.givenUpResumeKept(nil, playheadMs: 0) == nil)
+    }
+
+    @Test("Reprise abandonnée de bout en bout : ✕ envoie 2:10, pas les 7 s jouées depuis 0")
+    func stopAfterResumeGivenUpKeepsResume() async throws {
+        let mock = CountingPlaybackAPI()
+        let reporter = PlaybackReporter(
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
+            timeSource: { (seconds: 7, isPaused: false) },
+            pendingResume: { PlaybackReporter.heldPositionSeconds(
+                endedAtMs: nil,
+                pendingResumeSeconds: PlaybackReporter.heldResumeSeconds(pending: nil, givenUp: 130),
+                settlingTargetMs: nil, engineClockReliable: true, lastKnownMs: 7_000
+            ) }
+        )
+
+        reporter.reportStop()
+        await reporter.drain()
+        #expect(mock.lastStopTicks == 1_300_000_000)
+    }
+
     @Test("Fin naturelle de bout en bout : le serveur reçoit les ticks de fin malgré une horloge à 0")
     func stopAfterEndCarriesEndTicks() async throws {
         let mock = CountingPlaybackAPI()

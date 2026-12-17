@@ -127,6 +127,71 @@ struct SeekMachineTests {
         #expect(bench.userSeeks == [310_000])
     }
 
+    /// Le banc de `ResumeSeekPolicy.decide`, côté film : une reprise en
+    /// attente, média ouvert, hors groupe.
+    private func resumeDecision(lengthMs: Int32, playedMs: Int32?, live: Bool = false,
+                                inGroup: Bool = false, pending: Bool = true) -> ResumeSeekPolicy.Decision {
+        ResumeSeekPolicy.decide(resumePending: pending, isLive: live, lengthMs: lengthMs,
+                                playedMs: playedMs, inSyncPlayGroup: inGroup)
+    }
+
+    @Test("Réouverture sans durée : la reprise est abandonnée après 5 s de lecture réelle, pas avant")
+    func resumeWithoutLengthIsGivenUpAfterPlayback() {
+        // Recette 2026-12-17 : « Abime » repris à 2:10, rouvert par le proxy,
+        // aucune durée. La reprise attendait pour toujours, le film repartait
+        // de 0 sous le sablier et seuls ✕ en sortaient (5 blocages sur 6).
+        #expect(resumeDecision(lengthMs: 0, playedMs: nil) == .wait)       // pas encore de tic
+        #expect(resumeDecision(lengthMs: 0, playedMs: 4_999) == .wait)
+        #expect(resumeDecision(lengthMs: 0, playedMs: 5_000) == .giveUp)
+        #expect(resumeDecision(lengthMs: 0, playedMs: 37_000) == .giveUp)
+        // Sous la borne de l'écran d'ouverture.
+        #expect(Double(ResumeSeekPolicy.giveUpAfterPlayedMs) / 1000 < OpeningLoaderPolicy.resumeFallback)
+    }
+
+    @Test("Avec une durée la reprise part, même tard : l'abandon ne la court-circuite jamais")
+    func resumeWithLengthIsSent() {
+        // « Relais » repris à 5:00 : la durée arrive avant le premier tic.
+        #expect(resumeDecision(lengthMs: 3_600_000, playedMs: nil) == .send)
+        #expect(resumeDecision(lengthMs: 3_600_000, playedMs: 0) == .send)
+        #expect(resumeDecision(lengthMs: 3_600_000, playedMs: 60_000) == .send)
+        // Rien à envoyer sans reprise demandée (ou déjà envoyée / abandonnée).
+        #expect(resumeDecision(lengthMs: 3_600_000, playedMs: 60_000, pending: false) == .wait)
+        #expect(resumeDecision(lengthMs: 0, playedMs: 60_000, pending: false) == .wait)
+    }
+
+    @Test("Jamais d'abandon sur une chaîne, en séance « Regarder ensemble », ni avant l'ouverture confirmée")
+    func resumeGiveUpExclusions() {
+        #expect(resumeDecision(lengthMs: 0, playedMs: 60_000, live: true) == .wait)
+        // Un `Ready` parti d'une horloge proche de 0 reconstruisait l'horloge du groupe.
+        #expect(resumeDecision(lengthMs: 0, playedMs: 60_000, inGroup: true) == .wait)
+        // Pas de tic d'une ouverture confirmée (`playedMs` nil) : on attend.
+        #expect(resumeDecision(lengthMs: 0, playedMs: nil) == .wait)
+    }
+
+    @Test("Bout à bout : refusé tant que la reprise attend, accepté une fois abandonnée, depuis la tête de lecture")
+    func skipAcceptedOnceResumeGivenUp() {
+        // Le contrôleur : `userSeeksAllowed` = !startSeekPending (écran parti).
+        let bench = Bench()
+        var resumePending = true
+        bench.machine.acceptsUserSeek = { !resumePending }
+        bench.length = 0                                          // aucune durée
+        let resume = 130.0
+        var held: Double? { PlaybackReporter.heldResumeSeconds(pending: resumePending ? resume : nil,
+                                                               givenUp: resumePending ? nil : resume) }
+        for played: Int32 in [1_000, 3_000] {
+            bench.position = played
+            #expect(resumeDecision(lengthMs: bench.length, playedMs: played) == .wait)
+            #expect(!bench.machine.skip(bySeconds: 10))
+        }
+        bench.position = 5_200
+        if resumeDecision(lengthMs: bench.length, playedMs: 5_200) == .giveUp { resumePending = false }
+        #expect(bench.machine.skip(bySeconds: 10))                // on peut enfin sortir
+        #expect(bench.paints == [15_200])
+        bench.fire(upTo: SeekMachine.commitDelay)
+        #expect(bench.userSeeks == [15_200])
+        #expect(held == resume)                                   // ✕ garde 2:10
+    }
+
     @Test("Un saut ne dépasse jamais la marge de fin")
     func skipClampsBeforeTheEnd() {
         let bench = Bench()

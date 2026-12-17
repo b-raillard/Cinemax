@@ -190,6 +190,28 @@ final class PlaybackReporter {
         return nil
     }
 
+    /// The resume position `heldPositionSeconds` must hold (its
+    /// `pendingResumeSeconds`): the resume seek not sent yet, or one GIVEN UP
+    /// (`ResumeSeekPolicy.giveUp`) whose position the playhead has not
+    /// reached again — the later of the two. A given-up resume leaves the
+    /// film playing from 0: its clock, reported as is, wrote ~0:07 over a
+    /// resume point at 2:10 at the next progress report. Held until the
+    /// playhead reaches it again (`givenUpResumeKept`), a viewer's seek below
+    /// it included: it is most likely their way back towards it, and 2.9.0
+    /// held the resume through such seeks too.
+    nonisolated static func heldResumeSeconds(pending: Double?, givenUp: Double?) -> Double? {
+        let held = [pending, givenUp].compactMap { $0 }.filter { $0.isFinite && $0 > 0 }
+        return held.max()
+    }
+
+    /// The given-up resume still held once the playhead is at `playheadMs`
+    /// (a tick, or a seek that landed): dropped for good once reached, so a
+    /// later rewind reports its own position.
+    nonisolated static func givenUpResumeKept(_ givenUp: Double?, playheadMs: Int32) -> Double? {
+        guard let givenUp, Double(playheadMs) < givenUp * 1000 else { return nil }
+        return givenUp
+    }
+
     /// Whether the engine clock may be reported as is (`heldPositionSeconds`'s
     /// `engineClockReliable`). Not before a demuxer exists, not while a
     /// rebuild negotiates, and not once playback has GIVEN UP (« Lecture

@@ -779,6 +779,15 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private var progressTimer: Timer?
     private var hideControlsWorkItem: DispatchWorkItem?
     private var didSeekToStart = false
+    /// Engine clock at the first tick of the current open (nil before it,
+    /// reset by `beginOpenLoading()`) — what `ResumeSeekPolicy` measures the
+    /// playback of a length-less open from.
+    private var openFirstTickMs: Int32?
+    /// A resume seek given up (`ResumeSeekPolicy.giveUp`): the reports keep
+    /// it (`PlaybackReporter.heldResumeSeconds`) until the playhead reaches it
+    /// again (a tick or a landed seek, `givenUpResumeKept`). Survives a retry;
+    /// an episode or channel change drops it.
+    private var givenUpResumeSeconds: Double?
     /// The viewer's last play/pause request was a PAUSE. Kept apart from the
     /// engine state because a pause sent to an engine whose input is blocked
     /// (a stalled feed) is queued and never applied: the state stays
@@ -1444,7 +1453,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // retry's resume position read.
         // Unconditional: a seek back to 0 from the last seconds must not leave
         // the end-of-file position behind (`resumeSeconds` already refuses ≤ 1 s).
-        machine.onLanded = { [weak self] target in self?.lastKnownPositionMs = target }
+        // A landed seek at or past a given-up resume releases it, as a tick
+        // there would (none comes in pause).
+        machine.onLanded = { [weak self] target in
+            guard let self else { return }
+            self.lastKnownPositionMs = target
+            self.givenUpResumeSeconds = PlaybackReporter.givenUpResumeKept(self.givenUpResumeSeconds, playheadMs: target)
+        }
         machine.acceptsUserSeek = { [weak self] in self?.userSeeksAllowed ?? false }
         return machine
     }
@@ -1822,6 +1837,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private func beginOpenLoading() {
         mediaConfirmedOpen = false
         playbackGaveUp = false
+        openFirstTickMs = nil
         mediaSwapAwaitingPlay = false
         lateSubtitlesAdded = 0
         pauseOnOpen = false
@@ -6316,11 +6332,22 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// media winding down reads 0 with `mediaConfirmedOpen` still true), nor
     /// once playback gave up (`playbackGaveUp`: same open flag, clock at 0). An
     /// episode swap zeroes `lastKnownPositionMs`, so a new episode reports its
-    /// own playhead.
+    /// own playhead. A resume seek GIVEN UP (`givenUpResumeSeconds`) is held
+    /// like a pending one, the film then playing from 0.
     private var pendingResumeSecondsForReport: Double? {
+        heldPositionSeconds(holdingGivenUpResume: true)
+    }
+
+    /// `holdingGivenUpResume: false` is where the viewer really is — what a
+    /// recovery re-opens at: a rebuild must not jump a viewer watching from
+    /// 0:20 to a given-up resume at 2:10 (the reports still hold it).
+    private func heldPositionSeconds(holdingGivenUpResume: Bool) -> Double? {
         PlaybackReporter.heldPositionSeconds(
             endedAtMs: endedAtMs,
-            pendingResumeSeconds: startSeekPending ? startTime : nil,
+            pendingResumeSeconds: PlaybackReporter.heldResumeSeconds(
+                pending: startSeekPending ? startTime : nil,
+                givenUp: holdingGivenUpResume ? givenUpResumeSeconds : nil
+            ),
             settlingTargetMs: seeks.settlingTargetMs,
             engineClockReliable: PlaybackReporter.engineClockReliable(
                 mediaConfirmedOpen: mediaConfirmedOpen,
@@ -6333,10 +6360,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     /// Where a rebuild net, a feed re-anchor and the wake path take the
     /// viewer back to — the reports' held position, never the raw clock (see
-    /// `PlaybackRetryPolicy.netRebuildFromMs`).
+    /// `PlaybackRetryPolicy.netRebuildFromMs`) — less a given-up resume.
     private var rebuildPositionMs: Int32 {
         PlaybackRetryPolicy.netRebuildFromMs(
-            heldSeconds: pendingResumeSecondsForReport,
+            heldSeconds: heldPositionSeconds(holdingGivenUpResume: false),
             clockMs: currentMs
         )
     }
@@ -6606,6 +6633,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.info = vlcInfo
             self.mediaToken += 1
             self.startTime = nil
+            self.givenUpResumeSeconds = nil // the outgoing episode's
             self.didSeekToStart = true // new episode starts at 0
             self.pauseIntended = false // a paused episode does not open the next one paused
             self.hasValidTime = false
@@ -8282,6 +8310,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.info = fresh
             self.mediaToken += 1
             self.startTime = nil
+            self.givenUpResumeSeconds = nil
             self.didSeekToStart = true
             self.hasValidTime = false
             self.lastKnownPositionMs = 0
@@ -9899,14 +9928,61 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // only hide the spinner once the playhead is actually moving again.
             if !seeks.sampleSettle() { clearLoadingIfOpen() }
             lastKnownPositionMs = currentMs
+            // Both only once THIS open has called `play()` (`lastPlayStart`): a
+            // rebuild awaits the audio session between `beginOpenLoading()` and
+            // its `play()`, and the outgoing media, never stopped, can still
+            // tick (and confirm) then — its length would send the resume seek
+            // into the media being replaced, the new one opening at 0.
+            let ownOpen = mediaConfirmedOpen && lastPlayStart != nil
+            if ownOpen, openFirstTickMs == nil { openFirstTickMs = currentMs }
+            // A re-open whose `.lengthChanged` never reached the event loop
+            // (« Abime » re-opened through the proxy, recette 2026-12-17) may
+            // still have its length in SwiftVLC's own reading, which
+            // `play(_:)` resets and libVLC refills. Without a length the resume
+            // seek never left and the end gate ignored the next stop.
+            if mediaLengthMs <= 0, !isLive, ownOpen, let engineLength = player.duration {
+                let c = engineLength.components
+                let ms = Int32(clamping: Int(c.seconds) * 1000 + Int(c.attoseconds / 1_000_000_000_000_000))
+                if ms > 0 {
+                    mediaLengthMs = ms
+                    logger.notice("length \(ms, privacy: .public) ms read from the engine: no lengthChanged reached this open")
+                    #if os(tvOS)
+                    refreshChapterMarks()
+                    #endif
+                }
+            }
+            givenUpResumeSeconds = PlaybackReporter.givenUpResumeKept(givenUpResumeSeconds, playheadMs: currentMs)
         }
-        if !didSeekToStart, !isLive, let start = startTime, start.isFinite, start > 0, lengthMs > 0 {
-            didSeekToStart = true
-            // `Int32(start * 1000)` traps on overflow if a corrupt resume tick
-            // yields a huge position — clamp the conversion, then cap to just
-            // before the end so a stale tick past EOF doesn't seek into nothing.
-            let targetMs = min(Int32(clamping: Int(start * 1000)), max(0, lengthMs - 5000))
-            if targetMs > 0 { seeks.engineSeek(targetMs) }
+        if let start = startTime, start.isFinite {
+            let playedMs = openFirstTickMs.map { currentMs - $0 }
+            switch ResumeSeekPolicy.decide(
+                resumePending: startSeekPending, isLive: isLive, lengthMs: lengthMs,
+                playedMs: playedMs, inSyncPlayGroup: syncPlay.isInGroup
+            ) {
+            case .wait:
+                break
+            case .send:
+                didSeekToStart = true
+                // `Int32(start * 1000)` traps on overflow if a corrupt resume tick
+                // yields a huge position — clamp the conversion, then cap to just
+                // before the end so a stale tick past EOF doesn't seek into nothing.
+                let targetMs = min(Int32(clamping: Int(start * 1000)), max(0, lengthMs - 5000))
+                if targetMs > 0 { seeks.engineSeek(targetMs) }
+            case .giveUp:
+                // No length after seconds of real playback: the seek would
+                // never leave, and it held the spinner and refused every
+                // viewer seek for ever. The reports keep the resume point.
+                didSeekToStart = true
+                givenUpResumeSeconds = max(givenUpResumeSeconds ?? 0, start)
+                let engineLength = player.duration.map { "\($0.components.seconds) s" } ?? "nil"
+                logger.error("""
+                    resume seek given up for \(self.itemId, privacy: .public): no length after \
+                    \(playedMs ?? 0, privacy: .public) ms of playback, resume \(start, privacy: .public) s \
+                    held for the reports (engine duration=\(engineLength, privacy: .public) \
+                    seekable=\(self.player.isSeekable, privacy: .public))
+                    """)
+                if !seeks.isSettling { clearLoadingIfOpen() }
+            }
         }
         // A re-opened media (rebuild, retry) plays on open; the viewer had
         // paused. After the resume seek, never before it: paused, the engine
