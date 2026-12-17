@@ -1,6 +1,9 @@
 import Foundation
 import Get
 import JellyfinAPI
+import OSLog
+
+private let liveTvAdminLogger = Logger(subsystem: "com.cinemax", category: "LiveTvAdmin")
 
 extension JellyfinAPIClient {
     // MARK: - Devices
@@ -341,10 +344,32 @@ extension JellyfinAPIClient {
         return URLSession(configuration: config, delegate: ServerTrustDelegate.shared, delegateQueue: nil)
     }()
 
-    public func linkLiveTvGuideChannel(guideId: String, tunerChannelId: String, guideChannelId: String) async throws {
+    public func linkLiveTvGuideChannels(
+        guideId: String, links: [GuideChannelMatcher.Link]
+    ) async throws -> LiveTvGuideLinkWrite.Outcome {
         guard let client = getClient() else { throw JellyfinError.notConnected }
-        let body = SetChannelMappingDto(providerChannelID: guideChannelId, providerID: guideId, tunerChannelID: tunerChannelId)
-        _ = try await client.send(Paths.setChannelMapping(body))
+        // Read RIGHT BEFORE the write: the save replaces the guide's whole
+        // entry, so mappings or settings changed meanwhile must be in it.
+        let data = try await client.send(Paths.getNamedConfiguration(key: "livetv")).value
+        let configuration = try JSONDecoder().decode(AnyJSON.self, from: data)
+        guard let merge = LiveTvGuideLinkWrite.merged(configuration: configuration, guideId: guideId, links: links)
+        else { throw JellyfinError.malformedRecord }
+        guard merge.outcome.written > 0 else { return merge.outcome }
+        // No `validateListings` / `validateLogin`: a Schedules Direct guide
+        // would call its service, and nothing about the guide changes here.
+        let request = Request<ListingsProviderInfo>(
+            path: "/LiveTv/ListingProviders", method: "POST", body: merge.provider, id: "AddListingProvider")
+        let saved = try await client.send(request).value
+        invalidateLiveTvGuide()
+        if saved.id?.lowercased() == guideId.lowercased() { return merge.outcome }
+        // Removed between the read and the write: the server saved the entry
+        // as a NEW guide (measured, 10.11). Taken back at once.
+        if let savedId = saved.id, !savedId.isEmpty {
+            do { _ = try await client.send(Paths.deleteListingProvider(id: savedId)) } catch {
+                liveTvAdminLogger.error("Live TV guide link write: re-created guide not taken back: \(error, privacy: .public)")
+            }
+        }
+        throw JellyfinError.malformedRecord
     }
 
     public func getScheduledTask(id: String) async throws -> TaskInfo {

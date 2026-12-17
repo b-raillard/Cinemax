@@ -86,6 +86,7 @@ final class SettingsNavCoordinator {
         pendingLiveTvSetup = false
         #if os(tvOS)
         liveTvSourcesPage = nil
+        liveTvSetupAdd = nil
         #endif
     }
 
@@ -122,7 +123,8 @@ final class SettingsNavCoordinator {
     /// place. Closed by Menu or the « ‹ TV en direct » row one level at a
     /// time — form / assistant, list, then the category; iOS pushes
     /// `AdminLiveTvScreen` instead. « Configurer » lands on `.list`
-    /// (`LiveTvSettingsRoute.open`).
+    /// (`LiveTvSettingsRoute.open`) — on `.setup` as it is while the
+    /// assistant adds (`configureReturnsToSetup`).
     var liveTvSourcesPage: LiveTvSourcesTVPage.Page?
 
     /// The setup assistant's own back step (`LiveTvSetupTVBack`), handed in
@@ -139,6 +141,43 @@ final class SettingsNavCoordinator {
 
     func clearLiveTvSetupBack(_ token: UUID) {
         if liveTvSetupBack?.token == token { liveTvSetupBack = nil }
+    }
+
+    /// The assistant's « Tout ajouter » in flight — set and cleared by the
+    /// add's own task (`beginLiveTvSetupAdd` / `endLiveTvSetupAdd`), never by
+    /// the view: the assistant's `onDisappear` runs on a tab switch, and both
+    /// readers act from the « TV » tab (`LiveTvSettingsRoute.open`,
+    /// `closeLiveTvSetupForRemoval`). The token keeps an add of a session
+    /// left (`closeAccountScopedPages`) from clearing a newer one.
+    @ObservationIgnored private var liveTvSetupAdd: UUID?
+
+    func beginLiveTvSetupAdd() -> UUID {
+        let token = UUID()
+        liveTvSetupAdd = token
+        return token
+    }
+
+    func endLiveTvSetupAdd(_ token: UUID) {
+        if liveTvSetupAdd == token { liveTvSetupAdd = nil }
+    }
+
+    /// « Configurer » finds the assistant adding: it goes back to it — its
+    /// progress, then its outcome, are shown there (the assistant ignores
+    /// Menu during an add for the same reason). Pure.
+    nonisolated static func configureReturnsToSetup(page: LiveTvSourcesTVPage.Page?, isAdding: Bool) -> Bool {
+        page == .setup && isAdding
+    }
+
+    var configureReturnsToSetup: Bool {
+        Self.configureReturnsToSetup(page: liveTvSourcesPage, isAdding: liveTvSetupAdd != nil)
+    }
+
+    /// « Retirer du menu » confirmed on the « TV » tab while the assistant
+    /// is open in Réglages: the assistant holds the bar (`holdsTabBar`), so
+    /// it is closed onto the sources list, or « TV » would stay. An add in
+    /// flight goes on; its outcome comes as a toast (`LiveTvSetupTVPages`).
+    func closeLiveTvSetupForRemoval() {
+        if liveTvSourcesPage == .setup { liveTvSourcesPage = .list }
     }
 
     /// Menu and the « ‹ TV en direct » row on the sources page: the

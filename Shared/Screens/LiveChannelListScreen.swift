@@ -89,6 +89,27 @@ enum LiveChannelListOrder {
     }
 }
 
+// MARK: - Number column
+
+/// The width of « Toutes les chaînes »' number column (recette 16/12,
+/// IPH3-3: a minimum width alone let « 100 » push its logo and name past the
+/// rows of « 99 »). The column is as wide as the widest of these shapes —
+/// each number of the list with its digits as « 0 », drawn hidden in the
+/// number's own font, so it follows Dynamic Type, counts « 5.1 » and « 100 »
+/// alike, and a short list keeps a short column. Pure.
+enum LiveChannelNumberColumn {
+    static func shapes(of numbers: [String?]) -> [String] {
+        var seen: Set<String> = []
+        var shapes: [String] = []
+        for number in numbers {
+            guard let trimmed = number?.trimmingCharacters(in: .whitespaces), !trimmed.isEmpty else { continue }
+            let shape = String(trimmed.map { $0.isWholeNumber ? "0" : $0 })
+            if seen.insert(shape).inserted { shapes.append(shape) }
+        }
+        return shapes
+    }
+}
+
 // MARK: - Screen
 
 /// « Toutes les chaînes »: every channel of the one order, one row each —
@@ -285,6 +306,7 @@ private struct LiveChannelListContent: View {
         let matching = searchIndex.matchingIds(query)
         let visible = matching.map { ids in filtered.filter { ids.contains($0.id) } } ?? filtered
         let navigation = LiveChannelNavigation.buildAll(zapOrder)
+        let numberShapes = LiveChannelNumberColumn.shapes(of: zapOrder.map(\.number))
         let provider = channelProvider()
         let firstId = visible.first?.id
         return ScrollView {
@@ -314,7 +336,8 @@ private struct LiveChannelListContent: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, CinemaSpacing.spacing8)
                 } else {
-                    rows(visible, firstId: firstId, navigation: navigation, provider: provider)
+                    rows(visible, firstId: firstId, numberShapes: numberShapes, navigation: navigation,
+                         provider: provider)
                 }
             }
             .padding(.horizontal, horizontalPadding)
@@ -336,13 +359,13 @@ private struct LiveChannelListContent: View {
 
     @ViewBuilder
     private func rows(
-        _ visible: [LiveChannel], firstId: String?,
+        _ visible: [LiveChannel], firstId: String?, numberShapes: [String],
         navigation: [String: LiveChannelNavigationResult], provider: @escaping LiveChannelProvider
     ) -> some View {
         #if os(tvOS)
         LazyVStack(spacing: CinemaSpacing.spacing3) {
             ForEach(visible, id: \.id) { channel in
-                rowLine(channel, navigation: navigation, provider: provider)
+                rowLine(channel, numberShapes: numberShapes, navigation: navigation, provider: provider)
             }
         }
         #else
@@ -350,7 +373,7 @@ private struct LiveChannelListContent: View {
             ForEach(visible, id: \.id) { channel in
                 VStack(spacing: 0) {
                     if channel.id != firstId { iOSSettingsDivider }
-                    rowLine(channel, navigation: navigation, provider: provider)
+                    rowLine(channel, numberShapes: numberShapes, navigation: navigation, provider: provider)
                 }
             }
         }
@@ -360,18 +383,19 @@ private struct LiveChannelListContent: View {
 
     /// The play area and its star, side by side — siblings.
     private func rowLine(
-        _ channel: LiveChannel, navigation: [String: LiveChannelNavigationResult],
+        _ channel: LiveChannel, numberShapes: [String], navigation: [String: LiveChannelNavigationResult],
         provider: @escaping LiveChannelProvider
     ) -> some View {
         let row = LiveChannelRow(channel: channel, currentId: "", now: now)
         return HStack(spacing: rowStarSpacing) {
-            playArea(channel, row: row, navigation: navigation[channel.id] ?? .empty, provider: provider)
+            playArea(channel, row: row, numberShapes: numberShapes, navigation: navigation[channel.id] ?? .empty,
+                     provider: provider)
             star(channel)
         }
     }
 
     private func playArea(
-        _ channel: LiveChannel, row: LiveChannelRow, navigation: LiveChannelNavigationResult,
+        _ channel: LiveChannel, row: LiveChannelRow, numberShapes: [String], navigation: LiveChannelNavigationResult,
         provider: @escaping LiveChannelProvider
     ) -> some View {
         PlayLink(
@@ -382,7 +406,7 @@ private struct LiveChannelListContent: View {
             episodeNavigator: navigation.navigator,
             liveChannels: provider
         ) {
-            rowLabel(row, logoURL: logoURL(channel))
+            rowLabel(row, numberShapes: numberShapes, logoURL: logoURL(channel))
         }
         #if os(tvOS)
         .buttonStyle(TVFilterRowButtonStyle(accent: themeManager.accent))
@@ -401,13 +425,20 @@ private struct LiveChannelListContent: View {
 
     // MARK: - Row label
 
-    private func rowLabel(_ row: LiveChannelRow, logoURL: URL?) -> some View {
+    private func rowLabel(_ row: LiveChannelRow, numberShapes: [String], logoURL: URL?) -> some View {
         HStack(spacing: CinemaSpacing.spacing3) {
-            Text(row.number ?? "")
-                .font(numberFont)
-                .monospacedDigit()
-                .foregroundStyle(themeManager.accent)
-                .frame(minWidth: numberWidth, alignment: .leading)
+            // One column for every row: as wide as the list's widest number
+            // shape (hidden, same font), never narrower than `numberWidth`.
+            ZStack(alignment: .leading) {
+                ForEach(numberShapes, id: \.self) { Text($0).hidden() }
+                Text(row.number ?? "")
+            }
+            .font(numberFont)
+            .monospacedDigit()
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(themeManager.accent)
+            .frame(minWidth: numberWidth, alignment: .leading)
             logo(row, url: logoURL)
             VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
                 // A long name wraps, never truncated (« libellé court plutôt
@@ -457,6 +488,9 @@ private struct LiveChannelListContent: View {
                     Text(row.initials)
                         .font(initialsFont)
                         .foregroundStyle(CinemaColor.onSurface)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                        .padding(4)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.medium))

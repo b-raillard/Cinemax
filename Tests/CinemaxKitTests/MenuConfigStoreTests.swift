@@ -1638,7 +1638,8 @@ struct LibraryHubMenuTests {
 
         // Hub off from « hub on, then TV on » — reachable only with the hub
         // on, and nothing locks switching the hub off from it: Films + Séries
-        // come back beside « TV », and the bar still holds its capacity.
+        // come back, « TV » goes off when they fill the bar
+        // (`ungroupingKeepsEditorAndBarInStep`), the bar holds its capacity.
         store.setLibraryHub(false)
         #expect(store.resolvedTabs.count <= 5)
     }
@@ -1688,6 +1689,90 @@ struct LibraryHubMenuTests {
             }
         }
         #expect(checked > 0)
+    }
+
+    /// Recette 16/12 (IPH2-2): « Activer et regrouper » (hub on, then « TV »)
+    /// and the hub switched off again brought Films and Séries back beside
+    /// « TV »: six entries on for a bar of five, « TV » ticked in the editor
+    /// but left out of the bar. Ungrouping switches « TV » off exactly when
+    /// the bar would leave it out; every other choice is kept. Also from
+    /// « Bibliothèque » unticked first (Films and Séries stay on underneath).
+    @Test("ungrouping never leaves « TV » ticked in the editor and out of the bar")
+    func ungroupingKeepsEditorAndBarInStep() {
+        let editorOn = { (store: MenuConfigStore) in store.editableEntries.filter(\.enabled).map(\.id) }
+        let barIDs = [MenuEntry.homeID, MenuEntry.moviesID, MenuEntry.seriesID, MenuEntry.searchID,
+                      MenuEntry.settingsID]
+        for untickLibraryFirst in [false, true] {
+            let store = makeStore(capacity: 5)
+            store.setMode(.custom)
+            store.setLiveTvAvailable(true)
+            store.answerWhatsNewOffer(.liveTvTab, accepted: true)
+            #expect(store.libraryHub)
+            #expect(store.resolvedTabs.map(\.id).contains(MenuEntry.liveTvID))
+            if untickLibraryFirst { #expect(store.toggle(MenuEntry.libraryHubID) == .disabled) }
+
+            store.setLibraryHub(false)
+            #expect(store.resolvedTabs.map(\.id) == ["home", "movies", "tvShows", "search", "settings"])
+            #expect(editorOn(store) == barIDs, "untick library first: \(untickLibraryFirst)")
+            #expect(store.contentTypeEntries.first { $0.id == MenuEntry.liveTvID }?.enabled == false)
+        }
+
+        // Apple TV: the 6th slot is « TV »'s, it stays on and in the bar.
+        let tv = makeStore(capacity: 6)
+        tv.setMode(.custom)
+        tv.setLiveTvAvailable(true)
+        tv.setLibraryHub(true)
+        #expect(tv.toggle(MenuEntry.liveTvID) == .enabled)
+        tv.setLibraryHub(false)
+        #expect(tv.resolvedTabs.map(\.id) == ["home", "movies", "tvShows", "livetv", "search", "settings"])
+        #expect(editorOn(tv) == tv.resolvedTabs.map(\.id).map { $0 == "tvShows" ? MenuEntry.seriesID : $0 })
+
+        // Room left (Séries off before grouping): « TV » stays on.
+        let room = makeStore(capacity: 5)
+        room.setMode(.custom)
+        room.setLiveTvAvailable(true)
+        #expect(room.toggle(MenuEntry.seriesID) == .disabled)
+        room.setLibraryHub(true)
+        #expect(room.toggle(MenuEntry.liveTvID) == .enabled)
+        room.setLibraryHub(false)
+        #expect(room.resolvedTabs.map(\.id) == ["home", "movies", "livetv", "search", "settings"])
+        #expect(room.contentTypeEntries.first { $0.id == MenuEntry.liveTvID }?.enabled == true)
+    }
+
+    /// Recette 16/12 (IPH2-5 / IPAD-3): only Réglages is mandatory, so the
+    /// editor's footers name it alone — never Accueil nor Recherche, which
+    /// have a switch.
+    @Test("the editor's footers say only Settings is always present")
+    func footersNameOnlySettings() throws {
+        #expect(MenuEntry.mandatoryIDs == [MenuEntry.settingsID])
+        for language in ["fr", "en", "de"] {
+            let path = try #require(Bundle.main.path(forResource: "Localizable", ofType: "strings",
+                                                     inDirectory: nil, forLocalization: language))
+            let strings = try #require(NSDictionary(contentsOfFile: path) as? [String: String])
+            let home = try #require(strings["tab.home"])
+            let search = try #require(strings["tab.search"])
+            let settings = try #require(strings["tab.settings"])
+            for key in ["menu.entries.footer.contentType", "menu.entries.footer.contentType.hub",
+                        "menu.entries.footer.library"] {
+                let footer = try #require(strings[key])
+                #expect(footer.contains(settings), "\(language) \(key)")
+                #expect(!footer.contains(home), "\(language) \(key)")
+                #expect(!footer.contains(search), "\(language) \(key)")
+            }
+        }
+    }
+
+    /// Recette 16/12 (IPH2-3 / NAV-2): a Siri / Shortcuts search while the
+    /// Search tab is out of the menu is said at once and dropped — it used to
+    /// stay armed and run at the next opening of the tab.
+    @Test("a tab request: selected when in the bar, a missing Search is said, anything else ignored")
+    func deepLinkTabOutcome() {
+        let bar = [MenuEntry.homeID, MenuEntry.searchID, MenuEntry.settingsID]
+        let noSearch = [MenuEntry.homeID, MenuEntry.settingsID]
+        #expect(MenuTabPolicy.deepLinkTab(MenuEntry.searchID, in: bar) == .select(MenuEntry.searchID))
+        #expect(MenuTabPolicy.deepLinkTab(MenuEntry.searchID, in: noSearch) == .searchUnavailable)
+        #expect(MenuTabPolicy.deepLinkTab(MenuEntry.settingsID, in: noSearch) == .select(MenuEntry.settingsID))
+        #expect(MenuTabPolicy.deepLinkTab(MenuEntry.homeID, in: [MenuEntry.settingsID]) == .ignore)
     }
 
     @Test("the open rubrique is remembered per account and publishes no tab change")

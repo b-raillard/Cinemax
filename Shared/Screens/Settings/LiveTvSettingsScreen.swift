@@ -47,9 +47,18 @@ enum LiveTvSettingsVisibility {
 /// `SettingsNavCoordinator` is the hoisted sub-navigation). iOS pushes the
 /// sources from `LiveTvSettingsScreen` on seeing the request; the sources
 /// screen takes it once no load runs (`LiveTvSetupArrival.decision`).
+/// Apple TV, the assistant adding (`configureReturnsToSetup`): back to it as
+/// it is, no request — closing it lost the add's outcome (recette 16/12).
 enum LiveTvSettingsRoute {
     @MainActor
     static func open(appState: AppState, settingsNav: SettingsNavCoordinator) {
+        #if os(tvOS)
+        if settingsNav.configureReturnsToSetup {
+            settingsNav.selectedCategory = .liveTV
+            appState.pendingDeepLinkTabId = MenuEntry.settingsID
+            return
+        }
+        #endif
         settingsNav.closeSubPages()
         settingsNav.pendingLiveTvSetup = true
         #if os(tvOS)

@@ -160,10 +160,11 @@ enum OpeningLoaderPolicy {
         !liveSwapInFlight && !mediaSwapAwaitingPlay
     }
 
-    /// No tvOS user seek (hidden-HUD ±10 s, the scrub bar's commit) while the
-    /// screen is up, nor while the resume's start seek is still to be sent (a
-    /// pause during the open lets the screen go before it): built from ~0, it
-    /// overrode the resume position. Select, play / pause and Menu untouched.
+    /// No user seek, iOS or tvOS (every entry goes through the presenter's
+    /// `userSeeksAllowed`), while the screen is up, nor while the resume's
+    /// start seek is still to be sent (a pause during the open lets the screen
+    /// go before it): built from ~0, it overrode the resume position.
+    /// Select, play / pause and Menu untouched.
     static func acceptsUserSeek(screenUp: Bool, startSeekPending: Bool) -> Bool {
         !screenUp && !startSeekPending
     }
@@ -253,9 +254,14 @@ enum OpeningLoaderPolicy {
         }
         let title = item.name.flatMap { $0.isEmpty ? nil : $0 } ?? fallbackTitle
         let runtimeSeconds = item.runTimeTicks.map { Double($0) / 10_000_000 }
+        // Whole minutes left, as the fiche and Accueil count them
+        // (`jellyfinMinutes` of the ticks left — recette 16/12: rounded up
+        // here, « Relais » at 5:00 read « 6 min » against the fiche's « 5 »);
+        // never below 1.
         let resumeLeft: Int? = {
-            guard let start = startSeconds, start > 0, let runtimeSeconds, runtimeSeconds > start else { return nil }
-            return max(1, Int(((runtimeSeconds - start) / 60).rounded(.up)))
+            guard let start = startSeconds, start > 0, let ticks = item.runTimeTicks, let runtimeSeconds,
+                  runtimeSeconds > start else { return nil }
+            return max(1, (ticks - Int((start * 10_000_000).rounded())).jellyfinMinutes)
         }()
         // A resume at or past the end: no time line rather than a wrong one.
         let resumesPastEnd = (startSeconds ?? 0) > 0 && resumeLeft == nil
@@ -356,6 +362,53 @@ enum OpeningLoaderPolicy {
         guard let slot = slot(programme, time: time) else { return nil }
         guard let minutes = remainingMinutes(until: programme.end, now: now) else { return slot }
         return "\(slot) · \(remaining(minutes))"
+    }
+}
+
+/// What the resume's start seek does on a time tick: go out, keep waiting,
+/// or be GIVEN UP. It goes out on the first tick with a known length (the
+/// near-end clamp needs it). While it waits, `startSeekPending` refuses every
+/// viewer seek (`OpeningLoaderPolicy.acceptsUserSeek`) and holds the spinner.
+/// A re-open that never reports a length (« Abime », re-opened through the
+/// loopback proxy, recette 2026-12-17) waited for ever: the film played from
+/// 0 under a spinner and only ✕ got the viewer out. So once THIS open has
+/// really played `giveUpAfterPlayedMs` with no length, the seek is given up,
+/// for good on that open — a late length must not land it under a seek the
+/// viewer has made since. A normal open has its length before its first tick,
+/// so the guard still covers a resume about to be sent (5:00 → 1:05, iPad
+/// arrow keys, recette 2026-12-16). Never a channel (no resume), never in a
+/// Watch Together group: a `Ready` sent from a clock near 0 rebuilt the
+/// group's clock around it (`SyncPlayReadyPolicy`).
+enum ResumeSeekPolicy {
+    enum Decision: Equatable, Sendable {
+        case wait
+        case send
+        case giveUp
+    }
+
+    /// Playback of this open, measured on the engine clock from its first
+    /// tick, after which a resume still waiting for a length is given up.
+    /// Under `OpeningLoaderPolicy.resumeFallback` (10 s), the screen's own
+    /// bound.
+    static let giveUpAfterPlayedMs: Int32 = 5000
+
+    /// - Parameters:
+    ///   - resumePending: `startSeekPending` (a resume asked, not sent yet).
+    ///   - playedMs: engine clock now minus its first tick on this open, nil
+    ///     before that tick — taken only once the open is CONFIRMED
+    ///     (`mediaConfirmedOpen`), so nil also covers a media not open yet.
+    static func decide(
+        resumePending: Bool,
+        isLive: Bool,
+        lengthMs: Int32,
+        playedMs: Int32?,
+        inSyncPlayGroup: Bool
+    ) -> Decision {
+        guard resumePending, !isLive else { return .wait }
+        if lengthMs > 0 { return .send }
+        guard !inSyncPlayGroup, let playedMs,
+              playedMs >= giveUpAfterPlayedMs else { return .wait }
+        return .giveUp
     }
 }
 

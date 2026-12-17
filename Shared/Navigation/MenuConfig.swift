@@ -404,6 +404,22 @@ enum MenuTabPolicy {
         return result
     }
 
+    enum DeepLinkTabOutcome: Equatable {
+        case select(String)
+        case searchUnavailable
+        case ignore
+    }
+
+    /// What a tab request (`AppState.pendingDeepLinkTabId`) does with the
+    /// bar as it is: the tab selected when listed; a missing Search — only a
+    /// Siri / Shortcuts search asks for it — is `.searchUnavailable` (the
+    /// caller drops the query and says so, recette 16/12 IPH2-3: kept armed,
+    /// it ran at the next opening of the tab); any other missing tab ignored.
+    nonisolated static func deepLinkTab(_ requested: String, in tabIDs: [String]) -> DeepLinkTabOutcome {
+        if tabIDs.contains(requested) { return .select(requested) }
+        return requested == MenuEntry.searchID ? .searchUnavailable : .ignore
+    }
+
     /// The tab to show when the selected one left the bar (« TV » is the first
     /// tab that can vanish while selected): Home, else the first tab;
     /// unchanged when still listed (or when there is nothing to pick from).
@@ -792,7 +808,9 @@ final class MenuConfigStore {
     /// On: the `library` entry is re-placed where the first of Films / Séries
     /// is, enabled if either is (`MenuTabPolicy.placeLibraryHubEntry`). Off:
     /// only the `library` entry is disabled — Films and Séries come back
-    /// exactly as they were. Never touches a library list.
+    /// exactly as they were — and « TV » is switched off when they fill the
+    /// bar (`shownEntries` would leave it out: ticked in the editor, absent
+    /// from the bar — recette 16/12, IPH2-2). Never touches a library list.
     func setLibraryHub(_ on: Bool) {
         guard on != libraryHub else { return }
         libraryHub = on
@@ -801,6 +819,17 @@ final class MenuConfigStore {
             : contentTypeEntries.map {
                 $0.id == MenuEntry.libraryHubID ? MenuEntry(id: $0.id, enabled: false) : $0
             }
+        if !on {
+            let hidden = hiddenIDs(in: contentTypeEntries, kind: .contentType)
+            let others = contentTypeEntries.filter {
+                $0.enabled && $0.id != MenuEntry.liveTvID && !hidden.contains($0.id)
+            }
+            if !liveTvCapped, others.count >= capacity {
+                contentTypeEntries = contentTypeEntries.map {
+                    $0.id == MenuEntry.liveTvID ? MenuEntry(id: $0.id, enabled: false) : $0
+                }
+            }
+        }
         persistActiveProfile()
         recomputeResolvedTabs()
     }

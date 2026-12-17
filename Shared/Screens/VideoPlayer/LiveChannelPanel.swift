@@ -41,11 +41,19 @@ struct LiveChannelRow: Equatable, Identifiable, Sendable {
         return [spokenName, programme].compactMap { $0 }.joined(separator: ", ")
     }
 
+    /// Two letters — or the first letter and the WHOLE number of a numbered
+    /// name, up to 4 digits (« C100 », « F24 »: one digit made « Chaîne 1 »,
+    /// 10 and 100 all « C1 », recette 16/12). Every badge drawing them
+    /// shrinks to fit (`minimumScaleFactor`).
     static func initials(of name: String) -> String {
         let words = name.split { !$0.isLetter && !$0.isNumber }
         guard let first = words.first else { return "" }
         if words.count == 1 { return String(first.prefix(2)).uppercased() }
-        return (String(first.prefix(1)) + String(words[1].prefix(1))).uppercased()
+        let second = words[1]
+        if second.count <= 4, second.allSatisfy(\.isWholeNumber) {
+            return (String(first.prefix(1)) + second).uppercased()
+        }
+        return (String(first.prefix(1)) + String(second.prefix(1))).uppercased()
     }
 }
 
@@ -368,6 +376,9 @@ private struct LiveChannelRowView: View {
                     Text(row.initials)
                         .font(CinemaFont.label(.medium).weight(.bold))
                         .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                        .padding(4)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.medium))
@@ -557,6 +568,9 @@ final class TVLiveChannelCard: UIButton {
         initialsLabel.font = .systemFont(ofSize: 26, weight: .bold)
         initialsLabel.textColor = .white
         initialsLabel.textAlignment = .center
+        // « C1000 » shrinks to the tile rather than spilling out of it.
+        initialsLabel.adjustsFontSizeToFitWidth = true
+        initialsLabel.minimumScaleFactor = 0.5
         logoTile.addSubview(initialsLabel)
         // White, like the number: small accent text on the accent-tinted card
         // does not hold 4.5:1 for every accent; the tint and the bar carry it.
@@ -596,6 +610,7 @@ final class TVLiveChannelCard: UIButton {
             logoView.trailingAnchor.constraint(equalTo: logoTile.trailingAnchor, constant: -6),
             initialsLabel.centerXAnchor.constraint(equalTo: logoTile.centerXAnchor),
             initialsLabel.centerYAnchor.constraint(equalTo: logoTile.centerYAnchor),
+            initialsLabel.widthAnchor.constraint(lessThanOrEqualTo: logoTile.widthAnchor, constant: -12),
             onAirLabel.topAnchor.constraint(equalTo: logoTile.topAnchor),
             onAirLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
             onAirLabel.leadingAnchor.constraint(greaterThanOrEqualTo: logoTile.trailingAnchor, constant: 12),

@@ -563,6 +563,9 @@ struct AdminLiveTvGuideTests {
         #expect(api.addedLiveTvGuideURLs == ["https://guide.example.com/epg.xml.gz?key=s3cret"])
         #expect(api.linkedGuideChannels.map(\.tunerChannelId) == ["m3u_1", "m3u_2"])
         #expect(api.linkedGuideChannels.map(\.guideChannelId) == ["tf1.fr", "m6.fr"])
+        // ONE write for every link: the server re-reads the tuners' lists on
+        // each per-channel POST (200 links = 200 list downloads, bench 16/12).
+        #expect(api.guideLinkWriteCount == 1)
         #expect(vm.guideLinkResult == .init(linked: 3, total: 4))
         #expect(vm.guides.map(\.displayAddress) == ["https://guide.example.com/epg.xml.gz"])
         #expect(!vm.showAddGuideSheet)
@@ -636,22 +639,16 @@ struct AdminLiveTvGuideTests {
         #expect(line(0, 0) == nil)
     }
 
-    @Test("the progress line counts from 1 and never past the total")
-    func progressIsOneBased() {
+    @Test("the progress line names the linking, with no « n sur N »: the links go in one write")
+    func progressHasNoCount() {
         let loc = LocalizationManager()
-        let format = loc.localized("admin.liveTv.guide.add.linking")
-        #expect(AdminLiveTvViewModel.guideAddProgress(.linking(done: 1, total: 93), loc: loc)
-                == String(format: format, 1, 93))
-        #expect(AdminLiveTvViewModel.guideAddProgress(.linking(done: 0, total: 93), loc: loc)
-                == String(format: format, 1, 93))
-        #expect(AdminLiveTvViewModel.guideAddProgress(.linking(done: 95, total: 93), loc: loc)
-                == String(format: format, 93, 93))
+        #expect(AdminLiveTvViewModel.guideAddProgress(.linking, loc: loc) == loc.localized("admin.liveTv.guide.add.linking"))
         #expect(AdminLiveTvViewModel.guideAddProgress(.adding, loc: loc) == nil)
-        #expect(french("admin.liveTv.guide.add.linking") == "Association des programmes : %1$d sur %2$d")
+        #expect(french("admin.liveTv.guide.add.linking") == "Association des programmes…")
     }
 
-    @Test("an add reports link 1 of N first and N of N last")
-    func addReportsOneBasedSteps() async {
+    @Test("an add reports the linking once, during its one write")
+    func addReportsTheLinkingOnce() async {
         let api = MockAPIClient()
         api.stubbedGuideChannels = options()
         let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
@@ -659,7 +656,8 @@ struct AdminLiveTvGuideTests {
         api.onLinkGuideChannel = { @MainActor in steps.values.append(vm.guideAddStep) }
         vm.draftGuideAddress = "/config/livetv/guide.xml"
         #expect(await vm.addGuide(using: api, loc: loc))
-        #expect(steps.values == [.linking(done: 1, total: 2), .linking(done: 2, total: 2)])
+        #expect(steps.values == [.linking])
+        #expect(api.guideLinkWriteCount == 1)
     }
 
     @Test("a channel read that fails for another reason KEEPS the guide and says the linking failed")
@@ -677,16 +675,18 @@ struct AdminLiveTvGuideTests {
         #expect(vm.addGuideErrorMessage == nil)
     }
 
-    @Test("links the server refuses are counted as failed, not as « nothing matched »")
+    @Test("a refused write fails every link it carried — all or nothing — never « nothing matched »")
     func refusedLinksAreFailures() async {
         let api = MockAPIClient()
         api.stubbedGuideChannels = options()
-        api.failingGuideLinkTunerIds = ["m3u_1", "m3u_2"]
+        api.failingGuideLinkTunerIds = ["m3u_1"]
         let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
         vm.draftGuideAddress = "/config/livetv/guide.xml"
         #expect(await vm.addGuide(using: api, loc: loc))
-        // Arte was already linked by the server.
+        // Arte was already linked by the server; m3u_1 AND m3u_2 went in the refused write.
         #expect(vm.guideLinkResult == .init(linked: 1, total: 4, failed: 2))
+        #expect(api.linkedGuideChannels.isEmpty)
+        #expect(api.startedTaskIds.isEmpty)
     }
 
     @Test("« Actualiser les programmes » reads the channels again, posts the links and starts the refresh")
@@ -702,6 +702,7 @@ struct AdminLiveTvGuideTests {
         let vm = AdminLiveTvViewModel(guideRefreshPollInterval: .zero)
         await vm.relinkGuide(guide, using: api)
         #expect(api.linkedGuideChannels.map(\.guideId) == ["g", "g"])
+        #expect(api.guideLinkWriteCount == 1)
         #expect(vm.guideLinkResult == .init(linked: 3, total: 4, afterAdd: false))
         #expect(vm.relinkingGuideId == nil)
         #expect(api.startedTaskIds == ["guide"])
@@ -902,7 +903,7 @@ struct GuideAutoLinkTests {
         }
     }
 
-    @Test("a session change during the automatic run stops it silently: no further POST, no note")
+    @Test("a session change during the automatic run stops it silently: the write in flight lands, no note, no refresh")
     func sessionChangeStopsTheRun() async {
         let api = MockAPIClient()
         api.stubbedLiveTvGuides = [guide("g")]
@@ -915,7 +916,8 @@ struct GuideAutoLinkTests {
         vm.draftAddress = "/config/livetv/new.m3u"
         #expect(await vm.add(using: api, loc: loc))
         await vm.autoLinkTask?.value
-        #expect(api.linkedGuideChannels.count == 1)
+        #expect(api.guideLinkWriteCount == 1)
+        #expect(api.linkedGuideChannels.count == 2)
         #expect(vm.guideLinkResult == nil)
         #expect(api.startedTaskIds.isEmpty)
         #expect(!vm.isGuideBusy)
@@ -999,8 +1001,9 @@ struct GuideAutoLinkTests {
         vm.linkGuidesAfterSourceChange(using: api)
         await drain(vm)
         #expect(api.guideChannelsReadIds == ["g", "g"])
-        // The first run stopped after the POST in flight; the second posted both.
-        #expect(api.linkedGuideChannels.map(\.tunerChannelId) == ["m3u_1", "m3u_1", "m3u_2"])
+        // The first run's write was in flight and landed; the second wrote again.
+        #expect(api.guideLinkWriteCount == 2)
+        #expect(api.linkedGuideChannels.map(\.tunerChannelId) == ["m3u_1", "m3u_2", "m3u_1", "m3u_2"])
         #expect(api.startedTaskIds == ["guide"])
         #expect(vm.guideLinkResult == .init(linked: 3, total: 3, afterAdd: false))
         await vm.guideRefreshTask?.value
@@ -1203,6 +1206,58 @@ struct LiveTvGuidePayloadTests {
             LiveTvGuide(id: "sd", type: "SchedulesDirect", path: "")
         ])
         #expect(AdminLiveTvViewModel.guideTitle(guides[1]) == "SchedulesDirect")
+    }
+
+    /// The bench's guide entry (10.11, 16/12) with non-default fields set the
+    /// way jellyfin-web's form sets them, plus a field no SDK knows.
+    private static let linkConfiguration = #"""
+    {"TunerHosts":[{"Id":"3b14523391304457ba54ebce738e1e15","Type":"m3u","Url":"http://h/a"}],
+     "ListingProviders":[
+      {"Id":"other","Type":"xmltv","Path":"/o.xml","ChannelMappings":[{"Name":"m3u_9","Value":"x"}]},
+      {"Id":"82ce86723285489f87fe353dd2eabde2","Type":"xmltv","Path":"http://h/g.xml",
+       "EnabledTuners":["3b14523391304457ba54ebce738e1e15"],"EnableAllTuners":false,
+       "NewsCategories":["infos","news"],"SportsCategories":["sports"],"KidsCategories":["enfants"],
+       "MovieCategories":["movie"],"MoviePrefix":"Film : ","PreferredLanguage":"fr","UserAgent":"ExpUA/1.0",
+       "Username":"bob","Password":"5f4dcc3b","ListingsId":"L1","FutureField":{"a":[1,true,null]},
+       "ChannelMappings":[{"Name":"M3U_1","Value":"tf1.old"}]}]}
+    """#
+
+    @Test("links are added to the guide's own entry, every other field sent back as read")
+    func linksMergedIntoTheGuide() throws {
+        let configuration = try JSONDecoder().decode(AnyJSON.self, from: Data(Self.linkConfiguration.utf8))
+        let links = [
+            GuideChannelMatcher.Link(tunerChannelId: "m3u_1", guideChannelId: "tf1.fr"),   // held (other case): kept
+            GuideChannelMatcher.Link(tunerChannelId: "m3u_2", guideChannelId: "m6.fr"),    // written
+            GuideChannelMatcher.Link(tunerChannelId: "g.3", guideChannelId: "G.3"),        // its own id: the server matches it
+            GuideChannelMatcher.Link(tunerChannelId: "m3u_2", guideChannelId: "m6.other")  // written just above: kept
+        ]
+        let merge = try #require(LiveTvGuideLinkWrite.merged(
+            configuration: configuration, guideId: "82CE86723285489F87FE353DD2EABDE2", links: links))
+        #expect(merge.outcome == .init(written: 1, alreadyHeld: 3))
+        guard case .object(let root) = configuration, case .array(let providers)? = root["ListingProviders"],
+              case .object(let before) = providers[1], case .object(let after) = merge.provider
+        else { Issue.record("not an object"); return }
+        var others = after
+        others["ChannelMappings"] = nil
+        var original = before
+        original["ChannelMappings"] = nil
+        #expect(others == original)
+        #expect(after["ChannelMappings"] == .array([
+            .object(["Name": .string("M3U_1"), "Value": .string("tf1.old")]),
+            .object(["Name": .string("m3u_2"), "Value": .string("m6.fr")])
+        ]))
+    }
+
+    @Test("a guide no longer listed gives nothing to write; one without mappings gets its first ones")
+    func mergeEdges() throws {
+        let configuration = try JSONDecoder().decode(AnyJSON.self, from: Data(Self.linkConfiguration.utf8))
+        let link = GuideChannelMatcher.Link(tunerChannelId: "m3u_2", guideChannelId: "m6.fr")
+        #expect(LiveTvGuideLinkWrite.merged(configuration: configuration, guideId: "gone", links: [link]) == nil)
+        let bare = try JSONDecoder().decode(AnyJSON.self, from: Data(#"{"ListingProviders":[{"Id":"g","ChannelMappings":null}]}"#.utf8))
+        let merge = try #require(LiveTvGuideLinkWrite.merged(configuration: bare, guideId: "g", links: [link]))
+        #expect(merge.outcome == .init(written: 1, alreadyHeld: 0))
+        #expect(merge.provider == .object(["Id": .string("g"), "ChannelMappings": .array([
+            .object(["Name": .string("m3u_2"), "Value": .string("m6.fr")])])]))
     }
 }
 
@@ -1846,9 +1901,30 @@ struct OpeningMediaTests {
         #expect(media.title == "Deux hommes morts")
         #expect(media.seriesName == "Andor")
         #expect(media.seasonEpisode == "S02:E05")
-        #expect(media.resumeMinutesLeft == 30)
+        // 50 min − 20 min 30 s = 29 min 30 s: the fiche's whole minutes, 29.
+        #expect(media.resumeMinutesLeft == 29)
         let key = try #require(OpeningLoaderPolicy.imageKey(built))
         #expect(key == .init(ownerId: "e5", imageItemId: "s1", tag: "sb", isBackdrop: true))
+    }
+
+    /// Recette 16/12 (ATV-2 / IPHONE-2): what is left counts in WHOLE
+    /// minutes, as the fiche and Accueil do (`jellyfinMinutes`) — « Relais »
+    /// (10:00.02) resumed at 5:00 read « 6 min » here and « 5 min » there.
+    /// Never below 1.
+    @Test func whatIsLeftReadsAsTheFiche() {
+        var dto = BaseItemDto()
+        dto.id = "r1"
+        dto.name = "Relais"
+        dto.type = .movie
+        dto.runTimeTicks = 6_000_210_000
+        let left = { (start: Double) in
+            OpeningLoaderPolicy.mediaContent(itemId: "r1", item: dto, fallbackTitle: "x", startSeconds: start)
+                .media?.resumeMinutesLeft
+        }
+        #expect(left(300) == (6_000_210_000 - 3_000_000_000).jellyfinMinutes)
+        #expect(left(300) == 5)
+        #expect(left(600.021 - 254) == 4)
+        #expect(left(590) == 1)
     }
 
     @Test func noBackdropIsTheCard() {

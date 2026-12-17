@@ -3,6 +3,12 @@ import Foundation
 /// A streaming reading of an M3U list: how many channels it holds (unique stream
 /// addresses) and the guide address its header announces. Fed line by line so a
 /// caller can stop early on a huge list; no I/O, no state outside the value.
+///
+/// The count follows Jellyfin's own parser (`M3uParser.GetChannelsAsync`, 10.11
+/// and 12.x): an address makes a channel only after a `#EXTINF:` line with
+/// something after the colon, and only a stream address (http, https, rtsp,
+/// rtp, udp — the filter 10.11.11 and 12.x apply; 10.11.0 also took a file
+/// path). Bare addresses with no `#EXTINF:` make NO channel on the server.
 public struct M3UProbe: Sendable, Equatable {
     public struct Reading: Sendable, Equatable {
         /// Unique stream addresses.
@@ -19,6 +25,8 @@ public struct M3UProbe: Sendable, Equatable {
     private var fedLines = 0
     private var sawHeader = false
     private var sawInfo = false
+    /// A `#EXTINF:` with text is waiting for its address (the server's `extInf`).
+    private var pendingInfo = false
     private var streams = Set<String>()
     public private(set) var guideAddress: String?
 
@@ -38,10 +46,24 @@ public struct M3UProbe: Sendable, Equatable {
                 guideAddress = Self.guide(inHeader: text)
             } else if text.lowercased().hasPrefix("#extinf") {
                 sawInfo = true
+                // Only `#EXTINF:` arms an entry, and only with text after the
+                // colon; an empty one disarms it. Other `#` lines do neither.
+                if text.lowercased().hasPrefix("#extinf:") {
+                    pendingInfo = !text.dropFirst(8).trimmingCharacters(in: .whitespaces).isEmpty
+                }
             }
             return
         }
-        streams.insert(text)
+        guard pendingInfo else { return }
+        pendingInfo = false
+        if Self.isStreamAddress(text) { streams.insert(text) }
+    }
+
+    private static let streamSchemes = ["http://", "https://", "rtsp://", "rtp://", "udp://"]
+
+    private static func isStreamAddress(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return streamSchemes.contains { lower.hasPrefix($0) }
     }
 
     /// `nil` = what was fed is not a list (no `#EXTM3U` first line and no `#EXTINF`).

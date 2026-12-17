@@ -769,13 +769,15 @@ struct LiveTvAbsentState: View {
 
     /// Undoes the request (`removeLiveTvFromMenu`); the bar drops the tab and
     /// `MainTabView.repairSelection` lands on Accueil. tvOS: the bar is
-    /// frozen while Réglages' menu editor sub-page is open — reachable here
-    /// only by leaving Réglages THROUGH THE BAR with that page open — so it is
-    /// closed first, or « TV » would stay in the bar with no page behind it.
+    /// frozen while Réglages' menu editor sub-page or the Live TV setup
+    /// assistant is open — reachable here only by leaving Réglages THROUGH
+    /// THE BAR with one of them open — so it is closed first, or « TV » would
+    /// stay in the bar with no page behind it (the assistant: recette 16/12).
     private func remove() {
         #if os(tvOS)
         removalConfirmed = false
         if settingsNav.selectedInterfaceSub == .menu { settingsNav.selectedInterfaceSub = nil }
+        settingsNav.closeLiveTvSetupForRemoval()
         #endif
         menuConfig.removeLiveTvFromMenu()
     }

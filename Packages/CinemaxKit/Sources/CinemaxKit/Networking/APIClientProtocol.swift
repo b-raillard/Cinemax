@@ -572,10 +572,13 @@ public protocol AdminAPI: Sendable {
     /// (`GET /LiveTv/ChannelMappingOptions?providerId=`). The server reads the
     /// guide to answer: one it cannot read throws `liveTvGuideUnreadable`.
     func getLiveTvGuideChannels(guideId: String) async throws -> LiveTvGuideChannels
-    /// Links one server channel to one guide channel (`POST /LiveTv/ChannelMappings`).
-    /// Each call makes the server cancel a guide refresh in progress and queue
-    /// a new one.
-    func linkLiveTvGuideChannel(guideId: String, tunerChannelId: String, guideChannelId: String) async throws
+    /// Links server channels to guide channels in ONE save of the guide
+    /// (`LiveTvGuideLinkWrite`): the `livetv` configuration read fresh, the
+    /// guide's entry sent back whole with the links added to its mappings
+    /// (`POST /LiveTv/ListingProviders`, no validation). The server reads no
+    /// channel list for it and queues one guide refresh. Throws when the guide
+    /// is no longer listed; nothing is sent when every link is already held.
+    func linkLiveTvGuideChannels(guideId: String, links: [GuideChannelMatcher.Link]) async throws -> LiveTvGuideLinkWrite.Outcome
     /// One scheduled task (`GET /ScheduledTasks/{id}`) — the guide refresh's
     /// progress is polled through it.
     func getScheduledTask(id: String) async throws -> TaskInfo
