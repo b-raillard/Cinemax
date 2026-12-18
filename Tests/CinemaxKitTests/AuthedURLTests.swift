@@ -193,7 +193,7 @@ struct DeviceProfileTests {
 
     @Test("maxBitrate reaches the profile")
     func bitrateIsCarried() {
-        #expect(JellyfinAPIClient.buildVLCDeviceProfile(maxBitrate: 120_000_000).maxStreamingBitrate == 120_000_000)
+        #expect(JellyfinAPIClient.buildVLCDeviceProfile(maxBitrate: 120_000_000, hardwareAV1Decode: true).maxStreamingBitrate == 120_000_000)
         #expect(JellyfinAPIClient.buildVLCTranscodeProfile(maxBitrate: 20_000_000).maxStreamingBitrate == 20_000_000)
     }
 
@@ -201,7 +201,7 @@ struct DeviceProfileTests {
 
     @Test("the VLC DirectPlay profile has no container restriction")
     func vlcDirectPlayIsUnrestricted() throws {
-        let direct = try #require(JellyfinAPIClient.buildVLCDeviceProfile().directPlayProfiles)
+        let direct = try #require(JellyfinAPIClient.buildVLCDeviceProfile(hardwareAV1Decode: true).directPlayProfiles)
         #expect(direct.count == 1)
         #expect(direct.first?.container == nil)
         // The DirectPlay list is where MPEG audio is copied as-is — the
@@ -212,7 +212,7 @@ struct DeviceProfileTests {
 
     @Test("the VLC transcode asks for MPEG-TS segments, one of them, and re-encodes MPEG audio")
     func vlcTranscodeShape() throws {
-        for profile in [JellyfinAPIClient.buildVLCDeviceProfile(), JellyfinAPIClient.buildVLCTranscodeProfile()] {
+        for profile in [JellyfinAPIClient.buildVLCDeviceProfile(hardwareAV1Decode: true), JellyfinAPIClient.buildVLCTranscodeProfile()] {
             let transcodes = try #require(profile.transcodingProfiles)
             #expect(transcodes.count == 1)
             let t = try #require(transcodes.first)
@@ -226,7 +226,7 @@ struct DeviceProfileTests {
 
     @Test("both VLC profiles take text subtitles as external files, image ones embedded only")
     func vlcSubtitlesAreExternalOnATranscodeToo() throws {
-        for profile in [JellyfinAPIClient.buildVLCDeviceProfile(), JellyfinAPIClient.buildVLCTranscodeProfile()] {
+        for profile in [JellyfinAPIClient.buildVLCDeviceProfile(hardwareAV1Decode: true), JellyfinAPIClient.buildVLCTranscodeProfile()] {
             let subtitles = try #require(profile.subtitleProfiles)
             let external = Set(subtitles.filter { $0.method == .external }.compactMap(\.format))
             // Burned into a transcode, an embedded text subtitle holds the
@@ -261,6 +261,80 @@ struct DeviceProfileTests {
     @Test("the forced-transcode profile offers no DirectPlay at all")
     func vlcTranscodeForcesTranscode() {
         #expect(JellyfinAPIClient.buildVLCTranscodeProfile().directPlayProfiles?.isEmpty == true)
+    }
+
+    // MARK: - AV1 without a hardware decoder (Apple TV A15, 18/12/2026)
+
+    @Test("with a hardware AV1 decoder, AV1 direct-plays at any size")
+    func av1UncappedWithHardware() throws {
+        let profile = JellyfinAPIClient.buildVLCDeviceProfile(hardwareAV1Decode: true)
+        #expect((profile.codecProfiles ?? []).isEmpty)
+        let direct = try #require(profile.directPlayProfiles?.first)
+        #expect(codecs(direct.videoCodec).contains("av1"))
+    }
+
+    @Test("without one, AV1 above 1080p is not direct-playable, AV1 up to 1080p still is")
+    func av1CappedWithoutHardware() throws {
+        let profile = JellyfinAPIClient.buildVLCDeviceProfile(hardwareAV1Decode: false)
+        // `av1` stays in the DirectPlay list: the 1080p AV1 files play raw.
+        let direct = try #require(profile.directPlayProfiles?.first)
+        #expect(codecs(direct.videoCodec).contains("av1"))
+        let caps = try #require(profile.codecProfiles)
+        #expect(caps.count == 1)
+        let av1 = try #require(caps.first)
+        #expect(av1.type == .video)
+        #expect(av1.codec == "av1")
+        #expect(av1.container == nil)
+        #expect(av1.applyConditions?.isEmpty == true)
+        let conditions = try #require(av1.conditions)
+        #expect(conditions.count == 2)
+        let width = try #require(conditions.first { $0.property == .width })
+        let height = try #require(conditions.first { $0.property == .height })
+        #expect(width.condition == .lessThanEqual)
+        #expect(width.value == "1920")
+        #expect(height.condition == .lessThanEqual)
+        #expect(height.value == "1080")
+        // Unknown size: plays raw, as before the cap.
+        #expect(width.isRequired == false)
+        #expect(height.isRequired == false)
+        // Nothing else moves: same transcode target, no cap on a forced
+        // transcode (a channel, a seek-heavy container).
+        let uncapped = JellyfinAPIClient.buildVLCDeviceProfile(hardwareAV1Decode: true)
+        #expect(profile.transcodingProfiles == uncapped.transcodingProfiles)
+        #expect(profile.directPlayProfiles == uncapped.directPlayProfiles)
+        #expect(JellyfinAPIClient.buildVLCTranscodeProfile().codecProfiles == nil)
+        #expect(JellyfinAPIClient.buildVLCTranscodeProfile(liveSegments: true).codecProfiles == nil)
+    }
+
+    @Test("the AV1 cap reaches the server in its wire form")
+    func av1CapWireForm() throws {
+        let data = try JSONEncoder().encode(JellyfinAPIClient.buildVLCDeviceProfile(hardwareAV1Decode: false))
+        let json = try #require(String(data: data, encoding: .utf8))
+        #expect(json.contains("\"CodecProfiles\""))
+        #expect(json.contains("\"LessThanEqual\""))
+        #expect(json.contains("\"Width\""))
+        #expect(json.contains("\"Height\""))
+        let uncapped = try JSONEncoder().encode(JellyfinAPIClient.buildVLCDeviceProfile(hardwareAV1Decode: true))
+        #expect(String(data: uncapped, encoding: .utf8)?.contains("CodecProfiles") == false)
+    }
+
+    @Test("a capped negotiation that left an AV1 source nothing to play is retried without the cap")
+    func av1CapWayBack() {
+        let av1 = [MediaStream(codec: "av1", height: 2160, index: 0, type: .video, width: 3840)]
+        // A server that may not convert: nothing at all.
+        #expect(JellyfinAPIClient.av1CapLeftNothingToPlay(
+            MediaSourceInfo(isSupportsDirectPlay: false, isSupportsDirectStream: false, mediaStreams: av1)))
+        #expect(JellyfinAPIClient.av1CapLeftNothingToPlay(MediaSourceInfo(mediaStreams: av1)))
+        // The cap did its job: a conversion.
+        #expect(!JellyfinAPIClient.av1CapLeftNothingToPlay(MediaSourceInfo(
+            isSupportsDirectPlay: false, isSupportsDirectStream: false, mediaStreams: av1,
+            transcodingURL: "/videos/x/master.m3u8")))
+        // Still playable raw.
+        #expect(!JellyfinAPIClient.av1CapLeftNothingToPlay(MediaSourceInfo(isSupportsDirectPlay: true, mediaStreams: av1)))
+        #expect(!JellyfinAPIClient.av1CapLeftNothingToPlay(MediaSourceInfo(isSupportsDirectStream: true, mediaStreams: av1)))
+        // The cap names AV1 only: anything else gets no second round-trip.
+        let hevc = [MediaStream(codec: "hevc", height: 2160, index: 0, type: .video, width: 3840)]
+        #expect(!JellyfinAPIClient.av1CapLeftNothingToPlay(MediaSourceInfo(mediaStreams: hevc)))
     }
 
     // MARK: - Seek-heavy containers
