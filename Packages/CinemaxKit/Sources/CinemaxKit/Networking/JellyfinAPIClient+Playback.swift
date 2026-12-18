@@ -1,6 +1,7 @@
 import Foundation
 import Get
 import JellyfinAPI
+import VideoToolbox
 
 extension JellyfinAPIClient {
     // MARK: - Playback
@@ -19,7 +20,7 @@ extension JellyfinAPIClient {
         }
     }
 
-    private func _getPlaybackInfo(itemId: String, userId: String, maxBitrate: Int, audioStreamIndex: Int?, subtitleStreamIndex: Int?, mediaSourceId: String? = nil, forceTranscode: Bool = false) async throws -> PlaybackInfo {
+    private func _getPlaybackInfo(itemId: String, userId: String, maxBitrate: Int, audioStreamIndex: Int?, subtitleStreamIndex: Int?, mediaSourceId: String? = nil, forceTranscode: Bool = false, allowsAV1Cap: Bool = true) async throws -> PlaybackInfo {
         guard let (client, serverURL) = getConnection() else {
             throw JellyfinError.notConnected
         }
@@ -98,9 +99,14 @@ extension JellyfinAPIClient {
         }
         #endif
 
+        // No hardware AV1 decoder (Apple TV A15): AV1 above 1080p is offered
+        // to the server as NOT direct-playable, so it converts it — see
+        // `_vlcSoftwareAV1CodecProfiles`. `allowsAV1Cap` is false only on the
+        // way back below, when the capped answer left nothing to play.
+        let capsAV1 = !forcedTranscode && allowsAV1Cap && !Self.hasHardwareAV1Decode
         let deviceProfile: DeviceProfile = forcedTranscode
             ? Self.buildVLCTranscodeProfile(maxBitrate: maxBitrate, liveSegments: plan.usesLiveSegments)
-            : Self.buildVLCDeviceProfile(maxBitrate: maxBitrate)
+            : Self.buildVLCDeviceProfile(maxBitrate: maxBitrate, hardwareAV1Decode: !capsAV1)
         var body = PlaybackInfoDto(deviceProfile: deviceProfile)
         body.isAutoOpenLiveStream = true
         body.maxStreamingBitrate = maxBitrate
@@ -183,6 +189,21 @@ extension JellyfinAPIClient {
         debugLog("  directPlay=\(mediaSource.isSupportsDirectPlay ?? false), directStream=\(mediaSource.isSupportsDirectStream ?? false)")
         debugLog("  transcodingURL=\(redactedURL(mediaSource.transcodingURL))")
         #endif
+
+        // The AV1 cap's way back: a server that may not convert (user policy,
+        // no encoder) answers the capped profile with nothing to play. The
+        // file then plays raw, as it did before the cap — a 4K AV1 film that
+        // drops frames beats « Lecture impossible ». One retry, same version.
+        if capsAV1, Self.av1CapLeftNothingToPlay(mediaSource) {
+            #if DEBUG
+            debugLog("  AV1 cap left no playable stream → re-negotiating without it")
+            #endif
+            return try await _getPlaybackInfo(
+                itemId: effectiveItemId, userId: userId, maxBitrate: maxBitrate,
+                audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex,
+                mediaSourceId: mediaSource.id ?? mediaSourceId, allowsAV1Cap: false
+            )
+        }
 
         // Seek-heavy containers (AVI/XviD &c.) keep their index at EOF, so libVLC
         // seeks constantly over HTTP — un-streamable raw from a reverse-proxied
@@ -810,13 +831,55 @@ extension JellyfinAPIClient {
 
     /// Broad-DirectPlay profile for the VLC engine — Jellyfin serves the raw
     /// file with no transcode (4K / HEVC 10-bit / Dolby Vision preserved).
-    static func buildVLCDeviceProfile(maxBitrate: Int = 40_000_000) -> DeviceProfile {
+    /// `hardwareAV1Decode: false` adds `_vlcSoftwareAV1CodecProfiles`.
+    static func buildVLCDeviceProfile(maxBitrate: Int = 40_000_000, hardwareAV1Decode: Bool) -> DeviceProfile {
         DeviceProfile(
+            codecProfiles: hardwareAV1Decode ? nil : _vlcSoftwareAV1CodecProfiles,
             directPlayProfiles: _vlcDirectPlayProfiles,
             maxStreamingBitrate: maxBitrate,
             subtitleProfiles: _vlcSubtitleProfiles,
             transcodingProfiles: _vlcTranscodingProfiles
         )
+    }
+
+    /// AV1 above 1080p, on a device with no hardware AV1 decoder: NOT
+    /// direct-playable, so Jellyfin converts it (to `_vlcTranscodingProfiles`'
+    /// `hevc,h264`). libVLC decodes AV1 in software there (`dav1d`), and a 4K
+    /// film lost 19 % of its pictures on the Apple TV 4K A15 (Dune 2, 18/12/2026).
+    /// `av1` stays in the DirectPlay list: up to 1080p, software decoding
+    /// keeps up. Judged on the stream's coded size (a 1920×800 scope film
+    /// passes, a 1440p or a portrait 1080×1920 one is converted); an unknown
+    /// size is not required, so it plays raw as before. A transcode profile
+    /// never carries it — the server filters codec profiles on the TARGET
+    /// codecs there, and `av1` is not one of them.
+    fileprivate static let _vlcSoftwareAV1CodecProfiles: [CodecProfile] = [
+        CodecProfile(
+            applyConditions: [],
+            codec: "av1",
+            conditions: [
+                ProfileCondition(condition: .lessThanEqual, isRequired: false, property: .width, value: "1920"),
+                ProfileCondition(condition: .lessThanEqual, isRequired: false, property: .height, value: "1080")
+            ],
+            type: .video
+        )
+    ]
+
+    /// Whether this device decodes AV1 in hardware — probed ONCE, the first
+    /// time a negotiation reads it. The Apple TV 4K 3rd gen (A15) answers no,
+    /// and so does every simulator (no hardware decoder there at all), which
+    /// is why the profile builder takes the answer as a parameter and the
+    /// tests pass it explicitly.
+    static let hasHardwareAV1Decode: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
+
+    /// True when the AV1-capped negotiation left an AV1 source with nothing to
+    /// play: no DirectPlay, no DirectStream and no `TranscodingUrl` — a server
+    /// that may not convert. The caller then negotiates again without the cap.
+    static func av1CapLeftNothingToPlay(_ source: MediaSourceInfo) -> Bool {
+        let video = source.mediaStreams?.first { $0.type == .video }
+        return video?.codec?.lowercased() == "av1"
+            && source.isSupportsDirectPlay != true
+            && source.isSupportsDirectStream != true
+            && source.transcodingURL == nil
     }
 
     /// Transcode-forcing VLC profile: empty `directPlayProfiles` means nothing
