@@ -353,8 +353,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private var eventsTask: Task<Void, Never>?
     /// Latest known media length in ms. SwiftVLC's `player.duration` can lag a
     /// beat after `.lengthChanged`; cache it from the events stream so the
-    /// scrub bar / remaining-time math stays correct (mirrors the old
-    /// `mediaPlayer.media?.length` reads).
+    /// scrub bar / remaining-time math stays correct.
     private var mediaLengthMs: Int32 = 0
     private var didApplyServerTrackDefaults = false
     /// The audio / subtitle ordinals in use when a wake re-resolve replaced the
@@ -1388,14 +1387,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     // MARK: - Engine bridge (SwiftVLC)
 
-    /// Current position in ms (mirrors the old `mediaPlayer.time.intValue`).
+    /// Current position in ms, from `player.currentTime`.
     private var currentMs: Int32 {
         let c = player.currentTime.components
         return Int32(clamping: Int(c.seconds) * 1000
             + Int(c.attoseconds / 1_000_000_000_000_000))
     }
 
-    /// Cached media length in ms (mirrors `mediaPlayer.media?.length.intValue`).
+    /// Cached media length in ms (`mediaLengthMs`).
     private var lengthMs: Int32 { mediaLengthMs }
 
     /// True only while actively playing (as libVLC's own `isPlaying`, which
@@ -1931,8 +1930,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         return media
     }
 
-    /// Consume SwiftVLC's event stream — replaces the old
-    /// `VLCMediaPlayerDelegate` callbacks. One Task per presenter lifetime;
+    /// Consume SwiftVLC's event stream. One Task per presenter lifetime;
     /// rebinding media (episode nav / retry) keeps the same stream.
     private func startEventLoop() {
         guard eventsTask == nil else { return }
@@ -3912,7 +3910,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     /// Top settings strip (speed / audio / subtitles / delays / stats) —
     /// opened by swiping down on the Siri Remote while the HUD is hidden,
-    /// closed by Menu. Mirrors the native player's info panel convention.
+    /// closed by Menu. Mirrors the tvOS system player's (`AVPlayerViewController`)
+    /// info panel convention.
     private func buildInfoPanel(safe: UILayoutGuide) {
         infoPanel.translatesAutoresizingMaskIntoConstraints = false
         infoPanel.isHidden = true
@@ -8913,7 +8912,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #endif
     }
 
-    // MARK: - Engine events (was VLCMediaPlayerDelegate)
+    // MARK: - Engine events
 
     /// SwiftVLC has no distinct `.ended` state — libVLC 4.0 end-of-media
     /// surfaces as `.stopped`. Distinguish a natural end (autoplay / overlay)
@@ -9996,7 +9995,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     /// Repaints the scrub bar + time labels from the player's current position.
-    /// Driven by `mediaPlayerTimeChanged` while playing, AND called explicitly
+    /// Driven by `onEngineTimeChanged` while playing, AND called explicitly
     /// after every programmatic seek — VLC doesn't emit time updates while
     /// paused, so without this a seek-while-paused wouldn't move the bar.
     private func refreshTimeUI() {
@@ -10191,7 +10190,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private var lastLiveBarProgress: Float = -1
 
     /// Refreshes now and again shortly after — VLC applies a seek asynchronously,
-    /// so `mediaPlayer.time` may not reflect the new position for a beat.
+    /// so `player.currentTime` may not reflect the new position for a beat.
     private func refreshTimeUISoon() {
         refreshTimeUI()
         pendingTimeRefreshes.forEach { $0.cancel() }
