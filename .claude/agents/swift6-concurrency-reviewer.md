@@ -22,7 +22,7 @@ You are a Swift 6 concurrency reviewer for the Cinemax codebase. Cinemax targets
 
 ### Sendable conformance
 
-- `@unchecked Sendable` is acceptable **only** with a documented justification (lock-protected mutation, like `JellyfinClient` wrapped with `NSLock` + `nonisolated(unsafe)`, or wrapping a non-Sendable framework callback like `PiPRestoreHandlerBox`). New uses without that justification are violations.
+- `@unchecked Sendable` is acceptable **only** with a documented justification (lock-protected mutation, like `JellyfinClient` wrapped with `NSLock` + `nonisolated(unsafe)`, or wrapping a once-called non-Sendable framework callback like the widget's / Top Shelf's `HandlerBox`). New uses without that justification are violations.
 - `nonisolated(unsafe)` on stored properties: same rule — must be lock-guarded or single-write-then-read.
 
 ### nonisolated escape hatches
@@ -34,7 +34,7 @@ You are a Swift 6 concurrency reviewer for the Cinemax codebase. Cinemax targets
 ### Actor-crossing closures
 
 - Closures captured by `Task { ... }`, `Task.detached`, `withTaskGroup`, `addTask` are `@Sendable`. Anything they capture must be Sendable. Common bug: capturing `self` (a `@MainActor` view model) in a `Task.detached` and then mutating state inside.
-- `addPeriodicTimeObserver` callback runs on a dispatch queue, not the main actor — flag direct main-actor state mutation without `await MainActor.run` or `Task { @MainActor in }`.
+- Framework callbacks delivered on a background queue — `NWPathMonitor.pathUpdateHandler` (`NetworkMonitor`), the speech `installTap` / `recognitionTask` handlers (`SearchViewModel`), the libVLC log reader (`VLCEngineLog`) — are not on the main actor: flag direct main-actor state mutation without `await MainActor.run` or `Task { @MainActor in }`.
 
 ### API protocol slicing
 
