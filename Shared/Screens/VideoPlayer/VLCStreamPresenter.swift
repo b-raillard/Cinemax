@@ -490,7 +490,6 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     #endif
     private let timeLabel = UILabel()
     private let durationLabel = UILabel()
-    private let progress = UIProgressView(progressViewStyle: .default)
     private let skipHUD = UILabel()
     private var skipHUDHide: DispatchWorkItem?
     /// Multi-line notice for something the user must READ — the explanation a
