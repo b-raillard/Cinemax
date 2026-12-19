@@ -9,20 +9,6 @@ import JellyfinAPI
 
 private let logger = Logger(subsystem: "com.cinemax", category: "VLCPlayback")
 
-/// Single source of truth for the ±N-second skip interval used by EVERY
-/// in-app skip affordance (double-tap, ±N buttons, tvOS scrub bar, the
-/// center skip glyph). Set to **10 s** to match the system Picture-in-Picture
-/// overlay: AVKit hands SwiftVLC's `PiPController` a system-fixed skip
-/// interval (±10 s for sample-buffer PiP) that apps cannot override, so the
-/// only way to keep PiP and normal mode consistent is to align normal mode
-/// to it. SF Symbols only exist for discrete values (…10/.15/.30…) — keep
-/// `intervalSeconds` to one of those.
-enum PlayerSkipConfig {
-    static let intervalSeconds: Int = 10
-    static var backwardSymbol: String { "gobackward.\(intervalSeconds)" }
-    static var forwardSymbol: String { "goforward.\(intervalSeconds)" }
-}
-
 /// VLC player (iOS + tvOS) for online streaming. VLC DirectPlays the raw
 /// Jellyfin file (MKV / HEVC 10-bit / Dolby Vision) so the server performs **no
 /// transcode** — eliminating the slow-transcode segment thrash that froze
@@ -150,72 +136,6 @@ final class VLCStreamPresenter: NSObject {
         PlayerPresentation.registerPlayer(vc) { [weak vc] in vc?.finishReplacement() ?? false }
         return vc
     }
-
-    // MARK: - Helpers
-
-    /// libVLC can't reliably inject arbitrary HTTP headers across versions, so
-    /// when a URL libVLC opens must carry the account token, it rides Jellyfin's
-    /// `ApiKey` query param instead of the `Authorization: MediaBrowser Token=…`
-    /// header AVURLAsset uses. Stream opens decide THAT through `streamURL`.
-    ///
-    /// `ApiKey`, never `api_key`: the latter is a legacy spelling that Jellyfin
-    /// 12.0 rejects by default (`EnableLegacyAuthorization = false`), while
-    /// `ApiKey` is read unconditionally on every server since 10.8. It is also
-    /// the spelling the server itself appends to every `TranscodingUrl`, hence
-    /// the case-insensitive presence test — comparing against `api_key` alone
-    /// sent the forced-transcode URL out with the token under both names.
-    nonisolated static func authedURL(_ url: URL, token: String?) -> URL {
-        guard let token, !token.isEmpty, !carriesApiKey(url),
-              var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
-        var items = comps.queryItems ?? []
-        items.append(URLQueryItem(name: "ApiKey", value: token))
-        comps.queryItems = items
-        return comps.url ?? url
-    }
-
-    /// Whether `url` already names a token in its query, under either spelling.
-    nonisolated static func carriesApiKey(_ url: URL) -> Bool {
-        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        return items.contains { item in
-            let name = item.name.lowercased()
-            return name == "apikey" || name == "api_key"
-        }
-    }
-
-    /// Whether the stream `target` is on a host:port whose (self-signed)
-    /// certificate the user pinned. libVLC has no per-connection trust hook,
-    /// so such a stream opened DIRECT always fails; the loopback proxy's
-    /// URLSession honours `ServerTrustDelegate`. Only an `https` target can
-    /// carry a pin. Pure, so the decision is testable (`VLCPinnedHostProxyTests`).
-    nonisolated static func targetIsPinned(_ target: URL, isPinned: (String) -> Bool) -> Bool {
-        guard target.scheme?.lowercased() == "https",
-              let key = ServerCertificateTrust.trustKey(for: target) else { return false }
-        return isPinned(key)
-    }
-
-    /// The URL a stream open hands on — to libVLC directly, or to the loopback
-    /// proxy as its origin target. The ONE place that decides whether the
-    /// account token rides the query string (#184):
-    ///
-    /// | route  | first open        | retry after a failure |
-    /// |--------|-------------------|-----------------------|
-    /// | direct | no token          | `ApiKey`              |
-    /// | proxy  | no token (header) | no token (header)     |
-    ///
-    /// - DirectPlay `/Videos/{id}/stream` carries no `[Authorize]` on any server
-    ///   the app supports (`VideosController`, 10.9 → 12.0; streamed anonymously
-    ///   on 10.11.11), so the token there did nothing but land in reverse-proxy
-    ///   and CDN access logs.
-    /// - A DIRECT retry puts it back, so a future server that adds `[Authorize]`
-    ///   to that route costs one failed attempt, never a dead playback.
-    /// - Through the proxy the token never needs to be in the URL: the proxy
-    ///   sends it to the origin as an `Authorization` header, retry included.
-    /// - A forced-transcode `TranscodingUrl` arrives with the server's OWN
-    ///   `ApiKey` (and `authToken == nil`): untouched on every row, never doubled.
-    nonisolated static func streamURL(_ url: URL, token: String?, isRetry: Bool, viaProxy: Bool) -> URL {
-        guard isRetry, !viaProxy else { return url }
-        return authedURL(url, token: token)
-    }
 }
 
 /// One row of a player picker. `badge` is an SF Symbol the tvOS
@@ -228,68 +148,6 @@ private struct PickerOption {
     var badge: String? = nil
     let action: () -> Void
 }
-
-#if os(tvOS)
-/// What a press should DO while the tvOS HUD is hidden. Every case but a zap
-/// wakes the HUD; select/Enter also toggles play/pause and left/right also
-/// skip ∓N s, so a hidden-HUD remote/keyboard isn't dead. On a channel
-/// up/down zap (`zapPrevious` / `zapNext`), left/right only reveal (no
-/// timeline to skip in) and select reveals the info bar
-/// (`revealWithChannels`); play/pause stays on the remote's own button.
-enum HiddenHUDIntent: Equatable, Sendable {
-    case playPause, skipBack, skipForward, revealOnly
-    case zapPrevious, zapNext, revealWithChannels
-}
-
-extension VLCStreamPresenter {
-    /// The hidden-HUD mapping, pure so a test can reach it (a test cannot
-    /// build a `UIPress`). Deliberately a whitelist — an unrecognized press
-    /// returns nil and is ignored, so stray simulator key noise can't un-hide
-    /// the HUD a beat before a real Menu press lands (that raced the Menu
-    /// peel into an infinite hide/reveal loop). **Matches BOTH Siri-remote
-    /// `PressType` AND hardware-keyboard `keyCode`** — keyboard arrows/Enter
-    /// arrive only as `key.keyCode` (no arrow `PressType`), which is why they
-    /// once did nothing on the simulator. The keyboard's space bar stays
-    /// play/pause on a channel too: it is the keyboard's play/pause key.
-    nonisolated static func hiddenHUDIntent(
-        pressType: UIPress.PressType?, keyCode: UIKeyboardHIDUsage?, isLive: Bool
-    ) -> HiddenHUDIntent? {
-        enum Input { case select, left, right, up, down }
-        var input: Input?
-        switch pressType {
-        case .select?: input = .select
-        case .leftArrow?: input = .left
-        case .rightArrow?: input = .right
-        case .upArrow?: input = .up
-        case .downArrow?: input = .down
-        default: break
-        }
-        if input == nil {
-            switch keyCode {
-            case .keyboardSpacebar?: return .playPause
-            case .keyboardReturnOrEnter?, .keypadEnter?: input = .select
-            case .keyboardLeftArrow?: input = .left
-            case .keyboardRightArrow?: input = .right
-            case .keyboardUpArrow?: input = .up
-            case .keyboardDownArrow?: input = .down
-            default: return nil
-            }
-        }
-        switch input {
-        case .select?: return isLive ? .revealWithChannels : .playPause
-        case .left?: return isLive ? .revealOnly : .skipBack
-        case .right?: return isLive ? .revealOnly : .skipForward
-        case .up?: return isLive ? .zapPrevious : .revealOnly
-        case .down?: return isLive ? .zapNext : .revealOnly
-        case nil: return nil
-        }
-    }
-
-    static func hiddenHUDIntent(for press: UIPress, isLive: Bool) -> HiddenHUDIntent? {
-        hiddenHUDIntent(pressType: press.type, keyCode: press.key?.keyCode, isLive: isLive)
-    }
-}
-#endif
 
 // MARK: - View controller
 
@@ -10202,20 +10060,6 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
 }
-
-#if os(iOS) && !NO_HINGE_API
-@available(iOS 27.1, *)
-extension HingeReading {
-    init(_ status: UIHinge.Status) {
-        switch status {
-        case .closed: self = .closed
-        case .partiallyOpen: self = .partiallyOpen
-        case .fullyOpen: self = .fullyOpen
-        default: self = .unknown
-        }
-    }
-}
-#endif
 
 /// Keeps the app running long enough for one live stop to leave (a release's
 /// delayed stop, or the at-once stop of the tvOS background release). Ends

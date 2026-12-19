@@ -577,3 +577,65 @@ private final class TVOptionRow: UIButton {
     }
 }
 #endif
+
+#if os(tvOS)
+/// What a press should DO while the tvOS HUD is hidden. Every case but a zap
+/// wakes the HUD; select/Enter also toggles play/pause and left/right also
+/// skip ∓N s, so a hidden-HUD remote/keyboard isn't dead. On a channel
+/// up/down zap (`zapPrevious` / `zapNext`), left/right only reveal (no
+/// timeline to skip in) and select reveals the info bar
+/// (`revealWithChannels`); play/pause stays on the remote's own button.
+enum HiddenHUDIntent: Equatable, Sendable {
+    case playPause, skipBack, skipForward, revealOnly
+    case zapPrevious, zapNext, revealWithChannels
+}
+
+extension VLCStreamPresenter {
+    /// The hidden-HUD mapping, pure so a test can reach it (a test cannot
+    /// build a `UIPress`). Deliberately a whitelist — an unrecognized press
+    /// returns nil and is ignored, so stray simulator key noise can't un-hide
+    /// the HUD a beat before a real Menu press lands (that raced the Menu
+    /// peel into an infinite hide/reveal loop). **Matches BOTH Siri-remote
+    /// `PressType` AND hardware-keyboard `keyCode`** — keyboard arrows/Enter
+    /// arrive only as `key.keyCode` (no arrow `PressType`), which is why they
+    /// once did nothing on the simulator. The keyboard's space bar stays
+    /// play/pause on a channel too: it is the keyboard's play/pause key.
+    nonisolated static func hiddenHUDIntent(
+        pressType: UIPress.PressType?, keyCode: UIKeyboardHIDUsage?, isLive: Bool
+    ) -> HiddenHUDIntent? {
+        enum Input { case select, left, right, up, down }
+        var input: Input?
+        switch pressType {
+        case .select?: input = .select
+        case .leftArrow?: input = .left
+        case .rightArrow?: input = .right
+        case .upArrow?: input = .up
+        case .downArrow?: input = .down
+        default: break
+        }
+        if input == nil {
+            switch keyCode {
+            case .keyboardSpacebar?: return .playPause
+            case .keyboardReturnOrEnter?, .keypadEnter?: input = .select
+            case .keyboardLeftArrow?: input = .left
+            case .keyboardRightArrow?: input = .right
+            case .keyboardUpArrow?: input = .up
+            case .keyboardDownArrow?: input = .down
+            default: return nil
+            }
+        }
+        switch input {
+        case .select?: return isLive ? .revealWithChannels : .playPause
+        case .left?: return isLive ? .revealOnly : .skipBack
+        case .right?: return isLive ? .revealOnly : .skipForward
+        case .up?: return isLive ? .zapPrevious : .revealOnly
+        case .down?: return isLive ? .zapNext : .revealOnly
+        case nil: return nil
+        }
+    }
+
+    static func hiddenHUDIntent(for press: UIPress, isLive: Bool) -> HiddenHUDIntent? {
+        hiddenHUDIntent(pressType: press.type, keyCode: press.key?.keyCode, isLive: isLive)
+    }
+}
+#endif
