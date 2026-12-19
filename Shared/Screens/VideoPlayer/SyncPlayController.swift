@@ -36,8 +36,6 @@ final class SyncPlayController {
     private(set) var groupState: SyncPlayGroupState = .idle
     /// The item the group is watching, learned from `PlayQueue`.
     private(set) var currentItemId: String?
-    /// Where the group stands in that item, in Jellyfin ticks.
-    private(set) var currentStartTicks: Int?
     /// The queue ENTRY the group is on. Quoted back in every `Ready` /
     /// `Buffering` report: Jellyfin matches a report against this, so sending
     /// `nil` — which this client always did — means the report names no entry,
@@ -488,7 +486,6 @@ final class SyncPlayController {
         participants = []
         groupState = .idle
         currentItemId = nil
-        currentStartTicks = nil
         currentPlaylistItemId = nil
         selfQueuedItemId = nil
         scheduledCommandTask?.cancel(); scheduledCommandTask = nil
@@ -768,7 +765,6 @@ final class SyncPlayController {
         let ticks = max(0, update.startPositionTicks ?? 0)
         let changed = itemId != currentItemId
         currentItemId = itemId
-        currentStartTicks = ticks
         currentPlaylistItemId = update.playingPlaylistItemId.flatMap { $0.isEmpty ? nil : $0 }
         trace("PlayQueue : item=\(itemId) entrée=\(currentPlaylistItemId ?? "aucune") position=\(ticks) lecture=\(update.isPlaying.map(String.init) ?? "?")")
         if let isPlaying = update.isPlaying {
