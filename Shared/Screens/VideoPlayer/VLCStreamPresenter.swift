@@ -779,6 +779,15 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private var progressTimer: Timer?
     private var hideControlsWorkItem: DispatchWorkItem?
     private var didSeekToStart = false
+    /// Engine clock at the first tick of the current open (nil before it,
+    /// reset by `beginOpenLoading()`) — what `ResumeSeekPolicy` measures the
+    /// playback of a length-less open from.
+    private var openFirstTickMs: Int32?
+    /// A resume seek given up (`ResumeSeekPolicy.giveUp`): the reports keep
+    /// it (`PlaybackReporter.heldResumeSeconds`) until the playhead reaches it
+    /// again (a tick or a landed seek, `givenUpResumeKept`). Survives a retry;
+    /// an episode or channel change drops it.
+    private var givenUpResumeSeconds: Double?
     /// The viewer's last play/pause request was a PAUSE. Kept apart from the
     /// engine state because a pause sent to an engine whose input is blocked
     /// (a stalled feed) is queued and never applied: the state stays
@@ -869,6 +878,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     // Held weakly so a late-arriving successful open can tear down the failure
     // alert (libVLC's connection can complete after the watchdog gave up).
     private weak var errorAlert: UIAlertController?
+    // Set when a film gives up (« Lecture impossible », « Fichier endommagé »),
+    // cleared by the next open or a late recovery: the reports then hold
+    // `lastKnownPositionMs`, never the clock SwiftVLC reset to 0. A strong
+    // flag, not `errorAlert`: that one is weak, set only after `present`, and
+    // gone once « Fermer » has dismissed it.
+    private var playbackGaveUp = false
     // Wall-clock of the first open of this session — the fallback reference of
     // `elapsedSincePlay()` while no `play()` has been issued yet.
     private var firstPlayStart = Date.distantPast
@@ -1438,7 +1453,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // retry's resume position read.
         // Unconditional: a seek back to 0 from the last seconds must not leave
         // the end-of-file position behind (`resumeSeconds` already refuses ≤ 1 s).
-        machine.onLanded = { [weak self] target in self?.lastKnownPositionMs = target }
+        // A landed seek at or past a given-up resume releases it, as a tick
+        // there would (none comes in pause).
+        machine.onLanded = { [weak self] target in
+            guard let self else { return }
+            self.lastKnownPositionMs = target
+            self.givenUpResumeSeconds = PlaybackReporter.givenUpResumeKept(self.givenUpResumeSeconds, playheadMs: target)
+        }
+        machine.acceptsUserSeek = { [weak self] in self?.userSeeksAllowed ?? false }
         return machine
     }
 
@@ -1814,6 +1836,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// episode nav) invalidates "we know a demuxer exists".
     private func beginOpenLoading() {
         mediaConfirmedOpen = false
+        playbackGaveUp = false
+        openFirstTickMs = nil
         mediaSwapAwaitingPlay = false
         lateSubtitlesAdded = 0
         pauseOnOpen = false
@@ -3511,14 +3535,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         switch intent {
         case .playPause: playPauseTapped()
         case .skipBack:
-            guard !isLive, OpeningLoaderPolicy.acceptsUserSeek(screenUp: openingLoader.isOnScreen,
-                                                               startSeekPending: startSeekPending) else { break }
-            seeks.skip(bySeconds: -PlayerSkipConfig.intervalSeconds)
+            guard !isLive, seeks.skip(bySeconds: -PlayerSkipConfig.intervalSeconds) else { break }
             showSkipGlyph(forward: false)
         case .skipForward:
-            guard !isLive, OpeningLoaderPolicy.acceptsUserSeek(screenUp: openingLoader.isOnScreen,
-                                                               startSeekPending: startSeekPending) else { break }
-            seeks.skip(bySeconds: PlayerSkipConfig.intervalSeconds)
+            guard !isLive, seeks.skip(bySeconds: PlayerSkipConfig.intervalSeconds) else { break }
             showSkipGlyph(forward: true)
         case .revealOnly: break
         case .zapPrevious, .zapNext:
@@ -3710,11 +3730,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         tvScrub.accessibilityLabel = loc.localized("player.scrubBar")
         // On a channel the bar spans its timeshift window (tune-in → live
         // edge) and every entry seeks inside it (`scrubSpanMs`); none before
-        // the window exists (`seeksAllowed`).
+        // the window exists (`seeksAllowed`), none during an opening
+        // (`userSeeksAllowed`).
         tvScrub.onSeek = { [weak self] delta in
-            guard let self, self.seeksAllowed else { return }
+            guard let self else { return }
             let forward = delta >= 0
-            self.seeks.skip(bySeconds: forward ? PlayerSkipConfig.intervalSeconds : -PlayerSkipConfig.intervalSeconds)
+            guard self.seeks.skip(
+                bySeconds: forward ? PlayerSkipConfig.intervalSeconds : -PlayerSkipConfig.intervalSeconds
+            ) else { return }
             self.showSkipGlyph(forward: forward)
             self.scheduleHideControls()
         }
@@ -3722,8 +3745,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Siri Remote touch-surface slide: live label preview while sliding
         // (no engine thrash), single seek committed on release.
         tvScrub.onScrubPreview = { [weak self] progress in
-            // Before `isScrubbing` is set: only the commit clears it.
-            guard let self, self.seeksAllowed else { return }
+            // Before `isScrubbing` is set: only the commit clears it. Before
+            // `cancelPending` too: during an opening it would drop the resume
+            // seek's settle target.
+            guard let self, self.userSeeksAllowed else { return }
             self.isScrubbing = true
             self.seeks.cancelPending() // a live drag supersedes a queued skip
             self.hideControlsWorkItem?.cancel()
@@ -3738,9 +3763,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.scrubPreview.isHidden = true
             let len = self.scrubSpanMs
             self.isScrubbing = false
-            guard len > 0, self.seeksAllowed,
-                  OpeningLoaderPolicy.acceptsUserSeek(screenUp: self.openingLoader.isOnScreen,
-                                                      startSeekPending: self.startSeekPending) else {
+            guard len > 0, self.userSeeksAllowed else {
                 self.scheduleHideControls(); return
             }
             let target = self.scrubTargetMs(progress: progress)
@@ -4285,7 +4308,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let i = sender.tag
         guard i < chapterStartTicks.count else { return }
         let targetMs = Int32(clamping: chapterStartTicks[i] / 10_000)
-        seeks.accumulate(toAbsoluteMs: targetMs) // coalesce rapid chapter taps too
+        // Coalesces rapid chapter taps too; refused during an opening.
+        guard seeks.accumulate(toAbsoluteMs: targetMs) else { return }
         showSkipHUD(PlayerTimeFormat.ms(targetMs))
         scheduleHideControls()
     }
@@ -6196,7 +6220,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // recovers) and the settle window that holds the spinner. Refused
             // before the demuxer exists — the resume seek owns that window,
             // and libVLC would drop a seek into a media not yet open.
-            guard let ticks = command.seekPositionTicks, mediaConfirmedOpen else { return false }
+            // Nor during an opening (`OpeningLoaderPolicy.acceptsUserSeek`),
+            // checked before `cancelPending`, which would drop the resume
+            // seek's settle.
+            guard let ticks = command.seekPositionTicks, mediaConfirmedOpen,
+                  OpeningLoaderPolicy.acceptsUserSeek(screenUp: openingLoader.isOnScreen,
+                                                      startSeekPending: startSeekPending) else { return false }
             // A local ±N burst still waiting to commit must not land after it.
             seeks.cancelPending()
             // A seek the viewer asked for, from another device: a refusal
@@ -6300,25 +6329,41 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// `startTime`. The clock is unreliable before a re-open has produced a
     /// demuxer (between `beginOpenLoading()` and the retry's own `startTime`
     /// write the dead engine reads 0) and while a rebuild negotiates (the old
-    /// media winding down reads 0 with `mediaConfirmedOpen` still true). An
+    /// media winding down reads 0 with `mediaConfirmedOpen` still true), nor
+    /// once playback gave up (`playbackGaveUp`: same open flag, clock at 0). An
     /// episode swap zeroes `lastKnownPositionMs`, so a new episode reports its
-    /// own playhead.
+    /// own playhead. A resume seek GIVEN UP (`givenUpResumeSeconds`) is held
+    /// like a pending one, the film then playing from 0.
     private var pendingResumeSecondsForReport: Double? {
+        heldPositionSeconds(holdingGivenUpResume: true)
+    }
+
+    /// `holdingGivenUpResume: false` is where the viewer really is — what a
+    /// recovery re-opens at: a rebuild must not jump a viewer watching from
+    /// 0:20 to a given-up resume at 2:10 (the reports still hold it).
+    private func heldPositionSeconds(holdingGivenUpResume: Bool) -> Double? {
         PlaybackReporter.heldPositionSeconds(
             endedAtMs: endedAtMs,
-            pendingResumeSeconds: startSeekPending ? startTime : nil,
+            pendingResumeSeconds: PlaybackReporter.heldResumeSeconds(
+                pending: startSeekPending ? startTime : nil,
+                givenUp: holdingGivenUpResume ? givenUpResumeSeconds : nil
+            ),
             settlingTargetMs: seeks.settlingTargetMs,
-            engineClockReliable: mediaConfirmedOpen && !reResolve.isNegotiating,
+            engineClockReliable: PlaybackReporter.engineClockReliable(
+                mediaConfirmedOpen: mediaConfirmedOpen,
+                rebuildNegotiating: reResolve.isNegotiating,
+                gaveUp: playbackGaveUp
+            ),
             lastKnownMs: lastKnownPositionMs
         )
     }
 
     /// Where a rebuild net, a feed re-anchor and the wake path take the
     /// viewer back to — the reports' held position, never the raw clock (see
-    /// `PlaybackRetryPolicy.netRebuildFromMs`).
+    /// `PlaybackRetryPolicy.netRebuildFromMs`) — less a given-up resume.
     private var rebuildPositionMs: Int32 {
         PlaybackRetryPolicy.netRebuildFromMs(
-            heldSeconds: pendingResumeSecondsForReport,
+            heldSeconds: heldPositionSeconds(holdingGivenUpResume: false),
             clockMs: currentMs
         )
     }
@@ -6588,6 +6633,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.info = vlcInfo
             self.mediaToken += 1
             self.startTime = nil
+            self.givenUpResumeSeconds = nil // the outgoing episode's
             self.didSeekToStart = true // new episode starts at 0
             self.pauseIntended = false // a paused episode does not open the next one paused
             self.hasValidTime = false
@@ -8264,6 +8310,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.info = fresh
             self.mediaToken += 1
             self.startTime = nil
+            self.givenUpResumeSeconds = nil
             self.didSeekToStart = true
             self.hasValidTime = false
             self.lastKnownPositionMs = 0
@@ -8499,15 +8546,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             pendingTapWork?.cancel()
             pendingTapWork = nil
             lastTapTime = 0
-            // A channel seeks inside its window — none before it exists.
-            guard seeksAllowed else { return }
-            if x < view.bounds.width / 2 {
-                seeks.skip(bySeconds: -PlayerSkipConfig.intervalSeconds)
-                showSkipGlyph(forward: false)
-            } else {
-                seeks.skip(bySeconds: PlayerSkipConfig.intervalSeconds)
-                showSkipGlyph(forward: true)
-            }
+            // A channel seeks inside its window — none before it exists, and
+            // nothing during an opening (`userSeeksAllowed`, no glyph then).
+            let forward = x >= view.bounds.width / 2
+            guard seeks.skip(
+                bySeconds: forward ? PlayerSkipConfig.intervalSeconds : -PlayerSkipConfig.intervalSeconds
+            ) else { return }
+            showSkipGlyph(forward: forward)
             if controlsVisible { scheduleHideControls() }
             return
         }
@@ -8639,19 +8684,20 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     // The funnel of the ±10 s buttons, the VoiceOver adjust of the scrub bar
-    // and the keyboard arrows: on a channel, inside its window only.
-    @objc private func iosSkipBack() {
-        guard seeksAllowed else { return }
-        seeks.skip(bySeconds: -PlayerSkipConfig.intervalSeconds)
-        showSkipGlyph(forward: false)
-        scheduleHideControls()
-    }
+    // and the keyboard arrows: on a channel, inside its window only; never
+    // during an opening (`userSeeksAllowed`, through `SeekMachine.skip`).
+    @objc private func iosSkipBack() { iosSkip(forward: false) }
+    @objc private func iosSkipForward() { iosSkip(forward: true) }
 
-    @objc private func iosSkipForward() {
-        guard seeksAllowed else { return }
-        seeks.skip(bySeconds: PlayerSkipConfig.intervalSeconds)
-        showSkipGlyph(forward: true)
+    /// `false` when the skip was refused: no glyph, no hide timer.
+    @discardableResult
+    private func iosSkip(forward: Bool) -> Bool {
+        guard seeks.skip(
+            bySeconds: forward ? PlayerSkipConfig.intervalSeconds : -PlayerSkipConfig.intervalSeconds
+        ) else { return false }
+        showSkipGlyph(forward: forward)
         scheduleHideControls()
+        return true
     }
 
     // MARK: - iPad hardware-keyboard shortcuts
@@ -8690,13 +8736,17 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     @objc private func keyTogglePlayPause() { showControls(); playPauseTapped() }
-    // A channel seeks inside its window (`iosSkipBack` / `iosSkipForward` gate it).
-    @objc private func keySeekBackward() { showControls(); iosSkipBack() }
-    @objc private func keySeekForward() { showControls(); iosSkipForward() }
+    // A channel seeks inside its window (`iosSkip` gates it). The HUD shows
+    // only for an accepted skip: a refused arrow during an opening must not
+    // raise a HUD reading ~0:00 over the opening screen.
+    @objc private func keySeekBackward() { if iosSkip(forward: false) { showControls() } }
+    @objc private func keySeekForward() { if iosSkip(forward: true) { showControls() } }
 
     @objc private func scrubberTouchDown() {
-        // A channel drags inside its window, once it has one.
-        guard seeksAllowed else { return }
+        // A channel drags inside its window, once it has one; no drag during
+        // an opening (before `cancelPending`, which would drop the resume
+        // seek's settle).
+        guard userSeeksAllowed else { return }
         isScrubbing = true
         seeks.cancelPending() // a live drag supersedes a queued skip
         // Freeze the HUD for the whole drag — re-armed on touch-up.
@@ -8721,7 +8771,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         //
         // Testing `isTracking` and still falling through is NOT enough: that
         // fixes the flag but keeps the cancel, which leaves the HUD up for good.
-        guard slider.isTracking, seeksAllowed else { return }
+        guard slider.isTracking, userSeeksAllowed else { return }
         isScrubbing = true
         hideControlsWorkItem?.cancel()
         let length = scrubSpanMs
@@ -8744,7 +8794,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     @objc private func scrubberDone() {
         scrubPreview.isHidden = true
         let length = scrubSpanMs
-        guard length > 0, seeksAllowed else {
+        guard length > 0, userSeeksAllowed else {
             isScrubbing = false
             #if os(iOS)
             if layoutModePending { applyLayoutMode(force: true) }
@@ -9341,6 +9391,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             releaseStickyProxy = release
         }
         logger.error("VLC error for \(self.itemId, privacy: .public) at \(self.elapsedSincePlay(), privacy: .public) — giving up")
+        // From here every report holds `lastKnownPositionMs` (set above): the
+        // engine's clock is back to 0 while `mediaConfirmedOpen` stays true.
+        playbackGaveUp = true
         // Read before anything below moves them: the failed attempt's open
         // state, length and start (`DamagedFilePolicy`).
         let verdict = damagedFileVerdict(reason: giveUpReason)
@@ -9486,6 +9539,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// landed). Tear the alert down and let the video play rather than leaving
     /// the user stranded behind a "playback failed" dialog over a live stream.
     private func recoverFromErrorIfNeeded() {
+        // Before the guard: an alert UIKit refused to present left no
+        // `errorAlert`, and the media opening anyway is still a recovery.
+        playbackGaveUp = false
         guard let alert = errorAlert else { return }
         errorAlert = nil
         didRetry = false
@@ -9872,14 +9928,61 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // only hide the spinner once the playhead is actually moving again.
             if !seeks.sampleSettle() { clearLoadingIfOpen() }
             lastKnownPositionMs = currentMs
+            // Both only once THIS open has called `play()` (`lastPlayStart`): a
+            // rebuild awaits the audio session between `beginOpenLoading()` and
+            // its `play()`, and the outgoing media, never stopped, can still
+            // tick (and confirm) then — its length would send the resume seek
+            // into the media being replaced, the new one opening at 0.
+            let ownOpen = mediaConfirmedOpen && lastPlayStart != nil
+            if ownOpen, openFirstTickMs == nil { openFirstTickMs = currentMs }
+            // A re-open whose `.lengthChanged` never reached the event loop
+            // (« Abime » re-opened through the proxy, recette 2026-12-17) may
+            // still have its length in SwiftVLC's own reading, which
+            // `play(_:)` resets and libVLC refills. Without a length the resume
+            // seek never left and the end gate ignored the next stop.
+            if mediaLengthMs <= 0, !isLive, ownOpen, let engineLength = player.duration {
+                let c = engineLength.components
+                let ms = Int32(clamping: Int(c.seconds) * 1000 + Int(c.attoseconds / 1_000_000_000_000_000))
+                if ms > 0 {
+                    mediaLengthMs = ms
+                    logger.notice("length \(ms, privacy: .public) ms read from the engine: no lengthChanged reached this open")
+                    #if os(tvOS)
+                    refreshChapterMarks()
+                    #endif
+                }
+            }
+            givenUpResumeSeconds = PlaybackReporter.givenUpResumeKept(givenUpResumeSeconds, playheadMs: currentMs)
         }
-        if !didSeekToStart, !isLive, let start = startTime, start.isFinite, start > 0, lengthMs > 0 {
-            didSeekToStart = true
-            // `Int32(start * 1000)` traps on overflow if a corrupt resume tick
-            // yields a huge position — clamp the conversion, then cap to just
-            // before the end so a stale tick past EOF doesn't seek into nothing.
-            let targetMs = min(Int32(clamping: Int(start * 1000)), max(0, lengthMs - 5000))
-            if targetMs > 0 { seeks.engineSeek(targetMs) }
+        if let start = startTime, start.isFinite {
+            let playedMs = openFirstTickMs.map { currentMs - $0 }
+            switch ResumeSeekPolicy.decide(
+                resumePending: startSeekPending, isLive: isLive, lengthMs: lengthMs,
+                playedMs: playedMs, inSyncPlayGroup: syncPlay.isInGroup
+            ) {
+            case .wait:
+                break
+            case .send:
+                didSeekToStart = true
+                // `Int32(start * 1000)` traps on overflow if a corrupt resume tick
+                // yields a huge position — clamp the conversion, then cap to just
+                // before the end so a stale tick past EOF doesn't seek into nothing.
+                let targetMs = min(Int32(clamping: Int(start * 1000)), max(0, lengthMs - 5000))
+                if targetMs > 0 { seeks.engineSeek(targetMs) }
+            case .giveUp:
+                // No length after seconds of real playback: the seek would
+                // never leave, and it held the spinner and refused every
+                // viewer seek for ever. The reports keep the resume point.
+                didSeekToStart = true
+                givenUpResumeSeconds = max(givenUpResumeSeconds ?? 0, start)
+                let engineLength = player.duration.map { "\($0.components.seconds) s" } ?? "nil"
+                logger.error("""
+                    resume seek given up for \(self.itemId, privacy: .public): no length after \
+                    \(playedMs ?? 0, privacy: .public) ms of playback, resume \(start, privacy: .public) s \
+                    held for the reports (engine duration=\(engineLength, privacy: .public) \
+                    seekable=\(self.player.isSeekable, privacy: .public))
+                    """)
+                if !seeks.isSettling { clearLoadingIfOpen() }
+            }
         }
         // A re-opened media (rebuild, retry) plays on open; the viewer had
         // paused. After the resume seek, never before it: paused, the engine
@@ -10012,6 +10115,19 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// window exists.
     private var seeksAllowed: Bool {
         !isLive || (liveTimeline != nil && !liveReleasedWhilePaused && errorAlert == nil)
+    }
+
+    /// The gate of EVERY seek the viewer asks for (±10 s buttons, double tap,
+    /// arrow keys, VoiceOver adjust, the scrub bars, chapters; an inbound
+    /// remote Seek checks the opening half only, its channel test is its own)
+    /// — also `SeekMachine.acceptsUserSeek`: `seeksAllowed`, and
+    /// none while the opening screen is up or the resume seek is still to be
+    /// sent (`OpeningLoaderPolicy.acceptsUserSeek`). The app's own seeks
+    /// (resume, re-anchors, SyncPlay echo, auto-skip) do not pass here.
+    private var userSeeksAllowed: Bool {
+        seeksAllowed && OpeningLoaderPolicy.acceptsUserSeek(
+            screenUp: openingLoader.isOnScreen, startSeekPending: startSeekPending
+        )
     }
 
     /// A channel's half of the position painter: the bar over its window,

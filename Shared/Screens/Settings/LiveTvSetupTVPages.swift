@@ -28,6 +28,8 @@ struct LiveTvSetupTVPages: View {
     /// The status line of the end page (« N chaînes sur M ont un programme »).
     @Environment(LiveTvStore.self) private var liveTv
     @Environment(SettingsNavCoordinator.self) private var settingsNav
+    /// An add's outcome once the assistant is gone (`announceOutcome`).
+    @Environment(ToastCenter.self) private var toasts
 
     @FocusState private var focus: Field?
     /// This view's claim on `SettingsNavCoordinator`'s back slot.
@@ -241,6 +243,10 @@ struct LiveTvSetupTVPages: View {
                 Spacer(minLength: 0)
             }
             .focusSection()
+            // Down from the full-width field lands on « Continuer », which
+            // takes the guide typed — the engine picked « Sans guide », the
+            // button nearer the field's centre (recette 16/12, 4 times out of 4).
+            .defaultFocus($focus, .guideContinue, priority: .userInitiated)
             .padding(.top, CinemaSpacing.spacing2)
         }
     }
@@ -307,9 +313,19 @@ struct LiveTvSetupTVPages: View {
                     // Ignored while the add runs (`addEverything` refuses too).
                     guard !model.isAdding else { return }
                     let counter = LiveTvSetupModel.channelCounter(appState: appState)
-                    Task {
+                    // Known to the coordinator for the add's whole life, read
+                    // from the « TV » tab (« Configurer », « Retirer du menu »).
+                    let token = settingsNav.beginLiveTvSetupAdd()
+                    let session = appState.activeAccountKey
+                    Task { [settingsNav, appState, toasts, loc, model, viewModel] in
                         await model.addEverything(viewModel: viewModel, using: appState.apiClient,
                                                   countChannels: counter, loc: loc)
+                        settingsNav.endLiveTvSetupAdd(token)
+                        // Closed meanwhile (« Retirer du menu »): the outcome
+                        // as a toast — never in another session.
+                        if settingsNav.liveTvSourcesPage != .setup, appState.activeAccountKey == session {
+                            model.announceOutcome(toasts: toasts, loc: loc)
+                        }
                     }
                 }
                 .frame(width: CinemaTVLayout.ctaWidth * 1.5)
@@ -397,16 +413,17 @@ struct LiveTvSetupTVPages: View {
 
     private var donePage: some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
-            Image(systemName: model.flow.endsWithoutChannels ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+            Image(systemName: model.flow.doneIconName)
                 .font(.system(size: CinemaScale.pt(56)))
                 .foregroundStyle(themeManager.accent)
                 .accessibilityHidden(true)
             if case .noChannels(let message) = model.flow.result {
                 // The list stays on the server with no channel: never « La TV
                 // est prête »; « Terminé » leads to the sources list.
-                pageTitle(text: loc.localized(LiveTvSetupFlow.doneTitleKey(model.flow.result)), body: message)
+                pageTitle(text: loc.localized(model.flow.doneTitleKey), body: message)
             } else {
-                pageTitle("admin.liveTv.setup.done.title", body: "admin.liveTv.setup.done.body")
+                // « La TV est prête » only once the server listed a channel.
+                pageTitle(model.flow.doneTitleKey, body: model.flow.doneBodyKey)
             }
 
             if model.flow.result == .complete {

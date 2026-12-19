@@ -407,9 +407,9 @@
 "menu.kind.contentType" = "Par type de contenu";
 "menu.kind.library" = "Par bibliothèque";
 "menu.entries.title" = "Onglets";
-"menu.entries.footer.contentType" = "Accueil, Recherche et Réglages sont toujours présents. Films et Séries peuvent être activés ou désactivés.";
-"menu.entries.footer.contentType.hub" = "Accueil, Recherche et Réglages sont toujours présents. Bibliothèque peut être activée ou désactivée.";
-"menu.entries.footer.library" = "Accueil, Recherche et Réglages sont toujours présents. Choisissez les bibliothèques à exposer comme onglets.";
+"menu.entries.footer.contentType" = "Réglages est toujours présent. Les autres onglets peuvent être activés ou désactivés.";
+"menu.entries.footer.contentType.hub" = "Réglages est toujours présent. Bibliothèque et les autres onglets peuvent être activés ou désactivés.";
+"menu.entries.footer.library" = "Réglages est toujours présent. Choisissez les bibliothèques à exposer comme onglets.";
 "menu.libraryHub" = "Regrouper Films, Séries, Collections et Playlists";
 "menu.libraryHub.footer" = "Un seul onglet « Bibliothèque » remplace Films et Séries, et donne aussi accès à vos collections et à vos playlists.";
 "menu.libraryHub.libraryMode" = "Le menu par bibliothèque donne déjà un onglet à chaque bibliothèque : le regroupement ne s'y applique pas.";
@@ -699,7 +699,7 @@
 "admin.liveTv.guide.add.addressEmpty" = "L'adresse du guide est obligatoire.";
 "admin.liveTv.guide.add.unreadable" = "Le serveur n'a pas pu lire ce guide : l'adresse est peut-être fausse, ou injoignable depuis le serveur.";
 "admin.liveTv.guide.add.unreadableStillListed" = "Le serveur n'a pas pu lire ce guide, et il n'a pas pu être retiré : il reste dans la liste, retirez-le à la main.";
-"admin.liveTv.guide.add.linking" = "Association des programmes : %1$d sur %2$d";
+"admin.liveTv.guide.add.linking" = "Association des programmes…";
 "admin.liveTv.guide.linked" = "%1$d chaînes sur %2$d ont un programme dans ce guide.";
 "admin.liveTv.guide.linked.one" = "%1$d chaîne sur %2$d a un programme dans ce guide.";
 "admin.liveTv.guide.noMatch" = "Aucune chaîne de ce guide ne correspond à vos chaînes.";
@@ -753,6 +753,8 @@
 "admin.liveTv.setup.noChannels" = "Aucune chaîne trouvée à cette adresse.";
 "admin.liveTv.setup.noChannels.title" = "Aucune chaîne trouvée";
 "admin.liveTv.setup.noChannels.stillListed" = "Le serveur n'a trouvé aucune chaîne à cette adresse, et la source n'a pas pu être retirée : elle reste dans la liste, retirez-la à la main.";
+"admin.liveTv.setup.unconfirmed.title" = "Liste ajoutée";
+"admin.liveTv.setup.unconfirmed.body" = "L'app n'a pas encore pu confirmer les chaînes de cette liste sur le serveur. Une longue liste peut prendre quelques minutes ; si aucune chaîne n'apparaît, vérifiez l'adresse dans les sources.";
 "admin.logs.title" = "Journaux";
 "admin.apiKeys.title" = "Clés API";
 
@@ -1371,6 +1373,8 @@
 "intent.param.item.prompt" = "Quel titre voulez-vous regarder ?";
 "intent.param.series" = "Série";
 "intent.param.query" = "Recherche";
+"intent.search.noTab.message" = "Ajoutez-le dans %1$@ → %2$@ → %3$@.";
+"intent.search.noTab" = "L'onglet Recherche n'est pas dans votre menu.";
 
 "intent.resume.title" = "Reprendre ma lecture";
 "intent.resume.description" = "Relance le dernier titre commencé.";

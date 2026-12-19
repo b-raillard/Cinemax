@@ -34,6 +34,21 @@ struct LiveTvSetupM3UProbeTests {
         #expect(M3UProbe.read("#EXTINF:-1,A\nhttp://h/a\n")?.channelCount == 1)
     }
 
+    /// Jellyfin's own rule (`M3uParser`, 10.11 and 12.x): an address makes a
+    /// channel only after a `#EXTINF:` with text, one address per entry, and
+    /// only a stream address. Bare addresses made « 2 chaînes trouvées » on a
+    /// list the server read as EMPTY (bench, 16/12).
+    @Test func onlyEntriesTheServerKeepsAreCounted() {
+        #expect(M3UProbe.read("#EXTM3U\nhttp://h/a\nhttp://h/b\n") == .init(channelCount: 0, guideAddress: nil))
+        #expect(M3UProbe.read("#EXTM3U\n#EXTINF\nhttp://h/a\n")?.channelCount == 0)          // no colon
+        #expect(M3UProbe.read("#EXTM3U\n#EXTINF:  \nhttp://h/a\n")?.channelCount == 0)       // nothing after it
+        #expect(M3UProbe.read("#EXTINF:-1,A\n#EXTINF:\nhttp://h/a\n")?.channelCount == 0)    // an empty one disarms
+        #expect(M3UProbe.read("#EXTINF:-1,A\n#EXTVLCOPT:x=y\nhttp://h/a\n")?.channelCount == 1)
+        #expect(M3UProbe.read("#EXTINF:-1,A\nhttp://h/a\nhttp://h/b\n")?.channelCount == 1) // one address per entry
+        #expect(M3UProbe.read("#EXTINF:-1,A\n/srv/tv/a.ts\n#EXTINF:-1,B\nudp://@239.0.0.1:1234\n#EXTINF:-1,C\nRTSP://cam/1\n")?
+            .channelCount == 2)
+    }
+
     @Test func headerOnlyIsAnEmptyList() {
         #expect(M3UProbe.read("#EXTM3U\n") == .init(channelCount: 0, guideAddress: nil))
     }
@@ -1369,16 +1384,6 @@ struct LiveTvSetupNoChannelTests {
 
     // MARK: Pure
 
-    /// A list the device read to its end WITH entries is not checked again;
-    /// everything else is (the server may read another body, and « 0 chaîne
-    /// trouvée » moves on too).
-    @Test func whichReadsAreChecked() {
-        #expect(!LiveTvSetupChannelCheck.applies(to: .read(channels: 5, guideAddress: nil)))
-        #expect(LiveTvSetupChannelCheck.applies(to: .read(channels: 0, guideAddress: nil)))
-        #expect(LiveTvSetupChannelCheck.applies(to: .serverWillCheck(guideAddress: nil)))
-        #expect(LiveTvSetupChannelCheck.applies(to: nil))
-    }
-
     @Test func theVerdictTable() {
         typealias Check = LiveTvSetupChannelCheck
         let idle = Check.Baseline(end: Self.before, wasRunning: false)
@@ -1443,9 +1448,17 @@ struct LiveTvSetupNoChannelTests {
         flow.finished(.noChannels(message: "m"))
         #expect(flow.step == .done)
         #expect(flow.endsWithoutChannels)
-        #expect(LiveTvSetupFlow.doneTitleKey(flow.result) == "admin.liveTv.setup.noChannels.title")
-        #expect(LiveTvSetupFlow.doneTitleKey(.complete) == "admin.liveTv.setup.done.title")
-        #expect(LiveTvSetupFlow.doneTitleKey(.channelsOnly) == "admin.liveTv.setup.done.title")
+        #expect(flow.doneTitleKey == "admin.liveTv.setup.noChannels.title")
+        #expect(flow.doneIconName == "exclamationmark.triangle.fill")
+        // « La TV est prête » only once the server listed a channel.
+        var ready = LiveTvSetupFlow()
+        ready.finished(.channelsOnly)
+        #expect(ready.doneTitleKey == "admin.liveTv.setup.unconfirmed.title")
+        #expect(ready.doneBodyKey == "admin.liveTv.setup.unconfirmed.body")
+        ready.channelsWereFound()
+        #expect(ready.doneTitleKey == "admin.liveTv.setup.done.title")
+        #expect(ready.doneBodyKey == "admin.liveTv.setup.done.body")
+        #expect(ready.doneIconName == "checkmark.circle.fill")
         #expect(!flow.refusesSwipeDismiss(isAdding: false))
         #expect(flow.pendingWork == (false, false))
     }
@@ -1499,21 +1512,40 @@ struct LiveTvSetupNoChannelTests {
         #expect(checkingSeen)
         #expect(!model.isCheckingChannels)
         #expect(model.flow.result == .complete)
+        #expect(model.flow.doneTitleKey == "admin.liveTv.setup.done.title")
         #expect(model.flow.step == .done)
         #expect(api.removedLiveTvSourceIds.isEmpty)
         #expect(api.addedLiveTvGuideURLs == ["https://g/x.xml"])
     }
 
-    /// A list the device read with entries: no check, no wait.
-    @Test func aListReadWithEntriesIsNotChecked() async {
-        let api = api(reads: [Self.task(.idle, end: Self.after)])
-        let model = await summary(.read(channels: 4, guideAddress: nil), guide: false)
+    /// A list the device read WITH entries is checked too: the bench served
+    /// the app two channels and the server an empty list (16/12) — « La TV est
+    /// prête » on a server with no channel. Taken back like any empty list.
+    @Test func aListTheDeviceReadIsCheckedToo() async {
+        let api = api(reads: [Self.task(.running), Self.task(.idle, end: Self.after)])
+        let model = await summary(.read(channels: 2, guideAddress: nil), guide: false)
         let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
-        var counts = 0
-        await model.addEverything(viewModel: viewModel, using: api, countChannels: { counts += 1; return 0 }, loc: loc)
-        #expect(counts == 0)
+        await model.addEverything(viewModel: viewModel, using: api, countChannels: { 0 }, loc: loc)
+        #expect(model.flow.step == .channels)
+        #expect(model.listError == loc.localized("admin.liveTv.setup.noChannels"))
+        #expect(api.removedLiveTvSourceIds == api.createdLiveTvSourceIds)
+        #expect(api.removedLiveTvSourceIds.count == 1)
+    }
+
+    /// A big or slow list the device read: the server lists nothing before
+    /// the bound. The source is KEPT and nothing says it failed — but never
+    /// « La TV est prête » either: « Liste ajoutée », the server still reading.
+    @Test func aSlowListTheDeviceReadIsKeptUnconfirmed() async {
+        let api = api(reads: [Self.task(.running)])
+        let model = await summary(.read(channels: 400, guideAddress: nil), guide: false, limit: 3)
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        await model.addEverything(viewModel: viewModel, using: api, countChannels: { 0 }, loc: loc)
         #expect(model.flow.result == .channelsOnly)
+        #expect(model.flow.step == .done)
+        #expect(model.flow.doneTitleKey == "admin.liveTv.setup.unconfirmed.title")
+        #expect(model.listError == nil)
         #expect(api.removedLiveTvSourceIds.isEmpty)
+        #expect(viewModel.didAddSource)
     }
 
     /// « 0 chaîne trouvée » by the device IS checked.
@@ -1526,13 +1558,14 @@ struct LiveTvSetupNoChannelTests {
         #expect(api.removedLiveTvSourceIds.count == 1)
     }
 
-    /// A failed refresh says nothing about the list: today's ending, the source kept.
+    /// A failed refresh says nothing about the list: the source kept, « Liste ajoutée ».
     @Test func aFailedRefreshNeverSaysEmpty() async {
         let api = api(reads: [Self.task(.running), Self.task(.idle, end: Self.after, .failed)])
         let model = await summary(guide: false)
         let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero)
         await model.addEverything(viewModel: viewModel, using: api, countChannels: { 0 }, loc: loc)
         #expect(model.flow.result == .channelsOnly)
+        #expect(model.flow.doneTitleKey == "admin.liveTv.setup.unconfirmed.title")
         #expect(api.removedLiveTvSourceIds.isEmpty)
     }
 
@@ -1548,7 +1581,7 @@ struct LiveTvSetupNoChannelTests {
         #expect(api.removedLiveTvSourceIds.count == 1)
     }
 
-    /// No end within the bound: never « none » — today's ending, the source kept.
+    /// No end within the bound: never « none » — the source kept, « Liste ajoutée ».
     @Test func noEndWithinTheBoundKeepsTheSource() async {
         let api = api(reads: [Self.task(.running)])
         let model = await summary(guide: false, limit: 3)
@@ -1557,11 +1590,12 @@ struct LiveTvSetupNoChannelTests {
         await model.addEverything(viewModel: viewModel, using: api, countChannels: { counts += 1; return 0 }, loc: loc)
         #expect(counts == 3)
         #expect(model.flow.result == .channelsOnly)
+        #expect(model.flow.doneTitleKey == "admin.liveTv.setup.unconfirmed.title")
         #expect(api.removedLiveTvSourceIds.isEmpty)
     }
 
     /// The count unreadable (no user, an untrusted account, a refused
-    /// read): never « none », and today's ending as soon as the run completed
+    /// read): never « none », and « Liste ajoutée » as soon as the run completed
     /// — not after the bound.
     @Test func anUnreadableCountNeverSaysEmpty() async {
         let api = api(reads: [Self.task(.running), Self.task(.idle, end: Self.after)])
@@ -1574,6 +1608,7 @@ struct LiveTvSetupNoChannelTests {
         }, loc: loc)
         #expect(counts == 2)
         #expect(model.flow.result == .channelsOnly)
+        #expect(model.flow.doneTitleKey == "admin.liveTv.setup.unconfirmed.title")
         #expect(api.removedLiveTvSourceIds.isEmpty)
     }
 
@@ -1595,7 +1630,8 @@ struct LiveTvSetupNoChannelTests {
         #expect(api.liveChannelsInvalidationCount == 1)
     }
 
-    /// No `RefreshGuide` task to follow: no check at all.
+    /// No `RefreshGuide` task to follow: no check at all — and so nothing
+    /// confirmed: « Liste ajoutée », never « La TV est prête ».
     @Test func noRefreshTaskMeansNoCheck() async {
         let api = MockAPIClient()
         let model = await summary(guide: false)
@@ -1604,6 +1640,7 @@ struct LiveTvSetupNoChannelTests {
         await model.addEverything(viewModel: viewModel, using: api, countChannels: { counts += 1; return 0 }, loc: loc)
         #expect(counts == 0)
         #expect(model.flow.result == .channelsOnly)
+        #expect(model.flow.doneTitleKey == "admin.liveTv.setup.unconfirmed.title")
     }
 
     /// A refresh already running at the add: its end may be its own, not the
@@ -1628,7 +1665,7 @@ struct LiveTvSetupNoChannelTests {
     /// An idle refresh at the baseline read, a new completed end at the first
     /// look, never seen running: another refresh (the daily one, the web) may
     /// have ended while the POST ran — a VALID tuner must not be taken back
-    /// (review I-2a): today's ending, at once (no wait for the deadline).
+    /// (review I-2a): « Liste ajoutée », at once (no wait for the deadline).
     /// A run seen running AFTER such an end (its end read while it ran), then
     /// completed with a later end: that one is the add's — none.
     @Test func aNewEndNeverSeenRunningIsNotTheAdds() async {
@@ -1650,7 +1687,7 @@ struct LiveTvSetupNoChannelTests {
     }
 
     /// The bound is a DEADLINE, not a number of reads: a read that never
-    /// answers (a stalling proxy) ends at it — today's ending, nothing
+    /// answers (a stalling proxy) ends at it — « Liste ajoutée », nothing
     /// removed, the add over (review I-1). No sleep: both are latches.
     @Test func aStalledReadEndsAtTheDeadline() async {
         let api = api(reads: [Self.task(.running)])
@@ -1802,6 +1839,335 @@ struct LiveTvSetupNoChannelTests {
         #expect(LiveTvSetupTVBack.closesOnDisappear(step: .done, page: .setup))
     }
     #endif
+}
+
+/// An add or a removal still running when the account or the server changes
+/// (TV-3, recette 16/12): the API client is ONE object repointed in place, so
+/// every call made after the change goes to the NEW session. Once the session
+/// has changed, the operation stops: no write reaches the new session — not
+/// the rollback DELETE, not the link write, not the refresh start, not the
+/// automatic linking of the new server's guides.
+@Suite("Live TV admin: a session change mid-operation")
+@MainActor
+struct LiveTvSessionChangeTests {
+    private let loc = LocalizationManager()
+
+    private func matchingChannels() -> LiveTvGuideChannels {
+        LiveTvGuideChannels(
+            tunerChannels: [.init(id: "m3u_1", name: "TF1 (1080p)", linkedGuideChannelId: nil)],
+            guideChannels: [.init(id: "tf1.fr", name: "TF1")],
+            mappedTunerChannelIds: [])
+    }
+
+    private func viewModel(_ session: SessionBox) -> AdminLiveTvViewModel {
+        let viewModel = AdminLiveTvViewModel(channelRefreshDelay: .zero, guideRefreshPollInterval: .zero)
+        viewModel.currentSession = { session.value }
+        return viewModel
+    }
+
+    /// The guide's channels read (up to ~100 s on a dead address) ends after
+    /// the change: the links are not written and no refresh is started.
+    @Test func aGuideAddDoesNotLinkInTheNextSession() async {
+        let api = MockAPIClient()
+        api.stubbedGuideChannels = matchingChannels()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let gate = TestLatch()
+        api.guideChannelsGate = gate
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await vm.addGuide(address: "https://g/x.xml", using: api, loc: loc) }
+        #expect(await eventually { api.guideChannelsReadIds.count == 1 })
+        session.value = "other|lea"
+        gate.open()
+        _ = await run.value
+        #expect(api.guideLinkWriteCount == 0)
+        #expect(api.startedTaskIds.isEmpty)
+    }
+
+    /// The same read answers « unreadable » after the change: the rollback
+    /// DELETE would hit the new server — the guide stays where it was added,
+    /// and the outcome says it is still listed.
+    @Test func anUnreadableGuideIsNotRolledBackInTheNextSession() async {
+        let api = MockAPIClient()
+        api.guideChannelsError = JellyfinError.liveTvGuideUnreadable
+        let gate = TestLatch()
+        api.guideChannelsGate = gate
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await vm.addGuide(address: "https://g/x.xml", using: api, loc: loc) }
+        #expect(await eventually { api.guideChannelsReadIds.count == 1 })
+        session.value = nil
+        gate.open()
+        let outcome = await run.value
+        #expect(api.removedLiveTvGuideIds.isEmpty)
+        #expect(outcome == .failed(message: loc.localized("admin.liveTv.guide.add.unreadableStillListed"),
+                                   stillListed: true))
+    }
+
+    /// The change lands during the link write itself (its read and its POST go
+    /// out on one client, `linkLiveTvGuideChannels`): no refresh is started
+    /// on the new server afterwards.
+    @Test func aChangeDuringTheLinkWriteStartsNoRefresh() async {
+        let api = MockAPIClient()
+        api.stubbedGuideChannels = matchingChannels()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let session = SessionBox("server|bench")
+        api.onLinkGuideChannel = { @MainActor in session.value = "other|lea" }
+        let vm = viewModel(session)
+        _ = await vm.addGuide(address: "https://g/x.xml", using: api, loc: loc)
+        #expect(api.guideLinkWriteCount == 1)
+        #expect(api.startedTaskIds.isEmpty)
+    }
+
+    /// A list added in the old session: the new server's sources and guides
+    /// are not read into this screen, and its guides are not linked.
+    @Test func aSourceAddDoesNotLinkTheNextServersGuides() async {
+        let api = MockAPIClient()
+        api.stubbedLiveTvGuides = [LiveTvGuide(id: "theirs", type: "xmltv", path: "/config/livetv/guide.xml")]
+        api.stubbedGuideChannels = matchingChannels()
+        let gate = TestLatch()
+        api.addLiveTvSourceGate = gate
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await vm.addSource(address: "https://h/a.m3u", name: "", tunerCount: 0, using: api, loc: loc) }
+        #expect(await eventually { api.addedLiveTvSources.count == 1 })
+        session.value = "other|lea"
+        gate.open()
+        _ = await run.value
+        await vm.guideLinker.autoTask?.value
+        #expect(api.liveTvSourcesCallCount == 0)
+        #expect(api.guideChannelsReadIds.isEmpty)
+        #expect(api.guideLinkWriteCount == 0)
+    }
+
+    /// A removal whose DELETE ends after the change: no refresh started and no
+    /// linking on the new server.
+    @Test func aRemovalStartsNothingInTheNextSession() async {
+        let api = MockAPIClient()
+        let source = LiveTvSource(id: "a", kind: .m3u, url: "/a.m3u", friendlyName: nil, tunerCount: 0)
+        api.stubbedLiveTvSources = [source]
+        api.stubbedLiveTvGuides = [LiveTvGuide(id: "theirs", type: "xmltv", path: "/config/livetv/guide.xml")]
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let gate = TestLatch()
+        api.removeLiveTvSourceGate = gate
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await vm.remove(source, using: api, loc: loc) }
+        #expect(await eventually { api.removedLiveTvSourceIds == ["a"] })
+        session.value = "other|lea"
+        gate.open()
+        _ = await run.value
+        await vm.guideLinker.autoTask?.value
+        #expect(api.startedTaskIds.isEmpty)
+        #expect(api.guideLinkWriteCount == 0)
+    }
+
+    /// The refresh is started by a READ then a WRITE: the change landing
+    /// during the read (the guide add's follow-up, a removal's own start)
+    /// starts nothing on the new server — the task id is the same everywhere.
+    @Test func noRefreshStartAfterTheTaskReadOfAGuideAdd() async {
+        let api = MockAPIClient()
+        api.stubbedGuideChannels = matchingChannels()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let gate = TestLatch()
+        api.scheduledTasksGates = [0: gate]
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await vm.addGuide(address: "https://g/x.xml", using: api, loc: loc) }
+        #expect(await eventually { api.scheduledTasksCallCount == 1 })
+        session.value = "other|lea"
+        gate.open()
+        _ = await run.value
+        #expect(api.guideLinkWriteCount == 1)
+        #expect(api.startedTaskIds.isEmpty)
+    }
+
+    @Test func noRefreshStartAfterTheTaskReadOfARemoval() async {
+        let api = MockAPIClient()
+        let source = LiveTvSource(id: "a", kind: .m3u, url: "/a.m3u", friendlyName: nil, tunerCount: 0)
+        api.stubbedLiveTvSources = [source]
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let gate = TestLatch()
+        api.scheduledTasksGates = [0: gate]
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await vm.remove(source, using: api, loc: loc) }
+        #expect(await eventually { api.scheduledTasksCallCount == 1 })
+        session.value = "other|lea"
+        gate.open()
+        _ = await run.value
+        #expect(api.startedTaskIds.isEmpty)
+    }
+
+    /// The assistant reads the refresh task before its list add: a change
+    /// during that read adds no list to the new server.
+    @Test func theAssistantAddsNoListAfterItsBaselineRead() async {
+        let api = MockAPIClient()
+        api.stubbedTasks = [TaskInfo(id: "guide", key: "RefreshGuide", state: .idle)]
+        let gate = TestLatch()
+        api.scheduledTasksGates = [0: gate]
+        let model = LiveTvSetupModel(reader: FixedListReader(verdict: .read(channels: 2, guideAddress: nil)))
+        model.setAddress("https://h/list.m3u")
+        model.continueFromChannels(loc: loc)
+        await model.checkTask?.value
+        model.chooseGuide(.none)
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await model.addEverything(viewModel: vm, using: api, countChannels: { 2 }, loc: loc) }
+        #expect(await eventually { api.scheduledTasksCallCount == 1 })
+        session.value = nil
+        gate.open()
+        await run.value
+        #expect(api.addedLiveTvSources.isEmpty)
+        #expect(model.flow.result == nil)
+    }
+
+    /// The assistant's guide add outlives the session: « La TV est prête »
+    /// never lands on the flow.
+    @Test func theAssistantWritesNoResultAfterTheGuideAdd() async {
+        let api = MockAPIClient()
+        let gate = TestLatch()
+        api.addLiveTvGuideGate = gate
+        let model = LiveTvSetupModel(reader: FixedListReader(verdict: .read(channels: 2, guideAddress: nil)))
+        model.setAddress("https://h/list.m3u")
+        model.continueFromChannels(loc: loc)
+        await model.checkTask?.value
+        model.setGuideAddress("https://g/x.xml")
+        model.chooseGuide(.address)
+        let session = SessionBox("server|bench")
+        let vm = viewModel(session)
+        let run = Task { await model.addEverything(viewModel: vm, using: api, countChannels: { 2 }, loc: loc) }
+        #expect(await eventually { api.addedLiveTvGuideURLs.count == 1 })
+        session.value = "other|lea"
+        gate.open()
+        await run.value
+        #expect(model.flow.result == nil)
+        #expect(api.guideChannelsReadIds.isEmpty)
+    }
+}
+
+/// Recette 16/12 (ATV2-1, ATV2-2): the assistant open in Réglages while the
+/// user acts from the « TV » tab. « Configurer » during an add goes back to
+/// the assistant as it is; « Retirer du menu » closes it (it holds the bar);
+/// an add that ends with the assistant gone says its outcome in a toast.
+@Suite("Live TV setup: the assistant seen from the TV tab")
+@MainActor
+struct LiveTvSetupFromTheTabTests {
+    private let loc = LocalizationManager()
+
+    #if os(tvOS)
+    private func makeApp() -> AppState {
+        let app = AppState(apiClient: MockAPIClient(), keychain: MockKeychain())
+        app.settingsDefaults = .isolatedForTesting()
+        return app
+    }
+
+    @Test func configureGoesBackToTheAssistantOnlyWhileItAdds() {
+        typealias Nav = SettingsNavCoordinator
+        #expect(Nav.configureReturnsToSetup(page: .setup, isAdding: true))
+        #expect(!Nav.configureReturnsToSetup(page: .setup, isAdding: false))
+        for page in [LiveTvSourcesTVPage.Page.list, .add, .addGuide] {
+            #expect(!Nav.configureReturnsToSetup(page: page, isAdding: true))
+        }
+        #expect(!Nav.configureReturnsToSetup(page: nil, isAdding: true))
+    }
+
+    /// The add runs: « Configurer » brings Réglages forward on the assistant,
+    /// raises no request (a reload would race the add's own), keeps the bar
+    /// held. Once the add has ended, the usual route.
+    @Test func configureDuringAnAddKeepsTheAssistant() {
+        let app = makeApp()
+        let nav = SettingsNavCoordinator()
+        nav.selectedCategory = .liveTV
+        nav.liveTvSourcesPage = .setup
+        let token = nav.beginLiveTvSetupAdd()
+        LiveTvSettingsRoute.open(appState: app, settingsNav: nav)
+        #expect(nav.liveTvSourcesPage == .setup)
+        #expect(!nav.pendingLiveTvSetup)
+        #expect(nav.selectedCategory == .liveTV)
+        #expect(app.pendingDeepLinkTabId == MenuEntry.settingsID)
+        #expect(nav.holdsTabBar)
+
+        nav.endLiveTvSetupAdd(token)
+        LiveTvSettingsRoute.open(appState: app, settingsNav: nav)
+        #expect(nav.liveTvSourcesPage == .list)
+        #expect(nav.pendingLiveTvSetup)
+    }
+
+    /// An account change drops the add's mark; the old add's end clears
+    /// nothing of a newer one.
+    @Test func theAddMarkBelongsToItsSession() {
+        let nav = SettingsNavCoordinator()
+        let old = nav.beginLiveTvSetupAdd()
+        nav.closeAccountScopedPages()
+        nav.liveTvSourcesPage = .setup
+        #expect(!nav.configureReturnsToSetup)
+        let new = nav.beginLiveTvSetupAdd()
+        nav.endLiveTvSetupAdd(old)
+        #expect(nav.configureReturnsToSetup)
+        nav.endLiveTvSetupAdd(new)
+        #expect(!nav.configureReturnsToSetup)
+    }
+
+    /// « Retirer du menu »: the assistant closes onto the sources list, so the
+    /// hold ends and « TV » leaves the bar; no other page is touched.
+    @Test func removingTheTabClosesTheAssistant() {
+        let nav = SettingsNavCoordinator()
+        nav.liveTvSourcesPage = .setup
+        #expect(nav.holdsTabBar)
+        nav.closeLiveTvSetupForRemoval()
+        #expect(nav.liveTvSourcesPage == .list)
+        #expect(!nav.holdsTabBar)
+        for page in [LiveTvSourcesTVPage.Page.list, .add, .addGuide] {
+            nav.liveTvSourcesPage = page
+            nav.closeLiveTvSetupForRemoval()
+            #expect(nav.liveTvSourcesPage == page)
+        }
+    }
+    #endif
+
+    private func onSummary(guide: String?) async -> LiveTvSetupModel {
+        let model = LiveTvSetupModel(reader: FixedListReader(verdict: .read(channels: 2, guideAddress: nil)))
+        model.setAddress("https://h/list.m3u")
+        model.continueFromChannels(loc: loc)
+        await model.checkTask?.value
+        if let guide {
+            model.setGuideAddress(guide)
+            model.chooseGuide(.address)
+        } else {
+            model.chooseGuide(.none)
+        }
+        return model
+    }
+
+    /// The toast an add's end gives when the assistant is gone: the
+    /// assistant's own texts, an error for every partial or failed end.
+    @Test func theOutcomeToastSaysWhatTheAssistantWouldHave() async {
+        #expect(LiveTvSetupModel().outcomeToast(loc: loc) == nil)
+
+        let complete = await onSummary(guide: "https://g/x.xml")
+        await complete.addEverything(viewModel: AdminLiveTvViewModel(channelRefreshDelay: .zero),
+                                     using: MockAPIClient(), countChannels: { 0 }, loc: loc)
+        #expect(complete.outcomeToast(loc: loc)
+                == .init(isError: false, title: loc.localized(complete.flow.doneTitleKey), message: nil))
+
+        let api = MockAPIClient()
+        api.guideChannelsError = JellyfinError.liveTvGuideUnreadable
+        let partial = await onSummary(guide: "https://g/x.xml")
+        await partial.addEverything(viewModel: AdminLiveTvViewModel(channelRefreshDelay: .zero),
+                                    using: api, countChannels: { 0 }, loc: loc)
+        #expect(partial.outcomeToast(loc: loc)
+                == .init(isError: true, title: loc.localized("admin.liveTv.setup.partial.title"),
+                         message: loc.localized("admin.liveTv.guide.add.unreadable")))
+
+        let refusing = MockAPIClient()
+        refusing.addLiveTvSourceError = JellyfinError.liveTvSourceUnreadable
+        let refused = await onSummary(guide: nil)
+        await refused.addEverything(viewModel: AdminLiveTvViewModel(channelRefreshDelay: .zero),
+                                    using: refusing, countChannels: { 0 }, loc: loc)
+        #expect(refused.outcomeToast(loc: loc)
+                == .init(isError: true, title: loc.localized("admin.liveTv.add.unreadable"), message: nil))
+    }
 }
 
 /// A session a test can switch under a running add.

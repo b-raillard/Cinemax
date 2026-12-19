@@ -100,6 +100,11 @@ final class SeekMachine {
     /// a seek back from the last 2 s, in pause, left the old near-end position
     /// in place, and a `.stopped` before the next tick read as the end.
     var onLanded: (_ targetMs: Int32) -> Void = { _ in }
+    /// Whether the viewer may seek now — the gate of `skip` and `accumulate`
+    /// (the controller's `userSeeksAllowed`: never while the opening screen
+    /// is up or the resume seek is still to be sent). Refused, nothing is
+    /// painted, nothing commits.
+    var acceptsUserSeek: () -> Bool = { true }
 
     // MARK: State
 
@@ -194,14 +199,30 @@ final class SeekMachine {
     /// The base is the target still in flight before the live clock: a skip
     /// made while the previous one settles must add to where the viewer is
     /// going, not to the stale position libVLC still reports (D05-OBS-1).
-    func skip(bySeconds delta: Int) {
-        accumulate(toAbsoluteMs: SeekCoalescer.relativeTarget(
+    ///
+    /// Returns `false` when `acceptsUserSeek` refused it (the caller then
+    /// shows no glyph): during an opening the base is ~0 and its commit landed
+    /// AFTER the resume seek, overwriting the resume point (recette 2026-12-16).
+    @discardableResult
+    func skip(bySeconds delta: Int) -> Bool {
+        guard acceptsUserSeek() else {
+            // Diagnostics: a refused press is otherwise invisible in the log.
+            logger.info("seek-refused skip=\(delta, privacy: .public)s (no user seek now)")
+            return false
+        }
+        return accumulate(toAbsoluteMs: SeekCoalescer.relativeTarget(
             deltaSeconds: delta, pendingMs: pendingTargetMs ?? settlingTargetMs, currentMs: currentMs()))
     }
 
     /// Set an absolute pending target, paint it immediately, and (re)arm the
     /// single debounced engine seek. Shared by ±N skips and chapter jumps.
-    func accumulate(toAbsoluteMs target: Int32) {
+    /// `false` when `acceptsUserSeek` refused it.
+    @discardableResult
+    func accumulate(toAbsoluteMs target: Int32) -> Bool {
+        guard acceptsUserSeek() else {
+            logger.info("seek-refused target=\(target, privacy: .public) (no user seek now)")
+            return false
+        }
         let len = lengthMs()
         let clamped = SeekCoalescer.clamp(target: target, lengthMs: len)
         pendingTargetMs = clamped // also holds the bar until VLC catches up
@@ -210,6 +231,7 @@ final class SeekMachine {
         let work = DispatchWorkItem { [weak self] in self?.commitPending() }
         commitWork = work
         schedule(Self.commitDelay, work)
+        return true
     }
 
     /// Hold the HUD at `target` until the engine reaches it — the tvOS scrub
