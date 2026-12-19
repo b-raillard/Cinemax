@@ -1,6 +1,7 @@
 import Foundation
 import JellyfinAPI
 import CinemaxKit
+@testable import Cinemax
 
 // MARK: - Mock API Client
 
@@ -1363,6 +1364,19 @@ extension UserDefaults {
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
         return defaults
+    }
+}
+
+// MARK: - Signed-in AppState
+
+extension AppState {
+    /// A signed-in `AppState` on `api` and a fresh `MockKeychain` — what most
+    /// view-model suites need. Pass `userId: nil` for a signed-out one. A suite
+    /// needing more (a registry, a policy, isolated defaults) builds its own.
+    static func forTesting(api: MockAPIClient, userId: String? = "user1") -> AppState {
+        let appState = AppState(apiClient: api, keychain: MockKeychain())
+        appState.currentUserId = userId
+        return appState
     }
 }
 

@@ -23,18 +23,12 @@ struct HomeViewModelTests {
         return item
     }
 
-    private func makeAppState(api: MockAPIClient, userId: String? = "user1") -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = userId
-        return appState
-    }
-
     // MARK: - Loading
 
     @Test("load() without userId returns early without fetching")
     func loadWithoutUserIdIsNoop() async {
         let api = MockAPIClient()
-        let appState = makeAppState(api: api, userId: nil)
+        let appState = AppState.forTesting(api: api, userId: nil)
         let vm = HomeViewModel(defaults: .isolatedForTesting())
 
         await vm.load(using: appState)
@@ -57,7 +51,7 @@ struct HomeViewModelTests {
         admin.nowPlayingItem = playing
         api.stubbedActiveSessions = [admin]
 
-        let appState = makeAppState(api: api, userId: "wife")
+        let appState = AppState.forTesting(api: api, userId: "wife")
         var user = UserDto()
         user.id = "wife"
         user.name = "Marie"
@@ -78,7 +72,7 @@ struct HomeViewModelTests {
     @Test("Without « Voir En direct » the /Sessions request is not even sent")
     func liveRowSkipsSessionsWithoutPermission() async {
         let api = MockAPIClient()
-        let appState = makeAppState(api: api, userId: "wife")
+        let appState = AppState.forTesting(api: api, userId: "wife")
         var user = UserDto()
         user.id = "wife"
         user.policy = UserPolicy(authenticationProviderID: "", passwordResetProviderID: "")
@@ -103,7 +97,7 @@ struct HomeViewModelTests {
         playing.name = "L'hiver vient"
         other.nowPlayingItem = playing
         api.stubbedActiveSessions = [other]
-        let appState = makeAppState(api: api, userId: "bastien")
+        let appState = AppState.forTesting(api: api, userId: "bastien")
         var user = UserDto()
         user.id = "bastien"
         user.name = "Bastien"
@@ -267,7 +261,7 @@ struct HomeViewModelTests {
         api.stubbedLatestItems = [makeItem(name: "Dune")]
         let vm = HomeViewModel(defaults: .isolatedForTesting())
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.latestItems.count == 1)
     }
@@ -277,7 +271,7 @@ struct HomeViewModelTests {
         let api = MockAPIClient()
         let vm = HomeViewModel(defaults: .isolatedForTesting())
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         // The row must not be a bare `/Items/Latest`: unscoped, that endpoint
         // scans raw items — episodes included — and groups them under their
@@ -306,7 +300,7 @@ struct HomeViewModelTests {
         api.stubbedLatestItems = [makeItem(name: "Dune")]
         let vm = HomeViewModel(defaults: .isolatedForTesting())
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.resumeItems.count == 2)
         #expect(vm.latestItems.count == 1)
@@ -320,7 +314,7 @@ struct HomeViewModelTests {
         api.stubbedLatestItems = [makeItem(name: "Latest")]
         let vm = HomeViewModel(defaults: .isolatedForTesting())
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.heroItem?.name == "Featured")
     }
@@ -332,7 +326,7 @@ struct HomeViewModelTests {
         api.stubbedLatestItems = [makeItem(name: "Latest")]
         let vm = HomeViewModel(defaults: .isolatedForTesting())
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.heroItem?.name == "Latest")
     }
@@ -343,7 +337,7 @@ struct HomeViewModelTests {
         api.stubbedNextUpItems = [makeItem(name: "S01E02"), makeItem(name: "S03E01")]
         let vm = HomeViewModel(defaults: .isolatedForTesting())
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.nextUpItems.count == 2)
         #expect(!vm.isLoading)
@@ -370,7 +364,7 @@ struct HomeViewModelTests {
         }
         let vm = HomeViewModel(defaults: .isolatedForTesting())
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         let nav = vm.nextUpNavigation["ep-2"]
         #expect(nav != nil)
@@ -406,7 +400,7 @@ struct HomeViewModelTests {
             ]
         }
         let vm = HomeViewModel(defaults: .isolatedForTesting())
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         // Chargement initial : le rail est vide, donc aucune navigation.
         await vm.load(using: appState)
@@ -449,7 +443,7 @@ struct HomeViewModelTests {
         api.stubbedResumeItems = [ep]
         let vm = HomeViewModel(defaults: .isolatedForTesting())
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         let next = vm.resumeNavigation["s1e2"]?.next?.id
         #expect(next == "s2e1", "sinon : fin de lecture automatique et carte de fin de série à chaque saison")
@@ -467,7 +461,7 @@ struct HomeViewModelTests {
             ] : []
         }
         let vm = HomeViewModel(defaults: .isolatedForTesting())
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         await vm.load(using: appState)
 
         var ep = BaseItemDto()
@@ -503,7 +497,7 @@ struct HomeViewModelTests {
             [makeSeasonEpisode(id: "ep-1", name: "E1"), makeSeasonEpisode(id: "ep-2", name: "E2")]
         }
         let vm = HomeViewModel(defaults: .isolatedForTesting())
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         await vm.load(using: appState)
         #expect(vm.resumeNavigation["ep-2"] != nil, "pré-condition : la navigation existe déjà")
@@ -524,7 +518,7 @@ struct HomeViewModelTests {
         api.shouldThrow = true
         let vm = HomeViewModel(defaults: .isolatedForTesting())
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.nextUpItems.isEmpty)
         #expect(!vm.isLoading)
@@ -536,7 +530,7 @@ struct HomeViewModelTests {
         api.shouldThrow = true
         let vm = HomeViewModel(defaults: .isolatedForTesting())
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.resumeItems.isEmpty)
         #expect(vm.latestItems.isEmpty)
@@ -552,7 +546,7 @@ struct HomeViewModelTests {
         api.seriesWithRecentEpisodesShouldThrow = true
         let vm = HomeViewModel(defaults: .isolatedForTesting())
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.loadFailure != nil)
         #expect(!vm.isLoading)
@@ -566,7 +560,7 @@ struct HomeViewModelTests {
         // The second Recently Added source still answers (with nothing).
         let vm = HomeViewModel(defaults: .isolatedForTesting())
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.loadFailure == nil)
     }
@@ -577,7 +571,7 @@ struct HomeViewModelTests {
         api.shouldThrow = true
         api.seriesWithRecentEpisodesShouldThrow = true
         let vm = HomeViewModel(defaults: .isolatedForTesting())
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         await vm.load(using: appState)
         #expect(vm.loadFailure != nil, "pré-condition")
 
@@ -596,7 +590,7 @@ struct HomeViewModelTests {
         api.stubbedResumeItems = [makeItem(name: "Inception")]
         api.stubbedLatestItems = [makeItem(name: "Dune")]
         let vm = HomeViewModel(defaults: .isolatedForTesting())
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         await vm.load(using: appState)
         #expect(vm.resumeItems.count == 1, "pré-condition")
 
@@ -616,7 +610,7 @@ struct HomeViewModelTests {
         let api = MockAPIClient()
         api.stubbedResumeItems = [makeItem(name: "Inception")]
         let vm = HomeViewModel(defaults: .isolatedForTesting())
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         await vm.load(using: appState)
 
         api.shouldThrow = true
@@ -633,7 +627,7 @@ struct HomeViewModelTests {
         let api = MockAPIClient()
         api.stubbedResumeItems = [makeItem(name: "Before")]
         let vm = HomeViewModel(defaults: .isolatedForTesting())
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         await vm.load(using: appState)
         #expect(vm.heroItem?.name == "Before", "pré-condition")
 
@@ -652,7 +646,7 @@ struct HomeViewModelTests {
         api.stubbedNextUpItems = [makeItem(name: "NextUp")]
         let vm = HomeViewModel(defaults: .isolatedForTesting())
 
-        await vm.refreshUserDataRails(using: makeAppState(api: api), showNextUp: true, showFavorites: true)
+        await vm.refreshUserDataRails(using: AppState.forTesting(api: api), showNextUp: true, showFavorites: true)
 
         // Hit exactly the three userData rails, once each.
         #expect(api.getResumeItemsCallCount == 1)
@@ -693,7 +687,7 @@ struct HomeViewModelTests {
             return ([], 0)
         }
 
-        await vm.retryGenre("Action", using: makeAppState(api: api))
+        await vm.retryGenre("Action", using: AppState.forTesting(api: api))
 
         #expect(vm.genreRows.isEmpty)
     }
@@ -712,7 +706,7 @@ struct HomeViewModelTests {
             return ([makeSeasonEpisode(id: "d1", name: "Dramatic")], 1)
         }
 
-        await vm.retryGenre("Drama", using: makeAppState(api: api))
+        await vm.retryGenre("Drama", using: AppState.forTesting(api: api))
 
         #expect(vm.genreRows.map(\.genre) == ["Comedy", "Drama"])
         #expect(vm.genreRows.first(where: { $0.genre == "Drama" })?.state != .failed)
@@ -725,7 +719,7 @@ struct HomeViewModelTests {
         let vm = HomeViewModel(defaults: .isolatedForTesting())
         vm.genreRows = [GenreRow(genre: "Action", state: .failed)]
 
-        await vm.retryGenre("Comedy", using: makeAppState(api: api))
+        await vm.retryGenre("Comedy", using: AppState.forTesting(api: api))
 
         #expect(vm.genreRows.count == 1)
         #expect(vm.genreRows[0].state == .failed)
@@ -785,12 +779,6 @@ struct HomeGenrePreferencesTests {
 @Suite("HomeViewModel — reprise et ajouts récents")
 struct HomeResumeRemovalTests {
 
-    private func makeAppState(api: MockAPIClient) -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = "user1"
-        return appState
-    }
-
     private func makeItem(id: String, isPlayed: Bool, positionTicks: Int) -> BaseItemDto {
         var item = BaseItemDto()
         item.id = id
@@ -809,7 +797,7 @@ struct HomeResumeRemovalTests {
         let api = MockAPIClient()
         let vm = HomeViewModel(defaults: .isolatedForTesting())
         vm.resumeItems = [makeItem(id: "ed", isPlayed: true, positionTicks: 760_000_000)]
-        await vm.removeResumeItem(vm.resumeItems[0], using: makeAppState(api: api), toast: ToastCenter(), loc: LocalizationManager())
+        await vm.removeResumeItem(vm.resumeItems[0], using: AppState.forTesting(api: api), toast: ToastCenter(), loc: LocalizationManager())
         #expect(api.markPlayedCalls == ["ed"])
         #expect(api.markUnplayedCalls.isEmpty)
         #expect(vm.resumeItems.isEmpty)
@@ -828,7 +816,7 @@ struct HomeResumeRemovalTests {
         let api = MockAPIClient()
         let vm = HomeViewModel(defaults: .isolatedForTesting())
         vm.nextUpItems = [makeNextUpEpisode(id: "s2e23", seriesId: "arrow"), makeNextUpEpisode(id: "e8", seriesId: "silo")]
-        await vm.removeNextUpItem(vm.nextUpItems[0], using: makeAppState(api: api), toast: ToastCenter(), loc: LocalizationManager())
+        await vm.removeNextUpItem(vm.nextUpItems[0], using: AppState.forTesting(api: api), toast: ToastCenter(), loc: LocalizationManager())
         #expect(vm.nextUpItems.map(\.id) == ["e8"])
         #expect(api.hideFromNextUpCalls == [["arrow", "s2e23"]])
         #expect(api.markPlayedCalls.isEmpty && api.markUnplayedCalls.isEmpty)
@@ -840,7 +828,7 @@ struct HomeResumeRemovalTests {
         api.hideFromNextUpShouldThrow = true
         let vm = HomeViewModel(defaults: .isolatedForTesting())
         vm.nextUpItems = [makeNextUpEpisode(id: "s2e23", seriesId: "arrow"), makeNextUpEpisode(id: "e8", seriesId: "silo")]
-        await vm.removeNextUpItem(vm.nextUpItems[0], using: makeAppState(api: api), toast: ToastCenter(), loc: LocalizationManager())
+        await vm.removeNextUpItem(vm.nextUpItems[0], using: AppState.forTesting(api: api), toast: ToastCenter(), loc: LocalizationManager())
         #expect(vm.nextUpItems.map(\.id) == ["s2e23", "e8"])
     }
 
@@ -849,7 +837,7 @@ struct HomeResumeRemovalTests {
         let api = MockAPIClient()
         let vm = HomeViewModel(defaults: .isolatedForTesting())
         vm.resumeItems = [makeItem(id: "sintel", isPlayed: false, positionTicks: 4_870_000_000)]
-        await vm.removeResumeItem(vm.resumeItems[0], using: makeAppState(api: api), toast: ToastCenter(), loc: LocalizationManager())
+        await vm.removeResumeItem(vm.resumeItems[0], using: AppState.forTesting(api: api), toast: ToastCenter(), loc: LocalizationManager())
         #expect(api.markUnplayedCalls == ["sintel"])
         #expect(api.markPlayedCalls.isEmpty)
     }
@@ -869,7 +857,7 @@ struct HomeResumeRemovalTests {
         fresh.playbackPositionTicks = 0
         api.stubbedItemUserData = fresh
 
-        await vm.refreshUserDataRails(using: makeAppState(api: api), showNextUp: false, showFavorites: false)
+        await vm.refreshUserDataRails(using: AppState.forTesting(api: api), showNextUp: false, showFavorites: false)
 
         #expect(vm.latestItems[0].userData?.playbackPositionTicks == 0)
         #expect(vm.latestItems[0].userData?.isPlayed == false)

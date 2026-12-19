@@ -21,12 +21,6 @@ import CinemaxKit
 @Suite("Bibliothèque — rafraîchissement ciblé")
 struct MediaLibraryRefreshSpanTests {
 
-    private func makeAppState(api: MockAPIClient) -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = "user1"
-        return appState
-    }
-
     /// Sert 40 items par page sur un catalogue de 200, en numérotant les ids
     /// d'après `startIndex` — ce qui rend l'identité des items observable.
     private func makePagingAPI(total: Int = 200) -> MockAPIClient {
@@ -53,7 +47,7 @@ struct MediaLibraryRefreshSpanTests {
     @Test("Une bascule « vu » ne renvoie pas la grille filtrée à la page 0")
     func userDataRefreshPreservesLoadedSpan() async {
         let api = makePagingAPI()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaLibraryViewModel(itemType: .movie)
         vm.sortFilter.showUnwatchedOnly = true // → grille filtrée
 
@@ -77,7 +71,7 @@ struct MediaLibraryRefreshSpanTests {
     @Test("Le rafraîchissement ciblé tient en une seule requête")
     func refreshIssuesOneRequestForTheWholeSpan() async {
         let api = makePagingAPI()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaLibraryViewModel(itemType: .movie)
         vm.sortFilter.showUnwatchedOnly = true
 
@@ -96,7 +90,7 @@ struct MediaLibraryRefreshSpanTests {
     @Test("Un ensemble qui rétrécit cesse de demander la suite")
     func shrunkSetStopsPaginating() async {
         let api = makePagingAPI()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaLibraryViewModel(itemType: .movie)
         vm.sortFilter.showUnwatchedOnly = true
 
@@ -131,7 +125,7 @@ struct MediaLibraryRefreshSpanTests {
     @Test("Rejouer le même filtre ne renvoie pas la grille à la page 0")
     func applyFilterIgnoresARepeatOfTheSameFilter() async {
         let api = makePagingAPI()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaLibraryViewModel(itemType: .movie)
         vm.sortFilter.showUnwatchedOnly = true
 
@@ -156,7 +150,7 @@ struct MediaLibraryRefreshSpanTests {
     @Test("Un filtre RÉELLEMENT changé repart bien de la page 0")
     func applyFilterRunsWhenTheFilterChanges() async {
         let api = makePagingAPI()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaLibraryViewModel(itemType: .movie)
         vm.sortFilter.showUnwatchedOnly = true
 
@@ -174,7 +168,7 @@ struct MediaLibraryRefreshSpanTests {
     @Test("Un rafraîchissement explicite ré-arme l'estampille")
     func reloadReArmsTheStamp() async {
         let api = makePagingAPI()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaLibraryViewModel(itemType: .movie)
         vm.sortFilter.showUnwatchedOnly = true
 
@@ -193,7 +187,7 @@ struct MediaLibraryRefreshSpanTests {
     @Test("Sans rien de paginé, le rafraîchissement ciblé ne fait rien")
     func noOpWhenNothingPagedIn() async {
         let api = makePagingAPI()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaLibraryViewModel(itemType: .movie)
         vm.sortFilter.showUnwatchedOnly = true
 

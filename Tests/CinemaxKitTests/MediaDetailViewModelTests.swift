@@ -70,12 +70,6 @@ private final class CallCounter: @unchecked Sendable {
 @Suite("MediaDetailViewModel")
 struct MediaDetailViewModelTests {
 
-    private func makeAppState(api: MockAPIClient) -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = "user1"
-        return appState
-    }
-
     /// When the user rapidly taps two seasons, the first season's episode fetch can
     /// resolve after the second one due to network ordering. The generation counter
     /// inside `selectSeason` must discard the stale result and keep the latest
@@ -99,7 +93,7 @@ struct MediaDetailViewModelTests {
         }
 
         let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         async let firstCall: Void = vm.selectSeason("season-A", seriesId: "series-1", using: appState)
         // Season A's fetch is in flight, so its generation is already captured
@@ -121,7 +115,7 @@ struct MediaDetailViewModelTests {
         }
 
         let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         await vm.selectSeason("season-A", seriesId: "series-1", using: appState)
 
@@ -137,7 +131,7 @@ struct MediaDetailViewModelTests {
         let api = MockAPIClient()
         api.getEpisodesHandler = { _ in [makeEpisode(id: "ep-1", name: "Pilot")] }
         let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         await vm.selectSeason("season-A", seriesId: "series-1", using: appState)
 
@@ -149,7 +143,7 @@ struct MediaDetailViewModelTests {
         let api = MockAPIClient()
         api.getEpisodesHandler = { _ in [makeEpisode(id: "ep-1", name: "Pilot")] }
         let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         await vm.selectSeason("season-A", seriesId: "series-1", using: appState)
         await vm.selectSeason("season-A", seriesId: "series-1", using: appState)
@@ -162,7 +156,7 @@ struct MediaDetailViewModelTests {
         let api = MockAPIClient()
         api.getItemHandler = { id in makeSeries(id: id, played: false) }
         api.getEpisodesHandler = { _ in [makeEpisode(id: "ep-1", name: "One")] }
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
         vm.item = makeSeries(id: "series-1", played: false)
         vm.resolvedType = .series
@@ -178,7 +172,7 @@ struct MediaDetailViewModelTests {
     @Test("togglePlayed flips state and marks the movie played, then unplayed")
     func togglePlayedRoundTrip() async {
         let api = MockAPIClient()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "movie-1", itemType: .movie)
         vm.item = makeMovie(id: "movie-1", played: false)
         vm.isPlayed = false
@@ -198,7 +192,7 @@ struct MediaDetailViewModelTests {
     @Test("togglePlayed clears the resume position the Play button reads")
     func togglePlayedClearsResumeOnItem() async {
         let api = MockAPIClient()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "movie-1", itemType: .movie)
         var movie = makeMovie(id: "movie-1", played: false)
         movie.userData?.playbackPositionTicks = 30_000_000_000
@@ -216,7 +210,7 @@ struct MediaDetailViewModelTests {
     @Test("togglePlayed to unwatched also clears the resume position")
     func togglePlayedUnwatchedClearsResume() async {
         let api = MockAPIClient()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "movie-1", itemType: .movie)
         var movie = makeMovie(id: "movie-1", played: true)
         movie.userData?.playbackPositionTicks = 30_000_000_000   // un revisionnage entamé
@@ -236,7 +230,7 @@ struct MediaDetailViewModelTests {
         let api = MockAPIClient()
         api.getItemHandler = { id in makeMovie(id: id, played: false) }
         api.similarItemsShouldThrow = true
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "movie-1", itemType: .movie)
 
         await vm.load(using: appState, loc: LocalizationManager())
@@ -252,7 +246,7 @@ struct MediaDetailViewModelTests {
         let api = MockAPIClient()
         api.getItemHandler = { id in makeMovie(id: id, played: false) }
         api.stubbedSimilarItems = [makeMovie(id: "other", played: false)]
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "movie-1", itemType: .movie)
 
         await vm.load(using: appState, loc: LocalizationManager())
@@ -288,7 +282,7 @@ struct MediaDetailViewModelTests {
         api.getEpisodesHandler = { seasonId in
             [makeEpisodeInSeason(id: "ep-s1e1", name: "S1E1", seasonId: seasonId)]
         }
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "ep-s3e4", itemType: .episode)
 
         await vm.load(using: appState, loc: LocalizationManager())
@@ -352,7 +346,7 @@ struct MediaDetailViewModelTests {
         }
         let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
 
-        await vm.load(using: makeAppState(api: api), loc: LocalizationManager())
+        await vm.load(using: AppState.forTesting(api: api), loc: LocalizationManager())
         // Tâche annexe : la fiche ne l'attend pas pour s'afficher.
         await vm.seriesNavigationTask?.value
 
@@ -378,7 +372,7 @@ struct MediaDetailViewModelTests {
         }
         let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
 
-        await vm.load(using: makeAppState(api: api), loc: LocalizationManager())
+        await vm.load(using: AppState.forTesting(api: api), loc: LocalizationManager())
         let seasonOnly = vm.navigationRevision
         latch.open()
         await vm.seriesNavigationTask?.value
@@ -391,13 +385,13 @@ struct MediaDetailViewModelTests {
     func failedNextUpIsNotNothingNextUp() async {
         let api = makeThreeSeasonAPI()
         let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
-        await vm.load(using: makeAppState(api: api), loc: LocalizationManager())
+        await vm.load(using: AppState.forTesting(api: api), loc: LocalizationManager())
         #expect(vm.nextUpEpisode == nil)
         #expect(!vm.nextUpLoadFailed)
 
         api.nextUpShouldThrow = true
         let failing = MediaDetailViewModel(itemId: "series-1", itemType: .series)
-        await failing.load(using: makeAppState(api: api), loc: LocalizationManager())
+        await failing.load(using: AppState.forTesting(api: api), loc: LocalizationManager())
         #expect(failing.nextUpEpisode == nil)
         #expect(failing.nextUpLoadFailed)
     }
@@ -405,7 +399,7 @@ struct MediaDetailViewModelTests {
     @Test("A fiche opened for an episode lands on that episode's season")
     func episodeFicheOpensOnEpisodeSeason() async {
         let api = makeThreeSeasonAPI()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "ep-s3e4", itemType: .episode)
 
         await vm.load(using: appState, loc: LocalizationManager())
@@ -421,7 +415,7 @@ struct MediaDetailViewModelTests {
     @Test("A fiche opened for a season lands on that season")
     func seasonFicheOpensOnThatSeason() async {
         let api = makeThreeSeasonAPI()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "season-2", itemType: .season)
 
         await vm.load(using: appState, loc: LocalizationManager())
@@ -434,7 +428,7 @@ struct MediaDetailViewModelTests {
     @Test("A fiche opened for the series itself still lands on the first season")
     func seriesFicheOpensOnFirstSeason() async {
         let api = makeThreeSeasonAPI()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
 
         await vm.load(using: appState, loc: LocalizationManager())
@@ -459,7 +453,7 @@ struct MediaDetailViewModelTests {
     func noRequestedEpisodeForSeries() async {
         let api = MockAPIClient()
         api.getItemHandler = { id in makeSeries(id: id, played: false) }
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
 
         await vm.load(using: appState, loc: LocalizationManager())
@@ -471,7 +465,7 @@ struct MediaDetailViewModelTests {
     func retryClearsError() async {
         let api = MockAPIClient()
         api.shouldThrow = true
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "movie-1", itemType: .movie)
         await vm.load(using: appState, loc: LocalizationManager())
         #expect(vm.errorMessage != nil, "pré-condition")
@@ -486,7 +480,7 @@ struct MediaDetailViewModelTests {
     @Test("toggleEpisodeWatched flips the local episode payload and clears resume")
     func toggleEpisodeWatchedUpdatesLocalState() async {
         let api = MockAPIClient()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
         var episode = makeWatchableEpisode(id: "ep-1", name: "Pilot", played: false)
         episode.userData?.playbackPositionTicks = 500
@@ -501,7 +495,7 @@ struct MediaDetailViewModelTests {
     @Test("toggleEpisodeWatched to unwatched also clears resume")
     func toggleEpisodeUnwatchedClearsResume() async {
         let api = MockAPIClient()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
         var episode = makeWatchableEpisode(id: "ep-1", name: "Pilot", played: true)
         episode.userData?.playbackPositionTicks = 500
@@ -526,7 +520,7 @@ struct MediaDetailViewModelTests {
     func refreshAfterPlaybackMovieTargeted() async {
         let api = MockAPIClient()
         api.getItemHandler = { _ in makeMovie(id: "movie-1", played: true) }
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         let vm = MediaDetailViewModel(itemId: "movie-1", itemType: .movie)
         vm.item = makeMovie(id: "movie-1", played: false)
@@ -558,7 +552,7 @@ struct MediaDetailViewModelTests {
         fresh.playbackPositionTicks = 42
         api.stubbedItemUserData = fresh
         api.getItemHandler = { _ in makeMovie(id: "movie-1", played: true) }
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         let vm = MediaDetailViewModel(itemId: "movie-1", itemType: .movie)
         var existing = makeMovie(id: "movie-1", played: false)
@@ -592,7 +586,7 @@ struct MediaDetailViewModelTests {
         api.getEpisodesHandler = { _ in
             [makeEpisode(id: "ep-1", name: "One"), makeEpisode(id: "ep-2", name: "Two")]
         }
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
         vm.item = makeSeries(id: "series-1", played: false)
@@ -634,7 +628,7 @@ struct MediaDetailViewModelTests {
                 return []
             }
         }
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
         vm.item = makeSeries(id: "series-1", played: false)
@@ -673,7 +667,7 @@ struct MediaDetailViewModelTests {
                 return makeMovie(id: "new", played: true)
             }
         }
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "movie-1", itemType: .movie)
         let loc = LocalizationManager()
 
@@ -725,7 +719,7 @@ struct MediaDetailViewModelTests {
         other.isSupportsRemoteControl = true
         api.stubbedControllableSessions = [mine, other]
 
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "movie-1", itemType: .movie)
 
         await vm.loadRemoteTargets(using: appState)
@@ -764,7 +758,7 @@ struct MediaDetailViewModelTests {
         let api = MockAPIClient()
         api.controllableSessionsError = MockError.genericFailure
 
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "movie-1", itemType: .movie)
 
         await vm.loadRemoteTargets(using: appState)

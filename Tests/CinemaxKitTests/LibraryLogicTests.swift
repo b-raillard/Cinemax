@@ -246,12 +246,6 @@ struct EpisodeNavigationTests {
 @Suite("MediaLibraryViewModel load resilience")
 struct MediaLibraryViewModelTests {
 
-    private func makeAppState(api: MockAPIClient, userId: String? = "user1") -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = userId
-        return appState
-    }
-
     private func makeItem(id: String) -> BaseItemDto {
         var item = BaseItemDto()
         item.id = id
@@ -266,7 +260,7 @@ struct MediaLibraryViewModelTests {
         api.stubbedError = URLError(.cancelled)
         let vm = MediaLibraryViewModel(itemType: .movie)
 
-        await vm.reload(using: makeAppState(api: api), loc: LocalizationManager())
+        await vm.reload(using: AppState.forTesting(api: api), loc: LocalizationManager())
 
         #expect(vm.errorMessage == nil)
     }
@@ -278,7 +272,7 @@ struct MediaLibraryViewModelTests {
         api.stubbedError = CancellationError()
         let vm = MediaLibraryViewModel(itemType: .movie)
 
-        await vm.reload(using: makeAppState(api: api), loc: LocalizationManager())
+        await vm.reload(using: AppState.forTesting(api: api), loc: LocalizationManager())
 
         #expect(vm.errorMessage == nil)
     }
@@ -290,7 +284,7 @@ struct MediaLibraryViewModelTests {
         api.stubbedError = MockError.genericFailure
         let vm = MediaLibraryViewModel(itemType: .movie)
 
-        await vm.reload(using: makeAppState(api: api), loc: LocalizationManager())
+        await vm.reload(using: AppState.forTesting(api: api), loc: LocalizationManager())
 
         #expect(vm.errorMessage != nil)
         #expect(!vm.isLoading)
@@ -304,7 +298,7 @@ struct MediaLibraryViewModelTests {
         api.stubbedTotalCount = 42
         let vm = MediaLibraryViewModel(itemType: .movie)
 
-        await vm.reload(using: makeAppState(api: api), loc: LocalizationManager())
+        await vm.reload(using: AppState.forTesting(api: api), loc: LocalizationManager())
 
         #expect(vm.errorMessage == nil)
         #expect(!vm.isLoading)
@@ -317,7 +311,7 @@ struct MediaLibraryViewModelTests {
     func failedLoadDoesNotLatch() async {
         let api = MockAPIClient()
         api.shouldThrow = true
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaLibraryViewModel(itemType: .movie)
 
         // First attempt fails. If `loadInitial` wrongly latched `hasLoaded` at
@@ -342,7 +336,7 @@ struct MediaLibraryViewModelTests {
         api.stubbedGenres = ["Action"]
         api.stubbedItems = [makeItem(id: "m1")]
         api.stubbedTotalCount = 7
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaLibraryViewModel(itemType: .movie)
 
         await vm.loadInitial(using: appState, loc: LocalizationManager())

@@ -130,16 +130,10 @@ struct LibraryPaginationIdentityTests {
 @Suite("Bibliothèque cadrée — genres")
 struct ScopedLibraryGenresTests {
 
-    private func makeAppState(api: MockAPIClient) -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = "user1"
-        return appState
-    }
-
     @Test("Une bibliothèque cadrée demande SES genres")
     func scopedLibraryScopesItsGenreQuery() async {
         let api = MockAPIClient()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaLibraryViewModel(itemType: nil, parentId: "lib-1")
 
         await vm.loadInitial(using: appState, loc: LocalizationManager())
@@ -150,7 +144,7 @@ struct ScopedLibraryGenresTests {
     @Test("Un onglet non cadré interroge tout le serveur")
     func unscopedLibraryKeepsServerWideGenres() async {
         let api = MockAPIClient()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaLibraryViewModel(itemType: .movie)
 
         await vm.loadInitial(using: appState, loc: LocalizationManager())
@@ -172,12 +166,6 @@ struct ScopedLibraryGenresTests {
 @Suite("Bibliothèque — ancrage A–Z")
 struct LibraryLetterAnchorTests {
 
-    private func makeAppState(api: MockAPIClient) -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = "user1"
-        return appState
-    }
-
     private func makeAPI(total: Int = 503) -> MockAPIClient {
         let api = MockAPIClient()
         api.getItemsHandler = { [weak api] startIndex in
@@ -197,7 +185,7 @@ struct LibraryLetterAnchorTests {
 
     /// Grille filtrée chargée sur une page, prête à recevoir un appui.
     private func loadedGrid(_ api: MockAPIClient) async -> (MediaLibraryViewModel, AppState) {
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaLibraryViewModel(itemType: .movie)
         vm.sortFilter.showUnwatchedOnly = true
         await vm.applyFilter(using: appState)

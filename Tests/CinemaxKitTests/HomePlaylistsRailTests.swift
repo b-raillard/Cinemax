@@ -15,12 +15,6 @@ import CinemaxKit
 @Suite("Accueil — rangée playlists")
 struct HomePlaylistsRailTests {
 
-    private func makeAppState(api: MockAPIClient) -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = "user1"
-        return appState
-    }
-
     private func playlist(id: String, name: String, count: Int) -> BaseItemDto {
         var item = BaseItemDto()
         item.id = id
@@ -37,7 +31,7 @@ struct HomePlaylistsRailTests {
             playlist(id: "p1", name: "Soirée SF", count: 4),
             playlist(id: "p2", name: "À revoir", count: 11)
         ]
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = HomeViewModel()
 
         await vm.load(using: appState)
@@ -52,7 +46,7 @@ struct HomePlaylistsRailTests {
     @Test("Une création est reprise sans rechargement complet")
     func creationIsPickedUpByTheTargetedRefresh() async {
         let api = MockAPIClient()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = HomeViewModel()
         await vm.load(using: appState)
         #expect(vm.playlists.isEmpty, "pré-condition : aucune playlist")
@@ -72,7 +66,7 @@ struct HomePlaylistsRailTests {
         latest.id = "m1"
         latest.name = "Nuremberg"
         api.stubbedLatestItems = [latest]
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = HomeViewModel()
 
         // Le mock ne sert aucune playlist et n'échoue pas globalement : on
