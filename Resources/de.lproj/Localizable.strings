@@ -1494,7 +1494,6 @@
 "profile.password.mismatch" = "Die beiden neuen Passwörter stimmen nicht überein.";
 "profile.password.changed" = "Passwort geändert";
 "profile.password.rejected" = "Der Server hat die Änderung abgelehnt. Prüfe das aktuelle Passwort.";
-"profile.preferences.section" = "Wiedergabeeinstellungen";
 "profile.preferences.hint" = "Der Server wendet diese Einstellungen auf alle deine Jellyfin-Apps an.";
 "profile.audioLanguage" = "Bevorzugte Audiosprache";
 "profile.subtitleLanguage" = "Bevorzugte Untertitelsprache";
