@@ -1008,7 +1008,6 @@ struct AppNavigation: View {
         }
         if newPhase == .background {
             lastBackgroundedAt = Date()
-            NotificationCenter.default.post(name: .cinemaxDidEnterBackground, object: nil)
             // Drop the remote-control socket: a backgrounded app can't act
             // on a play command anyway, and holding a WebSocket open is a
             // standing battery / radio-wake cost. Re-established on `.active`.
@@ -1303,7 +1302,6 @@ struct AppNavigation: View {
 }
 
 extension Notification.Name {
-    static let cinemaxDidEnterBackground = Notification.Name("cinemaxDidEnterBackground")
     /// Posted by `AppState.handlePossibleSessionExpiry` ONLY when the server
     /// authoritatively confirms the token is revoked/expired. `logout()` has
     /// already run; `AppNavigation` surfaces the "session expired" toast.
