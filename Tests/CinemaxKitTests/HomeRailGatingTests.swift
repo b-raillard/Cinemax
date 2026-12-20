@@ -22,12 +22,6 @@ struct HomeRailGatingTests {
     /// where other suites loading Home in parallel would read them.
     private let defaults = UserDefaults.isolatedForTesting()
 
-    private func makeAppState(api: MockAPIClient) -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = "user1"
-        return appState
-    }
-
     /// Sets every `home.show*` key this test cares about, so a test never
     /// inherits the simulator's stored preferences (`SettingsKey.Default` only
     /// applies to an ABSENT key).
@@ -78,7 +72,7 @@ struct HomeRailGatingTests {
         api.stubbedLastPlayedItems = [makeItem(name: "Watched")]
         let vm = HomeViewModel(defaults: defaults)
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(api.getNextUpEpisodesCallCount == 0)
         #expect(api.favoriteFetchCount == 0)
@@ -109,7 +103,7 @@ struct HomeRailGatingTests {
         api.stubbedLastPlayedItems = [makeItem(name: "Watched")]
         let vm = HomeViewModel(defaults: defaults)
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(api.getNextUpEpisodesCallCount == 1)
         #expect(api.favoriteFetchCount == 1)
@@ -133,7 +127,7 @@ struct HomeRailGatingTests {
         let vm = HomeViewModel(defaults: defaults)
         let loadingBefore = vm.isLoading
 
-        await vm.refreshRail(.upcoming, using: makeAppState(api: api))
+        await vm.refreshRail(.upcoming, using: AppState.forTesting(api: api))
 
         #expect(vm.upcomingItems.count == 1)
         // Nothing else moved: no resume, no genres, and crucially no
@@ -174,7 +168,7 @@ struct HomeRailGatingTests {
         api.stubbedSimilarItems = [makeItem(name: "Flash"), makeItem(name: "Legends")]
         let vm = HomeViewModel(defaults: defaults)
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(api.similarItemsRequests.map { $0.itemId } == ["arrow"])
         #expect(api.similarItemsRequests.first?.limit == HomeViewModel.becauseYouWatchedLimit)
@@ -210,7 +204,7 @@ struct HomeRailGatingTests {
         ]
         let vm = HomeViewModel(defaults: defaults)
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.becauseYouWatched?.items.map(\.id) == ["Fresh"])
     }
@@ -225,7 +219,7 @@ struct HomeRailGatingTests {
         api.stubbedSimilarItems = [makeItem(name: "Orphan")]
         let vm = HomeViewModel(defaults: defaults)
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.becauseYouWatched == nil)
         #expect(api.getSimilarItemsCallCount == 0)
@@ -241,7 +235,7 @@ struct HomeRailGatingTests {
         api.stubbedSimilarItems = [makePlayed("Seen 1"), makePlayed("Seen 2")]
         let vm = HomeViewModel(defaults: defaults)
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(api.getSimilarItemsCallCount == 1, "the control: the request did go out")
         #expect(vm.becauseYouWatched == nil)
@@ -258,7 +252,7 @@ struct HomeRailGatingTests {
         let vm = HomeViewModel(defaults: defaults)
         let loadingBefore = vm.isLoading
 
-        await vm.refreshRail(.becauseYouWatched, using: makeAppState(api: api))
+        await vm.refreshRail(.becauseYouWatched, using: AppState.forTesting(api: api))
 
         #expect(vm.becauseYouWatched?.items.map(\.id) == ["Fresh"])
         #expect(api.getResumeItemsCallCount == 0)
@@ -276,7 +270,7 @@ struct HomeRailGatingTests {
         let api = MockAPIClient()
         api.stubbedLastPlayedItems = [makeItem(name: "First")]
         api.stubbedSimilarItems = [makeItem(name: "Like first")]
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = HomeViewModel(defaults: defaults)
 
         await vm.load(using: appState)
@@ -300,7 +294,7 @@ struct HomeRailGatingTests {
         api.stubbedLastPlayedItems = [makeItem(name: "Seed")]
         let vm = HomeViewModel(defaults: defaults)
 
-        await vm.refreshUserDataRails(using: makeAppState(api: api))
+        await vm.refreshUserDataRails(using: AppState.forTesting(api: api))
 
         #expect(api.getResumeItemsCallCount == 1, "the control: the tier-2 refresh did run")
         #expect(api.getItemsQueries.contains { isSeedQuery($0.filters) } == false)
@@ -313,7 +307,7 @@ struct HomeRailGatingTests {
         let vm = HomeViewModel(defaults: defaults)
 
         // Stated, not stored: no `UserDefaults.standard` race with other suites.
-        await vm.refreshUserDataRails(using: makeAppState(api: api), showNextUp: false, showFavorites: false)
+        await vm.refreshUserDataRails(using: AppState.forTesting(api: api), showNextUp: false, showFavorites: false)
 
         #expect(api.getResumeItemsCallCount == 1, "the control: the tier-2 refresh did run")
         #expect(api.getNextUpEpisodesCallCount == 0)
@@ -370,7 +364,7 @@ struct HomeRailGatingTests {
         api.stubbedLastPlayedItems = [makeItem(name: "Watched")]
         let vm = HomeViewModel(defaults: defaults)
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         let counted = api.getItemsQueries.filter { $0.enableTotalRecordCount }
         #expect(counted.isEmpty, "Home asked for a count on \(counted.count) query/queries")
@@ -394,7 +388,7 @@ struct HomeRailGatingTests {
         api.stubbedGenres = ["Action"]
         let vm = HomeViewModel(defaults: defaults)
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         let queries = api.getItemsQueries
         let genreRow = queries.first { $0.genres == ["Action"] }
@@ -422,7 +416,7 @@ struct HomeRailGatingTests {
         // consumer, rather than a hand-rolled stand-in that could diverge.
         let vm = FavoritesViewModel()
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         let favorites = api.getItemsQueries.filter { $0.isFavorite == true }
         #expect(favorites.isEmpty == false)
@@ -443,7 +437,7 @@ struct HomeRailGatingTests {
         api.stubbedGenres = ["Action"]
         let vm = MediaLibraryViewModel(itemType: .movie)
 
-        await vm.loadInitial(using: makeAppState(api: api), loc: LocalizationManager())
+        await vm.loadInitial(using: AppState.forTesting(api: api), loc: LocalizationManager())
 
         let heroQuery = api.getItemsQueries.first { $0.limit == 1 }
         #expect(heroQuery != nil, "the hero must fetch one item, not a page of 20")
@@ -465,7 +459,7 @@ struct HomeRailGatingTests {
         api.stubbedTotalCount = 503
         let vm = MediaLibraryViewModel(itemType: .movie)
 
-        await vm.loadInitial(using: makeAppState(api: api), loc: LocalizationManager())
+        await vm.loadInitial(using: AppState.forTesting(api: api), loc: LocalizationManager())
 
         let genreQueries = api.getItemsQueries.filter { ($0.genres?.isEmpty == false) }
         #expect(genreQueries.isEmpty == false, "the fan-out must actually have run")

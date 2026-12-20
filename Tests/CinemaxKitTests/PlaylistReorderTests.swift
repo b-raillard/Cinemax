@@ -36,12 +36,6 @@ struct PlaylistReorderIndexTests {
 @Suite("Playlist — déplacement d'une entrée")
 struct PlaylistMoveTests {
 
-    private func makeAppState(api: MockAPIClient) -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = "user1"
-        return appState
-    }
-
     /// Le même film peut figurer DEUX FOIS dans une playlist : chaque
     /// occurrence porte son propre `playlistItemID` et se déplace seule. Les
     /// deux entrées ci-dessous partagent volontairement leur `id` d'item.
@@ -68,7 +62,7 @@ struct PlaylistMoveTests {
         let api = makeAPI()
         let vm = PlaylistDetailViewModel()
 
-        await vm.load(playlistId: "p1", using: makeAppState(api: api))
+        await vm.load(playlistId: "p1", using: AppState.forTesting(api: api))
 
         #expect(vm.items.map(\.playlistItemID) == ["e1", "e2", "e3"])
     }
@@ -76,7 +70,7 @@ struct PlaylistMoveTests {
     @Test("Un déplacement réussi envoie l'ID D'ENTRÉE, pas celui de l'élément")
     func moveSendsTheEntryId() async {
         let api = makeAPI()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = PlaylistDetailViewModel()
         await vm.load(playlistId: "p1", using: appState)
 
@@ -96,7 +90,7 @@ struct PlaylistMoveTests {
     func aRefusedMoveIsRolledBack() async {
         let api = makeAPI()
         api.shouldFailPlaylistMove = true
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = PlaylistDetailViewModel()
         await vm.load(playlistId: "p1", using: appState)
 
@@ -111,7 +105,7 @@ struct PlaylistMoveTests {
     @Test("Une suppression envoie l'ID D'ENTRÉE, pas celui de l'élément")
     func removeSendsTheEntryId() async {
         let api = makeAPI()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = PlaylistDetailViewModel()
         await vm.load(playlistId: "p1", using: appState)
 
@@ -129,7 +123,7 @@ struct PlaylistMoveTests {
     func aRefusedRemoveIsRolledBack() async {
         let api = makeAPI()
         api.shouldFailPlaylistRemove = true
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = PlaylistDetailViewModel()
         await vm.load(playlistId: "p1", using: appState)
 
@@ -145,7 +139,7 @@ struct PlaylistMoveTests {
     func removingTheLastEntryEmptiesTheList() async {
         let api = makeAPI()
         api.stubbedPlaylistItems = [entry(itemId: "m1", entryId: "e1", name: "Seul")]
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = PlaylistDetailViewModel()
         await vm.load(playlistId: "p1", using: appState)
 
@@ -161,7 +155,7 @@ struct PlaylistMoveTests {
     @Test("Un identifiant d'entrée inconnu ne déclenche aucun appel et ne dit rien")
     func removingAnUnknownEntryIsSilent() async {
         let api = makeAPI()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = PlaylistDetailViewModel()
         await vm.load(playlistId: "p1", using: appState)
 
@@ -175,7 +169,7 @@ struct PlaylistMoveTests {
     @Test("Un index hors bornes ne déclenche aucun appel")
     func outOfRangeIsIgnored() async {
         let api = makeAPI()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = PlaylistDetailViewModel()
         await vm.load(playlistId: "p1", using: appState)
 

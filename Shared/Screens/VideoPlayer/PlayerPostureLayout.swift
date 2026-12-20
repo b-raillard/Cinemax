@@ -1,4 +1,7 @@
 import CoreGraphics
+#if os(iOS) && !NO_HINGE_API
+import UIKit
+#endif
 
 /// The iPhone Duo hinge, detached from `UIHinge.Status` (iOS 27.1 SDK only) so
 /// the decision and its tests compile with any SDK.
@@ -53,3 +56,17 @@ enum PlayerPostureLayout {
         !visible && !autoHides(mode: mode, locked: locked)
     }
 }
+
+#if os(iOS) && !NO_HINGE_API
+@available(iOS 27.1, *)
+extension HingeReading {
+    init(_ status: UIHinge.Status) {
+        switch status {
+        case .closed: self = .closed
+        case .partiallyOpen: self = .partiallyOpen
+        case .fullyOpen: self = .fullyOpen
+        default: self = .unknown
+        }
+    }
+}
+#endif

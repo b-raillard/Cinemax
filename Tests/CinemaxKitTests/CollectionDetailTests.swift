@@ -15,12 +15,6 @@ import CinemaxKit
 @Suite("Fiche de collection")
 struct CollectionDetailTests {
 
-    private func makeAppState(api: MockAPIClient) -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = "user1"
-        return appState
-    }
-
     /// Sert un BoxSet sur `getItem`, et ses membres sur `getItems`.
     private func makeAPI(children: [(id: String, name: String, year: Int)]) -> MockAPIClient {
         let api = MockAPIClient()
@@ -58,7 +52,7 @@ struct CollectionDetailTests {
             (id: "c1", name: "Wonder Woman", year: 2017),
             (id: "c2", name: "Wonder Woman 1984", year: 2020)
         ])
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "box1", itemType: .boxSet)
 
         await vm.load(using: appState, loc: LocalizationManager())
@@ -73,7 +67,7 @@ struct CollectionDetailTests {
     @Test("Une collection ne demande pas de titres similaires")
     func boxSetSkipsSimilarItems() async {
         let api = makeAPI(children: [(id: "c1", name: "Wonder Woman", year: 2017)])
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "box1", itemType: .boxSet)
 
         await vm.load(using: appState, loc: LocalizationManager())
@@ -93,7 +87,7 @@ struct CollectionDetailTests {
             item.type = .movie
             return item
         }
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = MediaDetailViewModel(itemId: "m1", itemType: .movie)
 
         await vm.load(using: appState, loc: LocalizationManager())
@@ -147,12 +141,6 @@ struct CollectionPlayTargetTests {
 @Suite("Library hub collections")
 struct LibraryHubCollectionsTests {
 
-    private func makeAppState(api: MockAPIClient) -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = "user1"
-        return appState
-    }
-
     @Test("the Collections source asks for every BoxSet, by name, unlimited and uncounted")
     func collectionsSourceAsksEveryBoxSet() async throws {
         let api = MockAPIClient()
@@ -162,7 +150,7 @@ struct LibraryHubCollectionsTests {
         ]
         let model = FolderBrowseViewModel()
 
-        await model.load(source: .collections, using: makeAppState(api: api))
+        await model.load(source: .collections, using: AppState.forTesting(api: api))
 
         guard case .loaded(let folders) = model.state else {
             Issue.record("expected the collections, got \(model.state)")
@@ -185,7 +173,7 @@ struct LibraryHubCollectionsTests {
         let api = MockAPIClient()
         let model = FolderBrowseViewModel()
 
-        await model.load(source: .collections, using: makeAppState(api: api))
+        await model.load(source: .collections, using: AppState.forTesting(api: api))
 
         guard case .empty = model.state else {
             Issue.record("expected the empty state, got \(model.state)")
@@ -204,7 +192,7 @@ struct LibraryHubCollectionsTests {
         api.stubbedError = URLError(.cannotConnectToHost)
         let model = FolderBrowseViewModel()
 
-        await model.load(source: source, using: makeAppState(api: api))
+        await model.load(source: source, using: AppState.forTesting(api: api))
 
         guard case .failed(let failure) = model.state else {
             Issue.record("expected the error state, got \(model.state)")

@@ -108,3 +108,17 @@ enum PlayerChapterSelection {
         return startTicks.lastIndex(where: { $0 <= positionTicks }) ?? 0
     }
 }
+
+/// Single source of truth for the ±N-second skip interval used by EVERY
+/// in-app skip affordance (double-tap, ±N buttons, tvOS scrub bar, the
+/// center skip glyph). Set to **10 s** to match the system Picture-in-Picture
+/// overlay: AVKit hands SwiftVLC's `PiPController` a system-fixed skip
+/// interval (±10 s for sample-buffer PiP) that apps cannot override, so the
+/// only way to keep PiP and normal mode consistent is to align normal mode
+/// to it. SF Symbols only exist for discrete values (…10/.15/.30…) — keep
+/// `intervalSeconds` to one of those.
+enum PlayerSkipConfig {
+    static let intervalSeconds: Int = 10
+    static var backwardSymbol: String { "gobackward.\(intervalSeconds)" }
+    static var forwardSymbol: String { "goforward.\(intervalSeconds)" }
+}

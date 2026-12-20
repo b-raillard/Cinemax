@@ -191,7 +191,7 @@ public enum ServerSessionRevoker {
     /// Own session for the same reason `ServerReachability` keeps one: bounded
     /// timeouts, and never the app-wide shared pool. `urlCache = nil` because
     /// this request carries the account's `MediaBrowser Token=…` header — the
-    /// same at-rest discipline as `fastFailSessionConfiguration`.
+    /// same at-rest discipline as `JellyfinAPIClient.sessionConfiguration(acceptLanguage:)`.
     private static let revokeSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = requestTimeout

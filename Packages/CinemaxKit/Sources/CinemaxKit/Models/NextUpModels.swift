@@ -178,9 +178,4 @@ public struct NextUpHiddenList: Sendable, Equatable {
             entries[order.removeFirst()] = nil
         }
     }
-
-    public mutating func unhide(seriesId: String) {
-        order.removeAll { $0 == seriesId }
-        entries[seriesId] = nil
-    }
 }

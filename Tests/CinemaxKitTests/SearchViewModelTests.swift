@@ -10,12 +10,6 @@ import JellyfinAPI
 @Suite("SearchViewModel")
 struct SearchViewModelTests {
 
-    private func makeAppState(api: MockAPIClient) -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = "user1"
-        return appState
-    }
-
     private func makeItem(id: String, name: String) -> BaseItemDto {
         var item = BaseItemDto()
         item.id = id
@@ -30,7 +24,7 @@ struct SearchViewModelTests {
         let vm = SearchViewModel(defaults: .isolatedForTesting())
         vm.searchText = "   "
 
-        vm.search(using: makeAppState(api: api))
+        vm.search(using: AppState.forTesting(api: api))
         // An empty query starts no search task at all; awaiting the (absent)
         // task proves nothing is left to fire.
         await vm.searchTask?.value
@@ -47,7 +41,7 @@ struct SearchViewModelTests {
         let vm = SearchViewModel(defaults: .isolatedForTesting())
         vm.searchText = "Dune"
 
-        vm.search(using: makeAppState(api: api))
+        vm.search(using: AppState.forTesting(api: api))
         // Await the debounced task itself rather than outsleeping it.
         await vm.searchTask?.value
 
@@ -67,7 +61,7 @@ struct SearchViewModelTests {
         vm.scope = .all
         vm.searchText = "Cillian Murphy"
 
-        vm.search(using: makeAppState(api: api))
+        vm.search(using: AppState.forTesting(api: api))
         await vm.searchTask?.value
 
         #expect(vm.personResults.map(\.id) == ["p1"])
@@ -85,7 +79,7 @@ struct SearchViewModelTests {
         vm.scope = .movies
         vm.searchText = "Cillian Murphy"
 
-        vm.search(using: makeAppState(api: api))
+        vm.search(using: AppState.forTesting(api: api))
         await vm.searchTask?.value
 
         #expect(vm.personResults.isEmpty)
@@ -102,7 +96,7 @@ struct SearchViewModelTests {
         let vm = SearchViewModel(defaults: .isolatedForTesting())
         vm.searchText = "Oppenheimer"
 
-        vm.search(using: makeAppState(api: api))
+        vm.search(using: AppState.forTesting(api: api))
         await vm.searchTask?.value
 
         #expect(vm.results.count == 1)
@@ -117,12 +111,12 @@ struct SearchViewModelTests {
         api.stubbedPersonResults = [makeItem(id: "p1", name: "Cillian Murphy")]
         let vm = SearchViewModel(defaults: .isolatedForTesting())
         vm.searchText = "Cillian"
-        vm.search(using: makeAppState(api: api))
+        vm.search(using: AppState.forTesting(api: api))
         await vm.searchTask?.value
         #expect(!vm.personResults.isEmpty)
 
         vm.searchText = "  "
-        vm.search(using: makeAppState(api: api))
+        vm.search(using: AppState.forTesting(api: api))
         await vm.searchTask?.value
 
         #expect(vm.personResults.isEmpty)
@@ -143,7 +137,7 @@ struct SearchViewModelTests {
             return [BaseItemDto]()
         }
         let vm = SearchViewModel(defaults: .isolatedForTesting())
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         // First query: debounce + 300 ms API. Will be cancelled once the API await starts.
         vm.searchText = "a"
@@ -170,7 +164,7 @@ struct SearchViewModelTests {
         let vm = SearchViewModel(defaults: .isolatedForTesting())
         vm.searchText = "query"
 
-        vm.search(using: makeAppState(api: api))
+        vm.search(using: AppState.forTesting(api: api))
         await vm.searchTask?.value
 
         #expect(vm.results.isEmpty)
@@ -183,7 +177,7 @@ struct SearchViewModelTests {
         api.stubbedItems = [makeItem(id: "m1", name: "Arrival")]
         let vm = SearchViewModel(defaults: .isolatedForTesting())
 
-        let result = await vm.fetchRandomMovie(using: makeAppState(api: api))
+        let result = await vm.fetchRandomMovie(using: AppState.forTesting(api: api))
 
         #expect(result?.id == "m1")
     }
@@ -194,7 +188,7 @@ struct SearchViewModelTests {
         api.shouldThrow = true
         let vm = SearchViewModel(defaults: .isolatedForTesting())
 
-        let result = await vm.fetchRandomMovie(using: makeAppState(api: api))
+        let result = await vm.fetchRandomMovie(using: AppState.forTesting(api: api))
 
         #expect(result == nil)
     }

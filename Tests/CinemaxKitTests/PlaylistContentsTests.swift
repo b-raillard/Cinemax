@@ -231,12 +231,6 @@ struct PlaylistAddTitlesTests {
 @Suite("Playlist — retraits groupés et annulation")
 struct PlaylistBulkRemovalTests {
 
-    private func makeAppState(api: MockAPIClient) -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = "user1"
-        return appState
-    }
-
     @Test("Une série repliée part en une seule requête")
     func aRunIsRemovedInOneRequest() async {
         let api = MockAPIClient()
@@ -245,7 +239,7 @@ struct PlaylistBulkRemovalTests {
             episode("a1", entry: "e2", series: "s1"),
             episode("a2", entry: "e3", series: "s1")
         ]
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = PlaylistDetailViewModel()
         await vm.load(playlistId: "p1", using: appState)
 
@@ -262,7 +256,7 @@ struct PlaylistBulkRemovalTests {
         let api = MockAPIClient()
         api.stubbedPlaylistItems = [film("m1", entry: "e1"), film("m2", entry: "e2")]
         api.shouldFailPlaylistRemove = true
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = PlaylistDetailViewModel()
         await vm.load(playlistId: "p1", using: appState)
 
@@ -281,7 +275,7 @@ struct PlaylistBulkRemovalTests {
         // Ce que le serveur renvoie après le ré-ajout : le titre en dernier,
         // sous un NOUVEL id d'entrée.
         api.stubbedPlaylistItems = [film("m2", entry: "e2"), film("m3", entry: "e3"), film("m1", entry: "e9")]
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         let vm = PlaylistDetailViewModel()
 
         let failure = await vm.restore(removed, at: 0, playlistId: "p1", using: appState)

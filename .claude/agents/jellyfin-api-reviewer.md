@@ -35,7 +35,7 @@ You are a Jellyfin API reviewer for the Cinemax codebase. The API layer has a de
 ### JellyfinClient lock discipline
 
 - Direct `apiClient.client.*` access from outside `JellyfinAPIClient*.swift` bypasses the lock — flag it.
-- New `JellyfinAPIClient` extension methods must use the same `withLockedClient { ... }` (or equivalent locked accessor) pattern as siblings. Inspect surrounding code in the same file.
+- New `JellyfinAPIClient` extension methods must read the client through the same locked accessors as siblings — `getClient()`, `getConnection()`, `connectionWithGeneration()` (each a read of `withState`, which is `private` to `JellyfinAPIClient.swift`). Inspect surrounding code in the same file.
 - New stored properties on `JellyfinAPIClient` must be either Sendable, lock-guarded, or `nonisolated(unsafe)` with a single-write-then-read justification.
 
 ### DeviceProfile + PlaybackInfo
@@ -51,8 +51,8 @@ You are a Jellyfin API reviewer for the Cinemax codebase. The API layer has a de
 
 ### Cache + fast-fail timeouts
 
-- `JellyfinClient` is constructed with `Self.fastFailSessionConfiguration` (request 8s, resource 20s, `waitsForConnectivity=false`). Flag a new `JellyfinClient` instance built without that config — it'll hang the offline-launch path.
-- Raw PlaybackInfo POST sets `request.timeoutInterval = 8` explicitly. Flag removal.
+- `JellyfinClient` is built in ONE place, `makeClient(url:accessToken:)`, with `sessionConfiguration(acceptLanguage:)` (request 30s, resource 60s, `waitsForConnectivity=false`, `urlCache = nil`). Flag a new `JellyfinClient` instance built anywhere else or without that config — it'll hang the offline-launch path.
+- Raw PlaybackInfo POST sets `request.timeoutInterval = 20` explicitly, on its own `playbackInfoSession`. Flag removal.
 - `APICache` invalidation is centralised through `apiClient.clearCache()` (called from Settings → Server "Refresh Catalogue"). New caches added inside view models must be wired into `clearCache()` or they go stale forever — flag the omission.
 
 ### Localization of user-facing errors

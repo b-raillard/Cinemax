@@ -17,7 +17,7 @@ import JellyfinAPI
 //   - **No response caching.** `GET /SyncPlay/List` and `GET /GetUtcTime` are
 //     authenticated, and a cached `GetUtcTime` would silently poison the
 //     clock-offset math. Every `JellyfinClient` we hand out is built with
-//     `fastFailSessionConfiguration`, whose `urlCache = nil` makes an HTTP
+//     `sessionConfiguration(acceptLanguage:)`, whose `urlCache = nil` makes an HTTP
 //     cache entry structurally impossible.
 //   - **401 handling.** Each call keeps the `notifyIfUnauthorized` + rethrow
 //     discipline of every other session-scoped method, so a revoked token

@@ -4,16 +4,16 @@ This folder is flat, so its features cannot each have a `CLAUDE.md`. **Before ed
 
 | Screen / feature | Rules |
 |---|---|
-| `ServerSetupScreen`, `LoginScreen`, `PreAuthChrome`, `QuickConnect*`, `ServerHelpSheet`, `ServersScreen`, `OnboardingScreen` | `docs/rules/server-setup-and-multi-server.md` |
+| `ServerSetupScreen`, `LoginScreen`, `PreAuthChrome`, `QuickConnect*`, `ServerHelpSheet`, `ServerDiscoverySheet`, `ServersScreen`, `ServerEntryEditing`, `UserSwitchSheet`, `OnboardingScreen` | `docs/rules/server-setup-and-multi-server.md` |
 | `MovieLibraryScreen.swift` (`MediaLibraryScreen`), `Library*`, `MediaCardContextMenu`, `CardActionPresenter` | `docs/rules/media-library.md` |
 | `LibraryHubScreen` (the « Bibliothèque » hub tab) | `docs/rules/media-library.md` (+ the hub RULE in `Shared/Navigation/CLAUDE.md`) |
 | `MediaDetailScreen`, `MediaDetail*`, `PersonDetailScreen` | `docs/rules/media-detail.md` |
 | `MediaDetailRemotePlay`, `RemoteControlListener` | `docs/rules/remote-control.md` |
 | `HomeScreen`, `FavoritesScreen`, `WatchedHistoryScreen`, `SeasonCollectionScreen`, `SeasonRequestsScreen` | `docs/rules/home.md` (+ the season request row RULE in `Shared/Seerr/CLAUDE.md`) (+ the Watch History bullet in `Settings/CLAUDE.md`) |
 | `SearchScreen` | `docs/rules/search.md` |
-| `AddToPlaylistSheet`, `PlaylistDetailScreen`, `PlaylistCard`, `PlaylistManagement`, `LibraryFolderBrowseScreen` | `docs/rules/playlists.md` (+ the Collections / Playlists RULE in `Shared/Navigation/CLAUDE.md`) |
+| `AddToPlaylistSheet`, `PlaylistAddTitlesSheet`, `PlaylistDetailScreen`, `PlaylistCard`, `PlaylistManagement`, `LibraryFolderBrowseScreen` | `docs/rules/playlists.md` (+ the Collections / Playlists RULE in `Shared/Navigation/CLAUDE.md`) |
 | `WatchTogetherLobby`, `MediaDetailWatchTogether` | `VideoPlayer/CLAUDE.md` → SyncPlay / Watch Together |
-| `PrivacySecurityScreen`, `ProfileScreen`, `LicensesView` | `Settings/CLAUDE.md` |
+| `PrivacySecurityScreen`, `PrivacySecurityConnectedDevicesList`, `ProfileScreen`, `LicensesView` | `Settings/CLAUDE.md` |
 | `Accounts/` (switcher, « Qui regarde ? », account management) | `docs/rules/server-setup-and-multi-server.md` → Multi-account |
 | `Pro/` (`ProScreen`, `ProPurchaseBlock`, `ProUpsellSheet`) | `Shared/Entitlements/CLAUDE.md` |
 | `LiveTvScreen`, `LiveTvHeroSection`, `LiveTvPage`, `LiveChannelListScreen`, `LiveChannelScheduleScreen`, `LiveChannelContextMenu` (the « TV » tab), the channel branch of `MediaDetailScreen` (inbound « Lire sur… » of a channel) | `docs/rules/live-tv.md` (+ `docs/rules/remote-control.md` for the inbound request) |

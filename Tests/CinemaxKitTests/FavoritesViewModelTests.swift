@@ -21,12 +21,6 @@ private func makeItems(_ count: Int, prefix: String = "Item") -> [BaseItemDto] {
 @Suite("FavoritesViewModel")
 struct FavoritesViewModelTests {
 
-    private func makeAppState(api: MockAPIClient, userId: String? = "user1") -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = userId
-        return appState
-    }
-
     @Test("load populates the loader from the favorites query")
     func loadPopulatesItems() async {
         let api = MockAPIClient()
@@ -34,7 +28,7 @@ struct FavoritesViewModelTests {
         api.stubbedTotalCount = 2
         let vm = FavoritesViewModel()
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.loader.items.count == 2)
         #expect(!vm.isLoading)
@@ -47,7 +41,7 @@ struct FavoritesViewModelTests {
         api.shouldThrow = true
         let vm = FavoritesViewModel()
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.loader.items.isEmpty)
         #expect(vm.loadFailed)
@@ -60,7 +54,7 @@ struct FavoritesViewModelTests {
         api.stubbedItems = [makeItem("Dune")]
         let vm = FavoritesViewModel()
 
-        await vm.load(using: makeAppState(api: api, userId: nil))
+        await vm.load(using: AppState.forTesting(api: api, userId: nil))
 
         #expect(vm.loader.items.isEmpty)
     }
@@ -71,7 +65,7 @@ struct FavoritesViewModelTests {
         api.stubbedItems = [makeItem("Sicario")]
         api.stubbedTotalCount = 1
         let vm = FavoritesViewModel()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         await vm.loadInitial(using: appState)
         #expect(vm.loader.items.count == 1)
@@ -92,7 +86,7 @@ struct FavoritesViewModelTests {
         api.stubbedTotalCount = 97
         let vm = FavoritesViewModel()
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.loader.items.count == 40)
         #expect(!vm.loader.hasLoadedAll)
@@ -111,7 +105,7 @@ struct FavoritesViewModelTests {
             return (makeItems(20, prefix: "Page2"), 60)
         }
         let vm = FavoritesViewModel()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         await vm.load(using: appState)
         #expect(vm.loader.items.count == 40)
@@ -139,7 +133,7 @@ struct FavoritesViewModelTests {
             return (makeItems(40, prefix: "Page2"), 40)
         }
         let vm = FavoritesViewModel()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         await vm.load(using: appState)
         await vm.loadMore(using: appState)
@@ -156,7 +150,7 @@ struct FavoritesViewModelTests {
         api.shouldThrow = true
         let vm = FavoritesViewModel()
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.loadFailed)
         #expect(vm.loader.items.isEmpty)
@@ -167,7 +161,7 @@ struct FavoritesViewModelTests {
         let api = MockAPIClient()
         api.shouldThrow = true
         let vm = FavoritesViewModel()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         await vm.load(using: appState)
         #expect(vm.loadFailed)
@@ -187,7 +181,7 @@ struct FavoritesViewModelTests {
         api.stubbedItems = makeItems(40)
         api.stubbedTotalCount = 97
         let vm = FavoritesViewModel()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         await vm.load(using: appState)
         await vm.loadMore(using: appState)
@@ -211,12 +205,6 @@ struct FavoritesViewModelTests {
 @Suite("WatchedHistoryViewModel")
 struct WatchedHistoryViewModelTests {
 
-    private func makeAppState(api: MockAPIClient, userId: String? = "user1") -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = userId
-        return appState
-    }
-
     @Test("load populates the loader from the watched-history query")
     func loadPopulatesItems() async {
         let api = MockAPIClient()
@@ -224,7 +212,7 @@ struct WatchedHistoryViewModelTests {
         api.stubbedTotalCount = 2
         let vm = WatchedHistoryViewModel()
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.loader.items.count == 2)
         #expect(!vm.isLoading)
@@ -237,7 +225,7 @@ struct WatchedHistoryViewModelTests {
         api.shouldThrow = true
         let vm = WatchedHistoryViewModel()
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.loader.items.isEmpty)
         #expect(vm.loadFailed)
@@ -250,7 +238,7 @@ struct WatchedHistoryViewModelTests {
         api.stubbedItems = [makeItem("Dune")]
         let vm = WatchedHistoryViewModel()
 
-        await vm.load(using: makeAppState(api: api, userId: nil))
+        await vm.load(using: AppState.forTesting(api: api, userId: nil))
 
         #expect(vm.loader.items.isEmpty)
     }
@@ -261,7 +249,7 @@ struct WatchedHistoryViewModelTests {
         api.stubbedItems = [makeItem("Sicario")]
         api.stubbedTotalCount = 1
         let vm = WatchedHistoryViewModel()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         await vm.loadInitial(using: appState)
         #expect(vm.loader.items.count == 1)
@@ -278,7 +266,7 @@ struct WatchedHistoryViewModelTests {
         api.stubbedTotalCount = 97
         let vm = WatchedHistoryViewModel()
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.loader.items.count == 40)
         #expect(!vm.loader.hasLoadedAll)
@@ -297,7 +285,7 @@ struct WatchedHistoryViewModelTests {
             return (makeItems(20, prefix: "Page2"), 60)
         }
         let vm = WatchedHistoryViewModel()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         await vm.load(using: appState)
         #expect(vm.loader.items.count == 40)
@@ -317,7 +305,7 @@ struct WatchedHistoryViewModelTests {
         api.shouldThrow = true
         let vm = WatchedHistoryViewModel()
 
-        await vm.load(using: makeAppState(api: api))
+        await vm.load(using: AppState.forTesting(api: api))
 
         #expect(vm.loadFailed)
         #expect(vm.loader.items.isEmpty)
@@ -329,7 +317,7 @@ struct WatchedHistoryViewModelTests {
         api.stubbedItems = makeItems(40)
         api.stubbedTotalCount = 97
         let vm = WatchedHistoryViewModel()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
 
         await vm.load(using: appState)
         await vm.loadMore(using: appState)

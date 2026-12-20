@@ -63,12 +63,6 @@ private func makeSeriesHeroItem() -> BaseItemDto {
 @Suite("Héros de bibliothèque — navigation d'épisodes")
 struct LibraryHeroNavigationTests {
 
-    private func makeAppState(api: MockAPIClient) -> AppState {
-        let appState = AppState(apiClient: api, keychain: MockKeychain())
-        appState.currentUserId = "user1"
-        return appState
-    }
-
     @Test("Un héros série expose l'épisode à lire et sa navigation")
     func seriesHeroResolvesNavigation() async {
         let api = MockAPIClient()
@@ -77,7 +71,7 @@ struct LibraryHeroNavigationTests {
 
         let vm = MediaLibraryViewModel(itemType: .series)
         vm.heroItem = makeSeriesHeroItem()
-        await vm.loadHeroNavigation(using: makeAppState(api: api))
+        await vm.loadHeroNavigation(using: AppState.forTesting(api: api))
 
         let play = vm.heroPlay
         #expect(play?.itemId == "ep2", "le héros doit lancer l'épisode next-up, pas la série")
@@ -100,7 +94,7 @@ struct LibraryHeroNavigationTests {
         }
         let vm = MediaLibraryViewModel(itemType: .series)
         vm.heroItem = makeSeriesHeroItem()
-        let pass = Task { await vm.loadHeroNavigation(using: makeAppState(api: api)) }
+        let pass = Task { await vm.loadHeroNavigation(using: AppState.forTesting(api: api)) }
         #expect(await eventually { api.getNextUpCallCount == 1 })
 
         var other = BaseItemDto()
@@ -124,7 +118,7 @@ struct LibraryHeroNavigationTests {
 
         let vm = MediaLibraryViewModel(itemType: .series)
         vm.heroItem = makeSeriesHeroItem()
-        await vm.loadHeroNavigation(using: makeAppState(api: api))
+        await vm.loadHeroNavigation(using: AppState.forTesting(api: api))
 
         let play = vm.heroPlay
         #expect(play?.itemId == "ep3")
@@ -144,7 +138,7 @@ struct LibraryHeroNavigationTests {
 
         let vm = MediaLibraryViewModel(itemType: .series)
         vm.heroItem = makeSeriesHeroItem()
-        await vm.loadHeroNavigation(using: makeAppState(api: api))
+        await vm.loadHeroNavigation(using: AppState.forTesting(api: api))
 
         let play = vm.heroPlay
         #expect(play?.itemId == "ep3")
@@ -173,7 +167,7 @@ struct LibraryHeroNavigationTests {
 
         let vm = MediaLibraryViewModel(itemType: .series)
         vm.heroItem = makeSeriesHeroItem()
-        await vm.loadHeroNavigation(using: makeAppState(api: api))
+        await vm.loadHeroNavigation(using: AppState.forTesting(api: api))
 
         let play = vm.heroPlay
         #expect(play?.itemId == "ep1", "le repli doit viser le premier épisode, comme le serveur")
@@ -192,7 +186,7 @@ struct LibraryHeroNavigationTests {
 
         let vm = MediaLibraryViewModel(itemType: .movie)
         vm.heroItem = movie
-        await vm.loadHeroNavigation(using: makeAppState(api: api))
+        await vm.loadHeroNavigation(using: AppState.forTesting(api: api))
 
         let nextUpCalls = api.getNextUpCallCount
         let episodeCalls = api.getEpisodesCallCount
@@ -212,7 +206,7 @@ struct LibraryHeroNavigationTests {
 
         let vm = MediaLibraryViewModel(itemType: .series)
         vm.heroItem = makeSeriesHeroItem()
-        await vm.loadHeroNavigation(using: makeAppState(api: api))
+        await vm.loadHeroNavigation(using: AppState.forTesting(api: api))
 
         let play = vm.heroPlay
         let error = vm.errorMessage
@@ -237,7 +231,7 @@ struct LibraryHeroNavigationTests {
 
         let vm = MediaLibraryViewModel(itemType: .series)
         vm.heroItem = makeSeriesHeroItem()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         await vm.loadHeroNavigation(using: appState)
         #expect(vm.heroPlay?.itemId == "ep2", "état de départ")
 
@@ -260,7 +254,7 @@ struct LibraryHeroNavigationTests {
 
         let vm = MediaLibraryViewModel(itemType: .series)
         vm.heroItem = makeSeriesHeroItem()
-        let appState = makeAppState(api: api)
+        let appState = AppState.forTesting(api: api)
         await vm.loadHeroNavigation(using: appState)
         #expect(vm.heroPlay?.startSeconds == nil, "épisode vierge : aucune reprise")
 
@@ -283,7 +277,7 @@ struct LibraryHeroNavigationTests {
         let api = MockAPIClient()
         let vm = MediaLibraryViewModel(itemType: .series)
 
-        await vm.refreshHeroNavigation(using: makeAppState(api: api))
+        await vm.refreshHeroNavigation(using: AppState.forTesting(api: api))
 
         let nextUpCalls = api.getNextUpCallCount
         #expect(nextUpCalls == 0)
@@ -301,7 +295,7 @@ struct LibraryHeroNavigationTests {
 
         let vm = MediaLibraryViewModel(itemType: .movie)
         vm.heroItem = movie
-        await vm.refreshHeroNavigation(using: makeAppState(api: api))
+        await vm.refreshHeroNavigation(using: AppState.forTesting(api: api))
 
         let nextUpCalls = api.getNextUpCallCount
         let episodeCalls = api.getEpisodesCallCount
