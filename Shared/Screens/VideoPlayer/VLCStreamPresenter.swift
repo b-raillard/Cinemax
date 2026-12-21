@@ -3344,115 +3344,40 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         revealControls()
     }
 
-    /// The remote's click, or Enter on a hardware keyboard (the simulator).
-    private static func isSelectPress(_ press: UIPress) -> Bool {
-        press.type == .select
-            || press.key?.keyCode == .keyboardReturnOrEnter
-            || press.key?.keyCode == .keypadEnter
-    }
-
+    /// Who takes a press is `TVPressRouting`'s decision; this only carries it out.
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        // An alert is up over the player (« Quitter la séance ? », « La chaîne
-        // ne répond plus », « Lecture impossible »…). A presented controller's
-        // next responder is the controller that presented it, so a press the
-        // alert does not consume still bubbles here — the remote's arrows and
-        // Menu, a keyboard's Return. Stand down entirely, and pass it on:
-        // passed on, Menu reaches the alert's cancel action and a keyboard
-        // Return its focused button (both measured). Swallowed here, Return
-        // revealed the HUD behind « La chaîne ne répond plus » instead of
-        // pressing « Réessayer », and Menu ran the peel's bare-video branch,
-        // whose `dismiss` took the alert away without its action and left a
-        // black player (Apple TV simulator, 2026-11-28).
-        if leaveConfirmationAlert != nil || presentedViewController != nil {
+        let route = TVPressRouting.route(presses.map(TVPressRouting.Press.init), .init(
+            alertUp: leaveConfirmationAlert != nil || presentedViewController != nil,
+            overlayUp: endOfSeriesCard != nil || optionPanel != nil,
+            infoPanelUp: infoPanelVisible,
+            nextUpCardUp: nextUpCard.map { !$0.isHidden && $0.alpha > 0 } ?? false,
+            skipButtonFocused: skipButton.isFocused,
+            hudHidden: controlsContainer.alpha == 0,
+            isLive: isLive,
+            canReopenChannelStrip: offersChannelList && !channelStripVisible
+                && controlBar.arrangedSubviews.contains(where: { $0.isFocused && !$0.isHidden })
+        ))
+        switch route {
+        case .passOn:
             super.pressesBegan(presses, with: event)
-            return
-        }
-        // Menu (or keyboard Escape on the simulator) → peel one layer. Handled
-        // HERE too (not only via the recognizer): when the HUD is hidden no
-        // control is focused, so `pressesBegan` is the path that fires. Routing
-        // through the shared, debounced `handleMenu` guarantees "hidden + Menu →
-        // quit" and stops the press from reaching the wake path below.
-        if presses.contains(where: { $0.type == .menu || $0.key?.keyCode == .keyboardEscape }) {
+        case .menu:
             handleMenu()
-            return
-        }
-        // The end-of-series card owns the screen, and this guard must precede
-        // the play/pause branch below: that branch calls `revealControls()`,
-        // which raises the HUD to full alpha BEHIND the 0.75 scrim while
-        // `preferredFocusEnvironments` still answers with the card's Done
-        // button — a transport visible, dimmed and unreachable. It also made
-        // the NEXT Menu press see `alpha > 0` and merely hide the HUD, so
-        // leaving took two presses. Without the guard a left/right press would
-        // additionally seek an episode that has already ended.
-        if endOfSeriesCard != nil || optionPanel != nil {
-            super.pressesBegan(presses, with: event)
-            return
-        }
-        for press in presses {
-            if press.type == .playPause {
-                playPauseTapped()
-                revealControls()
-                return
-            }
-        }
-        // The info panel (or a visible next-up card over bare video) owns the
-        // focus engine — let presses flow to its buttons instead of treating
-        // them as "reveal the HUD".
-        if infoPanelVisible {
-            super.pressesBegan(presses, with: event)
-            return
-        }
-        // `alpha > 0` as well as `!isHidden`: `hide()` flips `isHidden` only in
-        // its animation completion, and the skip button asks for focus the
-        // instant the card starts fading — the model `alpha` is already 0 then.
-        if let card = nextUpCard, !card.isHidden, card.alpha > 0, controlsContainer.alpha == 0 {
-            super.pressesBegan(presses, with: event)
-            return
-        }
-        // Same for « Passer l'intro / le générique »: the one control that takes
-        // focus over bare video (`updateSkipButton` → `setNeedsFocusUpdate`), so
-        // a select there is aimed at IT. The wake branch below read it as
-        // play/pause and revealed the HUD, which hands focus to `tvScrub` before
-        // the button's `pressesEnded` — so the button never fired: the film
-        // paused under a HUD instead of skipping (reported on Apple TV
-        // 2026-09-18). Select only: left/right keep their ∓N s skip.
-        if skipButton.isFocused, controlsContainer.alpha == 0,
-           presses.contains(where: { Self.isSelectPress($0) }) {
-            super.pressesBegan(presses, with: event)
-            return
-        }
-        if controlsContainer.alpha == 0 {
-            // HUD hidden: a recognized press performs its action AND wakes the
-            // HUD — select/Enter toggles play/pause, left/right skip ∓N s, arrows
-            // up/down just reveal; on a channel up/down zap (HUD left hidden),
-            // left/right only reveal and select reveals the info bar.
-            // Unrecognized presses are ignored (see `hiddenHUDIntent`) so they
-            // can't reveal the HUD ahead of a Menu dismiss. `revealControls()`
-            // then moves focus into the HUD (`tvScrub` — a channel's too, its
-            // timeshift bar), so the NEXT press routes normally.
-            let live = isLive
-            guard let intent = presses.lazy.compactMap({ VLCStreamPresenter.hiddenHUDIntent(for: $0, isLive: live) }).first else {
-                return
-            }
+        case .playPause:
+            playPauseTapped()
+            revealControls()
+        case .hiddenHUD(let intent):
             performHiddenHUDIntent(intent)
-            return
-        }
-        // A channel's HUD with the strip closed (after a pick, a Down, Menu):
-        // Up from the control bar brings the strip back, on the current
-        // channel. Nothing is focusable above the bar on a channel, so the
-        // focus engine would do nothing. A film never comes here (its scrub
-        // bar is above the bar).
-        if isLive, offersChannelList, !channelStripVisible,
-           controlBar.arrangedSubviews.contains(where: { $0.isFocused && !$0.isHidden }),
-           presses.contains(where: { $0.type == .upArrow || $0.key?.keyCode == .keyboardUpArrow }) {
+        case .ignore:
+            break
+        case .reopenChannelStrip:
             showLiveChannels()
             setNeedsFocusUpdate()
             updateFocusIfNeeded()
             scheduleHideControls()
-            return
+        case .keepHUDAlive:
+            scheduleHideControls()
+            super.pressesBegan(presses, with: event)
         }
-        scheduleHideControls() // visible: any press keeps it alive
-        super.pressesBegan(presses, with: event)
     }
 
     /// Moving focus (the user is clearly interacting) keeps the HUD alive, and
