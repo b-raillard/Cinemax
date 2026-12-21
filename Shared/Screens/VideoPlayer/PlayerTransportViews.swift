@@ -579,6 +579,92 @@ private final class TVOptionRow: UIButton {
 #endif
 
 #if os(tvOS)
+/// The « you finished {series} » card: a scrim over the whole player, a dark
+/// blur card on it and one Done button. The presenter owns when it shows, the
+/// HUD it hides, the focus and Done's action; the card starts transparent for
+/// the presenter to fade in.
+final class TVEndOfSeriesCard: UIView {
+    let doneButton = UIButton(type: .system)
+
+    init(title: String, subtitle: String, doneTitle: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = UIColor.black.withAlphaComponent(0.75)
+        alpha = 0
+
+        let card = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.layer.cornerRadius = 20
+        card.clipsToBounds = true
+
+        let icon = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.tintColor = .systemGreen
+        icon.contentMode = .scaleAspectFit
+
+        let titleLabel = UILabel()
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = .systemFont(ofSize: 38, weight: .bold)
+        titleLabel.textColor = .white
+        titleLabel.textAlignment = .center
+        titleLabel.numberOfLines = 0
+        titleLabel.text = title
+
+        let subtitleLabel = UILabel()
+        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        subtitleLabel.font = .systemFont(ofSize: 24, weight: .regular)
+        subtitleLabel.textColor = UIColor.white.withAlphaComponent(0.75)
+        subtitleLabel.textAlignment = .center
+        subtitleLabel.numberOfLines = 0
+        subtitleLabel.text = subtitle
+
+        var doneCfg = UIButton.Configuration.filled()
+        doneCfg.cornerStyle = .capsule
+        doneCfg.baseBackgroundColor = .white
+        doneCfg.baseForegroundColor = .black
+        doneCfg.title = doneTitle
+        doneButton.configuration = doneCfg
+        doneButton.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = UIStackView(arrangedSubviews: [icon, titleLabel, subtitleLabel, doneButton])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 20
+        stack.setCustomSpacing(32, after: subtitleLabel)
+
+        card.contentView.addSubview(stack)
+        addSubview(card)
+
+        NSLayoutConstraint.activate([
+            card.centerXAnchor.constraint(equalTo: centerXAnchor),
+            card.centerYAnchor.constraint(equalTo: centerYAnchor),
+            card.widthAnchor.constraint(lessThanOrEqualToConstant: 900),
+
+            icon.widthAnchor.constraint(equalToConstant: 72),
+            icon.heightAnchor.constraint(equalToConstant: 72),
+
+            stack.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 56),
+            stack.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -56),
+            stack.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor, constant: 64),
+            stack.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -64)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not used") }
+
+    /// Adds the card on top of `host`, edge to edge.
+    func pin(to host: UIView) {
+        host.addSubview(self)
+        NSLayoutConstraint.activate([
+            topAnchor.constraint(equalTo: host.topAnchor),
+            bottomAnchor.constraint(equalTo: host.bottomAnchor),
+            leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            trailingAnchor.constraint(equalTo: host.trailingAnchor)
+        ])
+    }
+}
+
 /// What a press should DO while the tvOS HUD is hidden. Every case but a zap
 /// wakes the HUD; select/Enter also toggles play/pause and left/right also
 /// skip ∓N s, so a hidden-HUD remote/keyboard isn't dead. On a channel

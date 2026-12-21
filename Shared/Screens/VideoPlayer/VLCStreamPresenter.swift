@@ -540,8 +540,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private let tvScrub = TVScrubBar()
     /// The end-of-series card, while it is on screen. Non-nil is what makes it
     /// claim focus in `preferredFocusEnvironments`.
-    private var endOfSeriesCard: UIView?
-    private var endOfSeriesDoneButton: UIButton?
+    private var endOfSeriesCard: TVEndOfSeriesCard?
     /// The player's own option sheet — audio, subtitles, speed, the two delays.
     /// Replaces the system action sheet those five pickers used to raise; see
     /// `TVOptionPanel`.
@@ -4801,7 +4800,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // and its Done button is the only thing to reach. Tested on `window`
         // rather than on the field alone, so a future path that removes the
         // card without clearing the field cannot strand focus for good.
-        if let done = endOfSeriesDoneButton, done.window != nil { return [done] }
+        if let done = endOfSeriesCard?.doneButton, done.window != nil { return [done] }
         guard controlsContainer.alpha > 0 else { return [] }
         guard isLive else { return [tvScrub] }
         // A channel. Every reveal re-asks this (`showControls` →
@@ -8892,79 +8891,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Or its rows would outrank this card's Done button in the focus map.
         closeOptionPanelForMediaChange()
 
-        let scrim = UIView()
-        scrim.translatesAutoresizingMaskIntoConstraints = false
-        scrim.backgroundColor = UIColor.black.withAlphaComponent(0.75)
-        scrim.alpha = 0
-
-        let card = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
-        card.translatesAutoresizingMaskIntoConstraints = false
-        card.layer.cornerRadius = 20
-        card.clipsToBounds = true
-
-        let icon = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.tintColor = .systemGreen
-        icon.contentMode = .scaleAspectFit
-
-        let title = UILabel()
-        title.translatesAutoresizingMaskIntoConstraints = false
-        title.font = .systemFont(ofSize: 38, weight: .bold)
-        title.textColor = .white
-        title.textAlignment = .center
-        title.numberOfLines = 0
-        title.text = String(format: loc.localized("player.finishedSeries.title"), seriesName)
-
-        let subtitle = UILabel()
-        subtitle.translatesAutoresizingMaskIntoConstraints = false
-        subtitle.font = .systemFont(ofSize: 24, weight: .regular)
-        subtitle.textColor = UIColor.white.withAlphaComponent(0.75)
-        subtitle.textAlignment = .center
-        subtitle.numberOfLines = 0
-        subtitle.text = loc.localized("player.finishedSeries.subtitle")
-
-        var doneCfg = UIButton.Configuration.filled()
-        doneCfg.cornerStyle = .capsule
-        doneCfg.baseBackgroundColor = .white
-        doneCfg.baseForegroundColor = .black
-        doneCfg.title = loc.localized("player.finishedSeries.done")
-        let done = UIButton(type: .system)
-        done.configuration = doneCfg
-        done.translatesAutoresizingMaskIntoConstraints = false
-        done.addTarget(self, action: #selector(endOfSeriesDoneTapped), for: .primaryActionTriggered)
-
-        let stack = UIStackView(arrangedSubviews: [icon, title, subtitle, done])
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .vertical
-        stack.alignment = .center
-        stack.spacing = 20
-        stack.setCustomSpacing(32, after: subtitle)
-
-        card.contentView.addSubview(stack)
-        scrim.addSubview(card)
-        view.addSubview(scrim)
-
-        endOfSeriesCard = scrim
-        endOfSeriesDoneButton = done
-
-        NSLayoutConstraint.activate([
-            scrim.topAnchor.constraint(equalTo: view.topAnchor),
-            scrim.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            scrim.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrim.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-
-            card.centerXAnchor.constraint(equalTo: scrim.centerXAnchor),
-            card.centerYAnchor.constraint(equalTo: scrim.centerYAnchor),
-            card.widthAnchor.constraint(lessThanOrEqualToConstant: 900),
-
-            icon.widthAnchor.constraint(equalToConstant: 72),
-            icon.heightAnchor.constraint(equalToConstant: 72),
-
-            stack.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 56),
-            stack.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -56),
-            stack.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor, constant: 64),
-            stack.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -64)
-        ])
+        let card = TVEndOfSeriesCard(
+            title: String(format: loc.localized("player.finishedSeries.title"), seriesName),
+            subtitle: loc.localized("player.finishedSeries.subtitle"),
+            doneTitle: loc.localized("player.finishedSeries.done")
+        )
+        card.doneButton.addTarget(self, action: #selector(endOfSeriesDoneTapped), for: .primaryActionTriggered)
+        card.pin(to: view)
+        endOfSeriesCard = card
 
         // The card owns the screen from here: hide the HUD so the transport
         // can neither be seen behind the scrim nor claim focus from it.
@@ -8972,7 +8906,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         hideControlsImmediately()
         setNeedsFocusUpdate()
         updateFocusIfNeeded()
-        UIView.animate(withDuration: 0.25) { scrim.alpha = 1 }
+        UIView.animate(withDuration: 0.25) { card.alpha = 1 }
     }
 
     @objc private func endOfSeriesDoneTapped() {
