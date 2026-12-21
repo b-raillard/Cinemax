@@ -555,6 +555,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// `TVOptionPanel`.
     private var optionPanel: TVOptionPanel?
     private var optionPanelScrim: UIView?
+    /// The control focused when the panel came up: `endPicker` hands the
+    /// focus back to it, then forgets it.
+    private weak var optionPanelOpener: UIView?
     /// The actions behind the visible rows, index-aligned with them.
     private var optionPanelActions: [() -> Void] = []
     /// Bumped by every render. A row's action that re-renders the panel — the
@@ -4858,6 +4861,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // the panel would come up while focus went back to the button that
         // opened it, behind the scrim.
         if let row = optionPanel?.preferredRow, row.window != nil { return [row] }
+        // The panel just closed: back to the button that opened it, not to
+        // the scrub bar, where the next Left seeks and the next click pauses.
+        if let opener = optionPanelOpener, opener.window != nil, !opener.isHidden { return [opener] }
         if infoPanelVisible { return [infoPanelStack] }
         if let card = nextUpCard, !card.isHidden, card.alpha > 0, controlsContainer.alpha == 0 {
             return [card.playButton]
@@ -4906,6 +4912,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Left press from a panel row handed it focus and seeked the film with
         // the picker still open. Interaction off is what actually removes a
         // subtree from the focus map; `endPicker` puts both back.
+        // The opener is read first (interaction off moves the focus), and not
+        // on a re-render, when the focus is on a row.
+        if optionPanel == nil {
+            optionPanelOpener = UIFocusSystem.focusSystem(for: view)?.focusedItem as? UIView
+        }
         controlsContainer.isUserInteractionEnabled = false
         infoPanel.isUserInteractionEnabled = false
         #else
@@ -5024,6 +5035,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         pickerPresented = false
         #if os(tvOS)
         dismissOptionPanel()
+        defer { optionPanelOpener = nil } // once the focus update below has read it
         // Hand the layers behind the panel back to the focus engine.
         controlsContainer.isUserInteractionEnabled = controlsVisible
         infoPanel.isUserInteractionEnabled = true
