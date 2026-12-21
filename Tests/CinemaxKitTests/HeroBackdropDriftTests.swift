@@ -91,6 +91,69 @@ struct HeroTextToneTests {
 }
 
 #if os(tvOS)
+/// The Apple TV's Home hero (owner's choice « B » / « Clair 1 », 2026-12-21).
+@Suite("tvOS Home hero")
+struct HomeTVHeroTests {
+    @Test("dark mode is always shaded; in light mode only a dark image is, on the text's side")
+    func shade() {
+        #expect(HomeHeroShade.resolve(isLight: false, tone: .onDark) == .cinema)
+        #expect(HomeHeroShade.resolve(isLight: false, tone: .standard) == .cinema)
+        #expect(HomeHeroShade.resolve(isLight: true, tone: .onDark) == .side)
+        #expect(HomeHeroShade.resolve(isLight: true, tone: .standard) == .none)
+    }
+
+    @Test("the synopsis gives way before the title shrinks, and only the smallest title may be cut")
+    func fitOrder() {
+        let all = HomeHeroFit.candidates(hasOverview: true)
+        #expect(all.count == HomeHeroFit.titleScales.count * 2)
+        #expect(all[0] == HomeHeroFit(titleScale: 1, showsOverview: true, titleLineLimit: nil))
+        #expect(all[1] == HomeHeroFit(titleScale: 1, showsOverview: false, titleLineLimit: nil))
+        #expect(all.map(\.titleScale) == all.map(\.titleScale).sorted(by: >))
+        #expect(all.last == HomeHeroFit(titleScale: 0.5, showsOverview: false, titleLineLimit: 2))
+        #expect(all.filter { $0.titleLineLimit != nil }.allSatisfy { $0.titleScale == 0.5 })
+        #expect(HomeHeroFit.candidates(hasOverview: false).allSatisfy { !$0.showsOverview })
+    }
+
+    @Test("the hero leaves the first row whole, and never grows past its size nor under its floor")
+    func height() {
+        #expect(HomeHeroGeometry.heroHeight(firstRow: .wide, textScale: 1) == CinemaTVLayout.homeHeroHeight)
+        #expect(HomeHeroGeometry.heroHeight(firstRow: .wide, textScale: 0.8) == CinemaTVLayout.homeHeroHeight)
+        let posters = HomeHeroGeometry.heroHeight(firstRow: .poster, textScale: 1)
+        #expect(posters < HomeHeroGeometry.heroHeight(firstRow: .live, textScale: 1))
+        #expect(posters > CinemaTVLayout.homeHeroMinHeight)
+        #expect(HomeHeroGeometry.heroHeight(firstRow: .wide, textScale: 1.4) < CinemaTVLayout.homeHeroHeight)
+        #expect(HomeHeroGeometry.heroHeight(firstRow: .poster, textScale: 1.4) == CinemaTVLayout.homeHeroMinHeight)
+    }
+
+    @Test("the measured part of a 16:9 image is the one under the text and buttons")
+    func sampleOnScreen() throws {
+        let height = CinemaTVLayout.homeHeroHeight
+        let rect = try #require(HomeHeroGeometry.sampleRect(imageSize: CGSize(width: 3840, height: 2160), heroHeight: height))
+        let top = HomeHeroGeometry.lightTop(heroHeight: height)
+        // Back to the screen, where the light window shows the image `top` lower.
+        #expect(abs(rect.minX * 1920 - 192) < 0.01)
+        #expect(abs(rect.width * 1920 - CinemaTVLayout.homeHeroTextMaxWidth) < 0.01)
+        #expect(abs(rect.minY * 1080 - top - CinemaTVLayout.tabBarInset) < 0.01)
+        #expect(abs(rect.maxY * 1080 - top - (HomeHeroGeometry.lightHeight(heroHeight: height)
+                                              - CinemaTVLayout.homeHeroButtonsBottom)) < 0.01)
+    }
+
+    @Test("an image of another shape is measured where the centred fill puts it, always inside itself")
+    func sampleOtherShapes() throws {
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        for size in [CGSize(width: 1000, height: 1000), CGSize(width: 3000, height: 1000), CGSize(width: 320, height: 180)] {
+            for height in [CinemaTVLayout.homeHeroMinHeight, CinemaTVLayout.homeHeroHeight] {
+                #expect(unit.contains(try #require(HomeHeroGeometry.sampleRect(imageSize: size, heroHeight: height))))
+            }
+        }
+        // A square one overflows 420 pt above and below the screen.
+        let square = try #require(HomeHeroGeometry.sampleRect(imageSize: CGSize(width: 1000, height: 1000), heroHeight: 476))
+        let top = HomeHeroGeometry.lightTop(heroHeight: 476)
+        #expect(abs(square.minY - (420 + top + CinemaTVLayout.tabBarInset) / 1920) < 0.0001)
+        #expect(HomeHeroGeometry.sampleRect(imageSize: .zero, heroHeight: 476) == nil)
+    }
+}
+
 /// The tvOS hero drift runs as a Core Animation animation on the backdrop's
 /// image layer (render server), no longer as a SwiftUI `.repeatForever`
 /// ticked on the main thread — see `HeroDrift`.

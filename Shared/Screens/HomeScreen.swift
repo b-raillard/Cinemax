@@ -498,7 +498,8 @@ struct HomeScreen: View {
             rows: [.wide, .poster],
             posterCardWidth: posterCardWidth,
             wideCardWidth: wideCardWidth,
-            horizontalPadding: skeletonPadding
+            horizontalPadding: skeletonPadding,
+            fullScreenHero: fillsScreenWithHero
         )
     }
 
@@ -716,6 +717,10 @@ struct HomeScreen: View {
 
                     Spacer(minLength: 80)
                 }
+                #if os(tvOS)
+                .homeHeroStage(url: viewModel.heroItem.flatMap(heroBackdropURL),
+                               hasHero: viewModel.heroItem != nil, heroHeight: heroHeight)
+                #endif
             }
             #if os(iOS)
             .refreshable {
@@ -1014,9 +1019,14 @@ struct HomeScreen: View {
 
     /// Layout-bound — see `CinemaDynamicType`.
     private func heroSection(_ item: BaseItemDto) -> some View {
+        #if os(tvOS)
+        tvHeroContent(item).layoutBoundDynamicType()
+        #else
         heroSectionContent(item).layoutBoundDynamicType()
+        #endif
     }
 
+    #if os(iOS)
     @ViewBuilder
     private func heroSectionContent(_ item: BaseItemDto) -> some View {
         // `Color.clear` sizing driver pinned to `heroHeight`, with backdrop, gradient,
@@ -1027,9 +1037,6 @@ struct HomeScreen: View {
         // action buttons off-screen.
         Color.clear
             .frame(maxWidth: .infinity)
-            #if os(tvOS)
-            .frame(height: heroHeight)
-            #else
             // iPad hardening: in a short window (Stage Manager, Split View
             // landscape) a fixed 500pt hero can swallow the whole viewport.
             // Clamp to ~60% of the scroll viewport's height; full-screen
@@ -1037,7 +1044,6 @@ struct HomeScreen: View {
             .containerRelativeFrame(.vertical) { length, _ in
                 min(heroHeight, length * 0.62)
             }
-            #endif
             .overlay {
                 Group {
                     if let url = heroBackdropURL(item) {
@@ -1055,11 +1061,7 @@ struct HomeScreen: View {
                 VStack(alignment: .leading, spacing: heroPadding > 60 ? 16 : 10) {
                     let elsewhere = elsewhereEntry(for: item)
                     if let elsewhere {
-                        #if os(tvOS)
-                        elsewherePill(elsewhere, scale: 1.6)
-                        #else
                         elsewherePill(elsewhere)
-                        #endif
                     }
                     HStack(spacing: 8) {
                         if let rating = item.officialRating {
@@ -1083,122 +1085,7 @@ struct HomeScreen: View {
                             .lineLimit(1)
                     }
 
-                    #if os(tvOS)
-                    if let overview = item.overview {
-                        Text(overview)
-                            .font(.system(size: overviewFontSize))
-                            .foregroundStyle(CinemaColor.onSurfaceVariant)
-                            .lineLimit(3)
-                            .frame(maxWidth: maxOverviewWidth, alignment: .leading)
-                    }
-                    #endif
-
-                    HStack(spacing: 12) {
-                        if let id = item.id {
-                            let heroNav = viewModel.resumeNavigation[id]
-                            // Through the resolver, not a local expression: it is
-                            // the SSOT of what counts as a resume, and this card's
-                            // context menu reads the same rule for its Resume /
-                            // Play label.
-                            // « Reprendre ici »: from where the other device is.
-                            let heroStart = elsewhere?.startSeconds ?? CardPlayTargetResolver.resumeSeconds(
-                                positionTicks: item.userData?.playbackPositionTicks ?? 0
-                            )
-                            // « Andor, saison 1, épisode 2, … », like the cards.
-                            let spokenTitle = item.spokenCardLabel(localize: loc.localized)
-                            let playTitle = elsewhere == nil ? loc.localized("action.play") : loc.localized("elsewhere.resumeHere")
-                            PlayLink(
-                                itemId: id, title: item.name ?? "",
-                                startTime: heroStart,
-                                previousEpisode: heroNav?.previous, nextEpisode: heroNav?.next,
-                                episodeNavigator: heroNav?.navigator,
-                                onStart: elsewhere.map { entry in { startHandOff(entry) } },
-                                startTimeAtOpen: elsewhere.map { entry in { entry.startSeconds(at: Date()) } }
-                            ) {
-                                HStack(spacing: CinemaSpacing.spacing2) {
-                                    Text(playTitle)
-                                        .font(.system(size: heroButtonFontSize, weight: .bold))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.8)
-                                    Image(systemName: "play.fill")
-                                        .font(.system(size: heroButtonFontSize - 2, weight: .bold))
-                                }
-                                .foregroundStyle(themeManager.onAccentContainer)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, heroPadding > 60 ? CinemaSpacing.spacing4 : CinemaSpacing.spacing2)
-                                .padding(.horizontal, CinemaSpacing.spacing4)
-                                #if os(iOS)
-                                .background(themeManager.accentContainer)
-                                .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
-                                #endif
-                            }
-                            #if os(tvOS)
-                            .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .accent))
-                            .focused($heroPlayFocused)
-                            #else
-                            .buttonStyle(.plain)
-                            #endif
-                            // « Reprendre ici » is wider than « Lecture »:
-                            // it takes its own width instead of the fixed one.
-                            .frame(width: elsewhere == nil ? playButtonWidth : nil)
-                            .fixedSize(horizontal: elsewhere != nil, vertical: false)
-                            .accessibilityLabel(elsewhere == nil
-                                ? String(format: loc.localized("accessibility.playItem"), spokenTitle)
-                                : "\(playTitle), \(spokenTitle)")
-
-                            NavigationLink {
-                                DeferredView {
-                                    MediaDetailScreen(itemId: id, itemType: item.type ?? .movie)
-                                }
-                            } label: {
-                                // « Plus d'infos », or the ⓘ alone when it does
-                                // not fit (« Reprendre ici » at 130 % text) —
-                                // a truncated « Plus… » said nothing (user,
-                                // 2026-10-27). The link keeps its label.
-                                ViewThatFits(in: .horizontal) {
-                                    HStack(spacing: CinemaSpacing.spacing2) {
-                                        Text(loc.localized("action.moreInfo"))
-                                            .font(.system(size: heroButtonFontSize, weight: .bold))
-                                            .lineLimit(1)
-                                        Image(systemName: "info.circle")
-                                            .font(.system(size: heroButtonFontSize - 2, weight: .bold))
-                                    }
-                                    Image(systemName: "info.circle")
-                                        .font(.system(size: heroButtonFontSize, weight: .bold))
-                                }
-                                .foregroundStyle(CinemaColor.onSurface)
-                                .padding(.vertical, heroPadding > 60 ? CinemaSpacing.spacing4 : CinemaSpacing.spacing2)
-                                .padding(.horizontal, CinemaSpacing.spacing4)
-                                #if os(iOS)
-                                .heroSecondaryButtonBackground()
-                                #endif
-                            }
-                            #if os(tvOS)
-                            .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
-                            .fixedSize()
-                            #else
-                            .buttonStyle(.plain)
-                            // Next to « Reprendre ici » at 130 % text, a fixed
-                            // width ran off the right edge (recette
-                            // 2026-10-26, FIC-14-A1): the label gives way.
-                            .fixedSize(horizontal: false, vertical: true)
-                            #endif
-                            .accessibilityLabel(String(format: loc.localized("accessibility.moreInfoAbout"), spokenTitle))
-                        }
-                    }
-                    #if os(tvOS)
-                    // Discrete focus section so up-presses from Play / More Info
-                    // can escape the bottom-aligned overlay and reach the tab
-                    // bar instead of getting trapped inside the hero bounds.
-                    // Entering it (Down from the tab bar) lands on the main
-                    // button, whichever button sits under the focused tab.
-                    // Full width, so Up from ANY « Reprendre » card reaches it:
-                    // only the first card sat under the buttons, the others'
-                    // beam found nothing and Up did nothing (user, 2026-10-25).
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .defaultFocus($heroPlayFocused, true, priority: .userInitiated)
-                    .focusSection()
-                    #endif
+                    heroButtons(item, elsewhere: elsewhere)
                 }
                 .padding(.horizontal, heroPadding)
                 .padding(.bottom, heroPadding + CinemaSpacing.spacing6)
@@ -1208,6 +1095,182 @@ struct HomeScreen: View {
                 .clipped()
                 .heroAdaptiveText(backdropURL: heroBackdropURL(item))
             }
+    }
+    #endif
+
+    #if os(tvOS)
+    /// The Apple TV hero: only its text and buttons, on `homeHeroHeight` points
+    /// — the backdrop fills the whole screen from BEHIND the page's rows
+    /// (`homeHeroStage`, on the scroll content). The buttons hold the foot;
+    /// what stands above them gives way when it does not fit (`HomeHeroFit`).
+    private func tvHeroContent(_ item: BaseItemDto) -> some View {
+        let elsewhere = elsewhereEntry(for: item)
+        return VStack(alignment: .leading, spacing: CinemaTVLayout.homeHeroButtonsGap) {
+            ViewThatFits(in: .vertical) {
+                ForEach(HomeHeroFit.candidates(hasOverview: item.overview?.isEmpty == false), id: \.self) { fit in
+                    tvHeroText(item, elsewhere: elsewhere, fit: fit)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .homeHeroTextShadow()
+
+            heroButtons(item, elsewhere: elsewhere)
+                // Discrete focus section so up-presses from Play / More Info
+                // can escape the bottom-aligned overlay and reach the tab
+                // bar instead of getting trapped inside the hero bounds.
+                // Entering it (Down from the tab bar) lands on the main
+                // button, whichever button sits under the focused tab.
+                // Full width, so Up from ANY « Reprendre » card reaches it:
+                // only the first card sat under the buttons, the others'
+                // beam found nothing and Up did nothing (user, 2026-10-25).
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .defaultFocus($heroPlayFocused, true, priority: .userInitiated)
+                .focusSection()
+        }
+        .padding(.horizontal, heroPadding)
+        .padding(.bottom, CinemaTVLayout.homeHeroButtonsBottom)
+        .frame(height: heroHeight)
+        .homeHeroTone()
+    }
+
+    private func tvHeroText(_ item: BaseItemDto, elsewhere: ElsewherePlayback?, fit: HomeHeroFit) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let elsewhere {
+                elsewherePill(elsewhere, scale: 1.6, onHero: true)
+                    .padding(.bottom, CinemaSpacing.spacing2)
+            }
+            HStack(spacing: CinemaSpacing.spacing2) {
+                if let rating = item.officialRating {
+                    RatingBadge(rating: rating, heroFontSize: metadataFontSize * 0.85)
+                }
+                metadataText(for: item).lineLimit(1)
+            }
+            .heroMetaStyle()
+
+            Text(item.heroTitle)
+                .heroTitleStyle(size: heroTitleSize * fit.titleScale, uppercase: true)
+                .foregroundStyle(CinemaColor.onSurface)
+                .lineLimit(fit.titleLineLimit)
+                .padding(.top, CinemaSpacing.spacing1)
+
+            if let elsewhere {
+                Text(elsewhereStateLine(elsewhere))
+                    .font(.system(size: heroButtonFontSize, weight: .semibold))
+                    .homeHeroAccent(themeManager.accent)
+                    .lineLimit(1)
+                    .padding(.top, CinemaSpacing.spacing1)
+            }
+
+            if fit.showsOverview, let overview = item.overview {
+                Text(overview)
+                    .font(.system(size: overviewFontSize))
+                    .foregroundStyle(CinemaColor.onSurface.opacity(0.85))
+                    .lineLimit(2)
+                    .frame(maxWidth: CinemaTVLayout.homeHeroOverviewMaxWidth, alignment: .leading)
+                    .padding(.top, CinemaSpacing.spacing3)
+            }
+        }
+        .frame(maxWidth: CinemaTVLayout.homeHeroTextMaxWidth, alignment: .leading)
+    }
+    #endif
+
+    /// « Lecture » / « Reprendre ici » and « Plus d'infos ».
+    private func heroButtons(_ item: BaseItemDto, elsewhere: ElsewherePlayback?) -> some View {
+        HStack(spacing: 12) {
+            if let id = item.id {
+                let heroNav = viewModel.resumeNavigation[id]
+                // Through the resolver, not a local expression: it is
+                // the SSOT of what counts as a resume, and this card's
+                // context menu reads the same rule for its Resume /
+                // Play label.
+                // « Reprendre ici »: from where the other device is.
+                let heroStart = elsewhere?.startSeconds ?? CardPlayTargetResolver.resumeSeconds(
+                    positionTicks: item.userData?.playbackPositionTicks ?? 0
+                )
+                // « Andor, saison 1, épisode 2, … », like the cards.
+                let spokenTitle = item.spokenCardLabel(localize: loc.localized)
+                let playTitle = elsewhere == nil ? loc.localized("action.play") : loc.localized("elsewhere.resumeHere")
+                PlayLink(
+                    itemId: id, title: item.name ?? "",
+                    startTime: heroStart,
+                    previousEpisode: heroNav?.previous, nextEpisode: heroNav?.next,
+                    episodeNavigator: heroNav?.navigator,
+                    onStart: elsewhere.map { entry in { startHandOff(entry) } },
+                    startTimeAtOpen: elsewhere.map { entry in { entry.startSeconds(at: Date()) } }
+                ) {
+                    HStack(spacing: CinemaSpacing.spacing2) {
+                        Text(playTitle)
+                            .font(.system(size: heroButtonFontSize, weight: .bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Image(systemName: "play.fill")
+                            .font(.system(size: heroButtonFontSize - 2, weight: .bold))
+                    }
+                    .foregroundStyle(themeManager.onAccentContainer)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, heroPadding > 60 ? CinemaSpacing.spacing4 : CinemaSpacing.spacing2)
+                    .padding(.horizontal, CinemaSpacing.spacing4)
+                    #if os(iOS)
+                    .background(themeManager.accentContainer)
+                    .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
+                    #endif
+                }
+                #if os(tvOS)
+                .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .accent))
+                .focused($heroPlayFocused)
+                #else
+                .buttonStyle(.plain)
+                #endif
+                // « Reprendre ici » is wider than « Lecture »:
+                // it takes its own width instead of the fixed one.
+                .frame(width: elsewhere == nil ? playButtonWidth : nil)
+                .fixedSize(horizontal: elsewhere != nil, vertical: false)
+                .accessibilityLabel(elsewhere == nil
+                    ? String(format: loc.localized("accessibility.playItem"), spokenTitle)
+                    : "\(playTitle), \(spokenTitle)")
+
+                NavigationLink {
+                    DeferredView {
+                        MediaDetailScreen(itemId: id, itemType: item.type ?? .movie)
+                    }
+                } label: {
+                    // « Plus d'infos », or the ⓘ alone when it does
+                    // not fit (« Reprendre ici » at 130 % text) —
+                    // a truncated « Plus… » said nothing (user,
+                    // 2026-10-27). The link keeps its label.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: CinemaSpacing.spacing2) {
+                            Text(loc.localized("action.moreInfo"))
+                                .font(.system(size: heroButtonFontSize, weight: .bold))
+                                .lineLimit(1)
+                            Image(systemName: "info.circle")
+                                .font(.system(size: heroButtonFontSize - 2, weight: .bold))
+                        }
+                        Image(systemName: "info.circle")
+                            .font(.system(size: heroButtonFontSize, weight: .bold))
+                    }
+                    .foregroundStyle(CinemaColor.onSurface)
+                    .padding(.vertical, heroPadding > 60 ? CinemaSpacing.spacing4 : CinemaSpacing.spacing2)
+                    .padding(.horizontal, CinemaSpacing.spacing4)
+                    #if os(iOS)
+                    .heroSecondaryButtonBackground()
+                    #else
+                    .heroSecondaryButtonEdge()
+                    #endif
+                }
+                #if os(tvOS)
+                .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
+                .fixedSize()
+                #else
+                .buttonStyle(.plain)
+                // Next to « Reprendre ici » at 130 % text, a fixed
+                // width ran off the right edge (recette
+                // 2026-10-26, FIC-14-A1): the label gives way.
+                .fixedSize(horizontal: false, vertical: true)
+                #endif
+                .accessibilityLabel(String(format: loc.localized("accessibility.moreInfoAbout"), spokenTitle))
+            }
+        }
     }
 
     /// The hero's backdrop, or nil for the fallback — the one URL both the
@@ -1605,7 +1668,9 @@ struct HomeScreen: View {
 
     /// « SUR APPLE TV » — same chrome as the « En direct » pill, in the accent.
     /// `scale` enlarges it on the Apple TV hero, where the card size read tiny.
-    private func elsewherePill(_ entry: ElsewherePlayback, scale: CGFloat = 1) -> some View {
+    /// `onHero`: a plain fill instead of the material (a live blur over the
+    /// drifting full-screen backdrop), and the hero's own accent rule.
+    private func elsewherePill(_ entry: ElsewherePlayback, scale: CGFloat = 1, onHero: Bool = false) -> some View {
         HStack(spacing: CinemaSpacing.spacing1) {
             Image(systemName: entry.isPaused ? "pause.fill" : "play.fill")
                 .font(.system(size: CinemaScale.pt(8) * scale, weight: .bold))
@@ -1614,10 +1679,14 @@ struct HomeScreen: View {
                 .tracking(0.5)
                 .lineLimit(1)
         }
+        #if os(tvOS)
+        .homeHeroAccent(themeManager.accent, onHero: onHero)
+        #else
         .foregroundStyle(themeManager.accent)
+        #endif
         .padding(.horizontal, 6 * scale)
         .padding(.vertical, 3 * scale)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(onHero ? AnyShapeStyle(CinemaColor.surfaceContainerHigh) : AnyShapeStyle(.ultraThinMaterial), in: Capsule())
         .accessibilityHidden(true)
     }
 
@@ -2041,11 +2110,31 @@ struct HomeScreen: View {
 
     private var heroHeight: CGFloat {
         #if os(tvOS)
-        CinemaTVLayout.heroHeight
+        HomeHeroGeometry.heroHeight(firstRow: firstRow, textScale: themeManager.uiScale)
         #else
         AdaptiveLayout.heroHeight(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
         #endif
     }
+
+    private var fillsScreenWithHero: Bool {
+        #if os(tvOS)
+        true
+        #else
+        false
+        #endif
+    }
+
+    #if os(tvOS)
+    /// The row under the hero, in the order `content` draws them; wide cards
+    /// while nothing is known yet, like the skeleton.
+    private var firstRow: HomeFirstRow {
+        if showWatchingNow, !viewModel.liveEntries.isEmpty { return .live }
+        if isHomeEmpty || (showContinueWatching && !viewModel.resumeItems.isEmpty) { return .wide }
+        if seasonRow != nil, !viewModel.seasonRowItems.isEmpty { return .poster }
+        if seasonRequestRow != nil, !seasonRequests.titles(for: seerr?.snapshot()).isEmpty { return .poster }
+        return showNextUp && !viewModel.nextUpItems.isEmpty ? .wide : .poster
+    }
+    #endif
 
     private var heroTitleSize: CGFloat {
         #if os(tvOS)
@@ -2084,14 +2173,6 @@ struct HomeScreen: View {
         #endif
     }
 
-    private var maxOverviewWidth: CGFloat {
-        #if os(tvOS)
-        CinemaTVLayout.heroOverviewMaxWidth
-        #else
-        300
-        #endif
-    }
-
     private var playButtonWidth: CGFloat {
         #if os(tvOS)
         CinemaTVLayout.heroPlayButtonWidth
@@ -2118,7 +2199,7 @@ struct HomeScreen: View {
 
     private var metadataFontSize: CGFloat {
         #if os(tvOS)
-        16
+        CinemaScale.pt(20)
         #else
         13
         #endif

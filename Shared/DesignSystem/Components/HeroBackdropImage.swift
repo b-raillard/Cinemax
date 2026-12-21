@@ -96,7 +96,7 @@ enum HeroBackdropShade: Equatable {
 /// owner's choice among four (recette 2026-11-15: edge / thicker glass + white
 /// rim / white pill / dark glass); the one documented exception to « no 1px
 /// borders » besides the dashed missing-title outline. Dark mode is unchanged.
-private struct HeroSecondaryButtonBackground: ViewModifier {
+struct HeroSecondaryButtonBackground: ViewModifier {
     nonisolated static let lightEdgeOpacity: Double = 0.35
 
     @Environment(\.colorScheme) private var colorScheme

@@ -86,10 +86,16 @@ enum HeroTextTone: Equatable, Sendable {
     /// Nuke serves it from its caches — and resolves the tone. Nil when the
     /// image cannot be had or measured.
     nonisolated static func measure(url: URL, heroSize: CGSize) async -> Self? {
+        await measure(url: url) { sampleRect(imageSize: $0, heroSize: heroSize) }
+    }
+
+    /// `sample`: the part of the source image (its size in, a unit rectangle
+    /// out) that lies under the text — the Apple TV's Home hero has its own.
+    nonisolated static func measure(url: URL, sample: @Sendable (CGSize) -> CGRect?) async -> Self? {
         guard let image = try? await ImagePipeline.shared.image(for: ImageRequest(url: url)),
               let cgImage = image.cgImage else { return nil }
         let size = CGSize(width: cgImage.width, height: cgImage.height)
-        guard let unit = sampleRect(imageSize: size, heroSize: heroSize) else { return nil }
+        guard let unit = sample(size) else { return nil }
         // Core Image's origin is bottom-left.
         let extent = CGRect(
             x: unit.minX * size.width,

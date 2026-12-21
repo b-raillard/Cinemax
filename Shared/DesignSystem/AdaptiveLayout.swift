@@ -158,8 +158,34 @@ enum CinemaTVLayout {
 
     // MARK: Heroes
 
-    /// Full-bleed hero on Home and the library browse layout.
+    /// Full-bleed hero of the library browse layout and the TV tab. Home has
+    /// its own, `homeHeroHeight`.
     static let heroHeight: CGFloat = 820
+
+    /// The canvas: tvOS always lays out 1920 × 1080 points.
+    static let screenSize = CGSize(width: 1920, height: 1080)
+    /// What the top tab bar takes above every tab's scroll content (constant,
+    /// see the pill RULE in docs/rules/home.md).
+    static let tabBarInset: CGFloat = 157
+
+    /// The tab's content column, inside the overscan margins.
+    static let contentWidth: CGFloat = 1760
+
+    /// Home's hero (owner's choice « B », 2026-12-21) at its tallest: its text
+    /// and buttons take only this much, so the WHOLE first row shows below it
+    /// on opening — `HomeHeroGeometry.heroHeight` shrinks it for a taller row.
+    /// Its backdrop is not bound to it: the image fills the screen.
+    static let homeHeroHeight: CGFloat = 476
+    static let homeHeroMinHeight: CGFloat = 360
+    /// Where the first row ends at the lowest.
+    static let homeFirstRowBottom: CGFloat = 1076
+    /// Foot of the hero to the buttons, and the buttons to the text above.
+    static let homeHeroButtonsBottom: CGFloat = 76
+    static let homeHeroButtonsGap: CGFloat = 26
+    /// The text stays on the shaded side of the image (the shade is gone at
+    /// two thirds of the width).
+    static let homeHeroTextMaxWidth: CGFloat = 1000
+    static let homeHeroOverviewMaxWidth: CGFloat = 760
     /// The detail fiche's backdrop — shorter, because the fiche's own content
     /// starts immediately below it.
     static let detailBackdropHeight: CGFloat = 760

@@ -105,6 +105,10 @@ struct MediaPageSkeleton: View {
     let posterCardWidth: CGFloat
     let wideCardWidth: CGFloat
     let horizontalPadding: CGFloat
+    /// tvOS Home: the hero's block fills the screen like the backdrop it
+    /// stands for (`HomeHeroBackdropFrame`), over rows laid out like
+    /// `ContentRow`'s.
+    var fullScreenHero = false
 
     @Environment(\.motionEffectsEnabled) private var motionEffects
 
@@ -130,9 +134,13 @@ struct MediaPageSkeleton: View {
     @ViewBuilder
     private var content: some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing6) {
-            SkeletonBlock(cornerRadius: 0)
-                .frame(maxWidth: .infinity)
-                .frame(height: heroHeight)
+            if fullScreenHero {
+                Color.clear.frame(height: heroHeight)
+            } else {
+                SkeletonBlock(cornerRadius: 0)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: heroHeight)
+            }
 
             ForEach(Array(rows.enumerated()), id: \.offset) { _, kind in
                 rowSkeleton(kind)
@@ -149,7 +157,13 @@ struct MediaPageSkeleton: View {
         // boughs) off-screen — and they slid back in from the sides when the
         // skeleton left (owner's recording, 2026-11-20).
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-        .clipped()
+        // Home on tvOS: the rows run to the screen's edges, like the real ones.
+        .clipShape(Rectangle().inset(by: fullScreenHero ? -CinemaSpacing.spacing20 : 0))
+        #if os(tvOS)
+        .background(alignment: .top) {
+            if fullScreenHero { HomeHeroSkeletonBackdrop(heroHeight: heroHeight) }
+        }
+        #endif
     }
 
     @ViewBuilder
@@ -158,6 +172,9 @@ struct MediaPageSkeleton: View {
             // Row title placeholder.
             SkeletonBlock(cornerRadius: CinemaRadius.small)
                 .frame(width: 160, height: CinemaScale.pt(18))
+                // The height `ContentRow`'s title takes there, so that the
+                // cards land where their placeholders were.
+                .frame(height: fullScreenHero ? CinemaScale.pt(38) : nil)
                 .padding(.horizontal, horizontalPadding)
 
             HStack(alignment: .top, spacing: CinemaSpacing.spacing3) {
@@ -179,6 +196,7 @@ struct MediaPageSkeleton: View {
                 }
             }
             .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, fullScreenHero ? CinemaSpacing.spacing2 : 0)
         }
     }
 }

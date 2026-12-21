@@ -16,6 +16,9 @@ struct BackdropFallbackView: View {
     @Environment(\.seasonID) private var seasonID
 
     var showsGlyph = true
+    /// Where the glyph's centre sits — moved to the right on the Apple TV's
+    /// full-screen Home hero, whose text would run over it.
+    var glyphCenter = UnitPoint(x: 0.5, y: 0.35)
 
     var body: some View {
         GeometryReader { proxy in
@@ -50,7 +53,7 @@ struct BackdropFallbackView: View {
                             width: min(proxy.size.width, proxy.size.height) * 0.42,
                             height: min(proxy.size.width, proxy.size.height) * 0.42
                         )
-                        .position(x: proxy.size.width / 2, y: proxy.size.height * 0.35)
+                        .position(x: proxy.size.width * glyphCenter.x, y: proxy.size.height * glyphCenter.y)
                 }
             }
         }
