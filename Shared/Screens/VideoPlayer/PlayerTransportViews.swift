@@ -249,6 +249,70 @@ final class ChapterChip: UIButton {
     /// which any subview carrying the same tag would have answered.
     let thumbnailView = UIImageView()
 
+    /// A chapter with no name reads « Chapitre N ».
+    static func chapterTitle(_ name: String?, index: Int, loc: LocalizationManager) -> String {
+        (name?.isEmpty == false ? name : nil) ?? "\(loc.localized("player.chapter")) \(index + 1)"
+    }
+
+    /// The strip's cell for chapter `index` (also its `tag`), on an icon
+    /// placeholder. The presenter adds the tap action and the real thumbnail.
+    static func make(index: Int, title: String, time: String, loc: LocalizationManager) -> ChapterChip {
+        let b = ChapterChip(type: .custom)
+        b.tag = index
+        #if os(tvOS)
+        b.alpha = 0.5 // dimmed until focused — makes the focus highlight obvious
+        #else
+        b.alpha = 1.0 // touch platform: no focus dimming
+        #endif
+        b.translatesAutoresizingMaskIntoConstraints = false
+        b.isAccessibilityElement = true
+        b.accessibilityLabel = "\(loc.localized("player.chapter")): \(title), \(time)"
+        b.accessibilityTraits = .button
+
+        let thumb = b.thumbnailView
+        thumb.translatesAutoresizingMaskIntoConstraints = false
+        thumb.backgroundColor = UIColor.white.withAlphaComponent(0.12)
+        // Intentional placeholder until (if) a real thumbnail loads.
+        thumb.image = UIImage(systemName: "film",
+                              withConfiguration: UIImage.SymbolConfiguration(pointSize: 28, weight: .regular))
+        thumb.tintColor = UIColor.white.withAlphaComponent(0.35)
+        thumb.contentMode = .center
+        thumb.clipsToBounds = true
+        thumb.layer.cornerRadius = 8
+
+        let titleL = UILabel()
+        titleL.translatesAutoresizingMaskIntoConstraints = false
+        titleL.text = title
+        titleL.font = .systemFont(ofSize: 19, weight: .semibold)
+        titleL.textColor = .white
+        titleL.lineBreakMode = .byTruncatingTail
+
+        let timeL = UILabel()
+        timeL.translatesAutoresizingMaskIntoConstraints = false
+        timeL.text = time
+        timeL.font = .monospacedDigitSystemFont(ofSize: 16, weight: .regular)
+        timeL.textColor = UIColor.white.withAlphaComponent(0.7)
+
+        b.addSubview(thumb)
+        b.addSubview(titleL)
+        b.addSubview(timeL)
+        NSLayoutConstraint.activate([
+            b.widthAnchor.constraint(equalToConstant: 200),
+            b.heightAnchor.constraint(equalToConstant: 150),
+            thumb.topAnchor.constraint(equalTo: b.topAnchor),
+            thumb.leadingAnchor.constraint(equalTo: b.leadingAnchor),
+            thumb.trailingAnchor.constraint(equalTo: b.trailingAnchor),
+            thumb.heightAnchor.constraint(equalToConstant: 100),
+            titleL.topAnchor.constraint(equalTo: thumb.bottomAnchor, constant: 6),
+            titleL.leadingAnchor.constraint(equalTo: b.leadingAnchor, constant: 2),
+            titleL.trailingAnchor.constraint(equalTo: b.trailingAnchor, constant: -2),
+            timeL.topAnchor.constraint(equalTo: titleL.bottomAnchor, constant: 1),
+            timeL.leadingAnchor.constraint(equalTo: b.leadingAnchor, constant: 2),
+            timeL.bottomAnchor.constraint(lessThanOrEqualTo: b.bottomAnchor)
+        ])
+        return b
+    }
+
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
         super.didUpdateFocus(in: context, with: coordinator)
         let focused = isFocused

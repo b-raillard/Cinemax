@@ -3929,15 +3929,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.chapterStartTicks = chapters.map { $0.startPositionTicks ?? 0 }
             #if os(iOS)
             self.chapterTitles = chapters.enumerated().map { index, chapter in
-                (chapter.name?.isEmpty == false ? chapter.name : nil)
-                    ?? "\(self.loc.localized("player.chapter")) \(index + 1)"
+                ChapterChip.chapterTitle(chapter.name, index: index, loc: self.loc)
             }
             #endif
             for (i, ch) in chapters.enumerated() {
                 let startSec = Double(ch.startPositionTicks ?? 0) / 10_000_000
-                let title = (ch.name?.isEmpty == false ? ch.name : nil)
-                    ?? "\(self.loc.localized("player.chapter")) \(i + 1)"
-                let chip = self.makeChapterChip(index: i, title: title, time: PlayerTimeFormat.ms(Int32(startSec * 1000)))
+                let chip = ChapterChip.make(index: i, title: ChapterChip.chapterTitle(ch.name, index: i, loc: self.loc),
+                                            time: PlayerTimeFormat.ms(Int32(startSec * 1000)), loc: self.loc)
+                chip.addTarget(self, action: #selector(self.chapterChipTapped(_:)), for: .primaryActionTriggered)
                 self.chapterStack.addArrangedSubview(chip)
             }
             #if os(tvOS)
@@ -4033,64 +4032,6 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         tvScrub.setChapterMarks(chapterStartTicks.map { Float(Double($0) / lengthTicks) })
     }
     #endif
-
-    private func makeChapterChip(index: Int, title: String, time: String) -> UIButton {
-        let b = ChapterChip(type: .custom)
-        b.tag = index
-        #if os(tvOS)
-        b.alpha = 0.5 // dimmed until focused — makes the focus highlight obvious
-        #else
-        b.alpha = 1.0 // touch platform: no focus dimming
-        #endif
-        b.translatesAutoresizingMaskIntoConstraints = false
-        b.addTarget(self, action: #selector(chapterChipTapped(_:)), for: .primaryActionTriggered)
-        b.isAccessibilityElement = true
-        b.accessibilityLabel = "\(loc.localized("player.chapter")): \(title), \(time)"
-        b.accessibilityTraits = .button
-
-        let thumb = b.thumbnailView
-        thumb.translatesAutoresizingMaskIntoConstraints = false
-        thumb.backgroundColor = UIColor.white.withAlphaComponent(0.12)
-        // Intentional placeholder until (if) a real thumbnail loads.
-        thumb.image = UIImage(systemName: "film",
-                              withConfiguration: UIImage.SymbolConfiguration(pointSize: 28, weight: .regular))
-        thumb.tintColor = UIColor.white.withAlphaComponent(0.35)
-        thumb.contentMode = .center
-        thumb.clipsToBounds = true
-        thumb.layer.cornerRadius = 8
-
-        let titleL = UILabel()
-        titleL.translatesAutoresizingMaskIntoConstraints = false
-        titleL.text = title
-        titleL.font = .systemFont(ofSize: 19, weight: .semibold)
-        titleL.textColor = .white
-        titleL.lineBreakMode = .byTruncatingTail
-
-        let timeL = UILabel()
-        timeL.translatesAutoresizingMaskIntoConstraints = false
-        timeL.text = time
-        timeL.font = .monospacedDigitSystemFont(ofSize: 16, weight: .regular)
-        timeL.textColor = UIColor.white.withAlphaComponent(0.7)
-
-        b.addSubview(thumb)
-        b.addSubview(titleL)
-        b.addSubview(timeL)
-        NSLayoutConstraint.activate([
-            b.widthAnchor.constraint(equalToConstant: 200),
-            b.heightAnchor.constraint(equalToConstant: 150),
-            thumb.topAnchor.constraint(equalTo: b.topAnchor),
-            thumb.leadingAnchor.constraint(equalTo: b.leadingAnchor),
-            thumb.trailingAnchor.constraint(equalTo: b.trailingAnchor),
-            thumb.heightAnchor.constraint(equalToConstant: 100),
-            titleL.topAnchor.constraint(equalTo: thumb.bottomAnchor, constant: 6),
-            titleL.leadingAnchor.constraint(equalTo: b.leadingAnchor, constant: 2),
-            titleL.trailingAnchor.constraint(equalTo: b.trailingAnchor, constant: -2),
-            timeL.topAnchor.constraint(equalTo: titleL.bottomAnchor, constant: 1),
-            timeL.leadingAnchor.constraint(equalTo: b.leadingAnchor, constant: 2),
-            timeL.bottomAnchor.constraint(lessThanOrEqualTo: b.bottomAnchor)
-        ])
-        return b
-    }
 
     @objc private func chapterChipTapped(_ sender: UIButton) {
         let i = sender.tag
