@@ -423,16 +423,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private var subtitleDelayMsState = 0
 
     // Stats overlay ("nerd stats") — repainted by the 1s tick while visible.
-    private let statsLabel = UILabel()
+    private let statsPanel = PlayerStatsPanel()
     private var statsVisible = false
-    /// The stats panel: outside `controlsContainer` so it outlives the HUD fade.
-    private let statsContainer = UIView()
-    /// Second stats column, used in the iOS table mode only (empty otherwise).
-    private let statsLabel2 = UILabel()
-    /// Regular: `statsLabel` spans the panel. Table mode: two columns, panel
-    /// pinned to the full width so they split it evenly.
-    private var statsOneColumn: [NSLayoutConstraint] = []
-    private var statsTwoColumns: [NSLayoutConstraint] = []
 
     // Next-episode countdown card (outro + autoPlayNext + nextEpisode).
     private var nextUpCard: NextUpCountdownView?
@@ -548,13 +540,15 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private let tvScrub = TVScrubBar()
     /// The end-of-series card, while it is on screen. Non-nil is what makes it
     /// claim focus in `preferredFocusEnvironments`.
-    private var endOfSeriesCard: UIView?
-    private var endOfSeriesDoneButton: UIButton?
+    private var endOfSeriesCard: TVEndOfSeriesCard?
     /// The player's own option sheet — audio, subtitles, speed, the two delays.
     /// Replaces the system action sheet those five pickers used to raise; see
     /// `TVOptionPanel`.
     private var optionPanel: TVOptionPanel?
     private var optionPanelScrim: UIView?
+    /// The control focused when the panel came up: `endPicker` hands the
+    /// focus back to it, then forgets it.
+    private weak var optionPanelOpener: UIView?
     /// The actions behind the visible rows, index-aligned with them.
     private var optionPanelActions: [() -> Void] = []
     /// Bumped by every render. A row's action that re-renders the panel — the
@@ -872,6 +866,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// The open was confirmed while the screen was up and no picture is
     /// shown yet: the screen holds until one is (`OpeningPictureHold`).
     private var openingConfirmedAt: Date?
+    /// « En pause » was announced for the current release (`sayLivePause`).
+    private var livePauseSaid = false
     /// Polls libVLC's displayed-picture counter from the confirm on.
     private var openingHoldTask: Task<Void, Never>?
     /// An episode change waits for its `play()`: the episode it replaces still
@@ -2323,85 +2319,67 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             activeSegmentType = nil
             return
         }
-        for segment in segments {
-            let start = Double(segment.startTicks ?? 0) / 10_000_000
-            let end = Double(segment.endTicks ?? 0) / 10_000_000
-            guard end > start, currentTime >= start, currentTime < end - 1 else { continue }
-            // Opt-in auto-skip, decided BEFORE the button / countdown-card
-            // logic so a skipped segment never draws either. Once per segment
-            // per media (`autoSkippedSegmentKeys`), never while a seek is still
-            // settling — the playhead reported inside the segment may be the
-            // echo of a target the engine has not reached yet.
-            let canHandOff = autoPlayNext && nextEpisode != nil && episodeNavigator != nil
-                && !nextUpCancelledForThisItem
-            // What remains of the MEDIA, not of the segment: the hand-off obeys
-            // the countdown card's cap (see `AutoSkipPolicy`).
-            let secondsRemaining = Double(lengthMs) / 1000 - currentTime
-            let key = AutoSkipPolicy.key(type: segment.type, startTicks: segment.startTicks)
-            let action = AutoSkipPolicy.decide(
-                segmentType: segment.type,
-                autoSkipIntro: autoSkip.intro, autoSkipCredits: autoSkip.credits,
-                alreadySkipped: autoSkippedSegmentKeys.contains(key),
-                isPlaying: enginePlaying && !seeks.isSettling,
-                inSyncPlayGroup: syncPlay.isInGroup,
-                handOff: canHandOff
-                    ? .init(secondsRemaining: secondsRemaining, isEpisode: resolvedIsEpisode ?? true)
-                    : nil
-            )
-            if action != .none {
-                autoSkippedSegmentKeys.insert(key)
+        guard let (segment, end) = SkipSegmentPresentation.activeSegment(in: segments, at: currentTime) else {
+            if activeSegmentType != nil {
                 activeSegmentType = nil
-                setSkipButtonVisible(false, change: .autoSkipped)
-                nextUpCard?.hide()
-                logger.notice("auto-skip type=\(segment.type?.rawValue ?? "?", privacy: .public) action=\(String(describing: action), privacy: .public) from=\(Int(currentTime), privacy: .public)s to=\(Int(end), privacy: .public)s")
-                switch action {
-                case .handOffToNext:
-                    if let next = nextEpisode {
-                        // The hand-off stands for « seek to the end, then
-                        // autoplay »: its stop must carry the END, like the
-                        // seek path's does, or an episode whose credits open
-                        // under 90 % stays unwatched (audit 2026-11-19, PL-12).
-                        // `reportStop` reads its position synchronously, so
-                        // the override is dropped at once: if the negotiation
-                        // fails, this episode plays on and reports its playhead.
-                        endedAtMs = Int64(lengthMs)
-                        navigateToEpisode(next, isAutoplay: true)
-                        endedAtMs = nil
-                    }
-                case .seekToEnd:
-                    showSkipHUD(loc.localized(segment.type == .intro ? "player.autoSkipped.intro" : "player.autoSkipped.credits"), duration: 1.6)
-                    userEngineSeek(ms: Int32(end * 1000), byUser: false)
-                    refreshTimeUISoon()
-                case .none:
-                    break
-                }
-                return
+                setSkipButtonVisible(false, change: .segmentLeft)
             }
-            // Neither « Passer » nor the Next Up card over the opening screen
-            // (a segment at 0:00, a resume inside the countdown window, during
-            // the picture hold): the first tick after it goes shows them.
-            if openingLoader.isOnScreen { return }
-            // Outro with auto-play armed → the countdown card replaces "Skip
-            // credits" (skipping to the end would just trigger the same nav) —
-            // but only once the count is one a viewer can read as a countdown.
-            // The segment's own bounds are NOT trusted for that: the card
-            // counts down to the END OF THE MEDIA, and a plugin-detected outro
-            // that opens 13 minutes early put « Épisode suivant dans 788 s » on
-            // screen (measured on device 2026-09-04). Until the policy admits
-            // the card, the segment is an ordinary one and the skip button
-            // stands, exactly as it does when auto-play is off.
-            if segment.type == .outro, !isLive, autoPlayNext, let next = nextEpisode,
-               episodeNavigator != nil, !nextUpCancelledForThisItem,
-               NextUpCountdownPolicy.shouldShowCard(secondsRemaining: secondsRemaining,
-                                                    isEpisode: resolvedIsEpisode ?? true) {
-                if activeSegmentType != nil {
-                    activeSegmentType = nil
-                    setSkipButtonVisible(false, change: .handedToNextUpCard)
+            nextUpCard?.hide()
+            return
+        }
+        let secondsRemaining = Double(lengthMs) / 1000 - currentTime
+        let key = AutoSkipPolicy.key(type: segment.type, startTicks: segment.startTicks)
+        let presentation = SkipSegmentPresentation.decide(.init(
+            segmentType: segment.type,
+            autoSkip: autoSkip,
+            alreadySkipped: autoSkippedSegmentKeys.contains(key),
+            isPlaying: enginePlaying && !seeks.isSettling,
+            inSyncPlayGroup: syncPlay.isInGroup,
+            canChain: autoPlayNext && nextEpisode != nil && episodeNavigator != nil && !nextUpCancelledForThisItem,
+            secondsRemaining: secondsRemaining,
+            isEpisode: resolvedIsEpisode ?? true,
+            openingOnScreen: openingLoader.isOnScreen,
+            isLive: isLive
+        ))
+        switch presentation {
+        case .autoSkip(let action):
+            autoSkippedSegmentKeys.insert(key)
+            activeSegmentType = nil
+            setSkipButtonVisible(false, change: .autoSkipped)
+            nextUpCard?.hide()
+            logger.notice("auto-skip type=\(segment.type?.rawValue ?? "?", privacy: .public) action=\(String(describing: action), privacy: .public) from=\(Int(currentTime), privacy: .public)s to=\(Int(end), privacy: .public)s")
+            switch action {
+            case .handOffToNext:
+                if let next = nextEpisode {
+                    // The hand-off stands for « seek to the end, then
+                    // autoplay »: its stop must carry the END, like the
+                    // seek path's does, or an episode whose credits open
+                    // under 90 % stays unwatched (audit 2026-11-19, PL-12).
+                    // `reportStop` reads its position synchronously, so
+                    // the override is dropped at once: if the negotiation
+                    // fails, this episode plays on and reports its playhead.
+                    endedAtMs = Int64(lengthMs)
+                    navigateToEpisode(next, isAutoplay: true)
+                    endedAtMs = nil
                 }
-                showNextUpCard(for: next)
-                nextUpCard?.update(secondsRemaining: Int(secondsRemaining.rounded()))
-                return
+            case .seekToEnd:
+                showSkipHUD(loc.localized(segment.type == .intro ? "player.autoSkipped.intro" : "player.autoSkipped.credits"), duration: 1.6)
+                userEngineSeek(ms: Int32(end * 1000), byUser: false)
+                refreshTimeUISoon()
+            case .none:
+                break
             }
+        case .unchanged:
+            break
+        case .nextUpCard:
+            guard let next = nextEpisode else { return }
+            if activeSegmentType != nil {
+                activeSegmentType = nil
+                setSkipButtonVisible(false, change: .handedToNextUpCard)
+            }
+            showNextUpCard(for: next)
+            nextUpCard?.update(secondsRemaining: Int(secondsRemaining.rounded()))
+        case .skipButton:
             // A seek back out of the countdown window must take the card with it.
             nextUpCard?.hide()
             if activeSegmentType != segment.type {
@@ -2413,13 +2391,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 setNeedsFocusUpdate()
                 #endif
             }
-            return
         }
-        if activeSegmentType != nil {
-            activeSegmentType = nil
-            setSkipButtonVisible(false, change: .segmentLeft)
-        }
-        nextUpCard?.hide()
     }
 
     /// The ONE writer of the skip button's visibility. Animated only when
@@ -2946,76 +2918,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
         // Stats overlay — anchored under the title, outside the HUD container
         // so it stays readable while the controls are hidden.
-        statsContainer.translatesAutoresizingMaskIntoConstraints = false
-        statsContainer.backgroundColor = UIColor.black.withAlphaComponent(0.6)
-        statsContainer.layer.cornerRadius = 10
-        statsContainer.isHidden = true
-        // Same rule as `loadingIndicator` above, and for the same reason: this
-        // is a sibling of `videoView` added after it, so it wins the hit-test,
-        // and `shouldReceive` only admits the player's gestures for
-        // `touch.view === videoView`. Without this the panel was a dead zone —
-        // swipe-down-to-dismiss, tap-to-toggle-the-HUD and hold-to-2× were all
-        // swallowed inside its bounds. It deliberately lives OUTSIDE
-        // `controlsContainer` so it stays readable once the HUD auto-hides,
-        // which is exactly what made the dead zone outlive the 4 s fade.
-        statsContainer.isUserInteractionEnabled = false
-        statsLabel.translatesAutoresizingMaskIntoConstraints = false
-        statsLabel.numberOfLines = 0
-        statsLabel.textColor = .white
-        #if os(tvOS)
-        statsLabel.font = .monospacedSystemFont(ofSize: 23, weight: .regular)
-        #else
-        statsLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        #endif
-        statsLabel2.translatesAutoresizingMaskIntoConstraints = false
-        statsLabel2.numberOfLines = 0
-        statsLabel2.textColor = .white
-        statsLabel2.font = statsLabel.font
-        statsContainer.addSubview(statsLabel)
-        statsContainer.addSubview(statsLabel2)
-        view.addSubview(statsContainer)
-        // Each column's bottom stays inside the panel; the panel hugs the
-        // taller one (low-priority equalities). With the second column empty
-        // this is exactly the single-label panel it always was.
-        let hug1 = statsLabel.bottomAnchor.constraint(equalTo: statsContainer.bottomAnchor, constant: -10)
-        let hug2 = statsLabel2.bottomAnchor.constraint(equalTo: statsContainer.bottomAnchor, constant: -10)
-        hug1.priority = .defaultLow
-        hug2.priority = .defaultLow
-        NSLayoutConstraint.activate([
-            statsContainer.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            // Without a trailing bound the multi-line label never wraps and the
-            // Modules line runs off-screen.
-            statsContainer.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor),
-            statsLabel.topAnchor.constraint(equalTo: statsContainer.topAnchor, constant: 10),
-            statsLabel.bottomAnchor.constraint(lessThanOrEqualTo: statsContainer.bottomAnchor, constant: -10),
-            hug1,
-            statsLabel.leadingAnchor.constraint(equalTo: statsContainer.leadingAnchor, constant: 14),
-            statsLabel2.topAnchor.constraint(equalTo: statsLabel.topAnchor),
-            statsLabel2.bottomAnchor.constraint(lessThanOrEqualTo: statsContainer.bottomAnchor, constant: -10),
-            hug2,
-            statsLabel2.trailingAnchor.constraint(equalTo: statsContainer.trailingAnchor, constant: -14)
-        ])
+        view.addSubview(statsPanel)
         #if os(iOS)
         // Below a channel's programme line — collapsed to nothing otherwise.
         let statsTop = programmeLabel.bottomAnchor
         #else
         let statsTop = titleLabel.bottomAnchor
         #endif
-        statsOneColumn = [
-            statsContainer.topAnchor.constraint(equalTo: statsTop, constant: 12),
-            statsLabel.trailingAnchor.constraint(equalTo: statsContainer.trailingAnchor, constant: -14),
-            statsLabel2.widthAnchor.constraint(equalToConstant: 0)
-        ]
-        statsTwoColumns = [
-            // Table mode: in the black band BELOW the picture, just above the
-            // fold — the band above it carries the status bar (measured on the
-            // Duo simulator: the panel hanging from the title covered the image).
-            statsContainer.bottomAnchor.constraint(equalTo: videoArea.bottomAnchor, constant: -8),
-            statsContainer.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -14),
-            statsLabel.trailingAnchor.constraint(equalTo: statsLabel2.leadingAnchor, constant: -18),
-            statsLabel2.widthAnchor.constraint(equalTo: statsLabel.widthAnchor)
-        ]
-        NSLayoutConstraint.activate(statsOneColumn)
+        statsPanel.pin(leading: titleLabel.leadingAnchor, below: statsTop, safe: safe, videoArea: videoArea)
 
         #if os(tvOS)
         buildTVTransport(safe: safe)
@@ -3026,7 +2936,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     private func setStatsVisible(_ visible: Bool) {
         statsVisible = visible
-        statsContainer.isHidden = !visible
+        statsPanel.isHidden = !visible
         if visible { refreshStats() }
     }
 
@@ -3412,115 +3322,41 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         revealControls()
     }
 
-    /// The remote's click, or Enter on a hardware keyboard (the simulator).
-    private static func isSelectPress(_ press: UIPress) -> Bool {
-        press.type == .select
-            || press.key?.keyCode == .keyboardReturnOrEnter
-            || press.key?.keyCode == .keypadEnter
-    }
-
+    /// Who takes a press is `TVPressRouting`'s decision; this only carries it out.
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        // An alert is up over the player (« Quitter la séance ? », « La chaîne
-        // ne répond plus », « Lecture impossible »…). A presented controller's
-        // next responder is the controller that presented it, so a press the
-        // alert does not consume still bubbles here — the remote's arrows and
-        // Menu, a keyboard's Return. Stand down entirely, and pass it on:
-        // passed on, Menu reaches the alert's cancel action and a keyboard
-        // Return its focused button (both measured). Swallowed here, Return
-        // revealed the HUD behind « La chaîne ne répond plus » instead of
-        // pressing « Réessayer », and Menu ran the peel's bare-video branch,
-        // whose `dismiss` took the alert away without its action and left a
-        // black player (Apple TV simulator, 2026-11-28).
-        if leaveConfirmationAlert != nil || presentedViewController != nil {
+        let route = TVPressRouting.route(presses.map(TVPressRouting.Press.init), .init(
+            alertUp: leaveConfirmationAlert != nil || presentedViewController != nil,
+            overlayUp: endOfSeriesCard != nil || optionPanel != nil,
+            infoPanelUp: infoPanelVisible,
+            nextUpCardUp: nextUpCard.map { !$0.isHidden && $0.alpha > 0 } ?? false,
+            skipButtonFocused: skipButton.isFocused,
+            hudHidden: controlsContainer.alpha == 0,
+            isLive: isLive,
+            livePause: showsLivePause,
+            canReopenChannelStrip: offersChannelList && !channelStripVisible
+                && controlBar.arrangedSubviews.contains(where: { $0.isFocused && !$0.isHidden })
+        ))
+        switch route {
+        case .passOn:
             super.pressesBegan(presses, with: event)
-            return
-        }
-        // Menu (or keyboard Escape on the simulator) → peel one layer. Handled
-        // HERE too (not only via the recognizer): when the HUD is hidden no
-        // control is focused, so `pressesBegan` is the path that fires. Routing
-        // through the shared, debounced `handleMenu` guarantees "hidden + Menu →
-        // quit" and stops the press from reaching the wake path below.
-        if presses.contains(where: { $0.type == .menu || $0.key?.keyCode == .keyboardEscape }) {
+        case .menu:
             handleMenu()
-            return
-        }
-        // The end-of-series card owns the screen, and this guard must precede
-        // the play/pause branch below: that branch calls `revealControls()`,
-        // which raises the HUD to full alpha BEHIND the 0.75 scrim while
-        // `preferredFocusEnvironments` still answers with the card's Done
-        // button — a transport visible, dimmed and unreachable. It also made
-        // the NEXT Menu press see `alpha > 0` and merely hide the HUD, so
-        // leaving took two presses. Without the guard a left/right press would
-        // additionally seek an episode that has already ended.
-        if endOfSeriesCard != nil || optionPanel != nil {
-            super.pressesBegan(presses, with: event)
-            return
-        }
-        for press in presses {
-            if press.type == .playPause {
-                playPauseTapped()
-                revealControls()
-                return
-            }
-        }
-        // The info panel (or a visible next-up card over bare video) owns the
-        // focus engine — let presses flow to its buttons instead of treating
-        // them as "reveal the HUD".
-        if infoPanelVisible {
-            super.pressesBegan(presses, with: event)
-            return
-        }
-        // `alpha > 0` as well as `!isHidden`: `hide()` flips `isHidden` only in
-        // its animation completion, and the skip button asks for focus the
-        // instant the card starts fading — the model `alpha` is already 0 then.
-        if let card = nextUpCard, !card.isHidden, card.alpha > 0, controlsContainer.alpha == 0 {
-            super.pressesBegan(presses, with: event)
-            return
-        }
-        // Same for « Passer l'intro / le générique »: the one control that takes
-        // focus over bare video (`updateSkipButton` → `setNeedsFocusUpdate`), so
-        // a select there is aimed at IT. The wake branch below read it as
-        // play/pause and revealed the HUD, which hands focus to `tvScrub` before
-        // the button's `pressesEnded` — so the button never fired: the film
-        // paused under a HUD instead of skipping (reported on Apple TV
-        // 2026-09-18). Select only: left/right keep their ∓N s skip.
-        if skipButton.isFocused, controlsContainer.alpha == 0,
-           presses.contains(where: { Self.isSelectPress($0) }) {
-            super.pressesBegan(presses, with: event)
-            return
-        }
-        if controlsContainer.alpha == 0 {
-            // HUD hidden: a recognized press performs its action AND wakes the
-            // HUD — select/Enter toggles play/pause, left/right skip ∓N s, arrows
-            // up/down just reveal; on a channel up/down zap (HUD left hidden),
-            // left/right only reveal and select reveals the info bar.
-            // Unrecognized presses are ignored (see `hiddenHUDIntent`) so they
-            // can't reveal the HUD ahead of a Menu dismiss. `revealControls()`
-            // then moves focus into the HUD (`tvScrub` — a channel's too, its
-            // timeshift bar), so the NEXT press routes normally.
-            let live = isLive
-            guard let intent = presses.lazy.compactMap({ VLCStreamPresenter.hiddenHUDIntent(for: $0, isLive: live) }).first else {
-                return
-            }
+        case .playPause:
+            playPauseTapped()
+            revealControls()
+        case .hiddenHUD(let intent):
             performHiddenHUDIntent(intent)
-            return
-        }
-        // A channel's HUD with the strip closed (after a pick, a Down, Menu):
-        // Up from the control bar brings the strip back, on the current
-        // channel. Nothing is focusable above the bar on a channel, so the
-        // focus engine would do nothing. A film never comes here (its scrub
-        // bar is above the bar).
-        if isLive, offersChannelList, !channelStripVisible,
-           controlBar.arrangedSubviews.contains(where: { $0.isFocused && !$0.isHidden }),
-           presses.contains(where: { $0.type == .upArrow || $0.key?.keyCode == .keyboardUpArrow }) {
+        case .ignore:
+            break
+        case .reopenChannelStrip:
             showLiveChannels()
             setNeedsFocusUpdate()
             updateFocusIfNeeded()
             scheduleHideControls()
-            return
+        case .keepHUDAlive:
+            scheduleHideControls()
+            super.pressesBegan(presses, with: event)
         }
-        scheduleHideControls() // visible: any press keeps it alive
-        super.pressesBegan(presses, with: event)
     }
 
     /// Moving focus (the user is clearly interacting) keeps the HUD alive, and
@@ -3997,15 +3833,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.chapterStartTicks = chapters.map { $0.startPositionTicks ?? 0 }
             #if os(iOS)
             self.chapterTitles = chapters.enumerated().map { index, chapter in
-                (chapter.name?.isEmpty == false ? chapter.name : nil)
-                    ?? "\(self.loc.localized("player.chapter")) \(index + 1)"
+                ChapterChip.chapterTitle(chapter.name, index: index, loc: self.loc)
             }
             #endif
             for (i, ch) in chapters.enumerated() {
                 let startSec = Double(ch.startPositionTicks ?? 0) / 10_000_000
-                let title = (ch.name?.isEmpty == false ? ch.name : nil)
-                    ?? "\(self.loc.localized("player.chapter")) \(i + 1)"
-                let chip = self.makeChapterChip(index: i, title: title, time: PlayerTimeFormat.ms(Int32(startSec * 1000)))
+                let chip = ChapterChip.make(index: i, title: ChapterChip.chapterTitle(ch.name, index: i, loc: self.loc),
+                                            time: PlayerTimeFormat.ms(Int32(startSec * 1000)), loc: self.loc)
+                chip.addTarget(self, action: #selector(self.chapterChipTapped(_:)), for: .primaryActionTriggered)
                 self.chapterStack.addArrangedSubview(chip)
             }
             #if os(tvOS)
@@ -4101,64 +3936,6 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         tvScrub.setChapterMarks(chapterStartTicks.map { Float(Double($0) / lengthTicks) })
     }
     #endif
-
-    private func makeChapterChip(index: Int, title: String, time: String) -> UIButton {
-        let b = ChapterChip(type: .custom)
-        b.tag = index
-        #if os(tvOS)
-        b.alpha = 0.5 // dimmed until focused — makes the focus highlight obvious
-        #else
-        b.alpha = 1.0 // touch platform: no focus dimming
-        #endif
-        b.translatesAutoresizingMaskIntoConstraints = false
-        b.addTarget(self, action: #selector(chapterChipTapped(_:)), for: .primaryActionTriggered)
-        b.isAccessibilityElement = true
-        b.accessibilityLabel = "\(loc.localized("player.chapter")): \(title), \(time)"
-        b.accessibilityTraits = .button
-
-        let thumb = b.thumbnailView
-        thumb.translatesAutoresizingMaskIntoConstraints = false
-        thumb.backgroundColor = UIColor.white.withAlphaComponent(0.12)
-        // Intentional placeholder until (if) a real thumbnail loads.
-        thumb.image = UIImage(systemName: "film",
-                              withConfiguration: UIImage.SymbolConfiguration(pointSize: 28, weight: .regular))
-        thumb.tintColor = UIColor.white.withAlphaComponent(0.35)
-        thumb.contentMode = .center
-        thumb.clipsToBounds = true
-        thumb.layer.cornerRadius = 8
-
-        let titleL = UILabel()
-        titleL.translatesAutoresizingMaskIntoConstraints = false
-        titleL.text = title
-        titleL.font = .systemFont(ofSize: 19, weight: .semibold)
-        titleL.textColor = .white
-        titleL.lineBreakMode = .byTruncatingTail
-
-        let timeL = UILabel()
-        timeL.translatesAutoresizingMaskIntoConstraints = false
-        timeL.text = time
-        timeL.font = .monospacedDigitSystemFont(ofSize: 16, weight: .regular)
-        timeL.textColor = UIColor.white.withAlphaComponent(0.7)
-
-        b.addSubview(thumb)
-        b.addSubview(titleL)
-        b.addSubview(timeL)
-        NSLayoutConstraint.activate([
-            b.widthAnchor.constraint(equalToConstant: 200),
-            b.heightAnchor.constraint(equalToConstant: 150),
-            thumb.topAnchor.constraint(equalTo: b.topAnchor),
-            thumb.leadingAnchor.constraint(equalTo: b.leadingAnchor),
-            thumb.trailingAnchor.constraint(equalTo: b.trailingAnchor),
-            thumb.heightAnchor.constraint(equalToConstant: 100),
-            titleL.topAnchor.constraint(equalTo: thumb.bottomAnchor, constant: 6),
-            titleL.leadingAnchor.constraint(equalTo: b.leadingAnchor, constant: 2),
-            titleL.trailingAnchor.constraint(equalTo: b.trailingAnchor, constant: -2),
-            timeL.topAnchor.constraint(equalTo: titleL.bottomAnchor, constant: 1),
-            timeL.leadingAnchor.constraint(equalTo: b.leadingAnchor, constant: 2),
-            timeL.bottomAnchor.constraint(lessThanOrEqualTo: b.bottomAnchor)
-        ])
-        return b
-    }
 
     @objc private func chapterChipTapped(_ sender: UIButton) {
         let i = sender.tag
@@ -4468,8 +4245,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // No 45 % veil over the upper screen's picture: the deck has its own ground.
         controlsContainer.backgroundColor = tabletop ? .clear : .black.withAlphaComponent(0.45)
         applyHUDStyle()
-        NSLayoutConstraint.deactivate(tabletop ? statsOneColumn : statsTwoColumns)
-        NSLayoutConstraint.activate(tabletop ? statsTwoColumns : statsOneColumn)
+        statsPanel.setTwoColumns(tabletop)
         if statsVisible { refreshStats() }
         // An open « Chaînes » panel follows: the deck in table mode, the side
         // or the lower part otherwise.
@@ -4858,6 +4634,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // the panel would come up while focus went back to the button that
         // opened it, behind the scrim.
         if let row = optionPanel?.preferredRow, row.window != nil { return [row] }
+        // The panel just closed: back to the button that opened it, not to
+        // the scrub bar, where the next Left seeks and the next click pauses.
+        if let opener = optionPanelOpener, opener.window != nil, !opener.isHidden { return [opener] }
         if infoPanelVisible { return [infoPanelStack] }
         if let card = nextUpCard, !card.isHidden, card.alpha > 0, controlsContainer.alpha == 0 {
             return [card.playButton]
@@ -4866,7 +4645,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // and its Done button is the only thing to reach. Tested on `window`
         // rather than on the field alone, so a future path that removes the
         // card without clearing the field cannot strand focus for good.
-        if let done = endOfSeriesDoneButton, done.window != nil { return [done] }
+        if let done = endOfSeriesCard?.doneButton, done.window != nil { return [done] }
         guard controlsContainer.alpha > 0 else { return [] }
         guard isLive else { return [tvScrub] }
         // A channel. Every reveal re-asks this (`showControls` →
@@ -4906,6 +4685,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Left press from a panel row handed it focus and seeked the film with
         // the picker still open. Interaction off is what actually removes a
         // subtree from the focus map; `endPicker` puts both back.
+        // The opener is read first (interaction off moves the focus), and not
+        // on a re-render, when the focus is on a row.
+        if optionPanel == nil {
+            optionPanelOpener = UIFocusSystem.focusSystem(for: view)?.focusedItem as? UIView
+        }
         controlsContainer.isUserInteractionEnabled = false
         infoPanel.isUserInteractionEnabled = false
         #else
@@ -5024,6 +4808,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         pickerPresented = false
         #if os(tvOS)
         dismissOptionPanel()
+        defer { optionPanelOpener = nil } // once the focus update below has read it
         // Hand the layers behind the panel back to the focus engine.
         controlsContainer.isUserInteractionEnabled = controlsVisible
         infoPanel.isUserInteractionEnabled = true
@@ -5340,64 +5125,26 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// track facts, live bitrates, dropped frames.
     private func refreshStats() {
         guard statsVisible else { return }
-        var lines: [String] = []
-        var transport = usingProxy ? loc.localized("player.stats.proxy") : loc.localized("player.stats.direct")
-        transport += " · \(info.playMethod.rawValue)"
-        lines.append(transport)
-        if let v = player.videoTracks.first(where: { $0.isSelected }) ?? player.videoTracks.first {
-            var parts: [String] = []
-            if let w = v.width, let h = v.height { parts.append("\(w)×\(h)") }
-            parts.append(Self.fourCCString(v.codec))
-            if let f = v.frameRate, f > 0 { parts.append(String(format: "%.4g fps", f)) }
-            lines.append("\(loc.localized("player.stats.video")) : " + parts.joined(separator: " · "))
-        }
-        if let a = player.selectedAudioTrack ?? player.audioTracks.first {
-            var parts: [String] = [Self.fourCCString(a.codec)]
-            if let c = a.channels, c > 0 { parts.append("\(c) ch") }
-            if let s = a.sampleRate, s > 0 { parts.append("\(s / 1000) kHz") }
-            lines.append("\(loc.localized("player.stats.audio")) : " + parts.joined(separator: " · "))
-        }
-        if let s = player.statistics {
-            // libVLC reports raw f_input_bitrate; ×8000 is what VLC's own UI
-            // shows as kb/s.
-            lines.append(String(
-                format: "%@ : %.0f kb/s · demux %.0f kb/s",
-                loc.localized("player.stats.bitrate"), s.inputBitrate * 8000, s.demuxBitrate * 8000
-            ))
-            lines.append("\(loc.localized("player.stats.dropped")) : \(s.lostPictures) · \(s.latePictures) late · \(s.lostAudioBuffers) audio")
-            // Container-level trouble (bad interleave, resync storms) shows up
-            // here while throughput still looks healthy.
-            lines.append("\(loc.localized("player.stats.demux")) : \(s.demuxCorrupted) corrupt · \(s.demuxDiscontinuity) discont")
-        }
-        // The decode/render chain libVLC actually selected (hardware
-        // videotoolbox vs software avcodec, vout, interop, any CPU converter)
-        // — parsed from the engine's own module-selection log lines.
-        if let engineModules = VLCEngineFacts.shared.summary {
-            lines.append("\(loc.localized("player.stats.modules")) : \(engineModules)")
-        }
+        let video = player.videoTracks.first(where: { $0.isSelected }) ?? player.videoTracks.first
+        let audio = player.selectedAudioTrack ?? player.audioTracks.first
+        let lines = PlayerStatsText.lines(.init(
+            viaProxy: usingProxy,
+            playMethod: info.playMethod.rawValue,
+            video: video.map { .init(width: $0.width, height: $0.height, codec: $0.codec, frameRate: $0.frameRate) },
+            audio: audio.map { .init(codec: $0.codec, channels: $0.channels, sampleRate: $0.sampleRate) },
+            counters: player.statistics.map {
+                .init(inputBitrate: $0.inputBitrate, demuxBitrate: $0.demuxBitrate,
+                      lostPictures: $0.lostPictures, latePictures: $0.latePictures,
+                      lostAudioBuffers: $0.lostAudioBuffers,
+                      demuxCorrupted: $0.demuxCorrupted, demuxDiscontinuity: $0.demuxDiscontinuity)
+            },
+            modules: VLCEngineFacts.shared.summary
+        ), localize: { loc.localized($0) })
         #if os(iOS)
-        if layoutMode == .tabletop {
-            // Two columns: the panel fits in the black band above the picture
-            // instead of covering it.
-            let half = (lines.count + 1) / 2
-            statsLabel.text = lines.prefix(half).joined(separator: "\n")
-            statsLabel2.text = lines.dropFirst(half).joined(separator: "\n")
-            return
-        }
-        statsLabel2.text = nil
+        statsPanel.show(lines, inTwoColumns: layoutMode == .tabletop)
+        #else
+        statsPanel.show(lines, inTwoColumns: false)
         #endif
-        statsLabel.text = lines.joined(separator: "\n")
-    }
-
-    /// FourCC codec int → printable tag ("hev1", "h264", "ac-3"…).
-    private static func fourCCString(_ codec: Int) -> String {
-        let v = UInt32(truncatingIfNeeded: codec)
-        let chars = [v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF, (v >> 24) & 0xFF]
-            .map { c -> Character in
-                let scalar = Unicode.Scalar(UInt8(c))
-                return (32...126).contains(c) ? Character(scalar) : "?"
-            }
-        return String(chars).trimmingCharacters(in: .whitespaces)
     }
 
     /// Re-crops the preview bubble for the last scrub position — called when
@@ -5951,7 +5698,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // « La chaîne ne répond plus » is up over a STOPPED engine: a tick or
         // a length still queued from the stream given up on proves nothing,
         // and confirming it would take the alert down over a black screen.
-        guard !(isLive && errorAlert != nil) else { return }
+        // Nor one queued from a stream released during a pause.
+        guard !(isLive && (errorAlert != nil || liveReleasedWhilePaused)) else { return }
         // A live swap stopped the outgoing engine, but `stop()` is
         // asynchronous: a tick or a length already queued is that closed
         // stream's, and confirming it would take the spinner down for the
@@ -6763,6 +6511,35 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         }
     }
 
+    /// « En pause » over a stopped engine (`OpeningLoaderPolicy.showsLivePause`).
+    private var showsLivePause: Bool {
+        !isTearingDown && OpeningLoaderPolicy.showsLivePause(
+            isLive: isLive, released: liveReleasedWhilePaused, pauseIntended: pauseIntended,
+            alertShowing: errorAlert != nil)
+    }
+
+    /// The stream was released during a pause: the opening screen, saying
+    /// « En pause », instead of the black a stopped engine leaves. It keeps
+    /// the request of an open, so the play press (or a zap) goes on to
+    /// « Ouverture… » on the same screen; every path that clears
+    /// `liveReleasedWhilePaused` takes it down through `updateOpeningLoader`.
+    private func showLivePause() {
+        guard showsLivePause else { return }
+        currentOpening = OpeningRequest(kind: .channel, id: itemId, fallbackName: onScreenTitle)
+        endOpeningHold()
+        renderOpeningLoader()
+        sayLivePause()
+    }
+
+    /// Said once per release, when the app is in front: a release made on the
+    /// way to the background is said on the way back.
+    private func sayLivePause() {
+        guard showsLivePause, !livePauseSaid, UIApplication.shared.applicationState == .active,
+              let words = openingLoader.accessibilityLabel else { return }
+        livePauseSaid = true
+        announceLive(words)
+    }
+
     /// The channel an open announces, « number · name » as everywhere else
     /// (`LiveChannelNavigation.title`); the zap's own title while the list
     /// does not know it.
@@ -7405,6 +7182,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     private func openingTexts(for content: OpeningContent, now: Date) -> OpeningLoaderTexts {
         if let media = content.media { return mediaOpeningTexts(media, content: content) }
+        if showsLivePause { return livePauseTexts(content) }
         // The app's language, the device's region (`loc.locale`).
         let style = Date.FormatStyle(date: .omitted, time: .shortened).locale(loc.locale)
         let time: (Date) -> String = { $0.formatted(style) }
@@ -7421,6 +7199,15 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             slow: loc.localized(OpeningLoaderPolicy.slowMessageKey(.channel)),
             accessibilityLabel: loc.localized("player.live.opening", content.title)
         )
+    }
+
+    /// The channel's name without « EN DIRECT » (the HUD hides that badge
+    /// too), and no programme title: it may have ended during the pause.
+    private func livePauseTexts(_ content: OpeningContent) -> OpeningLoaderTexts {
+        let title = loc.localized("player.live.paused.title"), hint = loc.localized("player.live.paused.hint")
+        return OpeningLoaderTexts(
+            eyebrow: content.title, posterTitle: title, programmeLine: content.title, timesLine: nil,
+            opening: hint, slow: hint, accessibilityLabel: "\(title). \(hint)", isPaused: true)
     }
 
     /// A film's / an episode's words — the app's existing wording only: the
@@ -7466,7 +7253,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     /// Up exactly while an announced open is pending (a channel's, a film's):
     /// the spinner on, nothing shown yet,
-    /// no alert. Derived where the spinner is driven (`setLoading`), so no
+    /// no alert — or while a paused channel has no stream (`showsLivePause`).
+    /// Derived where the spinner is driven (`setLoading`), so no
     /// path that takes the spinner down — the give-up, the paused release,
     /// the teardown — can leave the screen behind; the timeshift restart
     /// (`currentOpening` nil) keeps the bare spinner, as a film does.
@@ -7484,7 +7272,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // and put back (it popped back at full alpha, its zoom from 1.0).
         // The picture hold (`holdOpeningScreenUntilPicture`, the one place
         // that asks `OpeningPictureHold`) keeps the screen while it runs.
-        let visible = waiting || (errorAlert == nil && openingConfirmedAt != nil)
+        let visible = waiting || showsLivePause || (errorAlert == nil && openingConfirmedAt != nil)
         let wait = OpeningLoaderPolicy.waitStart(previous: openingWait, waiting: waiting,
                                                      openingId: currentOpening?.id, now: now)
         if wait != openingWait {
@@ -7555,7 +7343,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let key = OpeningLoaderPolicy.imageKey(content)
         guard OpeningLoaderPolicy.requestsImage(
             key, shown: openingLoader.shownPosterKey, inFlight: openingImageInFlight,
-            openPending: currentOpening != nil && !mediaConfirmedOpen, alertShowing: errorAlert != nil),
+            openPending: openingWantsImage, alertShowing: errorAlert != nil),
               let key else { return }
         openingImageTask?.cancel()
         openingImageInFlight = key
@@ -7570,8 +7358,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // Landed or failed: a failure is asked for again at the next render.
             if self.openingImageInFlight == key { self.openingImageInFlight = nil }
             guard let image else { return }
-            let pending = self.currentOpening != nil && !self.mediaConfirmedOpen
-            guard OpeningLoaderPolicy.acceptsImage(key, current: self.openingContent, openPending: pending) else {
+            guard OpeningLoaderPolicy.acceptsImage(key, current: self.openingContent,
+                                                   openPending: self.openingWantsImage) else {
                 logger.info("opening image of \(key.ownerId, privacy: .public) dropped — not this open's any more")
                 return
             }
@@ -7579,6 +7367,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.openingLoader.showPoster(image, key: key)
         }
     }
+
+    /// The open is pending, or a released pause has its screen up.
+    private var openingWantsImage: Bool { showsLivePause || (currentOpening != nil && !mediaConfirmedOpen) }
 
     /// The channel's logo for the card and the chip (or its initials).
     private func loadOpeningLogo(_ content: OpeningContent) {
@@ -8024,6 +7815,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         guard !liveReleasedWhilePaused else { return }
         logger.notice("live channel \(self.itemId, privacy: .public) paused: \(why, privacy: .public) — stream released, re-opened on play")
         liveReleasedWhilePaused = true
+        livePauseSaid = false
         // The session is closed: no window left to seek in, no restart on
         // its way (`restartLive`, `seeksAllowed`); the next play re-opens.
         resetLiveTimeline()
@@ -8044,6 +7836,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // to one close); the delayed stop then names a session that is no
         // longer `info`'s and is skipped.
         player.stop()
+        showLivePause()
         setLoading(false)
         let session = info.playSessionId
         paintLiveState(position: livePositionMs) // the badge goes
@@ -8989,79 +8782,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Or its rows would outrank this card's Done button in the focus map.
         closeOptionPanelForMediaChange()
 
-        let scrim = UIView()
-        scrim.translatesAutoresizingMaskIntoConstraints = false
-        scrim.backgroundColor = UIColor.black.withAlphaComponent(0.75)
-        scrim.alpha = 0
-
-        let card = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
-        card.translatesAutoresizingMaskIntoConstraints = false
-        card.layer.cornerRadius = 20
-        card.clipsToBounds = true
-
-        let icon = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.tintColor = .systemGreen
-        icon.contentMode = .scaleAspectFit
-
-        let title = UILabel()
-        title.translatesAutoresizingMaskIntoConstraints = false
-        title.font = .systemFont(ofSize: 38, weight: .bold)
-        title.textColor = .white
-        title.textAlignment = .center
-        title.numberOfLines = 0
-        title.text = String(format: loc.localized("player.finishedSeries.title"), seriesName)
-
-        let subtitle = UILabel()
-        subtitle.translatesAutoresizingMaskIntoConstraints = false
-        subtitle.font = .systemFont(ofSize: 24, weight: .regular)
-        subtitle.textColor = UIColor.white.withAlphaComponent(0.75)
-        subtitle.textAlignment = .center
-        subtitle.numberOfLines = 0
-        subtitle.text = loc.localized("player.finishedSeries.subtitle")
-
-        var doneCfg = UIButton.Configuration.filled()
-        doneCfg.cornerStyle = .capsule
-        doneCfg.baseBackgroundColor = .white
-        doneCfg.baseForegroundColor = .black
-        doneCfg.title = loc.localized("player.finishedSeries.done")
-        let done = UIButton(type: .system)
-        done.configuration = doneCfg
-        done.translatesAutoresizingMaskIntoConstraints = false
-        done.addTarget(self, action: #selector(endOfSeriesDoneTapped), for: .primaryActionTriggered)
-
-        let stack = UIStackView(arrangedSubviews: [icon, title, subtitle, done])
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .vertical
-        stack.alignment = .center
-        stack.spacing = 20
-        stack.setCustomSpacing(32, after: subtitle)
-
-        card.contentView.addSubview(stack)
-        scrim.addSubview(card)
-        view.addSubview(scrim)
-
-        endOfSeriesCard = scrim
-        endOfSeriesDoneButton = done
-
-        NSLayoutConstraint.activate([
-            scrim.topAnchor.constraint(equalTo: view.topAnchor),
-            scrim.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            scrim.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrim.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-
-            card.centerXAnchor.constraint(equalTo: scrim.centerXAnchor),
-            card.centerYAnchor.constraint(equalTo: scrim.centerYAnchor),
-            card.widthAnchor.constraint(lessThanOrEqualToConstant: 900),
-
-            icon.widthAnchor.constraint(equalToConstant: 72),
-            icon.heightAnchor.constraint(equalToConstant: 72),
-
-            stack.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 56),
-            stack.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -56),
-            stack.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor, constant: 64),
-            stack.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -64)
-        ])
+        let card = TVEndOfSeriesCard(
+            title: String(format: loc.localized("player.finishedSeries.title"), seriesName),
+            subtitle: loc.localized("player.finishedSeries.subtitle"),
+            doneTitle: loc.localized("player.finishedSeries.done")
+        )
+        card.doneButton.addTarget(self, action: #selector(endOfSeriesDoneTapped), for: .primaryActionTriggered)
+        card.pin(to: view)
+        endOfSeriesCard = card
 
         // The card owns the screen from here: hide the HUD so the transport
         // can neither be seen behind the scrim nor claim focus from it.
@@ -9069,7 +8797,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         hideControlsImmediately()
         setNeedsFocusUpdate()
         updateFocusIfNeeded()
-        UIView.animate(withDuration: 0.25) { scrim.alpha = 1 }
+        UIView.animate(withDuration: 0.25) { card.alpha = 1 }
     }
 
     @objc private func endOfSeriesDoneTapped() {
@@ -9513,6 +9241,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             openingBackgrounded = false
             resumeOpeningScreenAfterBackground()
         }
+        sayLivePause()
         guard didBackgroundWhilePlaying else { return }
         didBackgroundWhilePlaying = false
         defer { backgroundedAt = nil }

@@ -104,6 +104,82 @@ nonisolated struct AutoSkipPreferences: Equatable {
     }
 }
 
+// MARK: - What a segment puts on screen
+
+/// What the player does about the media segment the playhead is in, asked on
+/// every tick: skip it, hold everything behind the opening screen, or show the
+/// next-up card, else the skip button.
+nonisolated enum SkipSegmentPresentation: Equatable {
+    case autoSkip(AutoSkipPolicy.Action)
+    /// Nothing is shown, hidden or decided on this tick.
+    case unchanged
+    case nextUpCard
+    case skipButton
+
+    struct State {
+        var segmentType: MediaSegmentType?
+        var autoSkip: AutoSkipPreferences
+        var alreadySkipped: Bool
+        /// False too while a seek is still settling: the playhead reported
+        /// inside the segment may be the echo of a target the engine has not
+        /// reached yet.
+        var isPlaying: Bool
+        var inSyncPlayGroup: Bool
+        /// Auto-play is on, there is a next item and its countdown was not
+        /// cancelled for this one.
+        var canChain: Bool
+        /// What remains of the MEDIA, not of the segment: the hand-off obeys
+        /// the countdown card's cap (see `AutoSkipPolicy`).
+        var secondsRemaining: Double
+        var isEpisode: Bool
+        var openingOnScreen: Bool
+        var isLive: Bool
+    }
+
+    /// The first segment holding the playhead, with its end in seconds. A
+    /// segment stops counting 1 s before its end.
+    static func activeSegment(in segments: [MediaSegmentDto], at time: Double) -> (segment: MediaSegmentDto, end: Double)? {
+        for segment in segments {
+            let start = Double(segment.startTicks ?? 0) / 10_000_000
+            let end = Double(segment.endTicks ?? 0) / 10_000_000
+            if end > start, time >= start, time < end - 1 { return (segment, end) }
+        }
+        return nil
+    }
+
+    static func decide(_ state: State) -> Self {
+        // Opt-in auto-skip, decided BEFORE the button / countdown-card logic so
+        // a skipped segment never draws either.
+        let action = AutoSkipPolicy.decide(
+            segmentType: state.segmentType,
+            autoSkipIntro: state.autoSkip.intro, autoSkipCredits: state.autoSkip.credits,
+            alreadySkipped: state.alreadySkipped, isPlaying: state.isPlaying,
+            inSyncPlayGroup: state.inSyncPlayGroup,
+            handOff: state.canChain
+                ? .init(secondsRemaining: state.secondsRemaining, isEpisode: state.isEpisode) : nil
+        )
+        if action != .none { return .autoSkip(action) }
+        // Neither « Passer » nor the Next Up card over the opening screen (a
+        // segment at 0:00, a resume inside the countdown window, during the
+        // picture hold): the first tick after it goes shows them.
+        if state.openingOnScreen { return .unchanged }
+        // Outro with auto-play armed → the countdown card replaces "Skip
+        // credits" (skipping to the end would just trigger the same nav) — but
+        // only once the count is one a viewer can read as a countdown. The
+        // segment's own bounds are NOT trusted for that: the card counts down to
+        // the END OF THE MEDIA, and a plugin-detected outro that opens 13
+        // minutes early put « Épisode suivant dans 788 s » on screen (measured
+        // on device 2026-09-04). Until the policy admits the card, the segment
+        // is an ordinary one and the skip button stands, exactly as it does when
+        // auto-play is off.
+        if state.segmentType == .outro, !state.isLive, state.canChain,
+           NextUpCountdownPolicy.shouldShowCard(secondsRemaining: state.secondsRemaining, isEpisode: state.isEpisode) {
+            return .nextUpCard
+        }
+        return .skipButton
+    }
+}
+
 // MARK: - Skip button presentation (spec 2026-11-14, `lecteur`)
 
 /// Why « Passer l'intro / le générique » is being shown or hidden.

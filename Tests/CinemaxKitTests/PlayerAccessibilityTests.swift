@@ -711,3 +711,38 @@ struct TransportRowFitTests {
     }
     #endif
 }
+
+/// The chapter strip's cell and its title fallback, shared by the strip and the
+/// table mode's Chapters menu.
+@MainActor
+@Suite("ChapterChip")
+struct ChapterChipTests {
+    private let loc = LocalizationManager()
+
+    @Test("a chapter with no name is numbered from 1; any other name is kept as is")
+    func title() {
+        let word = loc.localized("player.chapter")
+        #expect(ChapterChip.chapterTitle(nil, index: 0, loc: loc) == "\(word) 1")
+        #expect(ChapterChip.chapterTitle("", index: 11, loc: loc) == "\(word) 12")
+        #expect(ChapterChip.chapterTitle("Générique", index: 3, loc: loc) == "Générique")
+        // Only an EMPTY name falls back: a blank one is shown blank.
+        #expect(ChapterChip.chapterTitle(" ", index: 0, loc: loc) == " ")
+    }
+
+    @Test("the cell carries its index, its spoken label and a 200 × 150 frame")
+    func cell() {
+        let chip = ChapterChip.make(index: 4, title: "Le départ", time: "12:34", loc: loc)
+        #expect(chip.tag == 4)
+        #expect(chip.accessibilityLabel == "\(loc.localized("player.chapter")): Le départ, 12:34")
+        #expect(chip.accessibilityTraits == .button)
+        #expect(chip.subviews.compactMap { ($0 as? UILabel)?.text } == ["Le départ", "12:34"])
+        #expect(chip.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) == CGSize(width: 200, height: 150))
+        #expect(chip.thumbnailView.superview === chip)
+        #expect(chip.thumbnailView.contentMode == .center)
+        #if os(tvOS)
+        #expect(chip.alpha == 0.5)
+        #else
+        #expect(chip.alpha == 1)
+        #endif
+    }
+}
