@@ -600,8 +600,10 @@ extension VLCStreamPresenter {
     /// arrive only as `key.keyCode` (no arrow `PressType`), which is why they
     /// once did nothing on the simulator. The keyboard's space bar stays
     /// play/pause on a channel too: it is the keyboard's play/pause key.
+    /// `livePause`: « En pause » is on screen (`showsLivePause`), and a
+    /// select resumes, as the screen asks.
     nonisolated static func hiddenHUDIntent(
-        pressType: UIPress.PressType?, keyCode: UIKeyboardHIDUsage?, isLive: Bool
+        pressType: UIPress.PressType?, keyCode: UIKeyboardHIDUsage?, isLive: Bool, livePause: Bool = false
     ) -> HiddenHUDIntent? {
         enum Input { case select, left, right, up, down }
         var input: Input?
@@ -625,7 +627,7 @@ extension VLCStreamPresenter {
             }
         }
         switch input {
-        case .select?: return isLive ? .revealWithChannels : .playPause
+        case .select?: return isLive && !livePause ? .revealWithChannels : .playPause
         case .left?: return isLive ? .revealOnly : .skipBack
         case .right?: return isLive ? .revealOnly : .skipForward
         case .up?: return isLive ? .zapPrevious : .revealOnly
@@ -634,8 +636,8 @@ extension VLCStreamPresenter {
         }
     }
 
-    static func hiddenHUDIntent(for press: UIPress, isLive: Bool) -> HiddenHUDIntent? {
-        hiddenHUDIntent(pressType: press.type, keyCode: press.key?.keyCode, isLive: isLive)
+    static func hiddenHUDIntent(for press: UIPress, isLive: Bool, livePause: Bool) -> HiddenHUDIntent? {
+        hiddenHUDIntent(pressType: press.type, keyCode: press.key?.keyCode, isLive: isLive, livePause: livePause)
     }
 }
 #endif

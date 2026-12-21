@@ -1554,6 +1554,20 @@ struct OpeningLoaderTests {
         OpeningLoaderPolicy.content(channelId: id, fallbackTitle: "fallback", channel: channel, now: date ?? now)
     }
 
+    /// « En pause » replaces the black of a RELEASED pause only: a plain
+    /// pause keeps its picture, a channel released while it was playing
+    /// re-opens by itself, the alert wins, a film is never concerned.
+    @Test func thePausedScreenIsForAReleasedPauseOnly() {
+        func shows(live: Bool = true, released: Bool = true, paused: Bool = true, alert: Bool = false) -> Bool {
+            OpeningLoaderPolicy.showsLivePause(isLive: live, released: released, pauseIntended: paused, alertShowing: alert)
+        }
+        #expect(shows())
+        #expect(!shows(released: false))
+        #expect(!shows(paused: false))
+        #expect(!shows(alert: true))
+        #expect(!shows(live: false))
+    }
+
     @Test func contentCarriesTheChannelAndItsProgramme() throws {
         let built = content(channel("c1", logo: "logo1", programmeId: "p1"))
         #expect(built.id == "c1")
