@@ -905,6 +905,43 @@ struct PlaybackReporterTests {
         #expect(mock.stopCount == 2)
     }
 
+    @Test("Session terminée : le battement qui continue ne rapporte plus rien, jusqu'au prochain start",
+          arguments: ["ps-1", nil] as [String?])
+    func ticksAfterSessionEndAreSilent(playSessionId: String?) async throws {
+        let mock = CountingPlaybackAPI()
+        let reporter = PlaybackReporter(
+            apiClient: mock,
+            context: { .init(itemId: "item1", info: .stubbed(playMethod: .transcode, playSessionId: playSessionId)) },
+            timeSource: { (seconds: 90, isPaused: true) }
+        )
+
+        // La carte de fin de série reste affichée : le battement court toujours.
+        reporter.reportStop()
+        for _ in 0..<40 { reporter.onTick() }
+        await reporter.drain()
+        #expect(mock.progressCount == 0)
+        #expect(mock.pingCount == 0)
+
+        reporter.reportStart(startTime: nil)
+        reporter.onTick()
+        await reporter.drain()
+        #expect(mock.progressCount == 1)
+    }
+
+    @Test("Changement d'épisode raté : l'ancien épisode continue de rapporter sa progression")
+    func ticksAfterEpisodeSwapStillReport() async throws {
+        let mock = CountingPlaybackAPI()
+        let reporter = PlaybackReporter(
+            apiClient: mock, context: { .init(itemId: "item1", info: .stubbed()) },
+            timeSource: { (seconds: 42, isPaused: false) }
+        )
+
+        reporter.reportStop(reason: .episodeSwap)
+        for _ in 0..<10 { reporter.onTick() }
+        await reporter.drain()
+        #expect(mock.progressCount == 1)
+    }
+
     // MARK: - Ordre des rapports (audit 2026-09-22, B12)
 
     @Test("Un start lent n'arrive jamais après le stop de la même session")
