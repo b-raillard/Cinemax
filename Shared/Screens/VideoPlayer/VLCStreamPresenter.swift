@@ -2317,85 +2317,67 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             activeSegmentType = nil
             return
         }
-        for segment in segments {
-            let start = Double(segment.startTicks ?? 0) / 10_000_000
-            let end = Double(segment.endTicks ?? 0) / 10_000_000
-            guard end > start, currentTime >= start, currentTime < end - 1 else { continue }
-            // Opt-in auto-skip, decided BEFORE the button / countdown-card
-            // logic so a skipped segment never draws either. Once per segment
-            // per media (`autoSkippedSegmentKeys`), never while a seek is still
-            // settling — the playhead reported inside the segment may be the
-            // echo of a target the engine has not reached yet.
-            let canHandOff = autoPlayNext && nextEpisode != nil && episodeNavigator != nil
-                && !nextUpCancelledForThisItem
-            // What remains of the MEDIA, not of the segment: the hand-off obeys
-            // the countdown card's cap (see `AutoSkipPolicy`).
-            let secondsRemaining = Double(lengthMs) / 1000 - currentTime
-            let key = AutoSkipPolicy.key(type: segment.type, startTicks: segment.startTicks)
-            let action = AutoSkipPolicy.decide(
-                segmentType: segment.type,
-                autoSkipIntro: autoSkip.intro, autoSkipCredits: autoSkip.credits,
-                alreadySkipped: autoSkippedSegmentKeys.contains(key),
-                isPlaying: enginePlaying && !seeks.isSettling,
-                inSyncPlayGroup: syncPlay.isInGroup,
-                handOff: canHandOff
-                    ? .init(secondsRemaining: secondsRemaining, isEpisode: resolvedIsEpisode ?? true)
-                    : nil
-            )
-            if action != .none {
-                autoSkippedSegmentKeys.insert(key)
+        guard let (segment, end) = SkipSegmentPresentation.activeSegment(in: segments, at: currentTime) else {
+            if activeSegmentType != nil {
                 activeSegmentType = nil
-                setSkipButtonVisible(false, change: .autoSkipped)
-                nextUpCard?.hide()
-                logger.notice("auto-skip type=\(segment.type?.rawValue ?? "?", privacy: .public) action=\(String(describing: action), privacy: .public) from=\(Int(currentTime), privacy: .public)s to=\(Int(end), privacy: .public)s")
-                switch action {
-                case .handOffToNext:
-                    if let next = nextEpisode {
-                        // The hand-off stands for « seek to the end, then
-                        // autoplay »: its stop must carry the END, like the
-                        // seek path's does, or an episode whose credits open
-                        // under 90 % stays unwatched (audit 2026-11-19, PL-12).
-                        // `reportStop` reads its position synchronously, so
-                        // the override is dropped at once: if the negotiation
-                        // fails, this episode plays on and reports its playhead.
-                        endedAtMs = Int64(lengthMs)
-                        navigateToEpisode(next, isAutoplay: true)
-                        endedAtMs = nil
-                    }
-                case .seekToEnd:
-                    showSkipHUD(loc.localized(segment.type == .intro ? "player.autoSkipped.intro" : "player.autoSkipped.credits"), duration: 1.6)
-                    userEngineSeek(ms: Int32(end * 1000), byUser: false)
-                    refreshTimeUISoon()
-                case .none:
-                    break
-                }
-                return
+                setSkipButtonVisible(false, change: .segmentLeft)
             }
-            // Neither « Passer » nor the Next Up card over the opening screen
-            // (a segment at 0:00, a resume inside the countdown window, during
-            // the picture hold): the first tick after it goes shows them.
-            if openingLoader.isOnScreen { return }
-            // Outro with auto-play armed → the countdown card replaces "Skip
-            // credits" (skipping to the end would just trigger the same nav) —
-            // but only once the count is one a viewer can read as a countdown.
-            // The segment's own bounds are NOT trusted for that: the card
-            // counts down to the END OF THE MEDIA, and a plugin-detected outro
-            // that opens 13 minutes early put « Épisode suivant dans 788 s » on
-            // screen (measured on device 2026-09-04). Until the policy admits
-            // the card, the segment is an ordinary one and the skip button
-            // stands, exactly as it does when auto-play is off.
-            if segment.type == .outro, !isLive, autoPlayNext, let next = nextEpisode,
-               episodeNavigator != nil, !nextUpCancelledForThisItem,
-               NextUpCountdownPolicy.shouldShowCard(secondsRemaining: secondsRemaining,
-                                                    isEpisode: resolvedIsEpisode ?? true) {
-                if activeSegmentType != nil {
-                    activeSegmentType = nil
-                    setSkipButtonVisible(false, change: .handedToNextUpCard)
+            nextUpCard?.hide()
+            return
+        }
+        let secondsRemaining = Double(lengthMs) / 1000 - currentTime
+        let key = AutoSkipPolicy.key(type: segment.type, startTicks: segment.startTicks)
+        let presentation = SkipSegmentPresentation.decide(.init(
+            segmentType: segment.type,
+            autoSkip: autoSkip,
+            alreadySkipped: autoSkippedSegmentKeys.contains(key),
+            isPlaying: enginePlaying && !seeks.isSettling,
+            inSyncPlayGroup: syncPlay.isInGroup,
+            canChain: autoPlayNext && nextEpisode != nil && episodeNavigator != nil && !nextUpCancelledForThisItem,
+            secondsRemaining: secondsRemaining,
+            isEpisode: resolvedIsEpisode ?? true,
+            openingOnScreen: openingLoader.isOnScreen,
+            isLive: isLive
+        ))
+        switch presentation {
+        case .autoSkip(let action):
+            autoSkippedSegmentKeys.insert(key)
+            activeSegmentType = nil
+            setSkipButtonVisible(false, change: .autoSkipped)
+            nextUpCard?.hide()
+            logger.notice("auto-skip type=\(segment.type?.rawValue ?? "?", privacy: .public) action=\(String(describing: action), privacy: .public) from=\(Int(currentTime), privacy: .public)s to=\(Int(end), privacy: .public)s")
+            switch action {
+            case .handOffToNext:
+                if let next = nextEpisode {
+                    // The hand-off stands for « seek to the end, then
+                    // autoplay »: its stop must carry the END, like the
+                    // seek path's does, or an episode whose credits open
+                    // under 90 % stays unwatched (audit 2026-11-19, PL-12).
+                    // `reportStop` reads its position synchronously, so
+                    // the override is dropped at once: if the negotiation
+                    // fails, this episode plays on and reports its playhead.
+                    endedAtMs = Int64(lengthMs)
+                    navigateToEpisode(next, isAutoplay: true)
+                    endedAtMs = nil
                 }
-                showNextUpCard(for: next)
-                nextUpCard?.update(secondsRemaining: Int(secondsRemaining.rounded()))
-                return
+            case .seekToEnd:
+                showSkipHUD(loc.localized(segment.type == .intro ? "player.autoSkipped.intro" : "player.autoSkipped.credits"), duration: 1.6)
+                userEngineSeek(ms: Int32(end * 1000), byUser: false)
+                refreshTimeUISoon()
+            case .none:
+                break
             }
+        case .unchanged:
+            break
+        case .nextUpCard:
+            guard let next = nextEpisode else { return }
+            if activeSegmentType != nil {
+                activeSegmentType = nil
+                setSkipButtonVisible(false, change: .handedToNextUpCard)
+            }
+            showNextUpCard(for: next)
+            nextUpCard?.update(secondsRemaining: Int(secondsRemaining.rounded()))
+        case .skipButton:
             // A seek back out of the countdown window must take the card with it.
             nextUpCard?.hide()
             if activeSegmentType != segment.type {
@@ -2407,13 +2389,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 setNeedsFocusUpdate()
                 #endif
             }
-            return
         }
-        if activeSegmentType != nil {
-            activeSegmentType = nil
-            setSkipButtonVisible(false, change: .segmentLeft)
-        }
-        nextUpCard?.hide()
     }
 
     /// The ONE writer of the skip button's visibility. Animated only when

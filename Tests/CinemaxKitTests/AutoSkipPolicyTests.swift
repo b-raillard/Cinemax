@@ -123,6 +123,99 @@ struct AutoSkipPolicyTests {
     }
 }
 
+/// What a segment puts on screen, tick by tick: the choice the VLC presenter
+/// made inline in `updateSkipButton`, pinned as it stood.
+@Suite("Segment — ce qui s'affiche")
+struct SkipSegmentPresentationTests {
+
+    private func segment(_ type: MediaSegmentType?, _ start: Double?, _ end: Double?) -> MediaSegmentDto {
+        MediaSegmentDto(endTicks: end.map { Int($0 * 10_000_000) }, startTicks: start.map { Int($0 * 10_000_000) }, type: type)
+    }
+
+    private func decide(
+        _ type: MediaSegmentType?, autoSkip: AutoSkipPreferences = .off, alreadySkipped: Bool = false,
+        isPlaying: Bool = true, inGroup: Bool = false, canChain: Bool = true, remaining: Double = 60,
+        isEpisode: Bool = true, opening: Bool = false, isLive: Bool = false
+    ) -> SkipSegmentPresentation {
+        SkipSegmentPresentation.decide(.init(
+            segmentType: type, autoSkip: autoSkip, alreadySkipped: alreadySkipped, isPlaying: isPlaying,
+            inSyncPlayGroup: inGroup, canChain: canChain, secondsRemaining: remaining, isEpisode: isEpisode,
+            openingOnScreen: opening, isLive: isLive
+        ))
+    }
+
+    private let both = AutoSkipPreferences(intro: true, credits: true)
+
+    @Test("a segment runs from its start to one second before its end")
+    func window() {
+        let segments = [segment(.intro, 10, 40)]
+        func at(_ time: Double) -> Double? { SkipSegmentPresentation.activeSegment(in: segments, at: time)?.end }
+        #expect(at(9.99) == nil)
+        #expect(at(10) == 40)
+        #expect(at(38.99) == 40)
+        #expect(at(39) == nil)
+        #expect(at(40) == nil)
+    }
+
+    @Test("a segment with no start opens at 0; one with no end, or one too short, never shows")
+    func brokenBounds() {
+        #expect(SkipSegmentPresentation.activeSegment(in: [segment(.intro, nil, 30)], at: 0)?.end == 30)
+        #expect(SkipSegmentPresentation.activeSegment(in: [segment(.intro, 5, nil)], at: 6) == nil)
+        #expect(SkipSegmentPresentation.activeSegment(in: [segment(.intro, 30, 10)], at: 20) == nil)
+        #expect(SkipSegmentPresentation.activeSegment(in: [segment(.intro, 5, 6)], at: 5) == nil)
+        #expect(SkipSegmentPresentation.activeSegment(in: [], at: 5) == nil)
+    }
+
+    @Test("two overlapping segments: the first in the server's order")
+    func firstWins() {
+        let segments = [segment(.outro, 100, 200), segment(.intro, 50, 150)]
+        #expect(SkipSegmentPresentation.activeSegment(in: segments, at: 120)?.segment.type == .outro)
+        #expect(SkipSegmentPresentation.activeSegment(in: segments, at: 60)?.segment.type == .intro)
+    }
+
+    @Test("an intro, or a type nobody knows: the button")
+    func button() {
+        #expect(decide(.intro) == .skipButton)
+        #expect(decide(nil) == .skipButton)
+        #expect(decide(.recap, autoSkip: both) == .skipButton)
+    }
+
+    @Test("credits with a next item: the card inside the countdown window, the button outside it")
+    func card() {
+        #expect(decide(.outro) == .nextUpCard)
+        #expect(decide(.outro, remaining: 120) == .nextUpCard)
+        #expect(decide(.outro, remaining: 120.5) == .skipButton)
+        #expect(decide(.outro, remaining: 0) == .skipButton)
+        #expect(decide(.outro, remaining: 788, isEpisode: false) == .nextUpCard)
+        #expect(decide(.outro, canChain: false) == .skipButton)
+        #expect(decide(.outro, isLive: true) == .skipButton)
+        // Paused, or in a group: the card stands, only auto-skip refuses.
+        #expect(decide(.outro, autoSkip: both, isPlaying: false) == .nextUpCard)
+        #expect(decide(.outro, autoSkip: both, inGroup: true) == .nextUpCard)
+    }
+
+    @Test("auto-skip comes before everything, the opening screen included")
+    func autoSkip() {
+        #expect(decide(.intro, autoSkip: both) == .autoSkip(.seekToEnd))
+        #expect(decide(.outro, autoSkip: both) == .autoSkip(.handOffToNext))
+        #expect(decide(.outro, autoSkip: both, canChain: false) == .autoSkip(.seekToEnd))
+        #expect(decide(.outro, autoSkip: both, remaining: 788) == .autoSkip(.seekToEnd))
+        #expect(decide(.intro, autoSkip: both, opening: true) == .autoSkip(.seekToEnd))
+    }
+
+    @Test("a segment already skipped once falls back to the button or the card")
+    func skippedOnce() {
+        #expect(decide(.intro, autoSkip: both, alreadySkipped: true) == .skipButton)
+        #expect(decide(.outro, autoSkip: both, alreadySkipped: true) == .nextUpCard)
+    }
+
+    @Test("the opening screen holds both back")
+    func opening() {
+        #expect(decide(.intro, opening: true) == .unchanged)
+        #expect(decide(.outro, opening: true) == .unchanged)
+    }
+}
+
 /// « Passer l'intro / le générique » slides in and out only when the segment
 /// itself comes and goes (or the user presses it); every reset, auto-skip and
 /// hand-off to the countdown card stays instant (spec 2026-11-14, `lecteur`).
