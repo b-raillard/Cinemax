@@ -508,6 +508,52 @@ struct SpokenEpisodeCardLabelTests {
         let item = BaseItemDto(name: "Sintel", type: .movie)
         #expect(item.spokenCardLabel(localize: localize("fr")) == "Sintel")
     }
+
+    @Test("A missing series name or title leaves no stray comma")
+    func missingParts() {
+        var item = BaseItemDto(indexNumber: 2, name: "Deux hommes morts", parentIndexNumber: 1, type: .episode)
+        #expect(item.spokenCardLabel(localize: localize("fr")) == "saison 1, épisode 2, Deux hommes morts")
+        item.name = nil
+        item.seriesName = "Andor"
+        #expect(item.spokenCardLabel(localize: localize("fr")) == "Andor, saison 1, épisode 2")
+    }
+}
+
+/// Home's hero printed an episode's bare name (« ÉPISODE 2 »).
+@Suite("Home hero title and episode line")
+struct HomeHeroTextTests {
+    private func episode(name: String? = "Deux hommes morts", series: String? = "Andor", season: Int? = 1, number: Int? = 2) -> BaseItemDto {
+        BaseItemDto(indexNumber: number, name: name, parentIndexNumber: season, seriesName: series, type: .episode)
+    }
+
+    @Test("An episode is titled by its series, the small line says which episode")
+    func namesTheSeries() {
+        #expect(episode().heroTitle == "Andor")
+        #expect(episode().heroEpisodeLine == "S01:E02 - Deux hommes morts")
+        #expect(episode(name: nil).heroEpisodeLine == "S01:E02")
+    }
+
+    @Test("Without a number, the small line is the episode's name")
+    func withoutANumber() {
+        #expect(episode(number: nil).heroTitle == "Andor")
+        #expect(episode(number: nil).heroEpisodeLine == "Deux hommes morts")
+    }
+
+    @Test("Without a series name, the episode's own name is the title, once", arguments: [nil, ""])
+    func withoutASeriesName(series: String?) {
+        #expect(episode(series: series).heroTitle == "Deux hommes morts")
+        #expect(episode(series: series).heroEpisodeLine == "S01:E02")
+        #expect(episode(series: series, number: nil).heroEpisodeLine == nil)
+    }
+
+    @Test("A film and a series keep their name and their year / runtime / genre line")
+    func otherKinds() {
+        for type in [BaseItemKind.movie, .series] {
+            let item = BaseItemDto(name: "Sintel", type: type)
+            #expect(item.heroTitle == "Sintel")
+            #expect(item.heroEpisodeLine == nil)
+        }
+    }
 }
 
 #if os(iOS)

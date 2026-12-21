@@ -1070,7 +1070,7 @@ struct HomeScreen: View {
                     }
                     .heroMetaStyle()
 
-                    Text(item.name ?? "")
+                    Text(item.heroTitle)
 
                         .heroTitleStyle(size: heroTitleSize, uppercase: true)
                         .foregroundStyle(CinemaColor.onSurface)
@@ -1104,6 +1104,8 @@ struct HomeScreen: View {
                             let heroStart = elsewhere?.startSeconds ?? CardPlayTargetResolver.resumeSeconds(
                                 positionTicks: item.userData?.playbackPositionTicks ?? 0
                             )
+                            // « Andor, saison 1, épisode 2, … », like the cards.
+                            let spokenTitle = item.spokenCardLabel(localize: loc.localized)
                             let playTitle = elsewhere == nil ? loc.localized("action.play") : loc.localized("elsewhere.resumeHere")
                             PlayLink(
                                 itemId: id, title: item.name ?? "",
@@ -1141,8 +1143,8 @@ struct HomeScreen: View {
                             .frame(width: elsewhere == nil ? playButtonWidth : nil)
                             .fixedSize(horizontal: elsewhere != nil, vertical: false)
                             .accessibilityLabel(elsewhere == nil
-                                ? String(format: loc.localized("accessibility.playItem"), item.name ?? "")
-                                : "\(playTitle), \(item.name ?? "")")
+                                ? String(format: loc.localized("accessibility.playItem"), spokenTitle)
+                                : "\(playTitle), \(spokenTitle)")
 
                             NavigationLink {
                                 DeferredView {
@@ -1181,7 +1183,7 @@ struct HomeScreen: View {
                             // 2026-10-26, FIC-14-A1): the label gives way.
                             .fixedSize(horizontal: false, vertical: true)
                             #endif
-                            .accessibilityLabel(String(format: loc.localized("accessibility.moreInfoAbout"), item.name ?? ""))
+                            .accessibilityLabel(String(format: loc.localized("accessibility.moreInfoAbout"), spokenTitle))
                         }
                     }
                     #if os(tvOS)
@@ -2014,15 +2016,25 @@ struct HomeScreen: View {
 
     // MARK: - Helpers
 
+    /// « 2026 · 2h · Science-fiction » — an episode's says which one it is,
+    /// « S01:E02 - Titre · 30m », the title below naming its series. On one
+    /// line: a long episode title is cut, never the runtime after it.
     private func metadataText(for item: BaseItemDto) -> some View {
-        let parts: [String] = [
-            item.productionYear.map(String.init),
-            item.runTimeTicks.map { loc.runtime(minutes: $0.jellyfinMinutes) },
-            item.genres?.first
-        ].compactMap { $0 }
-
-        return Text(parts.joined(separator: " · "))
-            .font(.system(size: metadataFontSize, weight: .medium))
+        let runtime = item.runTimeTicks.map { loc.runtime(minutes: $0.jellyfinMinutes) }
+        return Group {
+            if let episode = item.heroEpisodeLine {
+                HStack(spacing: 0) {
+                    Text(episode).lineLimit(1)
+                    if let runtime { Text(verbatim: " · \(runtime)").fixedSize() }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel([episode, runtime].compactMap { $0 }.joined(separator: ", "))
+            } else {
+                Text([item.productionYear.map(String.init), runtime, item.genres?.first]
+                    .compactMap { $0 }.joined(separator: " · "))
+            }
+        }
+        .font(.system(size: metadataFontSize, weight: .medium))
     }
 
     // MARK: - Adaptive Sizing
