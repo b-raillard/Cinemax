@@ -846,29 +846,69 @@ struct HomeResumeRemovalTests {
             makeNextUpEpisode(id: "started", seriesId: "chrono"),
             makeNextUpEpisode(id: "e2-rewatched", seriesId: "silo"),
         ]
-        func visible(_ resume: [BaseItemDto], shown: Bool = true) -> [String?] {
-            HomeViewModel.visibleNextUp(nextUp, resume: resume, showsResume: shown).map(\.id)
+        let atLoad = Set(resume.compactMap(\.id))
+        func visible(_ resume: [BaseItemDto], hidden: Set<String>? = nil, shown: Bool = true) -> [String?] {
+            HomeViewModel.visibleNextUp(nextUp, hidden: hidden ?? atLoad, resume: resume, showsResume: shown).map(\.id)
         }
         #expect(visible(resume) == ["e8", "beyond-the-resume-limit"])
+        // Started since the last full load: its card stays.
+        #expect(visible(resume, hidden: ["dune"]) == nextUp.map(\.id))
         // « Reprendre » switched off in Settings, or empty: nothing is a repeat.
         #expect(visible(resume, shown: false) == nextUp.map(\.id))
         #expect(visible([]) == nextUp.map(\.id))
         // Items without an id match nothing.
-        #expect(HomeViewModel.visibleNextUp([BaseItemDto()], resume: [BaseItemDto()], showsResume: true).count == 1)
+        #expect(HomeViewModel.visibleNextUp([BaseItemDto()], hidden: atLoad, resume: [BaseItemDto()], showsResume: true).count == 1)
+    }
+
+    private func drawnNextUp(_ vm: HomeViewModel) -> [String?] {
+        HomeViewModel.visibleNextUp(
+            vm.nextUpItems, hidden: vm.nextUpHiddenIds, resume: vm.resumeItems, showsResume: true
+        ).map(\.id)
     }
 
     @Test("Retiré de « Reprendre », l'épisode revient dans « À suivre »")
     func removedFromResumeComesBackInNextUp() async {
         let api = MockAPIClient()
+        let started = makeNextUpEpisode(id: "started", seriesId: "chrono")
+        api.stubbedResumeItems = [started]
+        api.stubbedNextUpItems = [started, makeNextUpEpisode(id: "e8", seriesId: "silo")]
         let vm = HomeViewModel(defaults: .isolatedForTesting())
-        vm.resumeItems = [makeNextUpEpisode(id: "started", seriesId: "chrono")]
-        vm.nextUpItems = [makeNextUpEpisode(id: "started", seriesId: "chrono"), makeNextUpEpisode(id: "e8", seriesId: "silo")]
-        func visible() -> [String?] {
-            HomeViewModel.visibleNextUp(vm.nextUpItems, resume: vm.resumeItems, showsResume: true).map(\.id)
-        }
-        #expect(visible() == ["e8"])
-        await vm.removeResumeItem(vm.resumeItems[0], using: AppState.forTesting(api: api), toast: ToastCenter(), loc: LocalizationManager())
-        #expect(visible() == ["started", "e8"])
+        let appState = AppState.forTesting(api: api)
+        await vm.load(using: appState)
+        #expect(drawnNextUp(vm) == ["e8"])
+        await vm.removeResumeItem(vm.resumeItems[0], using: appState, toast: ToastCenter(), loc: LocalizationManager())
+        #expect(drawnNextUp(vm) == ["started", "e8"])
+    }
+
+    // tvOS : une carte qui a le focus et qu'on retire le perd (21/12).
+    @Test("Lancé depuis « À suivre », l'épisode y garde sa carte jusqu'au prochain chargement complet")
+    func startedFromNextUpKeepsItsCardUntilAFullLoad() async {
+        let api = MockAPIClient()
+        let e8 = makeNextUpEpisode(id: "e8", seriesId: "silo")
+        let started = makeNextUpEpisode(id: "started", seriesId: "chrono")
+        api.stubbedResumeItems = [started]
+        api.stubbedNextUpItems = [started, e8]
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        let appState = AppState.forTesting(api: api)
+        await vm.load(using: appState)
+        #expect(drawnNextUp(vm) == ["e8"])
+
+        // e8 played part-way: the light refresh lists it in both rails.
+        api.stubbedResumeItems = [e8, started]
+        await vm.refreshUserDataRails(using: appState, showNextUp: true, showFavorites: false)
+        #expect(vm.resumeItems.map(\.id) == ["e8", "started"])
+        #expect(drawnNextUp(vm) == ["e8"])
+
+        // One that left « Reprendre » and is started again from « À suivre ».
+        api.stubbedResumeItems = [e8]
+        await vm.refreshUserDataRails(using: appState, showNextUp: true, showFavorites: false)
+        #expect(drawnNextUp(vm) == ["started", "e8"])
+        api.stubbedResumeItems = [started, e8]
+        await vm.refreshUserDataRails(using: appState, showNextUp: true, showFavorites: false)
+        #expect(drawnNextUp(vm) == ["started", "e8"])
+
+        await vm.load(using: appState)
+        #expect(drawnNextUp(vm).isEmpty)
     }
 
     @Test("Retirer un titre non vu de la reprise efface sa progression (MarkUnplayed)")

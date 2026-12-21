@@ -178,6 +178,12 @@ final class HomeViewModel {
     /// "Next Up" rail, as the server answered: it may hold an episode in
     /// progress. The screen draws `visibleNextUp`.
     var nextUpItems: [BaseItemDto] = []
+    /// The episodes « À suivre » may leave out as repeats of « Reprendre »:
+    /// what that rail held at the last FULL load. The light refresh after a
+    /// playback only takes ids out, never adds one: the card just played from
+    /// would leave the screen, and on tvOS a focused card that is removed
+    /// loses the focus — nothing highlighted, OK dead (2026-12-21).
+    private(set) var nextUpHiddenIds: Set<String> = []
     /// Ordered genre rows. `.failed` rows render a retry chip; rows that
     /// succeed but return zero items are dropped.
     var genreRows: [GenreRow] = []
@@ -275,13 +281,15 @@ final class HomeViewModel {
     /// of a series, so a started one sat in both rails. Derived at render, never
     /// written back to `nextUpItems`: the two rails land at different moments,
     /// and an episode leaving « Reprendre » is back here by itself.
+    /// `hidden` (`nextUpHiddenIds`) says which ones may be left out at all: an
+    /// episode started since the last full load keeps its card.
     /// `showsResume` is that rail's switch — off, nothing is a repeat.
     nonisolated static func visibleNextUp(
-        _ nextUp: [BaseItemDto], resume: [BaseItemDto], showsResume: Bool
+        _ nextUp: [BaseItemDto], hidden: Set<String>, resume: [BaseItemDto], showsResume: Bool
     ) -> [BaseItemDto] {
         guard showsResume else { return nextUp }
-        let resumeIds = Set(resume.compactMap(\.id))
-        return nextUp.filter { item in !(item.id.map(resumeIds.contains) ?? false) }
+        let repeated = hidden.intersection(resume.compactMap(\.id))
+        return nextUp.filter { item in !(item.id.map(repeated.contains) ?? false) }
     }
 
     /// Guards `loadInitial` so tab remounts (tvOS recreates hosting controllers
@@ -376,6 +384,7 @@ final class HomeViewModel {
         if rails.upcoming { upcomingItems = snapshot.upcomingItems }
         if rails.collections { collections = snapshot.collections }
         heroItem = resumeItems.first ?? latestItems.first
+        nextUpHiddenIds = Set(resumeItems.compactMap(\.id))
         isShowingSnapshot = true
         isLoading = false
     }
@@ -392,6 +401,7 @@ final class HomeViewModel {
         collections = []
         becauseYouWatched = nil
         nextUpItems = []
+        nextUpHiddenIds = []
         genreRows = []
         seasonRowItems = []
         resumeNavigation = [:]
@@ -689,6 +699,7 @@ final class HomeViewModel {
         }
 
         heroItem = resumeItems.first ?? latestItems.first
+        nextUpHiddenIds = Set(resumeItems.compactMap(\.id))
 
         // A clean phase 1 becomes the next cold start's first paint — only
         // while that same account is still the one signed in: a load landing
@@ -944,6 +955,10 @@ final class HomeViewModel {
         guard let userId = appState.currentUserId else { return }
         if let items = try? await appState.apiClient.getResumeItems(userId: userId, limit: 20) {
             if items != resumeItems { resumeItems = items }
+            // One that left the rail is back in « À suivre »: started from
+            // there, it keeps its card like any other.
+            let hidden = nextUpHiddenIds.intersection(items.compactMap(\.id))
+            if hidden != nextUpHiddenIds { nextUpHiddenIds = hidden }
             // The hero is derived from this rail, and `load()` used to be its
             // only writer: iOS draws its carousel off `resumeItems` live, but
             // tvOS renders `heroItem`, so after a playback its « Reprendre »

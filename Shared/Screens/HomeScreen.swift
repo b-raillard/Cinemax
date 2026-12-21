@@ -654,7 +654,8 @@ struct HomeScreen: View {
 
                     // Next Up (next unwatched episode per in-progress series)
                     let nextUp = HomeViewModel.visibleNextUp(
-                        viewModel.nextUpItems, resume: viewModel.resumeItems, showsResume: showContinueWatching
+                        viewModel.nextUpItems, hidden: viewModel.nextUpHiddenIds,
+                        resume: viewModel.resumeItems, showsResume: showContinueWatching
                     )
                     if showNextUp, !nextUp.isEmpty {
                         nextUpRow(nextUp)
