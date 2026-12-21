@@ -750,8 +750,10 @@ extension VLCStreamPresenter {
     /// arrive only as `key.keyCode` (no arrow `PressType`), which is why they
     /// once did nothing on the simulator. The keyboard's space bar stays
     /// play/pause on a channel too: it is the keyboard's play/pause key.
+    /// `livePause`: « En pause » is on screen (`showsLivePause`), and a
+    /// select resumes, as the screen asks.
     nonisolated static func hiddenHUDIntent(
-        pressType: UIPress.PressType?, keyCode: UIKeyboardHIDUsage?, isLive: Bool
+        pressType: UIPress.PressType?, keyCode: UIKeyboardHIDUsage?, isLive: Bool, livePause: Bool = false
     ) -> HiddenHUDIntent? {
         enum Input { case select, left, right, up, down }
         var input: Input?
@@ -775,7 +777,7 @@ extension VLCStreamPresenter {
             }
         }
         switch input {
-        case .select?: return isLive ? .revealWithChannels : .playPause
+        case .select?: return isLive && !livePause ? .revealWithChannels : .playPause
         case .left?: return isLive ? .revealOnly : .skipBack
         case .right?: return isLive ? .revealOnly : .skipForward
         case .up?: return isLive ? .zapPrevious : .revealOnly
@@ -817,6 +819,9 @@ enum TVPressRouting {
         /// `controlsContainer.alpha == 0`, the visual truth.
         var hudHidden = false
         var isLive = false
+        /// « En pause » is on screen over a released channel
+        /// (`showsLivePause`): with the HUD hidden, a select resumes.
+        var livePause = false
         /// A channel's « Chaînes » strip is closed and the control bar holds
         /// the focus.
         var canReopenChannelStrip = false
@@ -887,7 +892,8 @@ enum TVPressRouting {
             // then moves focus into the HUD (`tvScrub` — a channel's too, its
             // timeshift bar), so the NEXT press routes normally.
             return presses.lazy.compactMap {
-                VLCStreamPresenter.hiddenHUDIntent(pressType: $0.type, keyCode: $0.keyCode, isLive: state.isLive)
+                VLCStreamPresenter.hiddenHUDIntent(pressType: $0.type, keyCode: $0.keyCode,
+                                                   isLive: state.isLive, livePause: state.livePause)
             }.first.map(Route.hiddenHUD) ?? .ignore
         }
         // A channel's HUD with the strip closed (after a pick, a Down, Menu):

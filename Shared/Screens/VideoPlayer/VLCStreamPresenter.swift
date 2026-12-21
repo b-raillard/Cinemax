@@ -866,6 +866,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// The open was confirmed while the screen was up and no picture is
     /// shown yet: the screen holds until one is (`OpeningPictureHold`).
     private var openingConfirmedAt: Date?
+    /// « En pause » was announced for the current release (`sayLivePause`).
+    private var livePauseSaid = false
     /// Polls libVLC's displayed-picture counter from the confirm on.
     private var openingHoldTask: Task<Void, Never>?
     /// An episode change waits for its `play()`: the episode it replaces still
@@ -3330,6 +3332,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             skipButtonFocused: skipButton.isFocused,
             hudHidden: controlsContainer.alpha == 0,
             isLive: isLive,
+            livePause: showsLivePause,
             canReopenChannelStrip: offersChannelList && !channelStripVisible
                 && controlBar.arrangedSubviews.contains(where: { $0.isFocused && !$0.isHidden })
         ))
@@ -5695,7 +5698,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // « La chaîne ne répond plus » is up over a STOPPED engine: a tick or
         // a length still queued from the stream given up on proves nothing,
         // and confirming it would take the alert down over a black screen.
-        guard !(isLive && errorAlert != nil) else { return }
+        // Nor one queued from a stream released during a pause.
+        guard !(isLive && (errorAlert != nil || liveReleasedWhilePaused)) else { return }
         // A live swap stopped the outgoing engine, but `stop()` is
         // asynchronous: a tick or a length already queued is that closed
         // stream's, and confirming it would take the spinner down for the
@@ -6507,6 +6511,35 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         }
     }
 
+    /// « En pause » over a stopped engine (`OpeningLoaderPolicy.showsLivePause`).
+    private var showsLivePause: Bool {
+        !isTearingDown && OpeningLoaderPolicy.showsLivePause(
+            isLive: isLive, released: liveReleasedWhilePaused, pauseIntended: pauseIntended,
+            alertShowing: errorAlert != nil)
+    }
+
+    /// The stream was released during a pause: the opening screen, saying
+    /// « En pause », instead of the black a stopped engine leaves. It keeps
+    /// the request of an open, so the play press (or a zap) goes on to
+    /// « Ouverture… » on the same screen; every path that clears
+    /// `liveReleasedWhilePaused` takes it down through `updateOpeningLoader`.
+    private func showLivePause() {
+        guard showsLivePause else { return }
+        currentOpening = OpeningRequest(kind: .channel, id: itemId, fallbackName: onScreenTitle)
+        endOpeningHold()
+        renderOpeningLoader()
+        sayLivePause()
+    }
+
+    /// Said once per release, when the app is in front: a release made on the
+    /// way to the background is said on the way back.
+    private func sayLivePause() {
+        guard showsLivePause, !livePauseSaid, UIApplication.shared.applicationState == .active,
+              let words = openingLoader.accessibilityLabel else { return }
+        livePauseSaid = true
+        announceLive(words)
+    }
+
     /// The channel an open announces, « number · name » as everywhere else
     /// (`LiveChannelNavigation.title`); the zap's own title while the list
     /// does not know it.
@@ -7149,6 +7182,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     private func openingTexts(for content: OpeningContent, now: Date) -> OpeningLoaderTexts {
         if let media = content.media { return mediaOpeningTexts(media, content: content) }
+        if showsLivePause { return livePauseTexts(content) }
         // The app's language, the device's region (`loc.locale`).
         let style = Date.FormatStyle(date: .omitted, time: .shortened).locale(loc.locale)
         let time: (Date) -> String = { $0.formatted(style) }
@@ -7165,6 +7199,15 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             slow: loc.localized(OpeningLoaderPolicy.slowMessageKey(.channel)),
             accessibilityLabel: loc.localized("player.live.opening", content.title)
         )
+    }
+
+    /// The channel's name without « EN DIRECT » (the HUD hides that badge
+    /// too), and no programme title: it may have ended during the pause.
+    private func livePauseTexts(_ content: OpeningContent) -> OpeningLoaderTexts {
+        let title = loc.localized("player.live.paused.title"), hint = loc.localized("player.live.paused.hint")
+        return OpeningLoaderTexts(
+            eyebrow: content.title, posterTitle: title, programmeLine: content.title, timesLine: nil,
+            opening: hint, slow: hint, accessibilityLabel: "\(title). \(hint)", isPaused: true)
     }
 
     /// A film's / an episode's words — the app's existing wording only: the
@@ -7210,7 +7253,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     /// Up exactly while an announced open is pending (a channel's, a film's):
     /// the spinner on, nothing shown yet,
-    /// no alert. Derived where the spinner is driven (`setLoading`), so no
+    /// no alert — or while a paused channel has no stream (`showsLivePause`).
+    /// Derived where the spinner is driven (`setLoading`), so no
     /// path that takes the spinner down — the give-up, the paused release,
     /// the teardown — can leave the screen behind; the timeshift restart
     /// (`currentOpening` nil) keeps the bare spinner, as a film does.
@@ -7228,7 +7272,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // and put back (it popped back at full alpha, its zoom from 1.0).
         // The picture hold (`holdOpeningScreenUntilPicture`, the one place
         // that asks `OpeningPictureHold`) keeps the screen while it runs.
-        let visible = waiting || (errorAlert == nil && openingConfirmedAt != nil)
+        let visible = waiting || showsLivePause || (errorAlert == nil && openingConfirmedAt != nil)
         let wait = OpeningLoaderPolicy.waitStart(previous: openingWait, waiting: waiting,
                                                      openingId: currentOpening?.id, now: now)
         if wait != openingWait {
@@ -7299,7 +7343,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let key = OpeningLoaderPolicy.imageKey(content)
         guard OpeningLoaderPolicy.requestsImage(
             key, shown: openingLoader.shownPosterKey, inFlight: openingImageInFlight,
-            openPending: currentOpening != nil && !mediaConfirmedOpen, alertShowing: errorAlert != nil),
+            openPending: openingWantsImage, alertShowing: errorAlert != nil),
               let key else { return }
         openingImageTask?.cancel()
         openingImageInFlight = key
@@ -7314,8 +7358,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // Landed or failed: a failure is asked for again at the next render.
             if self.openingImageInFlight == key { self.openingImageInFlight = nil }
             guard let image else { return }
-            let pending = self.currentOpening != nil && !self.mediaConfirmedOpen
-            guard OpeningLoaderPolicy.acceptsImage(key, current: self.openingContent, openPending: pending) else {
+            guard OpeningLoaderPolicy.acceptsImage(key, current: self.openingContent,
+                                                   openPending: self.openingWantsImage) else {
                 logger.info("opening image of \(key.ownerId, privacy: .public) dropped — not this open's any more")
                 return
             }
@@ -7323,6 +7367,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.openingLoader.showPoster(image, key: key)
         }
     }
+
+    /// The open is pending, or a released pause has its screen up.
+    private var openingWantsImage: Bool { showsLivePause || (currentOpening != nil && !mediaConfirmedOpen) }
 
     /// The channel's logo for the card and the chip (or its initials).
     private func loadOpeningLogo(_ content: OpeningContent) {
@@ -7768,6 +7815,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         guard !liveReleasedWhilePaused else { return }
         logger.notice("live channel \(self.itemId, privacy: .public) paused: \(why, privacy: .public) — stream released, re-opened on play")
         liveReleasedWhilePaused = true
+        livePauseSaid = false
         // The session is closed: no window left to seek in, no restart on
         // its way (`restartLive`, `seeksAllowed`); the next play re-opens.
         resetLiveTimeline()
@@ -7788,6 +7836,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // to one close); the delayed stop then names a session that is no
         // longer `info`'s and is skipped.
         player.stop()
+        showLivePause()
         setLoading(false)
         let session = info.playSessionId
         paintLiveState(position: livePositionMs) // the badge goes
@@ -9192,6 +9241,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             openingBackgrounded = false
             resumeOpeningScreenAfterBackground()
         }
+        sayLivePause()
         guard didBackgroundWhilePlaying else { return }
         didBackgroundWhilePlaying = false
         defer { backgroundedAt = nil }

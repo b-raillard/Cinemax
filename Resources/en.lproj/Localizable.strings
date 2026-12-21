@@ -156,6 +156,8 @@
 "player.live.loader.opening" = "Opening…";
 "player.live.loader.slow" = "Slow connection, the channel is on its way…";
 "player.loader.slow.media" = "Slow connection, playback is about to start…";
+"player.live.paused.title" = "Paused";
+"player.live.paused.hint" = "Press Play to resume live";
 "player.live.zapFailed" = "Couldn't open %@";
 "player.live.badge.a11y" = "Live";
 "player.live.previousChannel" = "Previous channel";

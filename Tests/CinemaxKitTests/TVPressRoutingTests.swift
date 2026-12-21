@@ -98,6 +98,22 @@ struct TVPressRoutingTests {
         #expect(route(Self.left, channel) == .hiddenHUD(.revealOnly))
     }
 
+    @Test("« En pause » over a released channel, HUD hidden: select resumes, the rest is a channel's")
+    func livePause() {
+        let paused = State(hudHidden: true, isLive: true, livePause: true)
+        #expect(route(Self.select, paused) == .hiddenHUD(.playPause))
+        #expect(route(Press(keyCode: .keyboardReturnOrEnter), paused) == .hiddenHUD(.playPause))
+        #expect(route(Self.select, State(hudHidden: true, isLive: true)) == .hiddenHUD(.revealWithChannels))
+        #expect(route(Self.left, paused) == .hiddenHUD(.revealOnly))
+        #expect(route(Self.up, paused) == .hiddenHUD(.zapPrevious))
+        #expect(route(Self.down, paused) == .hiddenHUD(.zapNext))
+        #expect(route(Self.playPause, paused) == .playPause)
+        #expect(route(Self.menu, paused) == .menu)
+        // HUD up, the focused control has the select; an alert still wins.
+        #expect(route(Self.select, State(isLive: true, livePause: true)) == .keepHUDAlive)
+        #expect(route(Self.select, State(alertUp: true, hudHidden: true, isLive: true, livePause: true)) == .passOn)
+    }
+
     @Test("a hidden HUD drops a press it does not know: neither acted on nor passed on")
     func unknownPress() {
         let stray = Press(type: UIPress.PressType(rawValue: 2041))
