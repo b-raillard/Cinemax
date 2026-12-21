@@ -175,7 +175,8 @@ final class HomeViewModel {
     /// `setBecauseYouWatched`, which is equality-guarded.
     var becauseYouWatched: BecauseYouWatchedRail?
     /// Next unwatched episode for every in-progress series — the global
-    /// "Next Up" rail. Distinct from `resumeItems` (mid-episode resume points).
+    /// "Next Up" rail, as the server answered: it may hold an episode in
+    /// progress. The screen draws `visibleNextUp`.
     var nextUpItems: [BaseItemDto] = []
     /// Ordered genre rows. `.failed` rows render a retry chip; rows that
     /// succeed but return zero items are dropped.
@@ -267,6 +268,20 @@ final class HomeViewModel {
             if merged.count == recentlyAddedLimit { break }
         }
         return merged
+    }
+
+    /// What « À suivre » draws: the server's list, minus the episodes already
+    /// visible in « Reprendre ». `/Shows/NextUp` names the episode IN PROGRESS
+    /// of a series, so a started one sat in both rails. Derived at render, never
+    /// written back to `nextUpItems`: the two rails land at different moments,
+    /// and an episode leaving « Reprendre » is back here by itself.
+    /// `showsResume` is that rail's switch — off, nothing is a repeat.
+    nonisolated static func visibleNextUp(
+        _ nextUp: [BaseItemDto], resume: [BaseItemDto], showsResume: Bool
+    ) -> [BaseItemDto] {
+        guard showsResume else { return nextUp }
+        let resumeIds = Set(resume.compactMap(\.id))
+        return nextUp.filter { item in !(item.id.map(resumeIds.contains) ?? false) }
     }
 
     /// Guards `loadInitial` so tab remounts (tvOS recreates hosting controllers

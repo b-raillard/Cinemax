@@ -832,6 +832,45 @@ struct HomeResumeRemovalTests {
         #expect(vm.nextUpItems.map(\.id) == ["s2e23", "e8"])
     }
 
+    // The server's next up names the episode in progress: it sat in both rails.
+    @Test("Un épisode visible dans « Reprendre » n'est pas répété dans « À suivre »")
+    func nextUpLeavesOutWhatResumeShows() {
+        let nextUp = [
+            makeNextUpEpisode(id: "started", seriesId: "chrono"),
+            makeNextUpEpisode(id: "e8", seriesId: "silo"),
+            makeNextUpEpisode(id: "beyond-the-resume-limit", seriesId: "arrow"),
+        ]
+        // Another episode of a series in « Reprendre » hides nothing.
+        let resume = [
+            makeItem(id: "dune", isPlayed: false, positionTicks: 10),
+            makeNextUpEpisode(id: "started", seriesId: "chrono"),
+            makeNextUpEpisode(id: "e2-rewatched", seriesId: "silo"),
+        ]
+        func visible(_ resume: [BaseItemDto], shown: Bool = true) -> [String?] {
+            HomeViewModel.visibleNextUp(nextUp, resume: resume, showsResume: shown).map(\.id)
+        }
+        #expect(visible(resume) == ["e8", "beyond-the-resume-limit"])
+        // « Reprendre » switched off in Settings, or empty: nothing is a repeat.
+        #expect(visible(resume, shown: false) == nextUp.map(\.id))
+        #expect(visible([]) == nextUp.map(\.id))
+        // Items without an id match nothing.
+        #expect(HomeViewModel.visibleNextUp([BaseItemDto()], resume: [BaseItemDto()], showsResume: true).count == 1)
+    }
+
+    @Test("Retiré de « Reprendre », l'épisode revient dans « À suivre »")
+    func removedFromResumeComesBackInNextUp() async {
+        let api = MockAPIClient()
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        vm.resumeItems = [makeNextUpEpisode(id: "started", seriesId: "chrono")]
+        vm.nextUpItems = [makeNextUpEpisode(id: "started", seriesId: "chrono"), makeNextUpEpisode(id: "e8", seriesId: "silo")]
+        func visible() -> [String?] {
+            HomeViewModel.visibleNextUp(vm.nextUpItems, resume: vm.resumeItems, showsResume: true).map(\.id)
+        }
+        #expect(visible() == ["e8"])
+        await vm.removeResumeItem(vm.resumeItems[0], using: AppState.forTesting(api: api), toast: ToastCenter(), loc: LocalizationManager())
+        #expect(visible() == ["started", "e8"])
+    }
+
     @Test("Retirer un titre non vu de la reprise efface sa progression (MarkUnplayed)")
     func removingAnUnwatchedItemClearsIt() async {
         let api = MockAPIClient()

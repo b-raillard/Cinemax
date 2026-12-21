@@ -652,8 +652,11 @@ struct HomeScreen: View {
                     seasonRequestsRow
 
                     // Next Up (next unwatched episode per in-progress series)
-                    if showNextUp, !viewModel.nextUpItems.isEmpty {
-                        nextUpRow
+                    let nextUp = HomeViewModel.visibleNextUp(
+                        viewModel.nextUpItems, resume: viewModel.resumeItems, showsResume: showContinueWatching
+                    )
+                    if showNextUp, !nextUp.isEmpty {
+                        nextUpRow(nextUp)
                             .padding(.bottom, CinemaSpacing.spacing6)
                             .contentReveal(step: 3)
                     }
@@ -1522,11 +1525,6 @@ struct HomeScreen: View {
             let startSeconds = elsewhere?.startSeconds ?? CardPlayTargetResolver.resumeSeconds(
                 positionTicks: item.userData?.playbackPositionTicks ?? 0
             )
-            let resumePercent: Int? = {
-                guard let position = item.userData?.playbackPositionTicks,
-                      let total = item.runTimeTicks, total > 0, position > 0 else { return nil }
-                return Int((Double(position) / Double(total) * 100).rounded())
-            }()
             PlayLink(
                 itemId: id, title: item.name ?? "",
                 startTime: startSeconds,
@@ -1568,10 +1566,18 @@ struct HomeScreen: View {
             )
             .accessibilityLabel(item.spokenCardLabel(localize: loc.localized))
             .accessibilityValue(
-                [elsewhere.map(elsewhereStateLine), resumePercent.map { String(format: loc.localized("accessibility.resumeProgress"), $0) }]
+                [elsewhere.map(elsewhereStateLine), spokenProgress(item)]
                     .compactMap { $0 }.joined(separator: ", ")
             )
         }
+    }
+
+    /// « 50 % regardé » — the spoken twin of the card's progress bar.
+    private func spokenProgress(_ item: BaseItemDto) -> String? {
+        guard let position = item.userData?.playbackPositionTicks,
+              let total = item.runTimeTicks, total > 0, position > 0 else { return nil }
+        let percent = Int((Double(position) / Double(total) * 100).rounded())
+        return String(format: loc.localized("accessibility.resumeProgress"), percent)
     }
 
     // MARK: - « Reprendre ici » (spec 2026-10-24)
@@ -1657,12 +1663,12 @@ struct HomeScreen: View {
 
     // MARK: - Next Up
 
-    /// Next unwatched episode for each in-progress series. Tapping a card plays
-    /// the episode from the start (these are unwatched, so no resume offset).
-    private var nextUpRow: some View {
+    /// Next unwatched episode for each in-progress series, minus those
+    /// « Reprendre » already shows (`HomeViewModel.visibleNextUp`).
+    private func nextUpRow(_ items: [BaseItemDto]) -> some View {
         ContentRow(
             title: loc.localized("home.nextUp"),
-            data: viewModel.nextUpItems,
+            data: items,
             id: \.id
         ) { item in
             nextUpPlayLink(item)
@@ -1675,10 +1681,16 @@ struct HomeScreen: View {
             let nav = viewModel.nextUpNavigation[id]
             PlayLink(
                 itemId: id, title: item.name ?? "",
+                // The server's next up may be an episode in progress: same
+                // SSOT as the « Reprendre » cards and this card's own menu.
+                startTime: CardPlayTargetResolver.resumeSeconds(
+                    positionTicks: item.userData?.playbackPositionTicks ?? 0
+                ),
                 previousEpisode: nav?.previous, nextEpisode: nav?.next,
                 episodeNavigator: nav?.navigator
             ) {
-                nextUpCard(item)
+                // The same card as « Reprendre », progress bar included.
+                continueWatchingCard(item)
                     .frame(width: wideCardWidth)
             }
             #if os(tvOS)
@@ -1687,6 +1699,7 @@ struct HomeScreen: View {
             .buttonStyle(.plain)
             #endif
             .accessibilityLabel(item.spokenCardLabel(localize: loc.localized))
+            .accessibilityValue(spokenProgress(item) ?? "")
             // On the PlayLink (the focusable button), never its label, so
             // tvOS focus is untouched.
             .mediaCardContextMenu(
@@ -1700,18 +1713,6 @@ struct HomeScreen: View {
                 onGoToSeries: { seriesDestination = SeriesDestination(id: $0) }
             )
         }
-    }
-
-    @ViewBuilder
-    private func nextUpCard(_ item: BaseItemDto) -> some View {
-        let cardTitle = item.seriesName ?? item.name ?? ""
-        let cardSubtitle = item.episodeLabel
-
-        WideCard(
-            title: cardTitle,
-            imageURL: item.backdropItemID.map { appState.imageBuilder.imageURL(itemId: $0, imageType: .backdrop, maxWidth: 600, tag: item.backdropImageTagValue) },
-            subtitle: cardSubtitle
-        )
     }
 
     // MARK: - Recently Added
