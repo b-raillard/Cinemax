@@ -423,16 +423,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private var subtitleDelayMsState = 0
 
     // Stats overlay ("nerd stats") — repainted by the 1s tick while visible.
-    private let statsLabel = UILabel()
+    private let statsPanel = PlayerStatsPanel()
     private var statsVisible = false
-    /// The stats panel: outside `controlsContainer` so it outlives the HUD fade.
-    private let statsContainer = UIView()
-    /// Second stats column, used in the iOS table mode only (empty otherwise).
-    private let statsLabel2 = UILabel()
-    /// Regular: `statsLabel` spans the panel. Table mode: two columns, panel
-    /// pinned to the full width so they split it evenly.
-    private var statsOneColumn: [NSLayoutConstraint] = []
-    private var statsTwoColumns: [NSLayoutConstraint] = []
 
     // Next-episode countdown card (outro + autoPlayNext + nextEpisode).
     private var nextUpCard: NextUpCountdownView?
@@ -2949,76 +2941,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
         // Stats overlay — anchored under the title, outside the HUD container
         // so it stays readable while the controls are hidden.
-        statsContainer.translatesAutoresizingMaskIntoConstraints = false
-        statsContainer.backgroundColor = UIColor.black.withAlphaComponent(0.6)
-        statsContainer.layer.cornerRadius = 10
-        statsContainer.isHidden = true
-        // Same rule as `loadingIndicator` above, and for the same reason: this
-        // is a sibling of `videoView` added after it, so it wins the hit-test,
-        // and `shouldReceive` only admits the player's gestures for
-        // `touch.view === videoView`. Without this the panel was a dead zone —
-        // swipe-down-to-dismiss, tap-to-toggle-the-HUD and hold-to-2× were all
-        // swallowed inside its bounds. It deliberately lives OUTSIDE
-        // `controlsContainer` so it stays readable once the HUD auto-hides,
-        // which is exactly what made the dead zone outlive the 4 s fade.
-        statsContainer.isUserInteractionEnabled = false
-        statsLabel.translatesAutoresizingMaskIntoConstraints = false
-        statsLabel.numberOfLines = 0
-        statsLabel.textColor = .white
-        #if os(tvOS)
-        statsLabel.font = .monospacedSystemFont(ofSize: 23, weight: .regular)
-        #else
-        statsLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        #endif
-        statsLabel2.translatesAutoresizingMaskIntoConstraints = false
-        statsLabel2.numberOfLines = 0
-        statsLabel2.textColor = .white
-        statsLabel2.font = statsLabel.font
-        statsContainer.addSubview(statsLabel)
-        statsContainer.addSubview(statsLabel2)
-        view.addSubview(statsContainer)
-        // Each column's bottom stays inside the panel; the panel hugs the
-        // taller one (low-priority equalities). With the second column empty
-        // this is exactly the single-label panel it always was.
-        let hug1 = statsLabel.bottomAnchor.constraint(equalTo: statsContainer.bottomAnchor, constant: -10)
-        let hug2 = statsLabel2.bottomAnchor.constraint(equalTo: statsContainer.bottomAnchor, constant: -10)
-        hug1.priority = .defaultLow
-        hug2.priority = .defaultLow
-        NSLayoutConstraint.activate([
-            statsContainer.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            // Without a trailing bound the multi-line label never wraps and the
-            // Modules line runs off-screen.
-            statsContainer.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor),
-            statsLabel.topAnchor.constraint(equalTo: statsContainer.topAnchor, constant: 10),
-            statsLabel.bottomAnchor.constraint(lessThanOrEqualTo: statsContainer.bottomAnchor, constant: -10),
-            hug1,
-            statsLabel.leadingAnchor.constraint(equalTo: statsContainer.leadingAnchor, constant: 14),
-            statsLabel2.topAnchor.constraint(equalTo: statsLabel.topAnchor),
-            statsLabel2.bottomAnchor.constraint(lessThanOrEqualTo: statsContainer.bottomAnchor, constant: -10),
-            hug2,
-            statsLabel2.trailingAnchor.constraint(equalTo: statsContainer.trailingAnchor, constant: -14)
-        ])
+        view.addSubview(statsPanel)
         #if os(iOS)
         // Below a channel's programme line — collapsed to nothing otherwise.
         let statsTop = programmeLabel.bottomAnchor
         #else
         let statsTop = titleLabel.bottomAnchor
         #endif
-        statsOneColumn = [
-            statsContainer.topAnchor.constraint(equalTo: statsTop, constant: 12),
-            statsLabel.trailingAnchor.constraint(equalTo: statsContainer.trailingAnchor, constant: -14),
-            statsLabel2.widthAnchor.constraint(equalToConstant: 0)
-        ]
-        statsTwoColumns = [
-            // Table mode: in the black band BELOW the picture, just above the
-            // fold — the band above it carries the status bar (measured on the
-            // Duo simulator: the panel hanging from the title covered the image).
-            statsContainer.bottomAnchor.constraint(equalTo: videoArea.bottomAnchor, constant: -8),
-            statsContainer.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -14),
-            statsLabel.trailingAnchor.constraint(equalTo: statsLabel2.leadingAnchor, constant: -18),
-            statsLabel2.widthAnchor.constraint(equalTo: statsLabel.widthAnchor)
-        ]
-        NSLayoutConstraint.activate(statsOneColumn)
+        statsPanel.pin(leading: titleLabel.leadingAnchor, below: statsTop, safe: safe, videoArea: videoArea)
 
         #if os(tvOS)
         buildTVTransport(safe: safe)
@@ -3029,7 +2959,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     private func setStatsVisible(_ visible: Bool) {
         statsVisible = visible
-        statsContainer.isHidden = !visible
+        statsPanel.isHidden = !visible
         if visible { refreshStats() }
     }
 
@@ -4471,8 +4401,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // No 45 % veil over the upper screen's picture: the deck has its own ground.
         controlsContainer.backgroundColor = tabletop ? .clear : .black.withAlphaComponent(0.45)
         applyHUDStyle()
-        NSLayoutConstraint.deactivate(tabletop ? statsOneColumn : statsTwoColumns)
-        NSLayoutConstraint.activate(tabletop ? statsTwoColumns : statsOneColumn)
+        statsPanel.setTwoColumns(tabletop)
         if statsVisible { refreshStats() }
         // An open « Chaînes » panel follows: the deck in table mode, the side
         // or the lower part otherwise.
@@ -5352,64 +5281,26 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// track facts, live bitrates, dropped frames.
     private func refreshStats() {
         guard statsVisible else { return }
-        var lines: [String] = []
-        var transport = usingProxy ? loc.localized("player.stats.proxy") : loc.localized("player.stats.direct")
-        transport += " · \(info.playMethod.rawValue)"
-        lines.append(transport)
-        if let v = player.videoTracks.first(where: { $0.isSelected }) ?? player.videoTracks.first {
-            var parts: [String] = []
-            if let w = v.width, let h = v.height { parts.append("\(w)×\(h)") }
-            parts.append(Self.fourCCString(v.codec))
-            if let f = v.frameRate, f > 0 { parts.append(String(format: "%.4g fps", f)) }
-            lines.append("\(loc.localized("player.stats.video")) : " + parts.joined(separator: " · "))
-        }
-        if let a = player.selectedAudioTrack ?? player.audioTracks.first {
-            var parts: [String] = [Self.fourCCString(a.codec)]
-            if let c = a.channels, c > 0 { parts.append("\(c) ch") }
-            if let s = a.sampleRate, s > 0 { parts.append("\(s / 1000) kHz") }
-            lines.append("\(loc.localized("player.stats.audio")) : " + parts.joined(separator: " · "))
-        }
-        if let s = player.statistics {
-            // libVLC reports raw f_input_bitrate; ×8000 is what VLC's own UI
-            // shows as kb/s.
-            lines.append(String(
-                format: "%@ : %.0f kb/s · demux %.0f kb/s",
-                loc.localized("player.stats.bitrate"), s.inputBitrate * 8000, s.demuxBitrate * 8000
-            ))
-            lines.append("\(loc.localized("player.stats.dropped")) : \(s.lostPictures) · \(s.latePictures) late · \(s.lostAudioBuffers) audio")
-            // Container-level trouble (bad interleave, resync storms) shows up
-            // here while throughput still looks healthy.
-            lines.append("\(loc.localized("player.stats.demux")) : \(s.demuxCorrupted) corrupt · \(s.demuxDiscontinuity) discont")
-        }
-        // The decode/render chain libVLC actually selected (hardware
-        // videotoolbox vs software avcodec, vout, interop, any CPU converter)
-        // — parsed from the engine's own module-selection log lines.
-        if let engineModules = VLCEngineFacts.shared.summary {
-            lines.append("\(loc.localized("player.stats.modules")) : \(engineModules)")
-        }
+        let video = player.videoTracks.first(where: { $0.isSelected }) ?? player.videoTracks.first
+        let audio = player.selectedAudioTrack ?? player.audioTracks.first
+        let lines = PlayerStatsText.lines(.init(
+            viaProxy: usingProxy,
+            playMethod: info.playMethod.rawValue,
+            video: video.map { .init(width: $0.width, height: $0.height, codec: $0.codec, frameRate: $0.frameRate) },
+            audio: audio.map { .init(codec: $0.codec, channels: $0.channels, sampleRate: $0.sampleRate) },
+            counters: player.statistics.map {
+                .init(inputBitrate: $0.inputBitrate, demuxBitrate: $0.demuxBitrate,
+                      lostPictures: $0.lostPictures, latePictures: $0.latePictures,
+                      lostAudioBuffers: $0.lostAudioBuffers,
+                      demuxCorrupted: $0.demuxCorrupted, demuxDiscontinuity: $0.demuxDiscontinuity)
+            },
+            modules: VLCEngineFacts.shared.summary
+        ), localize: { loc.localized($0) })
         #if os(iOS)
-        if layoutMode == .tabletop {
-            // Two columns: the panel fits in the black band above the picture
-            // instead of covering it.
-            let half = (lines.count + 1) / 2
-            statsLabel.text = lines.prefix(half).joined(separator: "\n")
-            statsLabel2.text = lines.dropFirst(half).joined(separator: "\n")
-            return
-        }
-        statsLabel2.text = nil
+        statsPanel.show(lines, inTwoColumns: layoutMode == .tabletop)
+        #else
+        statsPanel.show(lines, inTwoColumns: false)
         #endif
-        statsLabel.text = lines.joined(separator: "\n")
-    }
-
-    /// FourCC codec int → printable tag ("hev1", "h264", "ac-3"…).
-    private static func fourCCString(_ codec: Int) -> String {
-        let v = UInt32(truncatingIfNeeded: codec)
-        let chars = [v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF, (v >> 24) & 0xFF]
-            .map { c -> Character in
-                let scalar = Unicode.Scalar(UInt8(c))
-                return (32...126).contains(c) ? Character(scalar) : "?"
-            }
-        return String(chars).trimmingCharacters(in: .whitespaces)
     }
 
     /// Re-crops the preview bubble for the last scrub position — called when
