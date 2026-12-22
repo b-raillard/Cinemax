@@ -1223,7 +1223,11 @@ struct HomeScreen: View {
                         Image(systemName: "play.fill")
                             .font(.system(size: heroButtonFontSize - 2, weight: .bold))
                     }
+                    #if os(tvOS)
+                    .homeHeroMainButtonLabel()
+                    #else
                     .foregroundStyle(themeManager.onAccentContainer)
+                    #endif
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, heroPadding > 60 ? CinemaSpacing.spacing4 : CinemaSpacing.spacing2)
                     .padding(.horizontal, CinemaSpacing.spacing4)
