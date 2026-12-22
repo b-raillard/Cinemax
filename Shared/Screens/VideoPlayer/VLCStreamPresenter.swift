@@ -703,6 +703,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// Bumped by every `setSkipButtonVisible`: an animated hide finishes only
     /// if nothing changed the button since it started.
     private var skipButtonGeneration = 0
+    #if os(iOS)
+    /// What the skip button makes way for (`clearSkipButton`): the remaining
+    /// time while the HUD is up, the stats panel in table mode.
+    private lazy var skipClearOfTime = skipButton.trailingAnchor.constraint(
+        lessThanOrEqualTo: durationLabel.leadingAnchor, constant: -12)
+    private lazy var skipClearOfStats = skipButton.bottomAnchor.constraint(
+        lessThanOrEqualTo: statsPanel.topAnchor, constant: -12)
+    #endif
 
     // P3: sleep timer
     private var sleepRemaining: TimeInterval = 0
@@ -2284,15 +2292,40 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         skipButton.addTarget(self, action: #selector(skipSegmentTapped), for: .primaryActionTriggered)
         view.addSubview(skipButton)
         let skipBottom = skipButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -64)
-        skipBottom.priority = .defaultHigh
+        let skipTrailing = skipButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -32)
+        // Under a label's compression resistance (`.defaultHigh`): the button
+        // makes way for the time and the stats, it never squeezes their text.
+        for preferred in [skipBottom, skipTrailing] { preferred.priority = .defaultHigh - 1 }
         NSLayoutConstraint.activate([
-            skipButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -32),
+            skipTrailing,
             skipBottom,
             // Table mode: stays on the upper screen. Elsewhere the video area
             // reaches the bottom of the view, so this ceiling never bites.
             skipButton.bottomAnchor.constraint(lessThanOrEqualTo: videoArea.bottomAnchor, constant: -24)
         ])
+        #if os(iOS)
+        clearSkipButton(over: 0)
+        #endif
     }
+
+    #if os(iOS)
+    /// Keeps « Passer » off what shares its corner. HUD up: it slides left of
+    /// the remaining time, on the same row, with the HUD's own fade — the only
+    /// free place of an iPhone HUD (the transport row right above spans the
+    /// portrait width, and reaches the button's column in landscape), and a
+    /// short enough slide to stay under a finger about to press. Table mode:
+    /// above the stats panel, which spans the bottom of the upper screen.
+    private func clearSkipButton(over duration: TimeInterval) {
+        let time = layoutMode == .regular && controlsVisible
+        let stats = layoutMode == .tabletop && statsVisible
+        guard time != skipClearOfTime.isActive || stats != skipClearOfStats.isActive else { return }
+        let animated = duration > 0 && !skipButton.isHidden && MotionEffects.isEnabledNow
+        if animated { view.layoutIfNeeded() }
+        skipClearOfTime.isActive = time
+        skipClearOfStats.isActive = stats
+        if animated { UIView.animate(withDuration: duration) { self.view.layoutIfNeeded() } }
+    }
+    #endif
 
     private func fetchSegments() {
         segmentFetchTask?.cancel()
@@ -2494,14 +2527,15 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     @objc private func skipSegmentTapped() {
-        for segment in segments where segment.type == activeSegmentType {
-            let end = Int32(Double(segment.endTicks ?? 0) / 10_000_000 * 1000)
-            userEngineSeek(ms: end)
-            setSkipButtonVisible(false, change: .userSkipped)
-            activeSegmentType = nil
-            refreshTimeUISoon()
-            return
-        }
+        // The segment under the playhead, never the first of its type: a media
+        // can carry two credits, and the first one's end is behind the second.
+        let active = SkipSegmentPresentation.activeSegment(in: segments, at: Double(currentMs) / 1000)
+        setSkipButtonVisible(false, change: .userSkipped)
+        activeSegmentType = nil
+        // Pressed in the segment's last second: it ends by itself.
+        guard let active else { return }
+        userEngineSeek(ms: Int32(active.end * 1000))
+        refreshTimeUISoon()
     }
 
     // MARK: - Sleep timer (P3)
@@ -2938,6 +2972,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         statsVisible = visible
         statsPanel.isHidden = !visible
         if visible { refreshStats() }
+        #if os(iOS)
+        clearSkipButton(over: 0)
+        #endif
     }
 
     // MARK: - iOS transport UI
@@ -3344,6 +3381,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         case .playPause:
             playPauseTapped()
             revealControls()
+        case .playPauseUnderInfoPanel:
+            playPauseTapped()
         case .hiddenHUD(let intent):
             performHiddenHUDIntent(intent)
         case .ignore:
@@ -4247,6 +4286,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         applyHUDStyle()
         statsPanel.setTwoColumns(tabletop)
         if statsVisible { refreshStats() }
+        clearSkipButton(over: 0)
         // An open « Chaînes » panel follows: the deck in table mode, the side
         // or the lower part otherwise.
         placeChannelsPanel(size: size)
@@ -5774,7 +5814,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private func handleRemotePlayPause() {
         playPauseTapped()
         #if os(tvOS)
-        revealControls()
+        // Not behind the info panel (`TVPressRouting.playPauseUnderInfoPanel`).
+        if !infoPanelVisible { revealControls() }
         #endif
     }
 
@@ -8508,6 +8549,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #if os(iOS)
         // Table mode, deck locked: it never hides by itself.
         if !PlayerPostureLayout.autoHides(mode: layoutMode, locked: hudLocked) { return }
+        #else
+        // Under the info panel the HUD is already hidden: hiding it again 4 s
+        // after a play/pause re-asked for focus, which left the button the
+        // viewer stood on for the panel's first one.
+        if infoPanelVisible { return }
         #endif
         // Never auto-hide while a track/chapter picker is up — the controls must
         // stay put behind it so focus returns somewhere sensible.
@@ -8533,6 +8579,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         hideControlsWorkItem?.cancel()
         controlsVisible = false
         UIView.animate(withDuration: 0.25) { self.controlsContainer.alpha = 0 }
+        #if os(iOS)
+        clearSkipButton(over: 0.25)
+        #endif
         controlsContainer.isUserInteractionEnabled = false
         refreshOpeningLoaderYield()
         #if os(tvOS)
@@ -8555,6 +8604,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // the HUD was visible until the next engine tick lands.
         refreshTimeUI()
         UIView.animate(withDuration: 0.2) { self.controlsContainer.alpha = 1 }
+        #if os(iOS)
+        clearSkipButton(over: 0.2)
+        #endif
         controlsContainer.isUserInteractionEnabled = true
         refreshOpeningLoaderYield()
         #if os(tvOS)

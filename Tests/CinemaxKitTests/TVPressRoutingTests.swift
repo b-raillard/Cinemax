@@ -51,15 +51,24 @@ struct TVPressRoutingTests {
         }
     }
 
-    @Test("play/pause acts over the info panel, the next-up card and the skip button, HUD up or not")
+    @Test("play/pause acts over the next-up card and the skip button, HUD up or not")
     func playPauseThird() {
         #expect(route(Self.playPause, State()) == .playPause)
-        #expect(route(Self.playPause, State(infoPanelUp: true, nextUpCardUp: true,
-                                            skipButtonFocused: true, hudHidden: true, isLive: true)) == .playPause)
+        #expect(route(Self.playPause, State(nextUpCardUp: true, skipButtonFocused: true,
+                                            hudHidden: true, isLive: true)) == .playPause)
         // The keyboard's space bar is not the remote's button: it only plays /
         // pauses from the hidden HUD.
         #expect(route(Press(keyCode: .keyboardSpacebar), State()) == .keepHUDAlive)
         #expect(route(Press(keyCode: .keyboardSpacebar), State(hudHidden: true)) == .hiddenHUD(.playPause))
+    }
+
+    @Test("play/pause under the info panel toggles without raising the HUD behind it")
+    func playPauseUnderInfoPanel() {
+        #expect(route(Self.playPause, State(infoPanelUp: true, hudHidden: true)) == .playPauseUnderInfoPanel)
+        #expect(route(Self.playPause, State(infoPanelUp: true, nextUpCardUp: true, skipButtonFocused: true,
+                                            hudHidden: true, isLive: true, livePause: true)) == .playPauseUnderInfoPanel)
+        // Panel closed again: play/pause raises the HUD as ever.
+        #expect(route(Self.playPause, State(hudHidden: true)) == .playPause)
     }
 
     @Test("the info panel and a next-up card over bare video own the focus")

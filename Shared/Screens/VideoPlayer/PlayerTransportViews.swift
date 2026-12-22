@@ -832,6 +832,9 @@ enum TVPressRouting {
         case passOn
         case menu
         case playPause
+        /// Toggles without raising the HUD: the info panel is up, and the HUD
+        /// would show behind it, out of the focus engine's reach.
+        case playPauseUnderInfoPanel
         case hiddenHUD(HiddenHUDIntent)
         /// Dropped: neither acted on nor passed on.
         case ignore
@@ -868,7 +871,9 @@ enum TVPressRouting {
         // leaving took two presses. Without the guard a left/right press would
         // additionally seek an episode that has already ended.
         if state.overlayUp { return .passOn }
-        if presses.contains(where: { $0.type == .playPause }) { return .playPause }
+        if presses.contains(where: { $0.type == .playPause }) {
+            return state.infoPanelUp ? .playPauseUnderInfoPanel : .playPause
+        }
         // The info panel (or a visible next-up card over bare video) owns the
         // focus engine — let presses flow to its buttons instead of treating
         // them as "reveal the HUD".
