@@ -36,6 +36,8 @@ struct HomeScreen: View {
     /// tab bar lands on it: left to the engine, it picked « Plus d'infos »,
     /// the button right under « Accueil » (integration report 2026-10-25, OBS-2).
     @FocusState private var heroPlayFocused: Bool
+    /// The « Reprendre » / « À suivre » card under the focus (`HomeCardFocusKeeper`).
+    @FocusState private var focusedCard: HomeCardFocus?
     #endif
     @State private var viewModel = HomeViewModel()
     @State private var prefetcher = PosterPrefetcher()
@@ -653,11 +655,8 @@ struct HomeScreen: View {
                     seasonRequestsRow
 
                     // Next Up (next unwatched episode per in-progress series)
-                    let nextUp = HomeViewModel.visibleNextUp(
-                        viewModel.nextUpItems, hidden: viewModel.nextUpHiddenIds,
-                        resume: viewModel.resumeItems, showsResume: showContinueWatching
-                    )
-                    if showNextUp, !nextUp.isEmpty {
+                    let nextUp = drawnNextUp
+                    if !nextUp.isEmpty {
                         nextUpRow(nextUp)
                             .padding(.bottom, CinemaSpacing.spacing6)
                             .contentReveal(step: 3)
@@ -743,6 +742,7 @@ struct HomeScreen: View {
             #endif
             #if os(tvOS)
             .scrollClipDisabled()
+            .modifier(HomeCardFocusKeeper(rails: cardRails, scroll: proxy, focusedCard: $focusedCard, heroFocused: $heroPlayFocused))
             .onAppear {
                 // Returning from a deep navigation (e.g., MediaDetail → Menu) —
                 // reveal the top tab bar by scrolling to the sentinel.
@@ -753,6 +753,22 @@ struct HomeScreen: View {
     }
 
     private var scrollTopID: String { "home.top" }
+
+    /// What « À suivre » draws; empty when its switch is off.
+    private var drawnNextUp: [BaseItemDto] {
+        guard showNextUp else { return [] }
+        return HomeViewModel.visibleNextUp(
+            viewModel.nextUpItems, hidden: viewModel.nextUpHiddenIds,
+            resume: viewModel.resumeItems, showsResume: showContinueWatching
+        )
+    }
+
+    #if os(tvOS)
+    /// The two rails a playback changes, as drawn.
+    private var cardRails: HomeCardRails {
+        HomeCardRails(resume: showContinueWatching ? viewModel.resumeItems : [], nextUp: drawnNextUp)
+    }
+    #endif
 
     private var activeSeason: SeasonalTheme? { SeasonalThemeCatalogue.theme(id: seasonID) }
     private var seasonRow: SeasonRow? { showSeasonRow ? activeSeason?.row : nil }
@@ -1574,7 +1590,7 @@ struct HomeScreen: View {
         ContentRow(
             title: loc.localized("home.continueWatching"),
             data: viewModel.resumeItems,
-            id: \.id
+            id: \.resumeCard
         ) { item in
             continueWatchingPlayLink(item)
         }
@@ -1611,6 +1627,7 @@ struct HomeScreen: View {
             }
             #if os(tvOS)
             .buttonStyle(CinemaTVCardButtonStyle())
+            .focused($focusedCard, equals: HomeCardFocus(rail: .resume, itemId: id))
             #else
             .buttonStyle(.plain)
             #endif
@@ -1741,7 +1758,7 @@ struct HomeScreen: View {
         ContentRow(
             title: loc.localized("home.nextUp"),
             data: items,
-            id: \.id
+            id: \.nextUpCard
         ) { item in
             nextUpPlayLink(item)
         }
@@ -1767,6 +1784,7 @@ struct HomeScreen: View {
             }
             #if os(tvOS)
             .buttonStyle(CinemaTVCardButtonStyle())
+            .focused($focusedCard, equals: HomeCardFocus(rail: .nextUp, itemId: id))
             #else
             .buttonStyle(.plain)
             #endif
