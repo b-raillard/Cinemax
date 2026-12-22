@@ -226,7 +226,19 @@ private struct HomeHeroTone: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        content.environment(\.colorScheme, tone == .onDark ? .dark : colorScheme)
+        content
+            .environment(\.colorScheme, tone == .onDark ? .dark : colorScheme)
+            .environment(\.accentOnDarkImage, tone == .onDark)
+    }
+}
+
+/// The main button's label, the pair of the fill `CinemaTVButtonStyle` draws.
+private struct HomeHeroMainButtonLabel: ViewModifier {
+    @Environment(\.accentOnDarkImage) private var onDarkImage
+    @Environment(ThemeManager.self) private var themeManager
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(themeManager.onAccentContainer(onDarkImage: onDarkImage))
     }
 }
 
@@ -285,6 +297,7 @@ extension View {
     func homeHeroAccent(_ accent: Color, onHero: Bool = true) -> some View {
         modifier(HomeHeroAccent(accent: accent, onHero: onHero))
     }
+    func homeHeroMainButtonLabel() -> some View { modifier(HomeHeroMainButtonLabel()) }
     func heroSecondaryButtonEdge() -> some View { modifier(HeroSecondaryButtonEdge()) }
 }
 #endif
