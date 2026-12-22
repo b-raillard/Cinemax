@@ -3381,6 +3381,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         case .playPause:
             playPauseTapped()
             revealControls()
+        case .playPauseUnderInfoPanel:
+            playPauseTapped()
         case .hiddenHUD(let intent):
             performHiddenHUDIntent(intent)
         case .ignore:
@@ -5812,7 +5814,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private func handleRemotePlayPause() {
         playPauseTapped()
         #if os(tvOS)
-        revealControls()
+        // Not behind the info panel (`TVPressRouting.playPauseUnderInfoPanel`).
+        if !infoPanelVisible { revealControls() }
         #endif
     }
 
@@ -8546,6 +8549,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #if os(iOS)
         // Table mode, deck locked: it never hides by itself.
         if !PlayerPostureLayout.autoHides(mode: layoutMode, locked: hudLocked) { return }
+        #else
+        // Under the info panel the HUD is already hidden: hiding it again 4 s
+        // after a play/pause re-asked for focus, which left the button the
+        // viewer stood on for the panel's first one.
+        if infoPanelVisible { return }
         #endif
         // Never auto-hide while a track/chapter picker is up — the controls must
         // stay put behind it so focus returns somewhere sensible.
