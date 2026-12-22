@@ -2494,14 +2494,15 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     @objc private func skipSegmentTapped() {
-        for segment in segments where segment.type == activeSegmentType {
-            let end = Int32(Double(segment.endTicks ?? 0) / 10_000_000 * 1000)
-            userEngineSeek(ms: end)
-            setSkipButtonVisible(false, change: .userSkipped)
-            activeSegmentType = nil
-            refreshTimeUISoon()
-            return
-        }
+        // The segment under the playhead, never the first of its type: a media
+        // can carry two credits, and the first one's end is behind the second.
+        let active = SkipSegmentPresentation.activeSegment(in: segments, at: Double(currentMs) / 1000)
+        setSkipButtonVisible(false, change: .userSkipped)
+        activeSegmentType = nil
+        // Pressed in the segment's last second: it ends by itself.
+        guard let active else { return }
+        userEngineSeek(ms: Int32(active.end * 1000))
+        refreshTimeUISoon()
     }
 
     // MARK: - Sleep timer (P3)

@@ -173,6 +173,17 @@ struct SkipSegmentPresentationTests {
         #expect(SkipSegmentPresentation.activeSegment(in: segments, at: 60)?.segment.type == .intro)
     }
 
+    @Test("two segments of the same type: the one under the playhead, whose end is ahead of it")
+    func twoOfTheSameType() {
+        let segments = [segment(.outro, 540, 599), segment(.outro, 700, 760)]
+        func end(_ time: Double) -> Double? { SkipSegmentPresentation.activeSegment(in: segments, at: time)?.end }
+        #expect(end(550) == 599)
+        #expect(end(710) == 760)
+        // Between the two, and in the second one's last second: nowhere to go.
+        #expect(end(650) == nil)
+        #expect(end(759.5) == nil)
+    }
+
     @Test("an intro, or a type nobody knows: the button")
     func button() {
         #expect(decide(.intro) == .skipButton)
