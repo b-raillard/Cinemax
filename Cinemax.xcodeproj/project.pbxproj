@@ -201,6 +201,7 @@
 		355B852E5A5997341AB9DE5C /* SeerrRequestPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC748A6943207308BBA9C3BF /* SeerrRequestPresenter.swift */; };
 		357DE3CE2A8DAE4EED304ABD /* PlayerAccessibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BAB94F3D72C16AF52301937 /* PlayerAccessibilityTests.swift */; };
 		35B9B33AF0E852E862FF69FC /* ProProduct.swift in Sources */ = {isa = PBXBuildFile; fileRef = A14E395C0B3AE1EF268BD499 /* ProProduct.swift */; };
+		35FCDF72235CB45B68E4D113 /* HomeCardFocus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6785A24FAA51D3ECAD647197 /* HomeCardFocus.swift */; };
 		361021F309B6A20617E25D5A /* MediaCardContextMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F6B42691065400D94FB5800 /* MediaCardContextMenu.swift */; };
 		3610517ED7A140740D211B89 /* SeerrIssues.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEEBB722D29A2D39BE852CBE /* SeerrIssues.swift */; };
 		3674658960C75FB68F6576B9 /* CinemaButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD86E8274D7D248752E886F /* CinemaButton.swift */; };
@@ -596,6 +597,7 @@
 		9D7DC4B535360291C3465976 /* VideoPlayerCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B14D3FE509DDFB9EA6569161 /* VideoPlayerCoordinator.swift */; };
 		9D82D96962599EEBBA0CF8BC /* SeerrClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E216C89149045702E9FA6C8 /* SeerrClientTests.swift */; };
 		9EF88DCE280B7911F2FBD125 /* WhatsNewDuoScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6ABA2067D1592776041CEF /* WhatsNewDuoScene.swift */; };
+		9F20EBD08F781451961E2C95 /* HomeCardFocus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6785A24FAA51D3ECAD647197 /* HomeCardFocus.swift */; };
 		9F4E23E8D1FF5B730B545655 /* SyncPlayHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = A350CFA644A65DA91D2A002D /* SyncPlayHUD.swift */; };
 		9F7E13CC3312F27A84915032 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 280786386ED204F8AAAF36B6 /* Assets.xcassets */; };
 		9FEDF2A2C55372ED0B435719 /* PlaybackReporterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A97FFFD02B7FDCCDF546C872 /* PlaybackReporterTests.swift */; };
@@ -1186,6 +1188,7 @@
 		66D1688AF2E9B0107B12884F /* AdminCatalogViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminCatalogViewModel.swift; sourceTree = "<group>"; };
 		66DFF102EFA363B47AAAEA27 /* LiveChannelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveChannelTests.swift; sourceTree = "<group>"; };
 		6740EAD4CA98BA9923334EE4 /* PlayerAccessibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerAccessibility.swift; sourceTree = "<group>"; };
+		6785A24FAA51D3ECAD647197 /* HomeCardFocus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeCardFocus.swift; sourceTree = "<group>"; };
 		678C9967802026E9150CAA30 /* SearchHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchHistoryStore.swift; sourceTree = "<group>"; };
 		678E44D384225A39AF7509B2 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		67B4D9D3C1CDC4B248270077 /* AdminCatalogScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminCatalogScreen.swift; sourceTree = "<group>"; };
@@ -1969,6 +1972,7 @@
 				8CFDBB3DBF0AAFBEA73B948A /* AddToPlaylistSheet.swift */,
 				C683E40EA41CFFB115C0AD25 /* CardActionPresenter.swift */,
 				06DF659E53C9DB219FB06A7F /* FavoritesScreen.swift */,
+				6785A24FAA51D3ECAD647197 /* HomeCardFocus.swift */,
 				25D8CB8B2A5B48928CFF4A61 /* HomeScreen.swift */,
 				BC9590E6CC1EB70920208DEB /* HomeTVHero.swift */,
 				39E10A15CDEB97FA76C37B4A /* LibraryFolderBrowseScreen.swift */,
@@ -2904,6 +2908,7 @@
 				D835F577D3A0BA5D93A8D881 /* Haptics.swift in Sources */,
 				283176386959EFAD7BE0E52D /* HeroBackdropImage.swift in Sources */,
 				D5DF08D3E88719C8E3A894CA /* HeroTextTone.swift in Sources */,
+				35FCDF72235CB45B68E4D113 /* HomeCardFocus.swift in Sources */,
 				47242004DB5BA9497108DE62 /* HomeScreen.swift in Sources */,
 				577D83C9D41C1E9F1DC51182 /* HomeTVHero.swift in Sources */,
 				FA853F39728C4E3652D2C5E5 /* HomeViewModel.swift in Sources */,
@@ -3378,6 +3383,7 @@
 				EA8D01A984329CE0A45EBB34 /* Haptics.swift in Sources */,
 				8497BA437CDCC5ECB1BFC24D /* HeroBackdropImage.swift in Sources */,
 				372609770477484B3BA70578 /* HeroTextTone.swift in Sources */,
+				9F20EBD08F781451961E2C95 /* HomeCardFocus.swift in Sources */,
 				28A82A58BDED7ACD5B9221F8 /* HomeScreen.swift in Sources */,
 				079D36B418BB42B7D5AD5A8A /* HomeTVHero.swift in Sources */,
 				46E0FC9041E6B386190D5B6C /* HomeViewModel.swift in Sources */,

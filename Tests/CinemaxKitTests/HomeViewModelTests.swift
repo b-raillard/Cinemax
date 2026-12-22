@@ -1281,3 +1281,88 @@ struct ContentRevealTests {
         #expect(clock.startedAt == nil)              // motion off: no reveal
     }
 }
+
+// MARK: - tvOS focus when a rail card goes
+
+/// Un épisode terminé quitte sa rangée pendant qu'il a le focus : tvOS ne lui
+/// donne pas de successeur (OK mort, ou focus sur le bandeau — 22/12).
+@Suite("Home card focus")
+struct HomeCardFocusPolicyTests {
+    private typealias Card = HomeCardRails.Card
+
+    /// "e8@silo" is an episode of silo, "dune" a film.
+    private func rail(_ cards: String) -> [Card] {
+        cards.split(separator: " ").map { card in
+            let parts = card.split(separator: "@").map(String.init)
+            return Card(id: parts[0], seriesId: parts.count > 1 ? parts[1] : nil)
+        }
+    }
+
+    private func rails(resume: String = "", nextUp: String = "") -> HomeCardRails {
+        HomeCardRails(resume: rail(resume), nextUp: rail(nextUp))
+    }
+
+    private func destination(
+        _ rail: HomeCardFocus.Rail, _ id: String, from old: HomeCardRails, to new: HomeCardRails
+    ) -> HomeCardFocusPolicy.Destination? {
+        HomeCardFocusPolicy.destination(leaving: HomeCardFocus(rail: rail, itemId: id), from: old, to: new)
+    }
+
+    private func card(_ rail: HomeCardFocus.Rail, _ id: String) -> HomeCardFocusPolicy.Destination {
+        .card(HomeCardFocus(rail: rail, itemId: id))
+    }
+
+    @Test("La carte est toujours là : le focus n'est pas touché, même si la rangée a changé")
+    func cardStillThere() {
+        let old = rails(resume: "dune", nextUp: "e1@arrow e8@silo")
+        #expect(destination(.nextUp, "e8", from: old, to: rails(nextUp: "e8@silo e2@arrow")) == nil)
+        // Its twin of the other rail leaving is not its business.
+        let both = rails(resume: "e8@silo", nextUp: "e8@silo")
+        #expect(destination(.nextUp, "e8", from: both, to: rails(nextUp: "e8@silo")) == nil)
+        // A card that was not in the rail either.
+        #expect(destination(.nextUp, "gone", from: old, to: rails()) == nil)
+    }
+
+    @Test("À suivre : l'épisode suivant de la série, où que le serveur l'ait rangé")
+    func nextEpisodeOfTheSeries() {
+        let old = rails(nextUp: "e1@arrow e3@fargo e8@silo")
+        #expect(destination(.nextUp, "e8", from: old, to: rails(nextUp: "e1@arrow e3@fargo e9@silo")) == card(.nextUp, "e9"))
+        #expect(destination(.nextUp, "e8", from: old, to: rails(nextUp: "e9@silo e1@arrow e3@fargo")) == card(.nextUp, "e9"))
+    }
+
+    @Test("Reprendre après un enchaînement : l'épisode laissé en cours")
+    func chainedEpisodeInResume() {
+        let old = rails(resume: "dune e1@silo heat")
+        #expect(destination(.resume, "e1", from: old, to: rails(resume: "e2@silo dune heat")) == card(.resume, "e2"))
+    }
+
+    @Test("Sans épisode suivant : la carte d'après, sinon celle d'avant")
+    func neighbour() {
+        let old = rails(resume: "dune heat alien", nextUp: "e1@arrow e8@silo")
+        #expect(destination(.resume, "heat", from: old, to: rails(resume: "dune alien")) == card(.resume, "alien"))
+        #expect(destination(.resume, "alien", from: old, to: rails(resume: "dune heat")) == card(.resume, "heat"))
+        #expect(destination(.nextUp, "e8", from: old, to: rails(nextUp: "e1@arrow")) == card(.nextUp, "e1"))
+        // Two films are not « the same series » for having none.
+        #expect(destination(.resume, "dune", from: old, to: rails(resume: "new heat alien")) == card(.resume, "heat"))
+        // Nothing left of the old rail: its new first card.
+        #expect(destination(.resume, "dune", from: old, to: rails(resume: "new other")) == card(.resume, "new"))
+    }
+
+    @Test("Rangée vidée : l'autre rangée, sinon le bouton du bandeau")
+    func emptiedRail() {
+        let old = rails(resume: "dune", nextUp: "e8@silo")
+        #expect(destination(.resume, "dune", from: old, to: rails(nextUp: "e8@silo")) == card(.nextUp, "e8"))
+        #expect(destination(.nextUp, "e8", from: old, to: rails(resume: "dune")) == card(.resume, "dune"))
+        #expect(destination(.resume, "dune", from: old, to: rails()) == .hero)
+    }
+
+    @Test("Un même épisode a une identité par rangée ; sans id, aucune carte")
+    func railIdentities() {
+        var item = BaseItemDto()
+        item.id = "e8"
+        item.seriesID = "silo"
+        #expect(item.resumeCard != item.nextUpCard)
+        #expect(BaseItemDto().resumeCard == nil)
+        #expect(HomeCardRails(resume: [item, BaseItemDto()], nextUp: []) == rails(resume: "e8@silo"))
+    }
+}
