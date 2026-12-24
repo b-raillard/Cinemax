@@ -2135,6 +2135,30 @@ struct LiveTvSetupFromTheTabTests {
         #expect(!nav.configureReturnsToSetup)
     }
 
+    /// Case 4 (24/12, seen): « Retirer du menu » during an add rebuilds the
+    /// bar, hence Réglages; a second assistant opened there is not the one
+    /// that adds — the first add's failure was shown by neither.
+    @Test func anotherAssistantDoesNotShowTheFirstOnesOutcome() {
+        let nav = SettingsNavCoordinator()
+        nav.liveTvSourcesPage = .setup
+        let first = UUID()
+        nav.setLiveTvSetupBack(first) {}
+        #expect(nav.showsLiveTvSetup(first))
+        // On another tab, still open: it shows its outcome on the return.
+        #expect(!nav.liveTvSetupIsOffScreen(first))
+        nav.clearLiveTvSetupBack(first)
+        #expect(nav.showsLiveTvSetup(first))
+        #expect(nav.liveTvSetupIsOffScreen(first))
+
+        nav.closeLiveTvSetupForRemoval()
+        #expect(!nav.showsLiveTvSetup(first))
+        nav.liveTvSourcesPage = .setup
+        let second = UUID()
+        nav.setLiveTvSetupBack(second) {}
+        #expect(!nav.showsLiveTvSetup(first))
+        #expect(nav.showsLiveTvSetup(second))
+    }
+
     /// « Retirer du menu »: the assistant closes onto the sources list, so the
     /// hold ends and « TV » leaves the bar; no other page is touched.
     @Test func removingTheTabClosesTheAssistant() {

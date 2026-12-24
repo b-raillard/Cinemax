@@ -135,13 +135,32 @@ final class SettingsNavCoordinator {
     /// step 2 closed the whole assistant (seen 12/12, Apple TV simulator).
     /// The token keeps an outgoing view from clearing a newer one's slot.
     @ObservationIgnored private var liveTvSetupBack: (token: UUID, action: () -> Void)?
+    /// The last assistant drawn (its back token) — kept while it is off
+    /// screen, unlike the slot above.
+    @ObservationIgnored private var liveTvSetupShown: UUID?
 
     func setLiveTvSetupBack(_ token: UUID, action: @escaping () -> Void) {
+        liveTvSetupShown = token
         liveTvSetupBack = (token, action)
     }
 
     func clearLiveTvSetupBack(_ token: UUID) {
         if liveTvSetupBack?.token == token { liveTvSetupBack = nil }
+    }
+
+    /// Whether the assistant that took `token` is still the one open, so its
+    /// add's outcome is shown there — on the return to Réglages if the user
+    /// is on another tab. The page alone does not tell: « Retirer du menu »
+    /// during an add rebuilds the bar, and a SECOND assistant can be opened
+    /// before the first one's add ends — its failure was then said nowhere.
+    func showsLiveTvSetup(_ token: UUID) -> Bool {
+        liveTvSourcesPage == .setup && liveTvSetupShown == token
+    }
+
+    /// Same assistant, still open, but the user is on another tab (its
+    /// `onDisappear` gave the back slot up).
+    func liveTvSetupIsOffScreen(_ token: UUID) -> Bool {
+        showsLiveTvSetup(token) && liveTvSetupBack == nil
     }
 
     /// The assistant's « Tout ajouter » in flight — set and cleared by the

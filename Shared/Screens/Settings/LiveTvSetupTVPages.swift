@@ -317,13 +317,22 @@ struct LiveTvSetupTVPages: View {
                     // from the « TV » tab (« Configurer », « Retirer du menu »).
                     let token = settingsNav.beginLiveTvSetupAdd()
                     let session = appState.activeAccountKey
-                    Task { [settingsNav, appState, toasts, loc, model, viewModel] in
+                    Task { [settingsNav, appState, toasts, loc, model, viewModel, backToken, onClose] in
                         await model.addEverything(viewModel: viewModel, using: appState.apiClient,
                                                   countChannels: counter, loc: loc)
                         settingsNav.endLiveTvSetupAdd(token)
-                        // Closed meanwhile (« Retirer du menu »): the outcome
-                        // as a toast — never in another session.
-                        if settingsNav.liveTvSourcesPage != .setup, appState.activeAccountKey == session {
+                        // Never in another session.
+                        guard appState.activeAccountKey == session else { return }
+                        // Done while the user is on another tab: closed, as
+                        // leaving the done page does (`onDisappear` already
+                        // ran, during the add) — or the bar stays held.
+                        if settingsNav.liveTvSetupIsOffScreen(backToken),
+                           LiveTvSetupTVBack.closesOnDisappear(step: model.flow.step, page: settingsNav.liveTvSourcesPage) {
+                            onClose()
+                        }
+                        // This assistant is gone (just closed, « Retirer du
+                        // menu », another one opened since): its outcome as a toast.
+                        if !settingsNav.showsLiveTvSetup(backToken) {
                             model.announceOutcome(toasts: toasts, loc: loc)
                         }
                     }
