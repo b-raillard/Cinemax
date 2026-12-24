@@ -911,6 +911,24 @@ final class AppState {
         return ServerTrustDelegate.shared.isPinned(trustKey: key) ? .trusted : .unknown
     }
 
+    /// The ACTIVE server's Jellyfin id: what it answered, else what the
+    /// registry keeps of it. nil until one of them knows (never guessed).
+    var activeJellyfinServerID: String? {
+        if let id = serverInfo?.serverID, !id.isEmpty { return id }
+        guard let activeServerId, let id = servers.first(where: { $0.id == activeServerId })?.serverID,
+              !id.isEmpty else { return nil }
+        return id
+    }
+
+    /// Asks the active server for its id (public, unauthenticated) and keeps it.
+    func learnActiveServerID() async -> String? {
+        guard let url = serverURL else { return nil }
+        let id = await learnedServerID(of: url)
+        guard serverURL == url, let id, !id.isEmpty else { return nil }
+        if let activeServerId { updateServerMetadata(id: activeServerId, serverID: id) }
+        return id
+    }
+
     private func learnedServerID(of url: URL) async -> String? {
         guard case .online(_, _, let serverID) = await publicPing(url) else { return nil }
         return serverID

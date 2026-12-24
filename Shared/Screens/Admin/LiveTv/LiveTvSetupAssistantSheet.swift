@@ -19,6 +19,7 @@ struct LiveTvSetupAssistantSheet: View {
     @Environment(LocalizationManager.self) private var loc
     /// The status line of the end page (« N chaînes sur M ont un programme »).
     @Environment(LiveTvStore.self) private var liveTv
+    @Environment(SettingsNavCoordinator.self) private var settingsNav
     @Environment(\.dismiss) private var dismiss
 
     /// An add's outcome once the sheet is gone (`announceOutcome`).
@@ -83,8 +84,11 @@ struct LiveTvSetupAssistantSheet: View {
         // As the sibling forms: a swipe never throws away what was typed, nor
         // leaves an add running.
         .interactiveDismissDisabled(model.flow.refusesSwipeDismiss(isAdding: model.isAdding))
+        // A second scan of the Apple TV's code finds the assistant open.
+        .onAppear { settingsNav.isLiveTvSetupSheetUp = true }
         // Every way out (« Annuler », « Terminé », a swipe): the list read stops.
         .onDisappear {
+            settingsNav.isLiveTvSetupSheetUp = false
             model.cancel()
             presence.isUp = false
         }

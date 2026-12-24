@@ -58,6 +58,15 @@ final class SettingsNavCoordinator {
     /// assistant does (`holdsTabBar`).
     var pendingLiveTvSetup = false
 
+    #if os(iOS)
+    /// The setup assistant's sheet is up (`LiveTvSetupAssistantSheet`): a
+    /// second scan of the Apple TV's code leaves it, and what was typed, alone
+    /// (`LiveTvSetupLinkArrival`). Nothing draws from it.
+    @ObservationIgnored var isLiveTvSetupSheetUp = false
+    #else
+    var isLiveTvSetupSheetUp: Bool { liveTvSourcesPage == .setup }
+    #endif
+
     /// The pending request, cleared — `true` once per « Configurer ». Writes
     /// nothing when there is none (an `@Observable` write always notifies).
     func takePendingLiveTvSetup() -> Bool {

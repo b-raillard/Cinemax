@@ -510,6 +510,11 @@
 "admin.liveTv.setup.noChannels.stillListed" = "The server found no channels at this address, and the source could not be removed: it is still listed, remove it by hand.";
 "admin.liveTv.setup.unconfirmed.title" = "List added";
 "admin.liveTv.setup.unconfirmed.body" = "The app could not confirm this list's channels on the server yet. A long list can take a few minutes; if no channel appears, check the address in the sources.";
+/* The Apple TV's QR code, scanned on the iPhone. */
+"liveTvLink.switch.title" = "Switch to “%@”?";
+"liveTvLink.switch.message" = "Your screens will reload from this server, then the TV setup will open.";
+"liveTvLink.signInFirst" = "Sign in to this server first";
+"liveTvLink.notManager" = "Administrators only";
 "admin.logs.title" = "Logs";
 "admin.apiKeys.title" = "API Keys";
 

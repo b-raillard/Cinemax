@@ -1278,11 +1278,13 @@ struct AppNavigation: View {
         #if os(tvOS)
         .fullScreenCover(isPresented: $showWhoIsWatching) { whoIsWatchingLaunchScreen }
         #endif
-        // Widget / Top Shelf deep links (cinemax://item/{id}). Routed through
-        // AppState — MainTabView switches to Home, HomeScreen pushes detail.
-        .onOpenURL { url in
-            appState.handleDeepLink(url)
-        }
+        // Inbound links (widget, Top Shelf, Universal Links, the setup code):
+        // `onOpenURL` → `AppState.handleDeepLink`; `MainTabView` opens items
+        // and tabs, this host answers the Live TV setup code on every screen.
+        .modifier(InboundLinkHost(
+            appState: appState, settingsNav: settingsNav, toasts: toasts, loc: loc,
+            themeManager: themeManager, isReady: hasCheckedSession
+        ))
         // A language change rebuilds the HTTP client with the new
         // `Accept-Language` and drops the response cache — its keys carry no
         // language, so a cached season list would otherwise keep serving the

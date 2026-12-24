@@ -25,6 +25,21 @@ extension View {
     }
 }
 
+/// What a server switch says — « Mes serveurs » and the Live TV setup link
+/// (`InboundLinkHost`). A code to ask or a login to make show their own screen.
+@MainActor
+enum ServerSwitchToast {
+    static func show(_ decision: SwitchDecision, server: ServerEntry, toasts: ToastCenter,
+                     loc: LocalizationManager) {
+        switch decision {
+        case .commit: toasts.success(loc.localized("servers.switchedTo", server.displayName))
+        case .offline: toasts.error(loc.localized("servers.offline"))
+        case .unreachable: toasts.error(loc.localized("servers.unreachable"))
+        case .locked, .needsLogin: break
+        }
+    }
+}
+
 // MARK: - View Model
 
 /// Reachability state for the servers list. Lives outside the view so the
@@ -429,14 +444,13 @@ struct ServersScreen: View {
         switchingId = id
         defer { switchingId = nil }
 
-        switch await appState.switchTo(entry) {
+        let decision = await appState.switchTo(entry)
+        ServerSwitchToast.show(decision, server: entry, toasts: toasts, loc: loc)
+        switch decision {
         case .commit:
-            toasts.success(loc.localized("servers.switchedTo", entry.displayName))
             dismiss()
-        case .offline:
-            toasts.error(loc.localized("servers.offline"))
-        case .unreachable:
-            toasts.error(loc.localized("servers.unreachable"))
+        case .offline, .unreachable:
+            break
         case .locked:
             // Its account carries a code (or would lift the age cap while the
             // parental code is set): ask it, then switch — see `unlockSheet`.
@@ -455,16 +469,11 @@ struct ServersScreen: View {
             name: entry.username ?? entry.displayName
         ) {
             Task {
-                switch await appState.switchTo(entry, unlocked: true) {
-                case .commit:
-                    toasts.success(loc.localized("servers.switchedTo", entry.displayName))
-                    dismiss()
-                case .offline:
-                    toasts.error(loc.localized("servers.offline"))
-                case .unreachable:
-                    toasts.error(loc.localized("servers.unreachable"))
-                case .needsLogin, .locked:
-                    dismiss()
+                let decision = await appState.switchTo(entry, unlocked: true)
+                ServerSwitchToast.show(decision, server: entry, toasts: toasts, loc: loc)
+                switch decision {
+                case .commit, .needsLogin, .locked: dismiss()
+                case .offline, .unreachable: break
                 }
             }
         }

@@ -757,6 +757,11 @@
 "admin.liveTv.setup.noChannels.stillListed" = "Le serveur n'a trouvé aucune chaîne à cette adresse, et la source n'a pas pu être retirée : elle reste dans la liste, retirez-la à la main.";
 "admin.liveTv.setup.unconfirmed.title" = "Liste ajoutée";
 "admin.liveTv.setup.unconfirmed.body" = "L'app n'a pas encore pu confirmer les chaînes de cette liste sur le serveur. Une longue liste peut prendre quelques minutes ; si aucune chaîne n'apparaît, vérifiez l'adresse dans les sources.";
+/* Code QR de l'Apple TV (« Configurer depuis l'iPhone »), scanné sur l'iPhone. */
+"liveTvLink.switch.title" = "Passer sur « %@ » ?";
+"liveTvLink.switch.message" = "Vos écrans seront rechargés depuis ce serveur, puis la configuration de la TV s'ouvrira.";
+"liveTvLink.signInFirst" = "Connectez-vous d'abord à ce serveur";
+"liveTvLink.notManager" = "Réservé à un administrateur";
 "admin.logs.title" = "Journaux";
 "admin.apiKeys.title" = "Clés API";
 
