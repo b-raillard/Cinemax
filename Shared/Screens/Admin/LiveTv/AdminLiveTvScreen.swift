@@ -125,11 +125,14 @@ struct AdminLiveTvScreen: View {
         ) { source in
             Button(loc.localized("admin.liveTv.remove.confirm"), role: .destructive) {
                 Task {
-                    let ok = await viewModel.remove(source, using: appState.apiClient, loc: loc)
-                    if ok {
-                        toasts.success(loc.localized("admin.liveTv.remove.success"))
-                    } else if let message = viewModel.removeErrorMessage {
-                        toasts.error(message)
+                    await viewModel.announcing {
+                        await viewModel.remove(source, using: appState.apiClient, loc: loc)
+                    } _: { ok in
+                        if ok {
+                            toasts.success(loc.localized("admin.liveTv.remove.success"))
+                        } else if let message = viewModel.removeErrorMessage {
+                            toasts.error(message)
+                        }
                     }
                     viewModel.pendingRemoval = nil
                 }
@@ -396,11 +399,14 @@ struct AdminLiveTvScreen: View {
 
     private func removeGuide(_ guide: LiveTvGuide) {
         Task {
-            let ok = await viewModel.removeGuide(guide, using: appState.apiClient, loc: loc)
-            if ok {
-                toasts.success(loc.localized("admin.liveTv.guide.remove.success"))
-            } else if let message = viewModel.removeGuideErrorMessage {
-                toasts.error(message)
+            await viewModel.announcing {
+                await viewModel.removeGuide(guide, using: appState.apiClient, loc: loc)
+            } _: { ok in
+                if ok {
+                    toasts.success(loc.localized("admin.liveTv.guide.remove.success"))
+                } else if let message = viewModel.removeGuideErrorMessage {
+                    toasts.error(message)
+                }
             }
             viewModel.pendingGuideRemoval = nil
         }
@@ -544,9 +550,12 @@ private struct AdminLiveTvAddGuideSheet: View {
     /// matched », error.
     private func submit() {
         Task {
-            let ok = await viewModel.addGuide(using: appState.apiClient, loc: loc)
-            if viewModel.addGuideFormClosedEarly {
-                AdminLiveTvViewModel.announceGuideAdd(ok: ok, viewModel: viewModel, toasts: toasts, loc: loc)
+            await viewModel.announcing {
+                await viewModel.addGuide(using: appState.apiClient, loc: loc)
+            } _: { ok in
+                if viewModel.addGuideFormClosedEarly {
+                    AdminLiveTvViewModel.announceGuideAdd(ok: ok, viewModel: viewModel, toasts: toasts, loc: loc)
+                }
             }
         }
     }
@@ -613,8 +622,10 @@ private struct AdminLiveTvAddSheet: View {
                         isLoading: viewModel.isAdding
                     ) {
                         Task {
-                            if await viewModel.add(using: appState.apiClient, loc: loc) {
-                                onAdded()
+                            await viewModel.announcing {
+                                await viewModel.add(using: appState.apiClient, loc: loc)
+                            } _: { ok in
+                                if ok { onAdded() }
                             }
                         }
                     }

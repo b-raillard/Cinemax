@@ -617,15 +617,18 @@ struct LiveTvSourcesTVPage: View {
     private func submit() {
         guard !viewModel.isAdding else { return }
         Task {
-            let ok = await viewModel.add(using: appState.apiClient, loc: loc)
-            let formShown = settingsNav.liveTvSourcesPage == .add
-            if ok {
-                toasts.success(loc.localized("admin.liveTv.add.success"))
-                if formShown { settingsNav.liveTvSourcesPage = .list }
-            } else if !formShown {
-                // Already mapped by the view model (`userFacingMessage`, or its
-                // own « list unreadable » line).
-                toasts.error(viewModel.addErrorMessage ?? loc.localized("error.generic"))
+            await viewModel.announcing {
+                await viewModel.add(using: appState.apiClient, loc: loc)
+            } _: { ok in
+                let formShown = settingsNav.liveTvSourcesPage == .add
+                if ok {
+                    toasts.success(loc.localized("admin.liveTv.add.success"))
+                    if formShown { settingsNav.liveTvSourcesPage = .list }
+                } else if !formShown {
+                    // Already mapped by the view model (`userFacingMessage`, or
+                    // its own « list unreadable » line).
+                    toasts.error(viewModel.addErrorMessage ?? loc.localized("error.generic"))
+                }
             }
         }
     }
@@ -637,13 +640,15 @@ struct LiveTvSourcesTVPage: View {
     private func submitGuide() {
         guard !viewModel.isAddingGuide else { return }
         Task {
-            let ok = await viewModel.addGuide(using: appState.apiClient, loc: loc)
-            let formShown = settingsNav.liveTvSourcesPage == .addGuide
-            if !formShown {
-                // Menu left the form while it ran: EVERY outcome as a toast.
-                AdminLiveTvViewModel.announceGuideAdd(ok: ok, viewModel: viewModel, toasts: toasts, loc: loc)
-            } else if ok {
-                settingsNav.liveTvSourcesPage = .list
+            await viewModel.announcing {
+                await viewModel.addGuide(using: appState.apiClient, loc: loc)
+            } _: { ok in
+                if settingsNav.liveTvSourcesPage != .addGuide {
+                    // Menu left the form while it ran: EVERY outcome as a toast.
+                    AdminLiveTvViewModel.announceGuideAdd(ok: ok, viewModel: viewModel, toasts: toasts, loc: loc)
+                } else if ok {
+                    settingsNav.liveTvSourcesPage = .list
+                }
             }
         }
     }
@@ -652,17 +657,21 @@ struct LiveTvSourcesTVPage: View {
     private func removeGuide(_ guide: LiveTvGuide) {
         removingGuideId = guide.id
         Task {
-            let ok = await viewModel.removeGuide(guide, using: appState.apiClient, loc: loc)
-            removingGuideId = nil
-            viewModel.pendingGuideRemoval = nil
-            if ok {
-                toasts.success(loc.localized("admin.liveTv.guide.remove.success"))
-                switch focus {
-                case .guide, nil: focus = .addGuide
-                default: break
+            await viewModel.announcing {
+                let ok = await viewModel.removeGuide(guide, using: appState.apiClient, loc: loc)
+                removingGuideId = nil
+                viewModel.pendingGuideRemoval = nil
+                return ok
+            } _: { ok in
+                if ok {
+                    toasts.success(loc.localized("admin.liveTv.guide.remove.success"))
+                    switch focus {
+                    case .guide, nil: focus = .addGuide
+                    default: break
+                    }
+                } else if let message = viewModel.removeGuideErrorMessage {
+                    toasts.error(message)
                 }
-            } else if let message = viewModel.removeGuideErrorMessage {
-                toasts.error(message)
             }
         }
     }
@@ -672,20 +681,24 @@ struct LiveTvSourcesTVPage: View {
     private func remove(_ source: LiveTvSource) {
         removingId = source.id
         Task {
-            let ok = await viewModel.remove(source, using: appState.apiClient, loc: loc)
-            removingId = nil
-            viewModel.pendingRemoval = nil
-            if ok {
-                toasts.success(loc.localized("admin.liveTv.remove.success"))
-                // The removed row held the focus: back on « Ajouter une
-                // source », also when the focus was re-homed outside this
-                // page's lane (`focus` then reads nil).
-                switch focus {
-                case .source, nil: focus = .add
-                default: break
+            await viewModel.announcing {
+                let ok = await viewModel.remove(source, using: appState.apiClient, loc: loc)
+                removingId = nil
+                viewModel.pendingRemoval = nil
+                return ok
+            } _: { ok in
+                if ok {
+                    toasts.success(loc.localized("admin.liveTv.remove.success"))
+                    // The removed row held the focus: back on « Ajouter une
+                    // source », also when the focus was re-homed outside this
+                    // page's lane (`focus` then reads nil).
+                    switch focus {
+                    case .source, nil: focus = .add
+                    default: break
+                    }
+                } else if let message = viewModel.removeErrorMessage {
+                    toasts.error(message)
                 }
-            } else if let message = viewModel.removeErrorMessage {
-                toasts.error(message)
             }
         }
     }

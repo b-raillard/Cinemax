@@ -1884,6 +1884,32 @@ struct LiveTvSessionChangeTests {
         #expect(api.startedTaskIds.isEmpty)
     }
 
+    /// Case 3 (24/12, seen): « Source ajoutée » came up in lea's session for
+    /// bench's add. An outcome is announced only in the session that asked.
+    @Test func anOutcomeIsAnnouncedOnlyInItsSession() async {
+        for next in ["server|bench", "server|lea", nil] {
+            let api = MockAPIClient()
+            let started = TestLatch(), gate = TestLatch()
+            let session = SessionBox("server|bench")
+            let vm = viewModel(session)
+            vm.draftAddress = "https://h/list.m3u"
+            var announced: [Bool] = []
+            let run = Task {
+                await vm.announcing({
+                    let added = await vm.add(using: api, loc: loc)
+                    started.open()
+                    await gate.wait()
+                    return added
+                }, { announced.append($0) })
+            }
+            await started.wait()
+            session.value = next
+            gate.open()
+            await run.value
+            #expect(announced == (next == "server|bench" ? [true] : []))
+        }
+    }
+
     /// The same read answers « unreadable » after the change: the rollback
     /// DELETE would hit the new server — the guide stays where it was added,
     /// and the outcome says it is still listed.

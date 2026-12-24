@@ -143,6 +143,18 @@ final class AdminLiveTvViewModel {
         currentSession.map { $0() == session } ?? true
     }
 
+    /// Runs an add or a removal, then announces its outcome (toast, page
+    /// change) — in the session that asked for it only: after a switch or a
+    /// sign-out the server may well have done it, but « Source ajoutée » in
+    /// another account speaks of nothing that account did (24/12). The one
+    /// way a screen announces these four operations.
+    func announcing<Outcome>(_ operation: () async -> Outcome, _ announce: (Outcome) -> Void) async {
+        let session = currentSession?()
+        let outcome = await operation()
+        guard stillIn(session) else { return }
+        announce(outcome)
+    }
+
     /// The scheduled task that rebuilds the channel list and the guide.
     nonisolated static let refreshGuideTaskKey = "RefreshGuide"
 
