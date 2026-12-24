@@ -1,6 +1,6 @@
 # Live TV setup assistant — design
 
-Status: APPROVED by the owner on 2026-12-12 (the three questions answered, see the end). Nothing is built.
+Status: APPROVED by the owner on 2026-12-12 (the three questions answered, see the end). Lot 1 (the assistant) built on 2026-12-12, lot 2 (the QR shortcut) on 2026-12-24.
 Parent spec: `2026-11-26-live-tv-design.md`. Rules: `docs/rules/live-tv.md`, `Shared/Screens/Settings/CLAUDE.md`.
 
 ## Intent

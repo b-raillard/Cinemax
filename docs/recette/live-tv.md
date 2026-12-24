@@ -260,9 +260,32 @@ Recherche sur l'appareil, sans requête de recherche (règle dans `docs/rules/li
 | ASS-35 | Apple TV, formulaire court, ajout en cours : onglet « TV » → « Retirer du menu », retour à Réglages (formulaire vide), l'ajout échoue | L'échec s'affiche en message | banc | KO avant (rien), corrigé et revu le 24/12 |
 | ASS-21 | VoiceOver, très grand Dynamic Type, anglais / allemand, vraie télécommande, Jellyfin 12 | Lisible, rien de tronqué ; même enchaînement sur 12 | banc / appareil | En partie (12/12) : iPhone XXXL à l'étape 1 seulement (`dt-01`, `dt-02`) ; iPad en anglais jusqu'au récapitulatif (`ipad-01` à `ipad-03`). Le reste non joué |
 
+## 13. Raccourci par code QR
+
+Préparation : Apple TV et iPhone sur le même serveur, compte administrateur, TV en direct vide. Au simulateur, le contenu du code lu sur la capture est passé à `simctl openurl` ; sur un vrai iPhone, l'appareil photo.
+
+| Cas | Action | Attendu | Où | Résultat |
+|---|---|---|---|---|
+| QR-01 | Apple TV, étape 1 : le code, thèmes sombre et clair, « Options avancées » fermé puis ouvert | Code noir sur blanc à droite du formulaire, rien de tronqué ; champ → options → « Continuer » → Menu comme avant ; le code ne prend jamais le focus | banc | OK (24/12) : `qr-01` à `qr-04` ; allemand `qr-05` |
+| QR-02 | Lire le code sur la capture, pleine taille puis au tiers | `jellyglass://live-tv-setup/` + l'identifiant du serveur, rien d'autre | banc | OK (24/12) : Vision et CIDetector, sombre et clair, aussi au sixième |
+| QR-03 | iPhone du même serveur, compte administrateur : scanner, tout configurer (liste + guide) | L'assistant s'ouvre sur l'iPhone ; ~5 s après l'ajout l'Apple TV ferme le sien, « Chaînes ajoutées depuis un autre appareil », « TV » dans la barre, le guide dans la liste, focus sur « Ajouter une source » | banc | OK (24/12) : `qr-06` ; « Le guide se charge… » restait une minute de trop au premier essai, corrigé |
+| QR-04 | Même chose, clavier de l'Apple TV ouvert avec un texte tapé | Le clavier se ferme, même arrivée ; le texte tapé est abandonné | banc | OK (24/12) : Simulateur |
+| QR-05 | iPhone : liste sans chaîne pour le serveur | L'iPhone la retire et revient à l'étape 1 ; l'Apple TV reste à l'étape 1, sans message | banc | OK (24/12) |
+| QR-06 | « Continuer » sur l'Apple TV pendant que l'iPhone ajoute | L'étape 2 s'affiche, puis l'assistant se ferme ; une seule liste sur le serveur | banc | OK (24/12) |
+| QR-07 | Ajout lancé sur l'Apple TV (formulaire court, page refaite par « Retirer du menu »), puis assistant ouvert | « Source ajoutée », puis l'assistant se ferme sans « autre appareil » | banc | OK (24/12) |
+| QR-08 | Apple TV en arrière-plan à l'étape 1, configuration sur l'iPhone, retour | Aucune lecture en arrière-plan ; l'assistant se ferme au retour ; aucune adresse dans les journaux | banc | OK (24/12) : 4 requêtes en 20 s devant, 0 derrière |
+| QR-09 | Arrivée sur iPhone : app fermée, une feuille ouverte, « Qui regarde ? » ouvert, lecture en cours | L'assistant s'ouvre ; la feuille se ferme, la lecture s'arrête proprement | banc | OK (24/12) |
+| QR-10 | Arrivée : assistant déjà ouvert avec un texte | Rien ne change, le texte reste | banc | OK (24/12) |
+| QR-11 | Arrivée : compte non administrateur ; serveur inconnu ; personne de connecté (écrans serveur et connexion) | « Réservé à un administrateur » ; « Connectez-vous d'abord à ce serveur » ; rien ne se ferme, rien ne s'ouvre plus tard après la connexion | banc | OK (24/12) : `qr-07`, `qr-08` |
+| QR-12 | Arrivée : autre serveur connu — Annuler, puis « Changer de serveur » ; par-dessus une feuille, pendant un film | « Passer sur « … » ? » ; Annuler ne change rien (le film continue) ; oui → « Connecté à … » puis l'assistant | banc | OK (24/12) : `qr-09` ; second serveur jetable, retiré ensuite |
+| QR-13 | Même chose, compte protégé par un code | Le code est demandé ; Annuler → on reste ; bon code → l'assistant | banc | OK (24/12) : `qr-10` |
+| QR-14 | iPad : arrivée | L'assistant en feuille centrée | banc | OK (24/12) : `qr-11` |
+| QR-15 | Vrai iPhone, vraie Apple TV : scanner depuis le canapé | Le code se lit à distance normale | appareil | Non joué |
+| QR-16 | VoiceOver sur l'Apple TV : le code | Annoncé en une fois avec sa phrase | appareil | Non joué |
+
 ## Hors périmètre de cette version
 
-Enregistrements, grille horaire, retour en arrière AVANT l'arrivée sur la chaîne, « Regarder ensemble » sur une chaîne, envoi d'une chaîne vers un autre appareil, administration des sources (PR 3). L'onglet TV (PR 2) a sa section 10, l'assistant de mise en place sa section 12 ; son raccourci par code QR et `jellyglass://` (lot 2) ne sont pas construits.
+Enregistrements, grille horaire, retour en arrière AVANT l'arrivée sur la chaîne, « Regarder ensemble » sur une chaîne, envoi d'une chaîne vers un autre appareil, administration des sources (PR 3). L'onglet TV (PR 2) a sa section 10, l'assistant de mise en place sa section 12, son raccourci par code QR sa section 13.
 
 ## Notes de passage
 
