@@ -86,6 +86,9 @@ final class LiveTvSetupFollow {
                 sawAddHere = true
             } else if let sources = try? await source.sources() {
                 guard !Task.isCancelled, source.isCurrent() else { return nil }
+                // The add made here failed or was taken back: what comes next
+                // is another device's again.
+                if sources.isEmpty, !source.isAddingHere() { sawAddHere = false }
                 let hasChannels = sources.isEmpty ? nil : (try? await source.countChannels()).map { $0 > 0 }
                 guard !Task.isCancelled, source.isCurrent() else { return nil }
                 if case .finished(let hasChannels) = reading.read(sources: sources.map(\.id), hasChannels: hasChannels,

@@ -67,8 +67,16 @@ struct LiveTvSetupQRPanel: View {
     private var side: CGFloat { CGFloat(image?.width ?? 0) / CGFloat(Self.pixelsPerPoint) }
     private static let pixelsPerPoint = 2
 
+    /// The last code drawn: the form's body — hence this init — runs at every
+    /// key typed.
+    private static var drawn: (url: URL, image: CGImage)?
+
     init(url: URL) {
-        image = QRCodeImage.make(url.absoluteString, pixelsPerModule: Self.modulePoints * Self.pixelsPerPoint)
+        if Self.drawn?.url != url {
+            Self.drawn = QRCodeImage.make(url.absoluteString, pixelsPerModule: Self.modulePoints * Self.pixelsPerPoint)
+                .map { (url, $0) }
+        }
+        image = Self.drawn?.image
     }
 
     var body: some View {

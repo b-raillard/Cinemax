@@ -152,8 +152,8 @@ struct LiveTvSetupTVPages: View {
         if !outcome.addedHere {
             toasts.success(loc.localized(outcome.hasChannels ? "admin.liveTv.setup.elsewhere.channels"
                                                              : "admin.liveTv.setup.elsewhere.list"), duration: 4)
+            settingsNav.awaitsGuideFromElsewhere = true
         }
-        settingsNav.awaitsGuideFromElsewhere = true
         // At once: « Aucune source » must not come back behind the assistant.
         viewModel.sources = outcome.sources
         // Not this view's task: it goes with the assistant.

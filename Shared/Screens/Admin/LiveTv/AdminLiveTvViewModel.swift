@@ -963,10 +963,11 @@ final class AdminLiveTvViewModel {
     /// refresh that fills it may be over by then — a short one lasts 3 s —, so
     /// what a refresh's end re-reads is read at once, a run in progress is
     /// watched for `settle` more turns (the links start another), and read
-    /// again at the last one. Never `.expect`: « Le guide se charge… » would
+    /// again at the last one. The guides too, every turn: the other device
+    /// takes an unreadable one back. Never `.expect`: « Le guide se charge… » would
     /// stay a minute over a guide already there (seen 24/12).
     func followGuideAddedElsewhere(
-        using apiClient: any AdminAPI, loc: LocalizationManager, limit: Int = 24, settle: Int = 12,
+        using apiClient: any AdminAPI, limit: Int = 24, settle: Int = 12,
         sleep: @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(5)) }
     ) async {
         let session = currentSession?()
@@ -974,7 +975,7 @@ final class AdminLiveTvViewModel {
         for read in 0..<limit {
             if read > 0 { do { try await sleep() } catch { return } }
             guard isCurrent() else { return }
-            await loadGuides(using: apiClient, loc: loc, isCurrent: isCurrent)
+            await rereadGuides(using: apiClient, isCurrent: isCurrent)
             guard isCurrent() else { return }
             if !guides.isEmpty { break }
         }
@@ -984,9 +985,19 @@ final class AdminLiveTvViewModel {
             guard isCurrent() else { return }
             if !guideMonitor.isWatching { await followGuideRefresh(.resume, using: apiClient) }
             do { try await sleep() } catch { return }
+            guard isCurrent() else { return }
+            await rereadGuides(using: apiClient, isCurrent: isCurrent)
         }
         guard isCurrent(), !guideMonitor.isWatching else { return }
         await onGuideRefreshEnded?(.notSeen)
+    }
+
+    /// A read nobody asked for: a failure says nothing, and never writes over
+    /// a guide operation running here.
+    private func rereadGuides(using apiClient: any AdminAPI, isCurrent: () -> Bool) async {
+        guard !isGuideBusy, let fetched = try? await apiClient.getLiveTvGuides(), isCurrent(), !isGuideBusy else { return }
+        guides = fetched
+        guidesErrorMessage = nil
     }
 
     private func scheduleChannelRefresh() {

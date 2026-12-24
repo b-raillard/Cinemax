@@ -119,11 +119,8 @@ struct LiveTvSourcesTVPage: View {
                 await liveTv.refreshAiring(using: appState)
             }
             viewModel.invalidateChannels = { [appState] in appState.apiClient.invalidateLiveTvChannels() }
-            viewModel.onGuideRefreshEnded = { [weak viewModel, liveTv, appState, toasts, loc] outcome in
+            viewModel.onGuideRefreshEnded = { [liveTv, appState, toasts, loc] outcome in
                 await AdminLiveTvGuideRefreshEnd.apply(outcome, liveTv: liveTv, appState: appState, toasts: toasts, loc: loc)
-                // A guide another device added may be taken back (unreadable):
-                // the list says what the server has now.
-                await viewModel?.loadGuides(using: appState.apiClient, loc: loc)
             }
             // The process's watch: it outlives this page (no stop on
             // disappear), so leaving mid-refresh still drops the caches.
@@ -172,7 +169,7 @@ struct LiveTvSourcesTVPage: View {
             // The run is bound to its session from its first line; the wiring
             // `.task` above may start after this one.
             viewModel.currentSession = { [appState] in appState.activeAccountKey }
-            await viewModel.followGuideAddedElsewhere(using: appState.apiClient, loc: loc)
+            await viewModel.followGuideAddedElsewhere(using: appState.apiClient)
             if !Task.isCancelled { settingsNav.awaitsGuideFromElsewhere = false }
         }
         .onChange(of: viewModel.isLoading) { _, loading in

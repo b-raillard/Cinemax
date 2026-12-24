@@ -379,6 +379,17 @@ struct LiveTvSetupFollowRunTests {
         #expect(bench.reads == 1)
     }
 
+    /// …but one that FAILED here leaves the next setup to the iPhone, which is
+    /// then announced.
+    @Test func aFailedAddMadeHereDoesNotSilenceTheIPhones() async {
+        let bench = Bench { bench, turn in
+            bench.isAdding = turn < 2
+            if turn == 4 { bench.sources = [source]; bench.channels = 1 }
+        }
+        let outcome = await bench.follow().run(settling: false, bench.source)
+        #expect(outcome == .init(sources: [source], hasChannels: true, addedHere: false))
+    }
+
     /// Another account or server meanwhile: the answer is not this server's.
     @Test func anotherSessionEndsIt() async {
         let bench = Bench { bench, turn in
@@ -436,7 +447,23 @@ struct LiveTvSetupFollowRunTests {
 
     // MARK: The guide that follows the list
 
-    private let loc = LocalizationManager()
+    /// The iPhone takes an unreadable guide back: its row goes too. A read that
+    /// fails meanwhile neither clears the list nor says anything.
+    @Test func aGuideTakenBackLeavesTheList() async throws {
+        let api = MockAPIClient()
+        let guide = try await api.addLiveTvXmltvGuide(url: "http://h/bad.xml")
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        var waits = 0, shown: [Int] = []
+        await vm.followGuideAddedElsewhere(using: api, settle: 3) {
+            waits += 1
+            shown.append(vm.guides.count)
+            api.liveTvGuidesError = waits == 1 ? URLError(.timedOut) : nil
+            if waits == 2 { try await api.removeLiveTvGuide(id: guide.id) }
+        }
+        #expect(shown == [1, 1, 0])
+        #expect(vm.guides.isEmpty)
+        #expect(vm.guidesErrorMessage == nil)
+    }
 
     @Test func aGuideAddedAfterTheListShowsByItself() async {
         let api = MockAPIClient()
@@ -444,7 +471,7 @@ struct LiveTvSetupFollowRunTests {
         var waits = 0
         var reread: [Int] = []
         vm.onGuideRefreshEnded = { _ in await MainActor.run { reread.append(waits) } }
-        await vm.followGuideAddedElsewhere(using: api, loc: loc, settle: 2) {
+        await vm.followGuideAddedElsewhere(using: api, settle: 2) {
             waits += 1
             if waits == 3 { _ = try await api.addLiveTvXmltvGuide(url: "http://h/g.xml") }
         }
@@ -460,7 +487,7 @@ struct LiveTvSetupFollowRunTests {
         let api = MockAPIClient()
         let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero)
         var waits = 0
-        await vm.followGuideAddedElsewhere(using: api, loc: loc, limit: 4) { waits += 1 }
+        await vm.followGuideAddedElsewhere(using: api, limit: 4) { waits += 1 }
         #expect(waits == 3)
         #expect(api.scheduledTasksCallCount == 0)
 
@@ -468,7 +495,7 @@ struct LiveTvSetupFollowRunTests {
         var session: String? = "a"
         vm.currentSession = { session }
         waits = 0
-        await vm.followGuideAddedElsewhere(using: api, loc: loc) { waits += 1; session = "b" }
+        await vm.followGuideAddedElsewhere(using: api) { waits += 1; session = "b" }
         #expect(waits == 1)
     }
 

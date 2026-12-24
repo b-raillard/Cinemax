@@ -280,6 +280,8 @@ Préparation : Apple TV et iPhone sur le même serveur, compte administrateur, T
 | QR-12 | Arrivée : autre serveur connu — Annuler, puis « Changer de serveur » ; par-dessus une feuille, pendant un film | « Passer sur « … » ? » ; Annuler ne change rien (le film continue) ; oui → « Connecté à … » puis l'assistant | banc | OK (24/12) : `qr-09` ; second serveur jetable, retiré ensuite |
 | QR-13 | Même chose, compte protégé par un code | Le code est demandé ; Annuler → on reste ; bon code → l'assistant | banc | OK (24/12) : `qr-10` |
 | QR-14 | iPad : arrivée | L'assistant en feuille centrée | banc | OK (24/12) : `qr-11` |
+| QR-17 | iPhone : liste bonne, guide illisible | L'iPhone dit « Chaînes ajoutées, guide non ajouté » ; l'Apple TV se ferme sur la liste, sans rangée de guide fantôme ni « Le guide se charge… » | banc | OK (24/12) |
+| QR-18 | Scanner alors que le serveur a déjà une source | La liste des sources, pas d'assistant | banc | OK (24/12) |
 | QR-15 | Vrai iPhone, vraie Apple TV : scanner depuis le canapé | Le code se lit à distance normale | appareil | Non joué |
 | QR-16 | VoiceOver sur l'Apple TV : le code | Annoncé en une fois avec sa phrase | appareil | Non joué |
 
