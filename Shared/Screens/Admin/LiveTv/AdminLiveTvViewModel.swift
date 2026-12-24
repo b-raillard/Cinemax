@@ -950,6 +950,45 @@ final class AdminLiveTvViewModel {
 
     // MARK: - Channel re-read
 
+    /// The server was set up from another device (`LiveTvSetupFollow`): the
+    /// channels, the whole list and a refresh in progress are read as after an
+    /// add made here.
+    func sourcesWereAddedElsewhere(using apiClient: any AdminAPI, loc: LocalizationManager) async {
+        scheduleChannelRefresh()
+        await load(using: apiClient, loc: loc)
+    }
+
+    /// The other device adds its guide AFTER its list: reads the guides until
+    /// one shows (at most `limit` reads: « Sans guide » is a choice too). The
+    /// refresh that fills it may be over by then — a short one lasts 3 s —, so
+    /// what a refresh's end re-reads is read at once, a run in progress is
+    /// watched for `settle` more turns (the links start another), and read
+    /// again at the last one. Never `.expect`: « Le guide se charge… » would
+    /// stay a minute over a guide already there (seen 24/12).
+    func followGuideAddedElsewhere(
+        using apiClient: any AdminAPI, loc: LocalizationManager, limit: Int = 24, settle: Int = 12,
+        sleep: @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(5)) }
+    ) async {
+        let session = currentSession?()
+        func isCurrent() -> Bool { stillIn(session) && !Task.isCancelled }
+        for read in 0..<limit {
+            if read > 0 { do { try await sleep() } catch { return } }
+            guard isCurrent() else { return }
+            await loadGuides(using: apiClient, loc: loc, isCurrent: isCurrent)
+            guard isCurrent() else { return }
+            if !guides.isEmpty { break }
+        }
+        guard !guides.isEmpty else { return }
+        await onGuideRefreshEnded?(.notSeen)
+        for _ in 0..<settle {
+            guard isCurrent() else { return }
+            if !guideMonitor.isWatching { await followGuideRefresh(.resume, using: apiClient) }
+            do { try await sleep() } catch { return }
+        }
+        guard isCurrent(), !guideMonitor.isWatching else { return }
+        await onGuideRefreshEnded?(.notSeen)
+    }
+
     private func scheduleChannelRefresh() {
         guard let refresh = refreshChannels else { return }
         channelRefreshTask?.cancel()

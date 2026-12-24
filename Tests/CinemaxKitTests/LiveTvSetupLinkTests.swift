@@ -257,3 +257,236 @@ struct LiveTvSetupQRCodeTests {
         #expect(Set(data).isSubset(of: [0, 255]))
     }
 }
+
+// MARK: - The Apple TV follows
+
+@Suite("Live TV setup follow — reading")
+struct LiveTvSetupFollowReadingTests {
+    @Test func aSourceWithAChannelIsASetup() {
+        var reading = LiveTvSetupFollowReading()
+        #expect(reading.read(sources: [], hasChannels: nil, at: .zero) == .keepWatching)
+        #expect(reading.read(sources: ["s"], hasChannels: false, at: .seconds(5)) == .keepWatching)
+        #expect(reading.read(sources: ["s"], hasChannels: true, at: .seconds(10)) == .finished(hasChannels: true))
+    }
+
+    /// The iPhone takes a list without channels back: not a success, and the
+    /// next list starts its own minute.
+    @Test func aListTakenBackIsForgotten() {
+        var reading = LiveTvSetupFollowReading()
+        #expect(reading.read(sources: ["bad"], hasChannels: false, at: .zero) == .keepWatching)
+        #expect(reading.sawSource)
+        #expect(reading.read(sources: [], hasChannels: nil, at: .seconds(5)) == .keepWatching)
+        #expect(!reading.sawSource)
+        #expect(reading.read(sources: ["good"], hasChannels: false, at: .seconds(61)) == .keepWatching)
+        #expect(reading.read(sources: ["good"], hasChannels: false, at: .seconds(120)) == .keepWatching)
+        #expect(reading.read(sources: ["good"], hasChannels: false, at: .seconds(121)) == .finished(hasChannels: false))
+        // Taken back, the SAME id added again: a new minute too.
+        var again = LiveTvSetupFollowReading()
+        _ = again.read(sources: ["s"], hasChannels: nil, at: .zero)
+        _ = again.read(sources: [], hasChannels: nil, at: .seconds(5))
+        #expect(again.read(sources: ["s"], hasChannels: nil, at: .seconds(65)) == .keepWatching)
+    }
+
+    /// The count unreadable, or not to be trusted (a capped account): the
+    /// same source a minute on is enough.
+    @Test func anUnknownCountWaitsAMinute() {
+        var reading = LiveTvSetupFollowReading()
+        #expect(reading.read(sources: ["s"], hasChannels: nil, at: .seconds(10)) == .keepWatching)
+        #expect(reading.read(sources: ["s"], hasChannels: nil, at: .seconds(69)) == .keepWatching)
+        #expect(reading.read(sources: ["s"], hasChannels: nil, at: .seconds(70)) == .finished(hasChannels: false))
+    }
+}
+
+@MainActor
+@Suite("Live TV setup follow — run")
+struct LiveTvSetupFollowRunTests {
+    private let source = LiveTvSource(id: "s", kind: .m3u, url: "http://h/l.m3u", friendlyName: nil, tunerCount: 0)
+
+    /// The server, the clock and the rest of the app, scripted per turn: a
+    /// turn is one read then one 5 s wait. `script` runs before each read.
+    @MainActor private final class Bench {
+        var sources: [LiveTvSource] = []
+        var channels = 0
+        var fails = false
+        var isAdding = false
+        var isCurrent = true
+        var turn = 0
+        var reads = 0
+        var counts = 0
+        let lastTurn: Int
+        let script: (Bench, Int) -> Void
+
+        init(lastTurn: Int = 40, _ script: @escaping (Bench, Int) -> Void) {
+            self.lastTurn = lastTurn
+            self.script = script
+            script(self, 0)
+        }
+
+        func follow() -> LiveTvSetupFollow {
+            LiveTvSetupFollow(sleep: {
+                self.turn += 1
+                if self.turn > self.lastTurn { throw CancellationError() }
+                self.script(self, self.turn)
+            }, now: { .seconds(5 * self.turn) })
+        }
+
+        var source: LiveTvSetupFollow.Source {
+            .init(sources: {
+                self.reads += 1
+                if self.fails { throw URLError(.timedOut) }
+                return self.sources
+            }, countChannels: {
+                self.counts += 1
+                return self.channels
+            }, isAddingHere: { self.isAdding }, isCurrent: { self.isCurrent })
+        }
+    }
+
+    @Test func itEndsWithTheIPhonesSetup() async {
+        let bench = Bench { bench, turn in
+            if turn == 2 { bench.sources = [source] }
+            if turn == 3 { bench.channels = 2 }
+        }
+        let outcome = await bench.follow().run(settling: false, bench.source)
+        #expect(outcome == .init(sources: [source], hasChannels: true, addedHere: false))
+        #expect(bench.turn == 3)
+        // Nothing listed: the channels are not even asked for.
+        #expect(bench.counts == 2)
+    }
+
+    /// Reads that fail say nothing — neither an end nor a list taken back.
+    @Test func failedReadsAreSkipped() async {
+        let bench = Bench { bench, turn in
+            bench.sources = [source]
+            bench.fails = (1..<12).contains(turn)
+        }
+        let outcome = await bench.follow().run(settling: false, bench.source)
+        #expect(outcome?.hasChannels == false)
+        // Seen at 0 s, still there at 60 s: the minute ran through the failures.
+        #expect(bench.turn == 12)
+    }
+
+    /// Review focus 5: this Apple TV's own add is never read as another
+    /// device's — no read during it, and no « autre appareil » after it.
+    @Test func anAddMadeHereIsNotAnotherDevices() async {
+        let bench = Bench { bench, turn in
+            bench.isAdding = turn < 3
+            bench.sources = [source]
+            bench.channels = 1
+        }
+        let outcome = await bench.follow().run(settling: false, bench.source)
+        #expect(outcome?.addedHere == true)
+        #expect(bench.reads == 1)
+    }
+
+    /// Another account or server meanwhile: the answer is not this server's.
+    @Test func anotherSessionEndsIt() async {
+        let bench = Bench { bench, turn in
+            bench.sources = [source]
+            bench.channels = 1
+            bench.isCurrent = false
+        }
+        #expect(await bench.follow().run(settling: false, bench.source) == nil)
+        #expect(bench.reads == 0)
+        // …and one that changes DURING the read.
+        let late = Bench { bench, _ in bench.sources = [source]; bench.channels = 1 }
+        let outcome = await late.follow().run(settling: false, .init(
+            sources: { late.isCurrent = false; return late.sources }, countChannels: late.source.countChannels,
+            isAddingHere: { false }, isCurrent: { late.isCurrent }))
+        #expect(outcome == nil)
+        #expect(late.counts == 0)
+    }
+
+    /// Step 2: one read, followed on only when a list is already there.
+    @Test func afterContinueTheServerIsReadOnceMore() async {
+        let empty = Bench { _, _ in }
+        #expect(await empty.follow().run(settling: true, empty.source) == nil)
+        #expect(empty.reads == 1)
+
+        let failing = Bench { bench, _ in bench.fails = true }
+        #expect(await failing.follow().run(settling: true, failing.source) == nil)
+        #expect(failing.reads == 1)
+
+        let added = Bench { bench, turn in
+            bench.sources = [source]
+            bench.channels = turn >= 1 ? 2 : 0
+        }
+        #expect(await added.follow().run(settling: true, added.source)?.hasChannels == true)
+
+        // Taken back by the iPhone: this assistant goes on.
+        let takenBack = Bench { bench, turn in bench.sources = turn == 0 ? [source] : [] }
+        #expect(await takenBack.follow().run(settling: true, takenBack.source) == nil)
+        #expect(takenBack.reads == 2)
+    }
+
+    /// Leaving the step cancels it; coming back, the minute has not restarted.
+    @Test func itStopsWithItsTaskAndRemembers() async {
+        let bench = Bench(lastTurn: 5) { bench, _ in bench.sources = [source] }
+        let follow = bench.follow()
+        #expect(await follow.run(settling: false, bench.source) == nil)
+        bench.turn = 12
+        #expect(await follow.run(settling: false, bench.source)?.hasChannels == false)
+
+        let cancelled = Bench { bench, _ in bench.sources = [source]; bench.channels = 1 }
+        let task = Task { await cancelled.follow().run(settling: false, cancelled.source) }
+        task.cancel()
+        #expect(await task.value == nil)
+        #expect(cancelled.reads == 0)
+    }
+
+    // MARK: The guide that follows the list
+
+    private let loc = LocalizationManager()
+
+    @Test func aGuideAddedAfterTheListShowsByItself() async {
+        let api = MockAPIClient()
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        var waits = 0
+        var reread: [Int] = []
+        vm.onGuideRefreshEnded = { _ in await MainActor.run { reread.append(waits) } }
+        await vm.followGuideAddedElsewhere(using: api, loc: loc, settle: 2) {
+            waits += 1
+            if waits == 3 { _ = try await api.addLiveTvXmltvGuide(url: "http://h/g.xml") }
+        }
+        #expect(vm.guides.count == 1)
+        // Its refresh may be over already: read at once, then once more at the
+        // end — and no « Le guide se charge… » while no run is going.
+        #expect(reread == [3, 5])
+        #expect(api.scheduledTasksCallCount == 2)
+        #expect(vm.guideRefresh == nil)
+    }
+
+    @Test func aSetupWithoutAGuideStopsAsking() async {
+        let api = MockAPIClient()
+        let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+        var waits = 0
+        await vm.followGuideAddedElsewhere(using: api, loc: loc, limit: 4) { waits += 1 }
+        #expect(waits == 3)
+        #expect(api.scheduledTasksCallCount == 0)
+
+        // Another session: nothing more is asked.
+        var session: String? = "a"
+        vm.currentSession = { session }
+        waits = 0
+        await vm.followGuideAddedElsewhere(using: api, loc: loc) { waits += 1; session = "b" }
+        #expect(waits == 1)
+    }
+
+    #if os(tvOS)
+    @Test func theCoordinatorKnowsTheAddsMadeHere() {
+        let nav = SettingsNavCoordinator()
+        #expect(!nav.isAddingLiveTvHere)
+        let form = nav.beginLiveTvFormAdd(), assistant = nav.beginLiveTvSetupAdd()
+        nav.endLiveTvFormAdd(form)
+        #expect(nav.isAddingLiveTvHere)
+        nav.endLiveTvSetupAdd(assistant)
+        #expect(!nav.isAddingLiveTvHere)
+        // Neither an add nor an awaited guide outlives its account.
+        _ = nav.beginLiveTvFormAdd()
+        nav.awaitsGuideFromElsewhere = true
+        nav.closeAccountScopedPages()
+        #expect(!nav.isAddingLiveTvHere)
+        #expect(!nav.awaitsGuideFromElsewhere)
+    }
+    #endif
+}

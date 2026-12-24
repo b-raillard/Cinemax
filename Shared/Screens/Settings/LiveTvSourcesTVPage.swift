@@ -57,6 +57,8 @@ struct LiveTvSourcesTVPage: View {
     /// the list like the view model; a fresh one at each « Configurer la
     /// TV »; another account is another page (`.id`), so another model.
     @State private var setupModel = LiveTvSetupModel()
+    /// Its follow of a setup made on an iPhone; as fresh as the model.
+    @State private var setupFollow = LiveTvSetupFollow()
     /// Bumped by a « Configurer » that finds this screen already up: the
     /// request is decided on a FRESH read (`.task(id:)` below), never on the
     /// list this screen loaded earlier — the server may have been set up
@@ -102,7 +104,7 @@ struct LiveTvSourcesTVPage: View {
                     .onAppear { settingsNav.liveTvFormAppeared(formToken, .addGuide) }
                     .onDisappear { settingsNav.liveTvFormDisappeared(formToken, .addGuide) }
             case .setup:
-                LiveTvSetupTVPages(viewModel: viewModel, model: setupModel) { [settingsNav, setupModel] in
+                LiveTvSetupTVPages(viewModel: viewModel, model: setupModel, follow: setupFollow) { [settingsNav, setupModel] in
                     setupModel.cancel()
                     settingsNav.liveTvSourcesPage = .list
                 }
@@ -117,8 +119,11 @@ struct LiveTvSourcesTVPage: View {
                 await liveTv.refreshAiring(using: appState)
             }
             viewModel.invalidateChannels = { [appState] in appState.apiClient.invalidateLiveTvChannels() }
-            viewModel.onGuideRefreshEnded = { [liveTv, appState, toasts, loc] outcome in
+            viewModel.onGuideRefreshEnded = { [weak viewModel, liveTv, appState, toasts, loc] outcome in
                 await AdminLiveTvGuideRefreshEnd.apply(outcome, liveTv: liveTv, appState: appState, toasts: toasts, loc: loc)
+                // A guide another device added may be taken back (unreadable):
+                // the list says what the server has now.
+                await viewModel?.loadGuides(using: appState.apiClient, loc: loc)
             }
             // The process's watch: it outlives this page (no stop on
             // disappear), so leaving mid-refresh still drops the caches.
@@ -159,6 +164,16 @@ struct LiveTvSourcesTVPage: View {
             guard configureReload > 0, settingsNav.pendingLiveTvSetup else { return }
             await viewModel.load(using: appState.apiClient, loc: loc)
             takeConfigureRequest(cancelled: Task.isCancelled)
+        }
+        // Set up from an iPhone: its guide follows its list by a few seconds.
+        // Left before it came, the page takes it up again when it returns.
+        .task(id: settingsNav.awaitsGuideFromElsewhere) {
+            guard settingsNav.awaitsGuideFromElsewhere else { return }
+            // The run is bound to its session from its first line; the wiring
+            // `.task` above may start after this one.
+            viewModel.currentSession = { [appState] in appState.activeAccountKey }
+            await viewModel.followGuideAddedElsewhere(using: appState.apiClient, loc: loc)
+            if !Task.isCancelled { settingsNav.awaitsGuideFromElsewhere = false }
         }
         .onChange(of: viewModel.isLoading) { _, loading in
             if !loading { takeConfigureRequest(cancelled: false) }
@@ -246,6 +261,7 @@ struct LiveTvSourcesTVPage: View {
     private func openSetup() {
         guard viewModel.isEmpty, !viewModel.isAdding, !viewModel.isGuideBusy else { return }
         setupModel = LiveTvSetupModel()
+        setupFollow = LiveTvSetupFollow()
         settingsNav.liveTvSourcesPage = .setup
     }
 
@@ -623,9 +639,12 @@ struct LiveTvSourcesTVPage: View {
     /// form is not on screen, the message comes as an error toast.
     private func submit() {
         guard !viewModel.isAdding else { return }
+        let token = settingsNav.beginLiveTvFormAdd()
         Task {
             await viewModel.announcing {
-                await viewModel.add(using: appState.apiClient, loc: loc)
+                let ok = await viewModel.add(using: appState.apiClient, loc: loc)
+                settingsNav.endLiveTvFormAdd(token)
+                return ok
             } _: { ok in
                 AdminLiveTvViewModel.announceSourceAdd(
                     ok: ok, formShown: settingsNav.showsLiveTvForm(formToken, .add),

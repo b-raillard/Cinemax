@@ -518,6 +518,8 @@
 "admin.liveTv.setup.qr.title" = "Set up from your iPhone";
 "admin.liveTv.setup.qr.body" = "Scan this code with an iPhone where JellyGlass is signed in to this server.";
 "admin.liveTv.setup.qr.label" = "QR code to set up the TV from your iPhone";
+"admin.liveTv.setup.elsewhere.channels" = "Channels added from another device";
+"admin.liveTv.setup.elsewhere.list" = "List added from another device";
 "admin.logs.title" = "Logs";
 "admin.apiKeys.title" = "API Keys";
 

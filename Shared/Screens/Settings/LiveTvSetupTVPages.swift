@@ -20,6 +20,7 @@ import CinemaxKit
 struct LiveTvSetupTVPages: View {
     let viewModel: AdminLiveTvViewModel
     let model: LiveTvSetupModel
+    let follow: LiveTvSetupFollow
     let onClose: () -> Void
 
     @Environment(AppState.self) private var appState
@@ -30,6 +31,7 @@ struct LiveTvSetupTVPages: View {
     @Environment(SettingsNavCoordinator.self) private var settingsNav
     /// An add's outcome once the assistant is gone (`announceOutcome`).
     @Environment(ToastCenter.self) private var toasts
+    @Environment(\.scenePhase) private var scenePhase
 
     @FocusState private var focus: Field?
     /// This view's claim on `SettingsNavCoordinator`'s back slot.
@@ -54,9 +56,11 @@ struct LiveTvSetupTVPages: View {
         case close
     }
 
-    init(viewModel: AdminLiveTvViewModel, model: LiveTvSetupModel, onClose: @escaping () -> Void) {
+    init(viewModel: AdminLiveTvViewModel, model: LiveTvSetupModel, follow: LiveTvSetupFollow,
+         onClose: @escaping () -> Void) {
         self.viewModel = viewModel
         self.model = model
+        self.follow = follow
         self.onClose = onClose
     }
 
@@ -97,6 +101,9 @@ struct LiveTvSetupTVPages: View {
             addressFocusRequest = false
             focusStep()
         }
+        // The setup made on the iPhone that scanned the code. Gone with the
+        // step, the page or the tab (`.task`), and in the background.
+        .task(id: followed) { await followOtherDevice() }
         // Every way out — Menu, « Terminé », the « ‹ TV en direct » row, an
         // account change, another category, another tab: the list read stops.
         // The done page left through the bar closes too, or the bar stays
@@ -108,6 +115,52 @@ struct LiveTvSetupTVPages: View {
                 onClose()
             }
         }
+    }
+
+    // MARK: - A setup made on the iPhone
+
+    private enum Followed: Equatable {
+        case no
+        /// Step 1, its code on screen.
+        case code
+        /// Step 2, on arrival: was the server set up during « Continuer »?
+        case settling
+    }
+
+    private var followed: Followed {
+        guard scenePhase == .active, setupURL != nil, !model.isChecking, !model.isAdding else { return .no }
+        switch model.flow.step {
+        case .channels: return .code
+        case .guide: return model.flow.sourceAdded ? .no : .settling
+        case .summary, .done: return .no
+        }
+    }
+
+    /// Over: this assistant has nothing left to set up. It closes onto the
+    /// sources — which also releases the bar, so « TV » arrives — and what was
+    /// typed here goes with it. Only while it is still the one open, in the
+    /// session that showed the code.
+    private func followOtherDevice() async {
+        guard followed != .no else { return }
+        let session = appState.activeAccountKey
+        let outcome = await follow.run(settling: followed == .settling, .init(
+            sources: { [appState] in try await appState.apiClient.getLiveTvSources() },
+            countChannels: { [appState] in try await LiveTvSetupModel.channelCounter(appState: appState)() },
+            isAddingHere: { [settingsNav, viewModel] in settingsNav.isAddingLiveTvHere || viewModel.isAdding },
+            isCurrent: { [appState] in appState.activeAccountKey == session }))
+        guard let outcome, settingsNav.showsLiveTvSetup(backToken) else { return }
+        if !outcome.addedHere {
+            toasts.success(loc.localized(outcome.hasChannels ? "admin.liveTv.setup.elsewhere.channels"
+                                                             : "admin.liveTv.setup.elsewhere.list"), duration: 4)
+        }
+        settingsNav.awaitsGuideFromElsewhere = true
+        // At once: « Aucune source » must not come back behind the assistant.
+        viewModel.sources = outcome.sources
+        // Not this view's task: it goes with the assistant.
+        Task { [viewModel, appState, loc] in
+            await viewModel.sourcesWereAddedElsewhere(using: appState.apiClient, loc: loc)
+        }
+        onClose()
     }
 
     @ViewBuilder

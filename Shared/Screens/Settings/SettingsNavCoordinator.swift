@@ -97,6 +97,8 @@ final class SettingsNavCoordinator {
         if selectedCategory?.isAccountScoped == true { selectedCategory = nil }
         #if os(tvOS)
         liveTvSetupAdd = nil
+        liveTvFormAdds = []
+        awaitsGuideFromElsewhere = false
         #endif
     }
 
@@ -210,6 +212,26 @@ final class SettingsNavCoordinator {
     func endLiveTvSetupAdd(_ token: UUID) {
         if liveTvSetupAdd == token { liveTvSetupAdd = nil }
     }
+
+    /// The short form's adds in flight, whichever page started them.
+    @ObservationIgnored private var liveTvFormAdds: Set<UUID> = []
+
+    func beginLiveTvFormAdd() -> UUID {
+        let token = UUID()
+        liveTvFormAdds.insert(token)
+        return token
+    }
+
+    func endLiveTvFormAdd(_ token: UUID) { liveTvFormAdds.remove(token) }
+
+    /// A list is being added from THIS Apple TV — by any assistant or form,
+    /// one no longer on screen included (`LiveTvSetupFollow`).
+    var isAddingLiveTvHere: Bool { liveTvSetupAdd != nil || !liveTvFormAdds.isEmpty }
+
+    /// The server was just set up from another device: the sources page still
+    /// expects that device's guide (`followGuideAddedElsewhere`). Here, not in
+    /// the page: « TV » arriving in the bar rebuilds it.
+    var awaitsGuideFromElsewhere = false
 
     /// « Configurer » finds the assistant adding: it goes back to it — its
     /// progress, then its outcome, are shown there (the assistant ignores
