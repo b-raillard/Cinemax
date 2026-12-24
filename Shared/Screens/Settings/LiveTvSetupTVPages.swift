@@ -122,7 +122,20 @@ struct LiveTvSetupTVPages: View {
 
     // MARK: - Step 1: the list
 
+    /// The server's code for a phone; nil (no id known) = no code, and the
+    /// form keeps its full width.
+    private var setupURL: URL? { DeepLinkRoute.liveTvSetupURL(serverId: appState.activeJellyfinServerID) }
+
+    /// The form, the code beside it. Nothing in the code's column takes the
+    /// focus, so the path stays field → « Options avancées » → « Continuer ».
     private var channelsPage: some View {
+        HStack(alignment: .top, spacing: CinemaSpacing.spacing8) {
+            channelsForm
+            if let setupURL { LiveTvSetupQRPanel(url: setupURL) }
+        }
+    }
+
+    private var channelsForm: some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
             pageTitle("admin.liveTv.setup.channels.title", body: "admin.liveTv.setup.channels.body.tv")
 

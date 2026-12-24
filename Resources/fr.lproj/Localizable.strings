@@ -762,6 +762,9 @@
 "liveTvLink.switch.message" = "Vos écrans seront rechargés depuis ce serveur, puis la configuration de la TV s'ouvrira.";
 "liveTvLink.signInFirst" = "Connectez-vous d'abord à ce serveur";
 "liveTvLink.notManager" = "Réservé à un administrateur";
+"admin.liveTv.setup.qr.title" = "Configurer depuis l'iPhone";
+"admin.liveTv.setup.qr.body" = "Scannez ce code avec un iPhone où JellyGlass est connecté à ce serveur.";
+"admin.liveTv.setup.qr.label" = "Code QR pour configurer la TV depuis l'iPhone";
 "admin.logs.title" = "Journaux";
 "admin.apiKeys.title" = "Clés API";
 

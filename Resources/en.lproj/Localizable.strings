@@ -515,6 +515,9 @@
 "liveTvLink.switch.message" = "Your screens will reload from this server, then the TV setup will open.";
 "liveTvLink.signInFirst" = "Sign in to this server first";
 "liveTvLink.notManager" = "Administrators only";
+"admin.liveTv.setup.qr.title" = "Set up from your iPhone";
+"admin.liveTv.setup.qr.body" = "Scan this code with an iPhone where JellyGlass is signed in to this server.";
+"admin.liveTv.setup.qr.label" = "QR code to set up the TV from your iPhone";
 "admin.logs.title" = "Logs";
 "admin.apiKeys.title" = "API Keys";
 

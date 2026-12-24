@@ -515,6 +515,9 @@
 "liveTvLink.switch.message" = "Deine Bildschirme werden von diesem Server neu geladen, dann öffnet sich die TV-Einrichtung.";
 "liveTvLink.signInFirst" = "Melde dich zuerst bei diesem Server an";
 "liveTvLink.notManager" = "Nur für Administratoren";
+"admin.liveTv.setup.qr.title" = "Mit dem iPhone einrichten";
+"admin.liveTv.setup.qr.body" = "Scanne diesen Code mit einem iPhone, auf dem JellyGlass bei diesem Server angemeldet ist.";
+"admin.liveTv.setup.qr.label" = "QR-Code, um den TV mit dem iPhone einzurichten";
 "admin.logs.title" = "Protokolle";
 "admin.apiKeys.title" = "API-Schlüssel";
 

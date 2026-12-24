@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 import Testing
 import CinemaxKit
@@ -214,4 +215,45 @@ struct LiveTvSetupLinkRunTests {
         #expect(app.pendingDeepLinkTabId == nil)
     }
     #endif
+}
+
+/// The code the Apple TV shows: read back by the system's own detector, at
+/// its size and at a third of it (a phone far from the TV).
+@Suite("Live TV setup link — QR code")
+struct LiveTvSetupQRCodeTests {
+    private let payload = "jellyglass://live-tv-setup/\(linkedId)"
+
+    private func decoded(_ image: CGImage, scale: CGFloat = 1) -> [String] {
+        let ciImage = CIImage(cgImage: image).transformed(by: .init(scaleX: scale, y: scale))
+        let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: nil,
+                                  options: [CIDetectorAccuracy: CIDetectorAccuracyHigh])
+        return (detector?.features(in: ciImage) ?? []).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
+    }
+
+    @Test func itReadsBackAtItsSizeAndFarAway() throws {
+        #expect(DeepLinkRoute.liveTvSetupURL(serverId: linkedId)?.absoluteString == payload)
+        let image = try #require(QRCodeImage.make(payload, pixelsPerModule: 24))
+        #expect(decoded(image) == [payload])
+        #expect(decoded(image, scale: 1.0 / 3) == [payload])
+    }
+
+    /// Whole pixels per module, the 4-module quiet zone white all around.
+    @Test func itsGeometry() throws {
+        let modules = try #require(QRCodeImage.modules(payload))
+        #expect(modules.count == 33)
+        #expect(modules.allSatisfy { $0.count == 33 })
+        // The corner patterns: 7 dark modules along the first row, then light.
+        #expect(modules[0][0..<7].allSatisfy { $0 })
+        #expect(!modules[0][7])
+        // None at the bottom right: the code is neither flipped nor turned.
+        #expect(!(modules[32][26..<33].allSatisfy { $0 }))
+        let image = try #require(QRCodeImage.make(payload, pixelsPerModule: 24))
+        #expect(image.width == (33 + 2 * QRCodeImage.quietZone) * 24)
+        #expect(image.height == image.width)
+        let data = try #require(image.dataProvider?.data as Data?)
+        let quiet = QRCodeImage.quietZone * 24
+        #expect(data.prefix(quiet * image.bytesPerRow).allSatisfy { $0 == 255 })
+        #expect(data[quiet * image.bytesPerRow + quiet] == 0)
+        #expect(Set(data).isSubset(of: [0, 255]))
+    }
 }
