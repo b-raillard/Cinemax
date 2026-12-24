@@ -128,6 +128,27 @@ final class SettingsNavCoordinator {
     /// assistant adds (`configureReturnsToSetup`).
     var liveTvSourcesPage: LiveTvSourcesTVPage.Page?
 
+    /// The add form on screen NOW: which sources page drew it (its token), and
+    /// which form. The page alone does not tell: the bar rebuilt during an add
+    /// (« Retirer du menu », « TV » arriving) draws a NEW page on the same
+    /// `.add`, and the failure stayed in the old one's form, seen by nobody.
+    @ObservationIgnored private var liveTvFormOnScreen: (token: UUID, page: LiveTvSourcesTVPage.Page)?
+
+    func liveTvFormAppeared(_ token: UUID, _ page: LiveTvSourcesTVPage.Page) {
+        liveTvFormOnScreen = (token, page)
+    }
+
+    func liveTvFormDisappeared(_ token: UUID, _ page: LiveTvSourcesTVPage.Page) {
+        if let shown = liveTvFormOnScreen, shown == (token, page) { liveTvFormOnScreen = nil }
+    }
+
+    /// Whether the user is looking at that form: an add's outcome shows there,
+    /// otherwise it comes as a toast.
+    func showsLiveTvForm(_ token: UUID, _ page: LiveTvSourcesTVPage.Page) -> Bool {
+        guard liveTvSourcesPage == page, let shown = liveTvFormOnScreen else { return false }
+        return shown == (token, page)
+    }
+
     /// The setup assistant's own back step (`LiveTvSetupTVBack`), handed in
     /// by `LiveTvSetupTVPages` while it is on screen. Kept here so the
     /// sources page's ONE back entry runs it: a second `.tvBackAction` for the

@@ -257,6 +257,7 @@ Recherche sur l'appareil, sans requête de recherche (règle dans `docs/rules/li
 | ASS-32 | Apple TV, ajout en cours : (a) « Retirer du menu », puis un second assistant ouvert, le premier ajout échoue ; (b) aller sur Recherche, l'ajout réussit | (a) l'échec s'affiche en message ; (b) « La TV est prête » en message et « TV » dans la barre sans revenir à Réglages | banc | KO avant pour les deux (rien ; barre tenue), corrigé et revu le 24/12 |
 | ASS-33 | Liste que l'appareil lit (2 chaînes) mais vide, ou page web, pour le serveur | Retour à l'étape 1, « Aucune chaîne trouvée à cette adresse. », la liste retirée du serveur | banc | OK (24/12), Apple TV (liste vide) et iPhone (page web) ; corrigé depuis le 16/12 (`aListTheDeviceReadIsCheckedToo`) |
 | ASS-34 | iPhone, formulaire court « Ajouter une source » : « Annuler » pendant un ajout qui échoue ensuite | L'échec s'affiche en message | banc | KO avant (rien), corrigé et revu le 24/12 |
+| ASS-35 | Apple TV, formulaire court, ajout en cours : onglet « TV » → « Retirer du menu », retour à Réglages (formulaire vide), l'ajout échoue | L'échec s'affiche en message | banc | KO avant (rien), corrigé et revu le 24/12 |
 | ASS-21 | VoiceOver, très grand Dynamic Type, anglais / allemand, vraie télécommande, Jellyfin 12 | Lisible, rien de tronqué ; même enchaînement sur 12 | banc / appareil | En partie (12/12) : iPhone XXXL à l'étape 1 seulement (`dt-01`, `dt-02`) ; iPad en anglais jusqu'au récapitulatif (`ipad-01` à `ipad-03`). Le reste non joué |
 
 ## Hors périmètre de cette version

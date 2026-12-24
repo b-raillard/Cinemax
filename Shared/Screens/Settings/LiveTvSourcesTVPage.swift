@@ -62,6 +62,8 @@ struct LiveTvSourcesTVPage: View {
     /// list this screen loaded earlier — the server may have been set up
     /// since (seen 12/12: the assistant opened over a configured server).
     @State private var configureReload = 0
+    /// This page's claim on its form (`SettingsNavCoordinator.showsLiveTvForm`).
+    @State private var formToken = UUID()
     /// The source being removed, for its row's progress (the view model's
     /// `pendingRemoval` is cleared as soon as the dialog closes).
     @State private var removingId: String?
@@ -91,8 +93,14 @@ struct LiveTvSourcesTVPage: View {
         Group {
             switch page {
             case .list: list
-            case .add: form
-            case .addGuide: guideForm
+            case .add:
+                form
+                    .onAppear { settingsNav.liveTvFormAppeared(formToken, .add) }
+                    .onDisappear { settingsNav.liveTvFormDisappeared(formToken, .add) }
+            case .addGuide:
+                guideForm
+                    .onAppear { settingsNav.liveTvFormAppeared(formToken, .addGuide) }
+                    .onDisappear { settingsNav.liveTvFormDisappeared(formToken, .addGuide) }
             case .setup:
                 LiveTvSetupTVPages(viewModel: viewModel, model: setupModel) { [settingsNav, setupModel] in
                     setupModel.cancel()
@@ -611,24 +619,18 @@ struct LiveTvSourcesTVPage: View {
 
     /// Adds the drafted list; on success back to the list (only if the form
     /// is still the page — Menu may have left it while the server read the
-    /// list) with a toast. A failure keeps the form and its message; when the
-    /// form is no longer on screen, the message comes as an error toast
-    /// instead (it would otherwise land on a form nobody sees).
+    /// list) with a toast. A failure keeps the form and its message; when this
+    /// form is not on screen, the message comes as an error toast.
     private func submit() {
         guard !viewModel.isAdding else { return }
         Task {
             await viewModel.announcing {
                 await viewModel.add(using: appState.apiClient, loc: loc)
             } _: { ok in
-                let formShown = settingsNav.liveTvSourcesPage == .add
-                if ok {
-                    toasts.success(loc.localized("admin.liveTv.add.success"))
-                    if formShown { settingsNav.liveTvSourcesPage = .list }
-                } else if !formShown {
-                    // Already mapped by the view model (`userFacingMessage`, or
-                    // its own « list unreadable » line).
-                    toasts.error(viewModel.addErrorMessage ?? loc.localized("error.generic"))
-                }
+                AdminLiveTvViewModel.announceSourceAdd(
+                    ok: ok, formShown: settingsNav.showsLiveTvForm(formToken, .add),
+                    viewModel: viewModel, toasts: toasts, loc: loc)
+                if ok, settingsNav.liveTvSourcesPage == .add { settingsNav.liveTvSourcesPage = .list }
             }
         }
     }
@@ -643,12 +645,11 @@ struct LiveTvSourcesTVPage: View {
             await viewModel.announcing {
                 await viewModel.addGuide(using: appState.apiClient, loc: loc)
             } _: { ok in
-                if settingsNav.liveTvSourcesPage != .addGuide {
-                    // Menu left the form while it ran: EVERY outcome as a toast.
+                if !settingsNav.showsLiveTvForm(formToken, .addGuide) {
+                    // This form is not on screen: EVERY outcome as a toast.
                     AdminLiveTvViewModel.announceGuideAdd(ok: ok, viewModel: viewModel, toasts: toasts, loc: loc)
-                } else if ok {
-                    settingsNav.liveTvSourcesPage = .list
                 }
+                if ok, settingsNav.liveTvSourcesPage == .addGuide { settingsNav.liveTvSourcesPage = .list }
             }
         }
     }

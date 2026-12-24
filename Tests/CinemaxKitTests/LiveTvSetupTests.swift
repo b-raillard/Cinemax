@@ -2176,6 +2176,28 @@ struct LiveTvSetupFromTheTabTests {
         #expect(nav.showsLiveTvSetup(second))
     }
 
+    /// The bar rebuilt during an add draws a new page on the same `.add`: the
+    /// first page's failure is not shown there (24/12, seen) — nor on another tab.
+    @Test func aRebuiltFormDoesNotShowTheFirstOnesOutcome() {
+        let nav = SettingsNavCoordinator()
+        let first = UUID(), second = UUID()
+        nav.liveTvSourcesPage = .add
+        nav.liveTvFormAppeared(first, .add)
+        #expect(nav.showsLiveTvForm(first, .add))
+        #expect(!nav.showsLiveTvForm(first, .addGuide))
+        // Another tab, before the rebuilt page is drawn.
+        nav.liveTvFormDisappeared(first, .add)
+        #expect(!nav.showsLiveTvForm(first, .add))
+        nav.liveTvFormAppeared(second, .add)
+        // A late disappearance never clears the newer page's claim.
+        nav.liveTvFormDisappeared(first, .add)
+        #expect(!nav.showsLiveTvForm(first, .add))
+        #expect(nav.showsLiveTvForm(second, .add))
+        // Menu left the form.
+        nav.liveTvSourcesPage = .list
+        #expect(!nav.showsLiveTvForm(second, .add))
+    }
+
     /// « Retirer du menu »: the assistant closes onto the sources list, so the
     /// hold ends and « TV » leaves the bar; no other page is touched.
     @Test func removingTheTabClosesTheAssistant() {
