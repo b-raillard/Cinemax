@@ -104,9 +104,7 @@ struct AdminLiveTvScreen: View {
             if !loading { takeConfigureRequest(cancelled: false) }
         }
         .sheet(isPresented: $viewModel.showAddSheet) {
-            AdminLiveTvAddSheet(viewModel: viewModel) {
-                toasts.success(loc.localized("admin.liveTv.add.success"))
-            }
+            AdminLiveTvAddSheet(viewModel: viewModel)
         }
         .sheet(isPresented: $viewModel.showAddGuideSheet) {
             AdminLiveTvAddGuideSheet(viewModel: viewModel)
@@ -567,10 +565,10 @@ private struct AdminLiveTvAddGuideSheet: View {
 /// optional name and how many channels the server may open at once.
 private struct AdminLiveTvAddSheet: View {
     @Bindable var viewModel: AdminLiveTvViewModel
-    let onAdded: () -> Void
 
     @Environment(AppState.self) private var appState
     @Environment(LocalizationManager.self) private var loc
+    @Environment(ToastCenter.self) private var toasts
 
     var body: some View {
         NavigationStack {
@@ -625,7 +623,11 @@ private struct AdminLiveTvAddSheet: View {
                             await viewModel.announcing {
                                 await viewModel.add(using: appState.apiClient, loc: loc)
                             } _: { ok in
-                                if ok { onAdded() }
+                                // « Annuler » stays enabled: the add goes on,
+                                // and a failure then comes as a toast.
+                                AdminLiveTvViewModel.announceSourceAdd(
+                                    ok: ok, formShown: viewModel.showAddSheet,
+                                    viewModel: viewModel, toasts: toasts, loc: loc)
                             }
                         }
                     }

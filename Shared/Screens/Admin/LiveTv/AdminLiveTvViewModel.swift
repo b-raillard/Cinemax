@@ -742,6 +742,20 @@ final class AdminLiveTvViewModel {
         return text
     }
 
+    /// The short « Ajouter une source » form's outcome: a success always as a
+    /// toast, a failure in the form — or as a toast once nobody sees that form
+    /// (iOS « Annuler » during the add; on Apple TV Menu, another tab, or the
+    /// page rebuilt with the bar): it was said nowhere (24/12).
+    static func announceSourceAdd(ok: Bool, formShown: Bool, viewModel: AdminLiveTvViewModel,
+                                  toasts: ToastCenter, loc: LocalizationManager) {
+        if ok {
+            toasts.success(loc.localized("admin.liveTv.add.success"))
+        } else if !formShown {
+            // Already mapped (`userFacingMessage`, or « list unreadable »).
+            toasts.error(viewModel.addErrorMessage ?? loc.localized("error.generic"))
+        }
+    }
+
     /// Closes the guide form; while its add runs, marks it so the outcome is
     /// toasted when it lands (iOS « Annuler », Apple TV Menu).
     func closeAddGuideForm() {

@@ -1884,6 +1884,23 @@ struct LiveTvSessionChangeTests {
         #expect(api.startedTaskIds.isEmpty)
     }
 
+    /// The short form: a failure stays in the form while it is up, and comes
+    /// as a toast once it was closed during the add (24/12, seen on iPhone).
+    @Test func aFailedAddIsSaidOnceTheFormIsGone() async {
+        for formShown in [true, false] {
+            let api = MockAPIClient()
+            api.addLiveTvSourceError = JellyfinError.liveTvSourceUnreadable
+            let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+            let toasts = ToastCenter()
+            vm.draftAddress = "https://h/list.m3u"
+            let ok = await vm.add(using: api, loc: loc)
+            AdminLiveTvViewModel.announceSourceAdd(ok: ok, formShown: formShown, viewModel: vm, toasts: toasts, loc: loc)
+            #expect(!ok)
+            #expect(vm.addErrorMessage == loc.localized("admin.liveTv.add.unreadable"))
+            #expect(toasts.current?.title == (formShown ? nil : loc.localized("admin.liveTv.add.unreadable")))
+        }
+    }
+
     /// Case 3 (24/12, seen): « Source ajoutée » came up in lea's session for
     /// bench's add. An outcome is announced only in the session that asked.
     @Test func anOutcomeIsAnnouncedOnlyInItsSession() async {
