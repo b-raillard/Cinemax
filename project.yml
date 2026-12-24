@@ -144,6 +144,8 @@ targets:
           - CFBundleURLName: com.cinemax.deeplink
             CFBundleURLSchemes:
               - cinemax
+              # The product's name: the Live TV setup QR code (DeepLinkRoute).
+              - jellyglass
         # Single-source the version from settings.base (MARKETING_VERSION /
         # CURRENT_PROJECT_VERSION) so a bump is one edit and xcodegen can't
         # clobber it back to its literal defaults on regen.
@@ -298,6 +300,8 @@ targets:
           - CFBundleURLName: com.cinemax.deeplink
             CFBundleURLSchemes:
               - cinemax
+              # The product's name: the Live TV setup QR code (DeepLinkRoute).
+              - jellyglass
         # Single-source the version from settings.base (see iOS note).
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"

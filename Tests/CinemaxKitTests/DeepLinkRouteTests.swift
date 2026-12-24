@@ -84,4 +84,45 @@ struct DeepLinkRouteTests {
         #expect(route("https://\(host)/item/\(undashed)?utm=x#frag") == .item(id: undashed))
         #expect(route("https://\(host)/home?x=1") == .home)
     }
+
+    // MARK: - `jellyglass://` et la mise en place de la TV (QR, lot 2)
+
+    @Test("Les deux schémas se lisent pareil")
+    func bothCustomSchemesAlike() {
+        for scheme in ["cinemax", "jellyglass", "JellyGlass"] {
+            #expect(route("\(scheme)://item/\(undashed)") == .item(id: undashed))
+            #expect(route("\(scheme)://home") == .home)
+            #expect(route("\(scheme)://live-tv-setup/\(undashed)") == .liveTvSetup(serverId: undashed))
+            #expect(route("\(scheme)://live-tv-setup/\(dashed.uppercased())") == .liveTvSetup(serverId: undashed))
+        }
+    }
+
+    @Test("Mise en place : identifiant seul, rien de plus")
+    func liveTvSetupShape() {
+        #expect(route("jellyglass://live-tv-setup") == nil)
+        #expect(route("jellyglass://live-tv-setup/") == nil)
+        #expect(route("jellyglass://live-tv-setup/not-an-id") == nil)
+        #expect(route("jellyglass://live-tv-setup/" + String(repeating: "0", count: 32)) == nil)
+        #expect(route("jellyglass://live-tv-setup/\(undashed)/add") == nil)
+        // Requête et fragment ne sont jamais lus : ni adresse, ni jeton.
+        #expect(route("jellyglass://live-tv-setup/\(undashed)?url=http://evil/list.m3u#x")
+                == .liveTvSetup(serverId: undashed))
+    }
+
+    @Test("Le Universal Link n'a pas ce verbe")
+    func noUniversalLinkForTheSetup() {
+        #expect(route("https://\(host)/live-tv-setup/\(undashed)") == nil)
+    }
+
+    @Test("Le lien construit se relit, et ne porte que l'identifiant")
+    func liveTvSetupRoundTrip() throws {
+        for id in [undashed, dashed, dashed.uppercased()] {
+            let url = try #require(DeepLinkRoute.liveTvSetupURL(serverId: id))
+            #expect(url.absoluteString == "jellyglass://live-tv-setup/\(undashed)")
+            #expect(route(url.absoluteString) == .liveTvSetup(serverId: undashed))
+        }
+        #expect(DeepLinkRoute.liveTvSetupURL(serverId: nil) == nil)
+        #expect(DeepLinkRoute.liveTvSetupURL(serverId: "") == nil)
+        #expect(DeepLinkRoute.liveTvSetupURL(serverId: "192.168.1.27") == nil)
+    }
 }

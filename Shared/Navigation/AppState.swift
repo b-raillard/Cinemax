@@ -481,6 +481,17 @@ final class AppState {
     /// Consumed by `MainTabView`, which switches tabs and clears it.
     var pendingDeepLinkTabId: String?
 
+    /// The Apple TV's setup QR code was scanned (`jellyglass://live-tv-setup/{id}`,
+    /// iOS). Consumed at the ROOT, not by `MainTabView`: it must also answer on
+    /// the login and server screens (`LiveTvSetupLinkHost`).
+    var pendingLiveTvSetupLink: LiveTvSetupLink?
+
+    /// One scan. The token makes a second scan of the same code a new request.
+    struct LiveTvSetupLink: Equatable {
+        let serverId: String
+        let token = UUID()
+    }
+
     /// Item an App Intent asked to **play**, as opposed to merely open.
     ///
     /// Deliberately separate from `pendingDeepLinkItemId`, and written only
@@ -530,6 +541,14 @@ final class AppState {
             pendingDeepLinkItemId = id
         case .home:
             pendingDeepLinkTabId = "home"
+        case .liveTvSetup(let serverId):
+            // iPhone / iPad only: the Apple TV SHOWS that code, and reads the
+            // link without acting on it (plan of 24/12).
+            #if os(iOS)
+            pendingLiveTvSetupLink = LiveTvSetupLink(serverId: serverId)
+            #else
+            break
+            #endif
         case nil:
             break
         }
