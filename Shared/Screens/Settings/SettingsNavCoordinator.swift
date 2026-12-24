@@ -76,16 +76,17 @@ final class SettingsNavCoordinator {
 
     /// Another account became active, or the user signed in / out
     /// (`AppNavigation`'s handlers, both platforms; also the tvOS Settings
-    /// layout): a pending « Configurer » is dropped and, on tvOS, the sources
-    /// page is closed — its list, and an id a removal would send, belonged to
-    /// the previous account (possibly another server). Demandes does the
-    /// same for its pages (`RequestsSettingsScreen`). The coordinator
+    /// layout): a pending « Configurer » is dropped, every sub-page closes,
+    /// and the category too when it belongs to an account
+    /// (`SettingsCategory.isAccountScoped`) — a non-admin found the admin's
+    /// Administration and the provider's address there (24/12). The other
+    /// categories stay open: a switch is also made from Compte. The coordinator
     /// outlives a sign-out, and an assistant left open would otherwise hold
     /// the next session's bar (`holdsTabBar`).
     func closeAccountScopedPages() {
-        pendingLiveTvSetup = false
+        closeSubPages()
+        if selectedCategory?.isAccountScoped == true { selectedCategory = nil }
         #if os(tvOS)
-        liveTvSourcesPage = nil
         liveTvSetupAdd = nil
         #endif
     }

@@ -54,6 +54,18 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// Whether the page belongs to the signed-in account: its rights open it
+    /// and it shows what only that account may read. Closed when the account
+    /// changes (`SettingsNavCoordinator.closeAccountScopedPages`) — whatever
+    /// the next one may see, its rights being read later. The others follow
+    /// the new account by themselves.
+    var isAccountScoped: Bool {
+        switch self {
+        case .liveTV, .requests, .administration: true
+        case .pro, .appearance, .interface, .playback, .account, .server, .debug: false
+        }
+    }
+
     var icon: String {
         switch self {
         case .pro:            "star.circle"

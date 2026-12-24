@@ -1390,10 +1390,42 @@ struct LiveTvSourcesPageAccountTests {
         nav.liveTvSourcesPage = .add
         nav.closeAccountScopedPages()
         #expect(nav.liveTvSourcesPage == nil)
-        #expect(nav.selectedCategory == .liveTV)
+        #expect(nav.selectedCategory == nil)
     }
 }
 #endif
+
+/// Case 2 (24/12, seen): a non-admin found the previous account's
+/// Administration (iPhone) and its provider's address (« TV en direct »).
+@Suite("Settings pages per account")
+@MainActor
+struct SettingsPagesPerAccountTests {
+    @Test(arguments: [SettingsCategory.administration, .requests, .liveTV])
+    func anAccountChangeClosesTheAccountsOwnCategories(_ category: SettingsCategory) {
+        let nav = SettingsNavCoordinator()
+        nav.selectedCategory = category
+        nav.requestsPage = .pending
+        nav.requestsUserId = "u1"
+        nav.closeAccountScopedPages()
+        #expect(nav.selectedCategory == nil)
+        #expect(nav.requestsPage == nil)
+        #expect(nav.requestsUserId == nil)
+    }
+
+    /// The others follow the new account by themselves: they stay open (a
+    /// switch is also made FROM Compte and Serveur), their sub-pages close.
+    @Test(arguments: [SettingsCategory.appearance, .interface, .playback, .account, .server])
+    func anAccountChangeKeepsTheOthers(_ category: SettingsCategory) {
+        let nav = SettingsNavCoordinator()
+        nav.selectedCategory = category
+        nav.selectedInterfaceSub = .menu
+        nav.showsAppIconPage = true
+        nav.closeAccountScopedPages()
+        #expect(nav.selectedCategory == category)
+        #expect(nav.selectedInterfaceSub == nil)
+        #expect(!nav.showsAppIconPage)
+    }
+}
 
 // MARK: - Task 9, fix round 1
 
