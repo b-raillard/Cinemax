@@ -30,25 +30,44 @@ struct QuickConnectSheet: View {
     }
 
     #if !os(tvOS)
+    /// The ✕ keeps its place whatever the column's height: inside the column,
+    /// one taller than the `.medium` detent was centred over the sheet and the
+    /// ✕ came out half cut at its top edge (iPhone 17 Pro, 100 % text; same
+    /// in 2.9.1). The column scrolls only when it does not fit.
     private var iOSBody: some View {
-        VStack(spacing: isShortLayout ? CinemaSpacing.spacing3 : CinemaSpacing.spacing6) {
+        ScrollView {
+            iOSColumn
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .top, spacing: 0) {
             HStack {
                 Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: CinemaScale.pt(14), weight: .bold))
-                        .foregroundStyle(themeManager.onAccentContainer)
-                        .padding(10)
-                        .background(themeManager.accentContainer)
-                        .clipShape(Circle())
-                        // A 34 pt disc inside a 44 pt target (audit §5, lot 9).
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(loc.localized("action.cancel"))
+                closeButton
             }
+            .padding(.horizontal, CinemaSpacing.spacing4)
+            .padding(.top, CinemaSpacing.spacing4)
+        }
+        .background(CinemaColor.surface.ignoresSafeArea())
+    }
 
+    private var closeButton: some View {
+        Button { dismiss() } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: CinemaScale.pt(14), weight: .bold))
+                .foregroundStyle(themeManager.onAccentContainer)
+                .padding(10)
+                .background(themeManager.accentContainer)
+                .clipShape(Circle())
+                // A 34 pt disc inside a 44 pt target (audit §5, lot 9).
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(loc.localized("action.cancel"))
+    }
+
+    private var iOSColumn: some View {
+        VStack(spacing: isShortLayout ? CinemaSpacing.spacing3 : CinemaSpacing.spacing6) {
             if !isShortLayout {
                 Image(systemName: "qrcode")
                     .font(.system(size: CinemaScale.pt(40)))
@@ -60,15 +79,10 @@ struct QuickConnectSheet: View {
                 .foregroundStyle(CinemaColor.onSurface)
 
             contentColumn
-
-            Spacer(minLength: 0)
         }
-        .padding(isShortLayout ? CinemaSpacing.spacing4 : CinemaSpacing.spacing6)
-        // Top-aligned, like the tvOS body: centred, a column taller than the
-        // `.medium` detent overflowed BOTH ends and the ✕ sat above the sheet,
-        // unreachable at 130 % text (recette 2026-10-08, M3-08 ②).
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(CinemaColor.surface.ignoresSafeArea())
+        .padding(.horizontal, isShortLayout ? CinemaSpacing.spacing4 : CinemaSpacing.spacing6)
+        .padding(.bottom, CinemaSpacing.spacing4)
+        .frame(maxWidth: .infinity)
     }
     #endif
 
