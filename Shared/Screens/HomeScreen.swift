@@ -167,7 +167,7 @@ struct HomeScreen: View {
         // the app handed it (`MediaItemQuery.suggestedEntities`: the resume and
         // next-up rails). Re-handed whenever those rails change.
         .onChange(of: siriSuggestionIDs) {
-            CinemaxShortcuts.updateAppShortcutParameters()
+            CinemaxShortcuts.rehandSuggestions()
         }
         #endif
         // `initial` hands the row to the view model before its first load

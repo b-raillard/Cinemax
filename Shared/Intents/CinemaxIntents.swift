@@ -273,6 +273,23 @@ struct SearchLibraryIntent: AppIntent {
 /// French base (the project's development language); `en.lproj/AppShortcuts.strings`
 /// carries the English.
 struct CinemaxShortcuts: AppShortcutsProvider {
+    @MainActor private static var pendingRehand: Task<Void, Never>?
+
+    /// `updateAppShortcutParameters()`, once per change of Home's rails: a
+    /// return to the app assigns « Reprendre » then « À suivre », and each
+    /// call makes the system run `suggestedEntities` four times over (one per
+    /// phrase naming a title). What was read before the change is dropped, so
+    /// the system hears the new titles.
+    @MainActor static func rehandSuggestions() {
+        pendingRehand?.cancel()
+        pendingRehand = Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            await SharedSuggestions.shared.forget()
+            updateAppShortcutParameters()
+        }
+    }
+
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
             intent: ResumePlaybackIntent(),

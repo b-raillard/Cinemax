@@ -75,15 +75,27 @@ struct MediaItemQuery: EntityStringQuery {
     /// In-progress items first, then the next unwatched episodes — the two
     /// things someone building a shortcut is overwhelmingly likely to want.
     /// Cheap: no search, just the two rails the home screen already loads.
+    ///
+    /// The system asks several times in a row for one answer: the runs share one
+    /// read (`SharedSuggestions`), keyed on the account and its age cap.
     func suggestedEntities() async throws -> [MediaItemEntity] {
-        guard let session = await IntentSessionProvider.makeSession() else { return [] }
+        guard let context = IntentSessionProvider.resolveContext(keychain: KeychainService()) else { return [] }
+        let key = SharedSuggestions.Key(context: context, maxAge: IntentSessionProvider.contentRatingLimit())
+        return await SharedSuggestions.shared.titles(for: key) { await Self.readSuggestions() } ?? []
+    }
+
+    /// `nil` when neither rail answered.
+    private static func readSuggestions() async -> [MediaItemEntity]? {
+        guard let session = await IntentSessionProvider.makeSession() else { return nil }
         let serverId = session.context.serverId
         let userId = session.context.userId
 
         async let resume = try? session.api.getResumeItems(userId: userId, limit: 10)
         async let nextUp = try? session.api.getNextUpEpisodes(userId: userId, limit: 10)
 
-        let items = (await resume ?? []) + (await nextUp ?? [])
+        let (started, following) = (await resume, await nextUp)
+        guard started != nil || following != nil else { return nil }
+        let items = (started ?? []) + (following ?? [])
 
         // An episode is handed over as its series (`init(suggestion:)`), so
         // two episodes of one series collapse into one entry below.
@@ -94,5 +106,51 @@ struct MediaItemQuery: EntityStringQuery {
             .prefix(Self.maxResults)
             .map { $0 }
     }
+}
+
+/// One read of Siri's suggestions, shared by the runs the system makes close
+/// together: `updateAppShortcutParameters()` asks once per phrase naming a
+/// title, one run after the other — about seven small requests each.
+actor SharedSuggestions {
+    static let shared = SharedSuggestions()
+
+    /// Whose titles they are: an account or an age cap that changed never
+    /// hears another's.
+    struct Key: Equatable {
+        let context: IntentSessionContext
+        let maxAge: Int
+    }
+
+    /// How long after a read ended its answer still serves.
+    static let window: Duration = .seconds(5)
+
+    private struct Read {
+        let id = UUID()
+        let key: Key
+        let task: Task<[MediaItemEntity]?, Never>
+        var endedAt: ContinuousClock.Instant?
+    }
+    private var held: Read?
+
+    /// The answer in flight or just read for `key`, else `read`'s. A failed
+    /// read (`nil`) serves only those already waiting for it.
+    func titles(
+        for key: Key, now: ContinuousClock.Instant = .now,
+        read: @escaping @Sendable () async -> [MediaItemEntity]?
+    ) async -> [MediaItemEntity]? {
+        if let held, held.key == key, held.endedAt.map({ $0.duration(to: now) < Self.window }) ?? true {
+            return await held.task.value
+        }
+        let started = Read(key: key, task: Task { await read() })
+        held = started
+        let titles = await started.task.value
+        if held?.id == started.id {
+            if titles == nil { held = nil } else { held?.endedAt = .now }
+        }
+        return titles
+    }
+
+    /// The rails changed: the next run reads again.
+    func forget() { held = nil }
 }
 #endif

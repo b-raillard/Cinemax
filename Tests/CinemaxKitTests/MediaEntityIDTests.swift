@@ -136,4 +136,78 @@ struct SiriSuggestionEntityTests {
         #expect(entity.title == "La promesse")
     }
 }
+
+/// `updateAppShortcutParameters()` makes the system ask for the suggestions
+/// four times in a row: one read answers them all.
+@Suite("Suggestions Siri : une lecture partagée")
+struct SharedSuggestionsTests {
+
+    /// Counts the reads and answers with a title naming its rank.
+    private actor Server {
+        private(set) var reads = 0
+        var answers = true
+        func fail() { answers = false }
+        func recover() { answers = true }
+        func read() throws -> [MediaItemEntity]? {
+            reads += 1
+            guard answers else { return nil }
+            var movie = BaseItemDto()
+            movie.id = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"
+            movie.name = "Lecture \(reads)"
+            movie.type = .movie
+            return [try #require(MediaItemEntity(suggestion: movie, serverId: "11111111-2222-3333-4444-555555555555"))]
+        }
+    }
+
+    private func key(user: String = "user", maxAge: Int = 0) throws -> SharedSuggestions.Key {
+        SharedSuggestions.Key(
+            context: IntentSessionContext(
+                serverId: "server", serverURL: try #require(URL(string: "http://bench.test")), accessToken: "t",
+                userId: user, localURL: nil, serverID: nil),
+            maxAge: maxAge)
+    }
+
+    @Test("Les demandes simultanées, puis rapprochées, ne font qu'une lecture")
+    func oneReadForTheBurst() async throws {
+        let server = Server(), shared = SharedSuggestions(), key = try key(), gate = TestLatch()
+        async let first = shared.titles(for: key) { await gate.wait(); return try? await server.read() }
+        async let second = shared.titles(for: key) { await gate.wait(); return try? await server.read() }
+        gate.open()
+        let (a, b) = await (first, second)
+        let later = await shared.titles(for: key) { try? await server.read() }
+        #expect(a?.map(\.title) == ["Lecture 1"])
+        #expect(b?.map(\.title) == ["Lecture 1"])
+        #expect(later?.map(\.title) == ["Lecture 1"])
+        #expect(await server.reads == 1)
+    }
+
+    @Test("Passé le délai, ou une rangée changée, on relit")
+    func readsAgain() async throws {
+        let server = Server(), shared = SharedSuggestions(), key = try key()
+        _ = await shared.titles(for: key) { try? await server.read() }
+        let after = ContinuousClock.now.advanced(by: SharedSuggestions.window)
+        #expect(await shared.titles(for: key, now: after) { try? await server.read() }?.first?.title == "Lecture 2")
+        await shared.forget()
+        #expect(await shared.titles(for: key) { try? await server.read() }?.first?.title == "Lecture 3")
+    }
+
+    @Test("Un autre compte ou une autre limite d'âge n'entend jamais ces titres")
+    func neverAnotherAccounts() async throws {
+        let server = Server(), shared = SharedSuggestions()
+        _ = await shared.titles(for: try key()) { try? await server.read() }
+        _ = await shared.titles(for: try key(user: "enfant")) { try? await server.read() }
+        #expect(await server.reads == 2)
+        _ = await shared.titles(for: try key(user: "enfant", maxAge: 10)) { try? await server.read() }
+        #expect(await server.reads == 3)
+    }
+
+    @Test("Une lecture manquée n'est pas gardée")
+    func failureIsNotKept() async throws {
+        let server = Server(), shared = SharedSuggestions(), key = try key()
+        await server.fail()
+        #expect(await shared.titles(for: key) { try? await server.read() } == nil)
+        await server.recover()
+        #expect(await shared.titles(for: key) { try? await server.read() }?.first?.title == "Lecture 2")
+    }
+}
 #endif
