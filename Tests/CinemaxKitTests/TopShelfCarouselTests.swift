@@ -121,21 +121,30 @@ struct TopShelfCarouselTests {
         #expect(Shelf.contextTitle(Shelf.Entry(item: try work("a"), source: .recentlyAdded), .french) == "Ajouté récemment")
     }
 
-    @Test("An episode goes by its series, its own name opening the summary")
-    func episodeTexts() throws {
-        let episode = try item("""
-        {"Id":"e","Name":"Deux hommes morts","SeriesName":"Dexter","ParentIndexNumber":1,"IndexNumber":2,"Overview":" Un soir. "}
-        """)
-        #expect(Shelf.title(episode) == "Dexter")
-        #expect(Shelf.summary(episode) == "S1:E2 · Deux hommes morts\nUn soir.")
-        let bare = try item(#"{"Id":"e","Name":"Pilote","SeriesName":"Dexter","IndexNumber":2,"Overview":""}"#)
-        #expect(Shelf.summary(bare) == "Pilote")
-        let film = try item(#"{"Id":"f","Name":"Alien","Overview":"Un cargo.","Genres":["","Horreur","SF"],"RunTimeTicks":70200000000}"#)
+    @Test("An episode goes by its series; a film by its own name")
+    func titles() throws {
+        #expect(Shelf.title(try item(#"{"Id":"e","Name":"Pilote","SeriesName":"Dexter"}"#)) == "Dexter")
+        let film = try item(#"{"Id":"f","Name":"Alien","Genres":["","Horreur","SF"],"RunTimeTicks":70200000000}"#)
         #expect(Shelf.title(film) == "Alien")
-        #expect(Shelf.summary(film) == "Un cargo.")
         #expect(Shelf.genre(film) == "Horreur")
         #expect(Shelf.duration(film) == 7_020)
-        #expect(Shelf.summary(try item(#"{"Id":"f","Name":"Alien"}"#)) == nil)
+    }
+
+    /// tvOS draws neither the title nor the line above it: the summary has both.
+    @Test("The summary says the title, why it is here, which episode, then the synopsis")
+    func summary() throws {
+        func summary(_ json: String, _ source: Shelf.Source, _ language: Shelf.Language = .french) throws -> String {
+            Shelf.summary(Shelf.Entry(item: try item(json), source: source), language)
+        }
+        #expect(try summary("""
+        {"Id":"e","Name":"Deux hommes morts","SeriesName":"Dexter","ParentIndexNumber":1,"IndexNumber":2,"Overview":" Un soir.\\n\\nPuis rien. "}
+        """, .nextUp) == "Dexter\nÀ suivre · S1:E2 · Deux hommes morts\nUn soir. Puis rien.")
+        #expect(try summary(#"{"Id":"e","Name":"Pilote","SeriesName":"Dexter","IndexNumber":2,"Overview":""}"#, .nextUp, .german)
+            == "Dexter\nAls Nächstes · Pilote")
+        #expect(try summary(#"{"Id":"f","Name":"Alien","Overview":"Un cargo."}"#, .recentlyAdded)
+            == "Alien\nAjouté récemment\nUn cargo.")
+        #expect(try summary(#"{"Id":"f"}"#, .inProgress, .english) == "Resume")
+        #expect(Shelf.summary(try started(minutesLeft: 9), .french) == "Reprendre · 9 min restantes")
     }
 
     @Test("The date is the release day, unless the production year says otherwise")

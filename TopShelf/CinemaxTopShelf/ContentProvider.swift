@@ -189,9 +189,10 @@ final class ContentProvider: TVTopShelfContentProvider {
         let items = entries.map { entry -> TVTopShelfCarouselItem in
             let item = entry.item
             let shelf = TVTopShelfCarouselItem(identifier: item.id)
+            // Not drawn by tvOS 27.2: VoiceOver's, and what `summary` repeats.
             shelf.contextTitle = TopShelfCarousel.contextTitle(entry, language)
             shelf.title = TopShelfCarousel.title(item)
-            shelf.summary = TopShelfCarousel.summary(item)
+            shelf.summary = TopShelfCarousel.summary(entry, language)
             shelf.genre = TopShelfCarousel.genre(item)
             shelf.duration = TopShelfCarousel.duration(item)
             shelf.creationDate = TopShelfCarousel.creationDate(item)
