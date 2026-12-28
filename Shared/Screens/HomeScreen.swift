@@ -787,9 +787,9 @@ struct HomeScreen: View {
             #if os(tvOS)
             .scrollClipDisabled()
             .modifier(HomeCardFocusKeeper(rails: cardRails, scroll: proxy, focusedCard: $focusedCard, heroFocused: $heroPlayFocused))
-            .onAppear {
-                // Returning from a deep navigation (e.g., MediaDetail → Menu) —
-                // reveal the top tab bar by scrolling to the sentinel.
+            // The tab bar shows on entering the tab. Not on a pop: the fiche
+            // closes on the card that opened it.
+            .onTVTabEntry {
                 proxy.scrollTo(scrollTopID, anchor: .top)
             }
             #endif

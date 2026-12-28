@@ -332,7 +332,8 @@ struct MediaLibraryScreen: View {
 
     /// Shared between iOS and tvOS. tvOS additionally wraps the content in a
     /// `ScrollViewReader` so we can scroll back to the `library.top` anchor
-    /// when the screen reappears (reveals the top tab bar after deep nav).
+    /// when the TAB is entered (the top tab bar shows). Not on a pop: the user
+    /// comes back to the card they opened, and Menu from there reaches the bar.
     private var browseView: some View {
         #if os(tvOS)
         ScrollViewReader { proxy in
@@ -355,7 +356,7 @@ struct MediaLibraryScreen: View {
                     await viewModel.reloadGenreItems(using: appState)
                 }
             }
-            .onAppear { proxy.scrollTo("library.top", anchor: .top) }
+            .onTVTabEntry { proxy.scrollTo("library.top", anchor: .top) }
         }
         #else
         ScrollView {
@@ -521,12 +522,12 @@ struct MediaLibraryScreen: View {
                         filteredLoadingState
                     } else if viewModel.filteredLoader.items.isEmpty {
                         filteredEmptyState
-                    } else {
                             #if os(tvOS)
                             // As the grid below: « Effacer les filtres » is
                             // centred, under neither pill.
                             .focusSection()
                             #endif
+                    } else {
                         LazyVGrid(columns: filteredColumns, spacing: gridSpacing) {
                             ForEach(viewModel.filteredLoader.items, id: \.id) { item in
                                 #if os(iOS)
@@ -548,7 +549,6 @@ struct MediaLibraryScreen: View {
                         }
                         .padding(.horizontal, gridPadding)
                         .cardZoomScope(zoomNamespace, surface: "library.grid")
-
                         #if os(tvOS)
                         // Full width as one focus section: Down from the sort
                         // and « Filtres » pills — at the RIGHT of the bar —
@@ -558,6 +558,7 @@ struct MediaLibraryScreen: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .focusSection()
                         #endif
+
                         if viewModel.filteredLoader.isLoadingMore {
                             filteredPaginationFooter
                         }
@@ -579,7 +580,7 @@ struct MediaLibraryScreen: View {
                 await viewModel.applyFilter(using: appState)
             }
             #if os(tvOS)
-            .onAppear { proxy.scrollTo("library.top", anchor: .top) }
+            .onTVTabEntry { proxy.scrollTo("library.top", anchor: .top) }
             #endif
             #if os(iOS)
             .overlay(alignment: .trailing) {

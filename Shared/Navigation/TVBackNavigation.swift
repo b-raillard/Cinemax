@@ -214,6 +214,32 @@ final class TVBackCoordinator {
     }
 }
 
+// MARK: - Tab entry or return from a pushed screen
+
+/// Tells a page's two kinds of appearance apart: the user came to its TAB, or
+/// a screen pushed on it was popped. SwiftUI fires the same `onAppear` for
+/// both, and pages that scroll to their top there sent the user who closed a
+/// fiche from a genre row back to the hero, the card's focus lost with the row
+/// (recette 2026-12-28).
+///
+/// Decided when the page LEAVES: a pushed screen registers its back action
+/// before the page under it disappears (see `TVBackCoordinator`), and
+/// unregisters after that page is back — at the appearance itself both cases
+/// read « something is stacked ».
+struct TVPageReturn: Equatable {
+    private var leftUnderAPushedScreen = false
+
+    mutating func disappeared(underPushedScreen: Bool) {
+        leftUnderAPushedScreen = underPushedScreen
+    }
+
+    /// Whether this appearance is a tab entry — and forgets the departure.
+    mutating func appeared() -> Bool {
+        defer { leftUnderAPushedScreen = false }
+        return !leftUnderAPushedScreen
+    }
+}
+
 // MARK: - Current tab id
 
 private struct TVTabIDKey: EnvironmentKey {
@@ -289,6 +315,22 @@ private struct TVSubMenuModifier: ViewModifier {
     }
 }
 
+private struct TVTabEntryModifier: ViewModifier {
+    let action: () -> Void
+
+    @Environment(TVBackCoordinator.self) private var coordinator: TVBackCoordinator?
+    @Environment(\.tvTabID) private var tabID
+    @State private var pageReturn = TVPageReturn()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { if pageReturn.appeared() { action() } }
+            .onDisappear {
+                pageReturn.disappeared(underPushedScreen: coordinator?.canGoBack(in: tabID) ?? false)
+            }
+    }
+}
+
 private struct TVTabRootModifier: ViewModifier {
     let tabID: String
     @Environment(TVBackCoordinator.self) private var coordinator: TVBackCoordinator?
@@ -345,6 +387,16 @@ extension View {
         self
         #endif
     }
+
+    #if os(tvOS)
+    /// Runs `action` when the page appears because its TAB was entered, never
+    /// when a screen pushed on it is popped (`TVPageReturn`): a page goes back
+    /// to its top on the first, and on the second must stay where it was, or
+    /// the card the user opened loses the focus.
+    func onTVTabEntry(_ action: @escaping () -> Void) -> some View {
+        modifier(TVTabEntryModifier(action: action))
+    }
+    #endif
 
     /// Applied by `MainTabView` to each tab's ROOT screen. No-op on iOS.
     func tvTabRoot(_ tabID: String) -> some View {

@@ -385,8 +385,8 @@ struct LiveTvScreen: View {
             #endif
             #if os(tvOS)
             .scrollClipDisabled()
-            .onAppear {
-                // Back from a push: the tab bar above the hero stays reachable.
+            // Not on a pop: the page closes on the tile that opened it.
+            .onTVTabEntry {
                 proxy.scrollTo(scrollTopID, anchor: .top)
             }
             #endif

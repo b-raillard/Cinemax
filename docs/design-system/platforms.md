@@ -116,7 +116,7 @@ Same codebase as iPhone, but distinguished by size class + iPad-specific afforda
 2. **Accent picker / language row** use `onMoveCommand` (left/right cycles values, select cycles) rather than nested focusable items.
 3. **The player owns its focus environment**: `VLCStreamPresenter` is a plain `UIViewController` — it draws its own focusable HUD, cards and overlays, and does override `preferredFocusEnvironments`. (The `AVPlayerViewController` constraints — a locked focus environment, `contextualActions` as the only in-player button — went with the native engine, 2026-12.)
 4. **Menu button**: ONE owner, `MainTabView`'s `.onExitCommand` (`TVBackPolicy` + `TVBackCoordinator`) — never an `.onExitCommand` inside tab content; a settings page closes through `.tvBackAction` (the ancestor wins, so an inner handler would never run). Rule and measurements: `Shared/Navigation/CLAUDE.md`. Modals keep their own `.onExitCommand { dismiss() }`.
-5. **Scroll-to-top on reappearance**: wrap landing-screen content in `ScrollViewReader` with a `.id("screen.top")` sentinel; `proxy.scrollTo("screen.top", anchor: .top)` in `.onAppear` so the top tab bar resurfaces after deep nav pop or tab switch.
+5. **Scroll-to-top on tab entry**: wrap landing-screen content in `ScrollViewReader` with a `.id("screen.top")` sentinel; `proxy.scrollTo("screen.top", anchor: .top)` in `.onTVTabEntry { }` so the top tab bar shows after a tab switch. Never on a pop: the page stays on the card that opened the fiche (`Shared/Navigation/CLAUDE.md`).
 
 ### Playback
 
