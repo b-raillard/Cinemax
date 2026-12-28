@@ -42,7 +42,7 @@ struct LibraryPosterCard: View {
     var body: some View {
         let subtitle = subtitleText
         let posterURL: URL? = item.id.map {
-            appState.imageBuilder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue)
+            appState.imageBuilder.posterURL(itemId: $0, tag: item.primaryImageTagValue)
         }
 
         #if os(iOS)

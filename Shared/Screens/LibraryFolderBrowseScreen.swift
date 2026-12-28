@@ -268,10 +268,7 @@ struct LibraryFolderBrowseScreen: View {
             PosterCard(
                 title: folder.name ?? "",
                 imageURL: folder.id.map {
-                    appState.imageBuilder.imageURL(
-                        itemId: $0, imageType: .primary,
-                        maxWidth: 300, tag: folder.primaryImageTagValue
-                    )
+                    appState.imageBuilder.posterURL(itemId: $0, tag: folder.primaryImageTagValue)
                 },
                 subtitle: folder.childCount.map { loc.itemCount($0) }
             )

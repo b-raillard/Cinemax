@@ -10,7 +10,7 @@ import JellyfinAPI
 /// draws a single film four times on a one-item playlist.
 ///
 /// The layout itself (which posters, where) is `PlaylistCoverStack`, pure and
-/// tested. Images go through `CinemaLazyImage` at `primary` / 300 / tag —
+/// tested. Images go through `CinemaLazyImage` at `posterURL` —
 /// byte-identical to every poster card, so a cover is drawn from Nuke's cache
 /// when its films were already on screen.
 ///
@@ -88,7 +88,7 @@ struct PlaylistCover: View {
     }
 
     private func url(for poster: PlaylistCoverPoster?) -> URL? {
-        poster.map { imageBuilder.imageURL(itemId: $0.itemId, imageType: .primary, maxWidth: 300, tag: $0.tag) }
+        poster.map { imageBuilder.posterURL(itemId: $0.itemId, tag: $0.tag) }
     }
 }
 

@@ -288,7 +288,7 @@ struct MediaLibraryScreen: View {
     // MARK: - Image prefetch
 
     /// Warms every genre row's posters once the browse data is in. URLs match
-    /// `LibraryPosterCard`'s request exactly (primary, maxWidth 300, tag).
+    /// `LibraryPosterCard`'s request exactly (`posterURL`).
     private func prefetchBrowsePosters() {
         prefetchPosters(for: viewModel.itemsByGenre.values.flatMap { $0 })
     }
@@ -296,7 +296,7 @@ struct MediaLibraryScreen: View {
     private func prefetchPosters(for items: [BaseItemDto]) {
         let builder = appState.imageBuilder
         prefetcher.prefetch(items.map { item in
-            item.id.map { builder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) }
+            item.id.map { builder.posterURL(itemId: $0, tag: item.primaryImageTagValue) }
         })
     }
 
@@ -451,10 +451,7 @@ struct MediaLibraryScreen: View {
                 PosterCard(
                     title: collection.name ?? "",
                     imageURL: collection.id.map {
-                        appState.imageBuilder.imageURL(
-                            itemId: $0, imageType: .primary,
-                            maxWidth: 300, tag: collection.primaryImageTagValue
-                        )
+                        appState.imageBuilder.posterURL(itemId: $0, tag: collection.primaryImageTagValue)
                     },
                     subtitle: collection.childCount.map { loc.collectionCount($0) },
                     zoomSource: zoom

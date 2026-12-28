@@ -1032,7 +1032,7 @@ struct AppNavigation: View {
             // re-evaluate whether the proxy is needed for this server.
             StreamTransportPolicy.shared.refresh()
             // And the route: home ⇄ away while backgrounded (LAN first).
-            Task { await ServerRouteController.shared.evaluate(.foreground) }
+            ServerRouteController.shared.scheduleForegroundEvaluation()
             // A logout whose Keychain clear failed left the previous token
             // with the widget / Top Shelf; retry it (no-op otherwise).
             ExtensionSessionBridge.retryFailedClear()

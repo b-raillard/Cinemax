@@ -1213,7 +1213,7 @@ private struct SearchResultCard: View, Equatable {
             PosterCard(
                 title: item.name ?? "",
                 imageURL: item.id.map {
-                    imageBuilder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue)
+                    imageBuilder.posterURL(itemId: $0, tag: item.primaryImageTagValue)
                 },
                 subtitle: subtitle,
                 status: status,

@@ -411,9 +411,7 @@ struct PlaylistAddTitlesSheet: View {
             } label: {
                 PosterCard(
                     title: item.name ?? "",
-                    imageURL: appState.imageBuilder.imageURL(
-                        itemId: id, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue
-                    ),
+                    imageURL: appState.imageBuilder.posterURL(itemId: id, tag: item.primaryImageTagValue),
                     subtitle: subtitle
                 )
                 .overlay(alignment: .topTrailing) {

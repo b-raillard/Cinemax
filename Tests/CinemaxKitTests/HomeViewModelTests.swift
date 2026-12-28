@@ -948,6 +948,146 @@ struct HomeResumeRemovalTests {
     }
 }
 
+// MARK: - Back in the app after an absence
+
+@MainActor
+@Suite("Accueil — retour dans l'app")
+struct HomeReturnTests {
+
+    private func makeItem(id: String, isPlayed: Bool = false, positionTicks: Int = 0) -> BaseItemDto {
+        var item = BaseItemDto()
+        item.id = id
+        item.name = id
+        item.type = .movie
+        item.userData = userData(id, isPlayed: isPlayed, positionTicks: positionTicks)
+        return item
+    }
+
+    private func userData(_ id: String, isPlayed: Bool, positionTicks: Int = 0) -> UserItemDataDto {
+        var data = UserItemDataDto(key: id)
+        data.isPlayed = isPlayed
+        data.playbackPositionTicks = positionTicks
+        return data
+    }
+
+    @Test("Seul un passage en arrière-plan d'au moins 10 s compte comme une absence")
+    func onlyARealAbsenceCounts() {
+        #expect(!HomeReturnPolicy.isAbsence(nil))
+        #expect(!HomeReturnPolicy.isAbsence(.zero))
+        #expect(!HomeReturnPolicy.isAbsence(.milliseconds(9_999)))
+        #expect(HomeReturnPolicy.isAbsence(.seconds(10)))
+        #expect(HomeReturnPolicy.isAbsence(.seconds(3600)))
+    }
+
+    @Test("Rien n'est demandé derrière un autre onglet ni sous un lecteur")
+    func waitsUntilHomeIsSeen() {
+        #expect(HomeReturnPolicy.refreshesNow(isVisible: true, playerIsUp: false))
+        #expect(!HomeReturnPolicy.refreshesNow(isVisible: false, playerIsUp: false))
+        #expect(!HomeReturnPolicy.refreshesNow(isVisible: true, playerIsUp: true))
+        #expect(!HomeReturnPolicy.refreshesNow(isVisible: false, playerIsUp: true))
+    }
+
+    @Test("Au retour : les deux rangées sont relues, les marques corrigées sur place, aucune rangée redemandée")
+    func returnRefreshesRailsAndMarks() async {
+        let api = MockAPIClient()
+        api.stubbedResumeItems = [makeItem(id: "half", positionTicks: 42)]
+        api.stubbedNextUpItems = [makeItem(id: "next")]
+        api.stubbedUserData = [
+            "latest": userData("latest", isPlayed: true), "fav": userData("fav", isPlayed: true),
+            "season": userData("season", isPlayed: true), "similar": userData("similar", isPlayed: true),
+            "genre": userData("genre", isPlayed: true),
+        ]
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        vm.resumeItems = [makeItem(id: "finished-elsewhere", positionTicks: 7)]
+        vm.latestItems = [makeItem(id: "latest"), makeItem(id: "gone-from-server")]
+        vm.favoriteItems = [makeItem(id: "fav")]
+        vm.seasonRowItems = [makeItem(id: "season")]
+        vm.becauseYouWatched = BecauseYouWatchedRail(
+            seed: BecauseYouWatchedSeed(id: "seed", title: "Seed", kind: .movie, imageTag: nil),
+            items: [makeItem(id: "similar")]
+        )
+        vm.genreRows = [
+            GenreRow(genre: "Action", state: .items([makeItem(id: "genre")])),
+            GenreRow(genre: "Drame", state: .failed),
+        ]
+
+        let read = await vm.refreshAfterAbsence(using: .forTesting(api: api))
+
+        #expect(read)
+        #expect(vm.resumeItems.map(\.id) == ["half"])
+        #expect(vm.nextUpItems.map(\.id) == ["next"])
+        #expect(vm.heroItem?.id == "half")
+        // Same cards, same order: only the marks moved.
+        #expect(vm.latestItems.map(\.id) == ["latest", "gone-from-server"])
+        #expect(vm.latestItems.map(\.userData?.isPlayed) == [true, false])
+        #expect(vm.favoriteItems.first?.userData?.isPlayed == true)
+        #expect(vm.seasonRowItems.first?.userData?.isPlayed == true)
+        #expect(vm.becauseYouWatched?.items.map(\.id) == ["similar"])
+        #expect(vm.becauseYouWatched?.items.first?.userData?.isPlayed == true)
+        guard case .items(let action) = vm.genreRows[0].state else {
+            Issue.record("the genre row lost its cards")
+            return
+        }
+        #expect(action.first?.userData?.isPlayed == true)
+        #expect(vm.genreRows[1] == GenreRow(genre: "Drame", state: .failed))
+        // One request for all the marks; no list is asked again.
+        #expect(api.getUserDataRequests == [["fav", "genre", "gone-from-server", "latest", "season", "similar"]])
+        #expect(api.getItemsQueries.isEmpty)
+        #expect(api.getGenresCallCount == 0)
+    }
+
+    @Test("Serveur muet au retour : la page reste telle quelle, à redemander")
+    func failedReturnKeepsThePage() async {
+        let api = MockAPIClient()
+        api.shouldThrow = true
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        vm.resumeItems = [makeItem(id: "r", positionTicks: 7)]
+        vm.nextUpItems = [makeItem(id: "n")]
+        vm.latestItems = [makeItem(id: "l")]
+
+        let read = await vm.refreshAfterAbsence(using: .forTesting(api: api))
+
+        #expect(!read)
+        #expect(vm.resumeItems.map(\.id) == ["r"])
+        #expect(vm.nextUpItems.map(\.id) == ["n"])
+        #expect(vm.latestItems.map(\.id) == ["l"])
+        #expect(vm.loadFailure == nil)
+    }
+
+    @Test("« À suivre » seul en échec : « Reprendre » est à jour, et l'ensemble reste à redemander")
+    func oneSilentRailIsAskedAgain() async {
+        let api = MockAPIClient()
+        api.nextUpEpisodesShouldThrow = true
+        api.stubbedResumeItems = [makeItem(id: "half", positionTicks: 42)]
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        vm.nextUpItems = [makeItem(id: "n")]
+
+        let read = await vm.refreshAfterAbsence(using: .forTesting(api: api))
+
+        #expect(!read)
+        #expect(vm.resumeItems.map(\.id) == ["half"])
+        #expect(vm.nextUpItems.map(\.id) == ["n"])
+    }
+
+    @Test("Page d'erreur : elle garde sa propre relance")
+    func errorPageIsLeftAlone() async {
+        let api = MockAPIClient()
+        api.shouldThrow = true
+        api.seriesWithRecentEpisodesShouldThrow = true
+        let appState = AppState.forTesting(api: api)
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        await vm.load(using: appState)
+        #expect(vm.loadFailure != nil)
+        let asked = api.getResumeItemsCallCount
+
+        let read = await vm.refreshAfterAbsence(using: appState)
+
+        #expect(read)
+        #expect(api.getResumeItemsCallCount == asked)
+        #expect(vm.loadFailure != nil)
+    }
+}
+
 // MARK: - Cold-start snapshot
 
 /// Free so the `@Sendable` mock handlers could call it too.

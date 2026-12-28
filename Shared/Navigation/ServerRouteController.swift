@@ -259,8 +259,9 @@ final class ServerRouteController {
     /// abandoned. Not only the probe: the probe's own continuation (→ `apply`
     /// → `setDialURL`) and this one both resume on the main actor in no
     /// guaranteed order. So it also waits for the evaluation the launch, a
-    /// path change or a sign-in release has scheduled (`pendingEvaluation`,
-    /// possibly not started yet — and the one replacing it while waited for)
+    /// return to the foreground, a path change or a sign-in release has
+    /// scheduled (`pendingEvaluation`, possibly not started yet — and the one
+    /// replacing it while waited for)
     /// and for every evaluation past its gate to end. Each is bounded by its
     /// probe's timeout (launch 1 s, none on cellular); returns at once when
     /// nothing is pending.
@@ -325,6 +326,14 @@ final class ServerRouteController {
         let task = Task { [self] in await evaluate(.launch) }
         pendingEvaluation = task
         return task
+    }
+
+    /// Back in the foreground, home ⇄ away meanwhile. Recorded before it
+    /// starts, like the launch's: Home asks its rails again in the same turn
+    /// (`HomeViewModel.refreshAfterAbsence`) and must not do it on the route
+    /// this evaluation is about to leave.
+    func scheduleForegroundEvaluation() {
+        pendingEvaluation = Task { [self] in await evaluate(.foreground) }
     }
 
     /// The last sign-in hold is released: ONE evaluation — whatever was

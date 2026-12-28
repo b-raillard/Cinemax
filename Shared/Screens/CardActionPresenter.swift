@@ -46,6 +46,26 @@ extension CardPlaybackNavigation {
     }
 }
 
+/// A playback started from a card by the remote's Play/Pause, remembered so a
+/// second press does not start it twice: nothing shows between the press and
+/// the player (a series asks for its next episode, then the stream negotiates)
+/// and the card keeps the focus all along. Pure.
+struct CardRemoteStart: Equatable {
+    /// Past this a press starts over, as OK on the card does: an opening the
+    /// server holds must not leave the button dead.
+    static let patience: Duration = .seconds(10)
+
+    let itemId: String
+    /// Players closed + openings failed, when it was started.
+    let playersEnded: Int
+    let at: ContinuousClock.Instant
+
+    /// Whether a press on `itemId` is this same start, still on its way.
+    func covers(itemId: String, playersEnded: Int, at now: ContinuousClock.Instant) -> Bool {
+        itemId == self.itemId && playersEnded == self.playersEnded && at.duration(to: now) < Self.patience
+    }
+}
+
 /// Carries requests a context menu can't present by itself.
 ///
 /// A `contextMenu` hangs off a card living inside a `LazyVGrid` / `LazyHStack`:
@@ -71,6 +91,20 @@ final class CardActionPresenter {
     init(access: ProFeatureAccess? = nil) {
         self.access = access
     }
+
+    #if os(tvOS)
+    @ObservationIgnored private var remoteStart: (start: CardRemoteStart, task: Task<Void, Never>)?
+
+    /// The remote's Play/Pause on a card. The same card pressed again while its
+    /// player is on its way is ignored; another card takes over, and the first
+    /// one, if it was still resolving, opens nothing.
+    func startFromRemote(itemId: String, playersEnded: Int, start: @escaping @MainActor () async -> Void) {
+        let now = ContinuousClock.now
+        if let remoteStart, remoteStart.start.covers(itemId: itemId, playersEnded: playersEnded, at: now) { return }
+        remoteStart?.task.cancel()
+        remoteStart = (CardRemoteStart(itemId: itemId, playersEnded: playersEnded, at: now), Task { await start() })
+    }
+    #endif
 
     /// Playback: NEVER gated (RULE « playback is never paid »).
     func present(playback request: CardPlaybackRequest) {

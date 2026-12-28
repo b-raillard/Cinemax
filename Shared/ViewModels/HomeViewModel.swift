@@ -20,6 +20,28 @@ struct GenreRow: Identifiable, Equatable {
     var id: String { genre }
 }
 
+/// Whether coming back to the app calls for Home's playback rails and watched
+/// marks to be asked again. Pure.
+enum HomeReturnPolicy {
+    /// The shortest absence that counts. A Jellyfin client reports its position
+    /// every 10 s, so a shorter one cannot have moved a « Reprendre » bar, and
+    /// a hop to another app and back costs no request.
+    static let shortestAbsence: Duration = .seconds(10)
+
+    /// `away`: how long the app was in the BACKGROUND — `nil` when it never
+    /// went there (Control Center, a banner, the app switcher: `.inactive`).
+    static func isAbsence(_ away: Duration?) -> Bool {
+        guard let away else { return false }
+        return away >= shortestAbsence
+    }
+
+    /// Asked now, or kept for when Home is seen again: never behind another
+    /// tab, never under a player (its stop report refreshes Home by itself).
+    static func refreshesNow(isVisible: Bool, playerIsUp: Bool) -> Bool {
+        isVisible && !playerIsUp
+    }
+}
+
 /// What seeded the « Parce que vous avez vu … » rail — the movie, or the
 /// SERIES of an episode. The header draws its poster and opens its fiche, so
 /// it carries the kind and the primary-image tag along with the id and name.
@@ -951,23 +973,26 @@ final class HomeViewModel {
     /// Re-fetches just the Continue Watching rail from the server — used after
     /// a context-menu mutation so the rail reflects server truth without
     /// re-running the whole Home load (which would re-shuffle the genre rows).
-    private func refreshResume(using appState: AppState) async {
-        guard let userId = appState.currentUserId else { return }
-        if let items = try? await appState.apiClient.getResumeItems(userId: userId, limit: 20) {
-            if items != resumeItems { resumeItems = items }
-            // One that left the rail is back in « À suivre »: started from
-            // there, it keeps its card like any other.
-            let hidden = nextUpHiddenIds.intersection(items.compactMap(\.id))
-            if hidden != nextUpHiddenIds { nextUpHiddenIds = hidden }
-            // The hero is derived from this rail, and `load()` used to be its
-            // only writer: iOS draws its carousel off `resumeItems` live, but
-            // tvOS renders `heroItem`, so after a playback its « Reprendre »
-            // reopened the film where it was at page load while the card right
-            // under it showed the new position — and a film just finished
-            // stayed in the hero. Equality-guarded like every write here.
-            let hero = resumeItems.first ?? latestItems.first
-            if hero != heroItem { heroItem = hero }
-        }
+    ///
+    /// `false` when the server did not answer: the rail is left as it was.
+    @discardableResult
+    private func refreshResume(using appState: AppState) async -> Bool {
+        guard let userId = appState.currentUserId else { return false }
+        guard let items = try? await appState.apiClient.getResumeItems(userId: userId, limit: 20) else { return false }
+        if items != resumeItems { resumeItems = items }
+        // One that left the rail is back in « À suivre »: started from
+        // there, it keeps its card like any other.
+        let hidden = nextUpHiddenIds.intersection(items.compactMap(\.id))
+        if hidden != nextUpHiddenIds { nextUpHiddenIds = hidden }
+        // The hero is derived from this rail, and `load()` used to be its
+        // only writer: iOS draws its carousel off `resumeItems` live, but
+        // tvOS renders `heroItem`, so after a playback its « Reprendre »
+        // reopened the film where it was at page load while the card right
+        // under it showed the new position — and a film just finished
+        // stayed in the hero. Equality-guarded like every write here.
+        let hero = resumeItems.first ?? latestItems.first
+        if hero != heroItem { heroItem = hero }
+        return true
     }
 
     /// Re-reads the userData of the « Recently added » cards that show a
@@ -1228,8 +1253,8 @@ final class HomeViewModel {
         let rails = HomeRailPreferences.snapshot(in: defaults)
         let showNextUp = showNextUp ?? rails.nextUp
         let showFavorites = showFavorites ?? rails.favorites
-        async let resume: Void = refreshResume(using: appState)
-        async let nextUp: Void = showNextUp ? refreshNextUp(using: appState) : ()
+        async let resume = refreshResume(using: appState)
+        async let nextUp = showNextUp ? refreshNextUp(using: appState) : true
         async let favorites: Void = showFavorites ? refreshFavorites(using: appState) : ()
         async let latestProgress: Void = refreshLatestProgress(using: appState)
         _ = await (resume, nextUp, favorites, latestProgress)
@@ -1242,6 +1267,78 @@ final class HomeViewModel {
             ? refreshRail(.becauseYouWatched, using: appState)
             : ()
         _ = await (navigation, recommendations)
+    }
+
+    /// Back in the app after a real absence (`HomeReturnPolicy`): what another
+    /// device moved meanwhile. « Reprendre », « À suivre » (hero included) and
+    /// the marks of every poster on the page — the caller has dropped the
+    /// caches (`invalidateUserDataCaches`).
+    ///
+    /// The in-place half of `refreshUserDataRails`: the user is looking at the
+    /// page, possibly with the focus on a card. The two playback rails may lose
+    /// one (`HomeCardFocusKeeper` hands the focus on); every other row keeps
+    /// its cards and only has its marks corrected — « Favoris » and « Parce
+    /// que vous avez vu » are not re-queried, a card leaving there would take
+    /// the Apple TV's focus with it.
+    ///
+    /// `false` when a rail could not be read (an Apple TV waking before its
+    /// network): the page is as it was, the caller asks again later.
+    @discardableResult
+    func refreshAfterAbsence(using appState: AppState) async -> Bool {
+        // The error page has its own retry; two rails alone would replace it
+        // with a Home missing everything else.
+        guard loadFailure == nil else { return true }
+        await awaitRoute()
+        let rails = HomeRailPreferences.snapshot(in: defaults)
+        async let resume = refreshResume(using: appState)
+        async let nextUp = rails.nextUp ? refreshNextUp(using: appState) : true
+        async let marks: Void = refreshCardMarks(using: appState)
+        let (resumeRead, nextUpRead, _) = await (resume, nextUp, marks)
+        await fillMissingEpisodeNavigation(using: appState)
+        return resumeRead && nextUpRead
+    }
+
+    /// Re-reads the watched marks and progress of the posters on the page, in
+    /// one light request by ids, and patches them in place: no row is
+    /// re-queried, no card comes or goes.
+    private func refreshCardMarks(using appState: AppState) async {
+        guard let userId = appState.currentUserId else { return }
+        let genreItems = genreRows.flatMap { row -> [BaseItemDto] in
+            if case .items(let items) = row.state { items } else { [] }
+        }
+        let cards = latestItems + favoriteItems + seasonRowItems + (becauseYouWatched?.items ?? []) + genreItems
+        let ids = Set(cards.compactMap(\.id))
+        guard !ids.isEmpty,
+              let fresh = try? await appState.apiClient.getUserData(itemIds: ids.sorted(), userId: userId),
+              !fresh.isEmpty else { return }
+
+        // On the rows as they are NOW: one may have been replaced meanwhile.
+        // Equality-guarded, like every write to a row of focusable cards.
+        func patched(_ items: [BaseItemDto]) -> [BaseItemDto] {
+            items.map { item in
+                guard let id = item.id, let data = fresh[id] else { return item }
+                var copy = item
+                copy.userData = data
+                return copy
+            }
+        }
+        let latest = patched(latestItems)
+        if latest != latestItems { latestItems = latest }
+        let favorites = patched(favoriteItems)
+        if favorites != favoriteItems { favoriteItems = favorites }
+        let season = patched(seasonRowItems)
+        if season != seasonRowItems { seasonRowItems = season }
+        if let rail = becauseYouWatched {
+            setBecauseYouWatched(BecauseYouWatchedRail(seed: rail.seed, items: patched(rail.items)))
+        }
+        let genres = genreRows.map { row -> GenreRow in
+            guard case .items(let items) = row.state else { return row }
+            return GenreRow(genre: row.genre, state: .items(patched(items)))
+        }
+        if genres != genreRows { genreRows = genres }
+        // Nothing in « Reprendre »: the hero is a « Recently added » title.
+        let hero = resumeItems.first ?? latestItems.first
+        if hero != heroItem { heroItem = hero }
     }
 
     /// Builds episode navigation for the rail cards that don't have any yet.
@@ -1284,11 +1381,14 @@ final class HomeViewModel {
     /// Re-fetches just the Next Up rail. Companion to `refreshResume` — used by
     /// `refreshUserDataRails` so a watched toggle surfaces the freshly-unlocked
     /// next-up episode without re-running the whole Home load.
-    private func refreshNextUp(using appState: AppState) async {
-        guard let userId = appState.currentUserId else { return }
-        if let items = try? await appState.apiClient.getNextUpEpisodes(userId: userId, limit: 20) {
-            if items != nextUpItems { nextUpItems = items }
-        }
+    ///
+    /// `false` when the server did not answer: the rail is left as it was.
+    @discardableResult
+    private func refreshNextUp(using appState: AppState) async -> Bool {
+        guard let userId = appState.currentUserId,
+              let items = try? await appState.apiClient.getNextUpEpisodes(userId: userId, limit: 20) else { return false }
+        if items != nextUpItems { nextUpItems = items }
+        return true
     }
 
     /// Re-asks the two « En direct » sources and nothing else.

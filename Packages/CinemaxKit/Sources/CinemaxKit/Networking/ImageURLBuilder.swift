@@ -74,6 +74,44 @@ public struct ImageURLBuilder: Sendable {
         min(screenPixelWidth, 1920)
     }
 
+    // MARK: - Posters
+
+    /// The width EVERY 2:3 poster is asked at — see `posterURL`.
+    ///
+    /// 540 on an Apple TV drawing at scale 2 (a 4K output): the six-column
+    /// grids draw a poster 460 px wide, 486 focused, and 300 was enlarged.
+    /// 300 everywhere else: an HD output (scale 1), iPhone and iPad.
+    static func posterPixelWidth(isTV: Bool, screenScale: CGFloat) -> Int {
+        isTV && screenScale >= 2 ? 540 : 300
+    }
+
+    /// Decided ONCE per process, from the first screen seen: a width that
+    /// moved mid-session would download again everything already warm.
+    @MainActor private static var decidedPosterWidth: Int?
+
+    @MainActor
+    public static var posterPixelWidth: Int {
+        #if os(tvOS)
+        if let decidedPosterWidth { return decidedPosterWidth }
+        guard let screen = UIApplication.shared.connectedScenes
+            .lazy.compactMap({ ($0 as? UIWindowScene)?.screen }).first else { return 300 }
+        let width = posterPixelWidth(isTV: true, screenScale: screen.scale)
+        decidedPosterWidth = width
+        return width
+        #else
+        posterPixelWidth(isTV: false, screenScale: 1)
+        #endif
+    }
+
+    /// A 2:3 poster (film, series, collection), the ONE way to ask for it:
+    /// cards, prefetch, menu preview, poster stacks. Nuke keys on the URL, so
+    /// a width written at a call site would download the same poster twice.
+    /// Not for people, channel logos, stills or backdrops.
+    @MainActor
+    public func posterURL(itemId: String, tag: String?) -> URL {
+        imageURL(itemId: itemId, imageType: .primary, maxWidth: Self.posterPixelWidth, tag: tag)
+    }
+
     /// Builds the URL for a chapter thumbnail. Jellyfin exposes chapter images at
     /// `/Items/{id}/Images/Chapter/{index}` (0-based index into the chapter list).
     public func chapterImageURL(itemId: String, imageIndex: Int, tag: String? = nil, maxWidth: Int? = nil) -> URL {

@@ -3982,10 +3982,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let artworkId = item.seriesID ?? item.id
         guard let artworkId else { return }
         let tag = item.seriesID != nil ? item.seriesPrimaryImageTag : item.primaryImageTagValue
-        // 300, not 240: Nuke keys on the URL, so a width nobody else asks for is
-        // a fresh download of a poster the grid has already cached (the same
-        // discipline as `PosterPrefetcher`). 300 is what every card requests.
-        let url = builder.imageURL(itemId: artworkId, imageType: .primary, maxWidth: 300, tag: tag)
+        // `posterURL`, like every card: Nuke keys on the URL, so another width
+        // would download again a poster the grid has already cached.
+        let url = builder.posterURL(itemId: artworkId, tag: tag)
         contextArtworkTask?.cancel()
         contextArtworkTask = Task { @MainActor [weak self] in
             guard let data = await Self.loadImage(url: url, token: token),

@@ -342,9 +342,9 @@ struct WatchedHistoryScreen: View {
     /// prefetch, so both ask for the byte-identical URL.
     private func posterURL(for item: BaseItemDto) -> URL? {
         if item.type == .episode, let seriesId = item.seriesID, let tag = item.seriesPrimaryImageTag {
-            return appState.imageBuilder.imageURL(itemId: seriesId, imageType: .primary, maxWidth: 300, tag: tag)
+            return appState.imageBuilder.posterURL(itemId: seriesId, tag: tag)
         }
-        return item.id.map { appState.imageBuilder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) }
+        return item.id.map { appState.imageBuilder.posterURL(itemId: $0, tag: item.primaryImageTagValue) }
     }
 
     private var columns: [GridItem] {

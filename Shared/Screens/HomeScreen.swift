@@ -92,6 +92,13 @@ struct HomeScreen: View {
     /// rail refresh on next appear. Coalesces naturally: several while hidden
     /// collapse into one refresh on appear.
     @State private var pendingUserDataRefresh = false
+    /// When the app went to the background (`nil` on screen). Continuous, so
+    /// the time the device slept counts.
+    @State private var awaySince: ContinuousClock.Instant?
+    /// The app was away long enough for another device to have moved something,
+    /// and Home has not asked yet: hidden, under a player, or the server did
+    /// not answer. Kept until `runPendingReturnRefresh` has served it.
+    @State private var pendingReturnRefresh = false
     /// False until Home's own first appearance has been served by `load()`, so
     /// the arrival refresh below doesn't duplicate it on a cold launch.
     @State private var liveRowPrimed = false
@@ -152,11 +159,9 @@ struct HomeScreen: View {
             Task { await viewModel.refreshElsewhere(using: appState) }
         }
         // Back to the app (the remote picked up, the phone unlocked): what
-        // plays elsewhere is asked at once, not at the next 20 s tick.
-        .onChange(of: scenePhase) { _, phase in
-            guard phase == .active, isVisible else { return }
-            Task { await viewModel.refreshElsewhere(using: appState) }
-        }
+        // plays elsewhere is asked at once, not at the next 20 s tick — and,
+        // after a real absence, what another device watched meanwhile.
+        .onChange(of: scenePhase) { _, phase in scenePhaseDidChange(to: phase) }
         #if os(iOS)
         // Siri matches « Lis <titre> dans JellyGlass » only against the titles
         // the app handed it (`MediaItemQuery.suggestedEntities`: the resume and
@@ -207,6 +212,7 @@ struct HomeScreen: View {
             if isVisible {
                 Task {
                     await viewModel.refreshUserDataRails(using: appState)
+                    await runPendingReturnRefresh()
                     await viewModel.refreshElsewhere(using: appState)
                 }
             } else {
@@ -294,10 +300,15 @@ struct HomeScreen: View {
             if pendingFullReload {
                 pendingFullReload = false
                 pendingUserDataRefresh = false
+                pendingReturnRefresh = false
                 performFullReload()
-            } else if pendingUserDataRefresh {
+            } else if pendingUserDataRefresh || pendingReturnRefresh {
+                let userDataChanged = pendingUserDataRefresh
                 pendingUserDataRefresh = false
-                Task { await viewModel.refreshUserDataRails(using: appState) }
+                Task {
+                    if userDataChanged { await viewModel.refreshUserDataRails(using: appState) }
+                    await runPendingReturnRefresh()
+                }
             }
         }
         .onDisappear { isVisible = false }
@@ -346,8 +357,41 @@ struct HomeScreen: View {
     /// The poll's two passengers: « En direct » (its rail switch) and
     /// « Reprendre ici » (the Pro gate, read inside the view model).
     private func refreshPolledRows() async {
+        // An Apple TV wakes before its network: what failed then is asked again.
+        await runPendingReturnRefresh()
         if showWatchingNow { await viewModel.refreshLiveRow(using: appState) }
         await viewModel.refreshElsewhere(using: appState)
+    }
+
+    private func scenePhaseDidChange(to phase: ScenePhase) {
+        if phase == .background, awaySince == nil { awaySince = .now }
+        guard phase == .active else { return }
+        let away = awaySince.map { $0.duration(to: .now) }
+        awaySince = nil
+        if HomeReturnPolicy.isAbsence(away) {
+            // Now, whoever reads first: « Reprendre » is cached for 30 s, and
+            // a Home seen again later must not be served what it held before.
+            appState.apiClient.invalidateUserDataCaches()
+            pendingReturnRefresh = true
+        }
+        guard isVisible else { return }
+        Task {
+            await runPendingReturnRefresh()
+            await viewModel.refreshElsewhere(using: appState)
+        }
+    }
+
+    /// Never through `.cinemaxItemUserDataChanged`: its handler forgets the
+    /// « Reprendre ici » hand-offs, and nothing was played here.
+    private func runPendingReturnRefresh() async {
+        guard pendingReturnRefresh, HomeReturnPolicy.refreshesNow(
+            isVisible: isVisible, playerIsUp: RemotePlaystateRouter.shared.hasActivePlayer
+        ) else { return }
+        pendingReturnRefresh = false
+        // Its own task: the poll that may be asking is cancelled and restarted
+        // as Home appears (`.task(id: isVisible)`), which cut the requests off.
+        let refresh = Task { await viewModel.refreshAfterAbsence(using: appState) }
+        if await !refresh.value { pendingReturnRefresh = true }
     }
 
     /// Full Home reload + poster re-prefetch. Shared by the tier-1 observer and
@@ -453,14 +497,14 @@ struct HomeScreen: View {
         let builder = appState.imageBuilder
 
         // 2:3 posters — recently added, favorites, « Parce que vous avez vu »,
-        // genre rows (all drawn by `recentlyAddedCard`, maxWidth 300).
+        // genre rows (all drawn by `recentlyAddedCard`, `posterURL`).
         var posterItems = viewModel.latestItems + viewModel.favoriteItems
             + (viewModel.becauseYouWatched?.items ?? [])
         for row in viewModel.genreRows {
             if case .items(let items) = row.state { posterItems += items }
         }
         prefetcher.prefetch(posterItems.map { item in
-            item.id.map { builder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) }
+            item.id.map { builder.posterURL(itemId: $0, tag: item.primaryImageTagValue) }
         })
 
         // 16:9 backdrops — continue watching + next up (cards request maxWidth 600).
@@ -478,7 +522,7 @@ struct HomeScreen: View {
         // download images nothing draws.
         prefetcher.prefetch(
             (viewModel.collections + viewModel.upcomingItems).map { item in
-                item.id.map { builder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) }
+                item.id.map { builder.posterURL(itemId: $0, tag: item.primaryImageTagValue) }
             }
         )
     }
@@ -1865,14 +1909,14 @@ struct HomeScreen: View {
             }
         } label: {
             HStack(spacing: CinemaSpacing.spacing2) {
-                // 300 + tag: byte-identical to every poster card, so the
+                // `posterURL`: byte-identical to every poster card, so the
                 // seed's artwork comes out of Nuke's cache when the user has
                 // just seen it on Home.
                 Color.clear
                     .frame(width: CinemaScale.pt(32), height: CinemaScale.pt(48))
                     .overlay {
                         CinemaLazyImage(
-                            url: appState.imageBuilder.imageURL(itemId: seed.id, imageType: .primary, maxWidth: 300, tag: seed.imageTag),
+                            url: appState.imageBuilder.posterURL(itemId: seed.id, tag: seed.imageTag),
                             fallbackIcon: "film"
                         )
                     }
@@ -1980,10 +2024,7 @@ struct HomeScreen: View {
             PosterCard(
                 title: collection.name ?? "",
                 imageURL: collection.id.map {
-                    appState.imageBuilder.imageURL(
-                        itemId: $0, imageType: .primary,
-                        maxWidth: 300, tag: collection.primaryImageTagValue
-                    )
+                    appState.imageBuilder.posterURL(itemId: $0, tag: collection.primaryImageTagValue)
                 },
                 subtitle: collection.childCount.map { loc.collectionCount($0) },
                 zoomSource: zoom
@@ -2088,7 +2129,7 @@ struct HomeScreen: View {
         } label: {
             PosterCard(
                 title: item.name ?? "",
-                imageURL: item.id.map { appState.imageBuilder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) },
+                imageURL: item.id.map { appState.imageBuilder.posterURL(itemId: $0, tag: item.primaryImageTagValue) },
                 subtitle: subtitle,
                 status: status,
                 zoomSource: zoom
