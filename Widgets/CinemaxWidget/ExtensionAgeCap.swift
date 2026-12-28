@@ -28,6 +28,14 @@ enum ExtensionAgeCap {
         enum CodingKeys: String, CodingKey { case items = "Items" }
     }
 
+    /// How many titles to ask for when `shown` are drawn. The cap filters AFTER
+    /// the server has cut its list: asking for exactly what is shown, three
+    /// titles it hides at the head left the widget empty. Without a cap nothing
+    /// is dropped, so nothing more is asked for.
+    static func queryLimit(shown: Int, maxAge: Int) -> Int {
+        maxAge > 0 ? shown + 20 : shown
+    }
+
     /// `lists` without what the cap hides; a `nil` list (a failed query) stays
     /// `nil`. ONE request for the series of every list, and none without a cap
     /// or without an episode. It fails CLOSED: an episode whose series the

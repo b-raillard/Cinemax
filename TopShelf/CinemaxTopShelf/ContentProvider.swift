@@ -314,9 +314,14 @@ final class ContentProvider: TVTopShelfContentProvider {
         items.filter { ContentRatingClassifier.passes(rating: $0.officialRating, maxAge: session.maxContentAge ?? 0) }
     }
 
+    /// More than the shelf shows when a cap will drop some (`ExtensionAgeCap`).
+    private static func queryLimit(_ shown: Int, _ session: Session) -> Int {
+        ExtensionAgeCap.queryLimit(shown: shown, maxAge: session.maxContentAge ?? 0)
+    }
+
     private static func fetchInProgress(session: Session) async -> [Item]? {
         await get("/UserItems/Resume", [
-            "limit": String(TopShelfCarousel.limit), "mediaTypes": "Video", "fields": TopShelfCarousel.fields
+            "limit": String(queryLimit(TopShelfCarousel.limit, session)), "mediaTypes": "Video", "fields": TopShelfCarousel.fields
         ], session: session)
         .flatMap { try? JSONDecoder().decode(ItemsResponse.self, from: $0) }
         .map { passingCap($0.items, session) }
@@ -329,7 +334,7 @@ final class ContentProvider: TVTopShelfContentProvider {
     private static func fetchNextUp(session: Session) async -> [Item]? {
         await TopShelfCarousel.refined(budget: secondaryBudget, refinement: .seconds(2)) {
             await get("/Shows/NextUp", [
-                "limit": String(TopShelfCarousel.limit), "fields": TopShelfCarousel.fields
+                "limit": String(queryLimit(TopShelfCarousel.limit, session)), "fields": TopShelfCarousel.fields
             ], session: session)
             .flatMap { try? JSONDecoder().decode(ItemsResponse.self, from: $0) }
             .map { passingCap($0.items, session) }
@@ -337,7 +342,7 @@ final class ContentProvider: TVTopShelfContentProvider {
             await ExtensionNextUp.corrected(
                 server,
                 fields: TopShelfCarousel.fields,
-                limit: TopShelfCarousel.limit,
+                limit: queryLimit(TopShelfCarousel.limit, session),
                 maxSeries: 5,
                 passingCap: { passingCap($0, session) },
                 fetch: { await get($0, $1, session: session) }
@@ -353,7 +358,7 @@ final class ContentProvider: TVTopShelfContentProvider {
         @Sendable func latest(_ query: [String: String], limit: Int) async -> [Item]? {
             // `/Items/Latest` answers with a bare array, not the envelope.
             await get("/Items/Latest", query.merging([
-                "limit": String(limit), "fields": TopShelfCarousel.fields
+                "limit": String(queryLimit(limit, session)), "fields": TopShelfCarousel.fields
             ]) { $1 }, session: session)
             .flatMap { try? JSONDecoder().decode([Item].self, from: $0) }
             .map { passingCap($0, session) }

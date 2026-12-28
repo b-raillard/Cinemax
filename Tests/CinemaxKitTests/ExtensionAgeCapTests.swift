@@ -86,4 +86,13 @@ struct ExtensionAgeCapTests {
         #expect(result == [["e", "film"], nil])
         #expect(server.requests.isEmpty)
     }
+
+    /// Three titles asked, the three hidden by the cap: an empty widget, with
+    /// a fourth that passed right behind.
+    @Test("With a cap more titles are asked for than shown; without one, exactly those shown")
+    func queryLimit() {
+        #expect(ExtensionAgeCap.queryLimit(shown: 3, maxAge: 0) == 3)
+        #expect(ExtensionAgeCap.queryLimit(shown: 3, maxAge: 10) == 23)
+        #expect(ExtensionAgeCap.queryLimit(shown: 7, maxAge: 18) == 27)
+    }
 }

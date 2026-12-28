@@ -150,8 +150,11 @@ struct PosterRailProvider: TimelineProvider {
     private static func loadRecentlyAdded(session: JellyfinLite.Session, maxPosters: Int) async -> [JellyfinLite.ResumeItem]? {
         let showsCap = max(1, maxPosters / 3)
         // Concurrently, like the app's Home row (audit P6).
-        async let newTitlesFetch = JellyfinLite.fetchRecentlyAdded(session: session, limit: maxPosters)
-        async let showsFetch = JellyfinLite.fetchSeriesWithRecentEpisodes(session: session, limit: showsCap)
+        let maxAge = session.maxContentAge ?? 0
+        async let newTitlesFetch = JellyfinLite.fetchRecentlyAdded(
+            session: session, limit: ExtensionAgeCap.queryLimit(shown: maxPosters, maxAge: maxAge))
+        async let showsFetch = JellyfinLite.fetchSeriesWithRecentEpisodes(
+            session: session, limit: ExtensionAgeCap.queryLimit(shown: showsCap, maxAge: maxAge))
         let (newTitles, showsWithNewEpisodes) = await (newTitlesFetch, showsFetch)
         if newTitles == nil && showsWithNewEpisodes == nil { return nil }
 
@@ -172,14 +175,15 @@ struct PosterRailProvider: TimelineProvider {
         // « At home, the LAN first »: resolved once per timeline; every fetch
         // below (posters included) derives from `session.serverURL`.
         let session = await JellyfinLite.dialing(stored)
+        let limit = ExtensionAgeCap.queryLimit(shown: maxPosters, maxAge: session.maxContentAge ?? 0)
         let fetched: [JellyfinLite.ResumeItem]?
         switch kind {
         case .continueWatching:
-            fetched = await JellyfinLite.fetchResumeItems(session: session, limit: maxPosters)
+            fetched = await JellyfinLite.fetchResumeItems(session: session, limit: limit)
         case .favorites:
-            fetched = await JellyfinLite.fetchFavorites(session: session, limit: maxPosters)
+            fetched = await JellyfinLite.fetchFavorites(session: session, limit: limit)
         case .nextUp:
-            fetched = await JellyfinLite.fetchNextUp(session: session, limit: maxPosters)
+            fetched = await JellyfinLite.fetchNextUp(session: session, limit: limit)
         case .recentlyAdded:
             fetched = await loadRecentlyAdded(session: session, maxPosters: maxPosters)
         }
@@ -187,7 +191,7 @@ struct PosterRailProvider: TimelineProvider {
             return PosterRailEntry(date: .now, kind: kind, posters: [], state: .unreachable)
         }
         var posters: [PosterRailEntry.Poster] = []
-        for item in items {
+        for item in items.prefix(maxPosters) {
             let data = await JellyfinLite.fetchImage(
                 JellyfinLite.posterURL(session: session, itemId: item.posterItemId, maxWidth: 300),
                 session: session
@@ -337,22 +341,23 @@ struct PosterRailWidgetView: View {
     private func posterCell(_ poster: PosterRailEntry.Poster) -> some View {
         Link(destination: URL(string: "cinemax://item/\(poster.id)") ?? URL(fileURLWithPath: "/")) {
             VStack(spacing: 3) {
-                Group {
-                    if let data = poster.imageData, let image = UIImage(data: data) {
-                        Image(uiImage: image)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                    } else {
-                        ZStack {
-                            Color.white.opacity(0.08)
+                // The 2:3 frame is the layout, the picture only fills it: a
+                // title whose Primary image is 16:9 sized its own cell and
+                // pushed the others, header included, out of the widget.
+                Color.white.opacity(0.08)
+                    .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                    .overlay {
+                        if let data = poster.imageData, let image = UIImage(data: data) {
+                            Image(uiImage: image)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                        } else {
                             Image(systemName: "film")
                                 .foregroundStyle(.secondary)
                         }
                     }
-                }
-                .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .frame(maxWidth: .infinity)
 
                 Text(poster.subtitle.map { "\(poster.title) · \($0)" } ?? poster.title)
                     .font(.system(size: 8, weight: .medium))
