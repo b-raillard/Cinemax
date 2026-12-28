@@ -116,19 +116,23 @@ struct ProUpsellSheet: View {
 /// themselves — a context menu, a lazy grid, no scene at all. The stores are
 /// re-injected, as every presenter of this sheet does.
 struct ProUpsellPresentation: ViewModifier {
-    @Binding var feature: ProFeatureID?
+    let access: ProFeatureAccess
     let entitlements: EntitlementStore
     let earlyAdopter: EarlyAdopterService
     let proStore: ProStore
     let loc: LocalizationManager
     let themeManager: ThemeManager
     let toasts: ToastCenter
+    /// `.modal`: hosted inside the deep-link fiche (`MainTabView`), which
+    /// then presents instead of the root — see `PresentationHost`.
+    var host: PresentationHost = .root
 
     func body(content: Content) -> some View {
+        let feature = Binding(get: { access.upsell(for: host) }, set: { access.upsell = $0 })
         #if os(tvOS)
-        content.fullScreenCover(item: $feature) { sheet($0) }
+        content.fullScreenCover(item: feature) { sheet($0) }
         #else
-        content.sheet(item: $feature) { sheet($0) }
+        content.sheet(item: feature) { sheet($0) }
         #endif
     }
 

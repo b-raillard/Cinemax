@@ -1039,6 +1039,29 @@ struct ModalPresentationHostTests {
         presenter.present(itemId: "item", title: "Film")
         #expect(presenter.request(for: .root)?.itemId == "item")
     }
+
+    /// A locked « Admin » tapped in a fiche opened by a link did nothing, and
+    /// the Pro sheet came up over Accueil once the fiche was closed.
+    @Test("the Pro sheet of a refused gate follows the same rule")
+    func proSheetHasOneHost() {
+        let access = ProFeatureAccess { .free }
+        access.admit(.shortcuts)
+        // An intent refused at a cold launch raises it before the tabs mount:
+        // their first « no modal » must not take it away.
+        access.modalChanged(isUp: false)
+        #expect(access.upsell(for: .root) == .shortcuts)
+
+        access.modalChanged(isUp: true)
+        #expect(access.upsell == nil)
+        access.admit(.administration)
+        #expect(access.upsell(for: .root) == nil)
+        #expect(access.upsell(for: .modal) == .administration)
+
+        access.modalChanged(isUp: false)
+        #expect(access.upsell == nil)
+        access.admit(.administration)
+        #expect(access.upsell(for: .root) == .administration)
+    }
 }
 
 @Suite("Seerr — missing episodes (pure)")

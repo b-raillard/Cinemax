@@ -20,6 +20,8 @@ struct MainTabView: View {
     @Environment(AddToPlaylistPresenter.self) private var playlists
     @Environment(SeerrRequestPresenter.self) private var seerrRequests
     @Environment(CardActionPresenter.self) private var cardActions
+    @Environment(ProFeatureAccess.self) private var proAccess
+    @Environment(ProStore.self) private var proStore
     @Environment(SeerrSession.self) private var seerr
     @Environment(ToastCenter.self) private var toasts
     @Environment(LiveTvStore.self) private var liveTv
@@ -89,7 +91,6 @@ struct MainTabView: View {
     @Environment(\.motionEffectsEnabled) private var motionEffects
     @Environment(AccountLockStore.self) private var accountLocks
     @Environment(ParentalLockController.self) private var parentalLock
-    @Environment(ProStore.self) private var proStore
 
     /// True only while the user is editing the menu on the Main Menu
     /// sub-page. Drives whether the bar snapshot keeps pace with the live
@@ -331,6 +332,7 @@ struct MainTabView: View {
             playlists.modalChanged(isUp: target != nil)
             seerrRequests.modalChanged(isUp: target != nil)
             cardActions.modalChanged(isUp: target != nil)
+            proAccess.modalChanged(isUp: target != nil)
         }
         #if os(tvOS)
         .onAppear {
@@ -402,8 +404,8 @@ struct MainTabView: View {
     /// environment is re-injected because the cover renders outside the tab
     /// content that carries it.
     ///
-    /// The playlist sheet, the Seerr request, the card menu's playback and
-    /// « Lire sur… » are hosted at the app's root, which cannot present over
+    /// The playlist sheet, the Seerr request, the card menu's playback,
+    /// « Lire sur… » and the Pro sheet are hosted at the app's root, which cannot present over
     /// this modal: on tvOS the root's dialog tore this fiche down and came up
     /// over Accueil. While the modal is up it hosts them itself
     /// (`host: .modal`) and the root stands down (`PresentationHost`, told
@@ -445,6 +447,9 @@ struct MainTabView: View {
         .modifier(RemotePlayPresentation(
             presenter: cardActions, appState: appState, themeManager: themeManager, loc: loc, toast: toasts,
             host: .modal))
+        .modifier(ProUpsellPresentation(
+            access: proAccess, entitlements: entitlements, earlyAdopter: earlyAdopter, proStore: proStore,
+            loc: loc, themeManager: themeManager, toasts: toasts, host: .modal))
         #if os(iOS)
         .modifier(CardPlaybackPresentation(
             presenter: cardActions, appState: appState, themeManager: themeManager, loc: loc, toast: toasts,

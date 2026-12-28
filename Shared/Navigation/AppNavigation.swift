@@ -1234,7 +1234,7 @@ struct AppNavigation: View {
         // on a Pro entry (« Lire sur… », the Administration row) or by a
         // Siri / Raccourcis run — hosted once here, like the two above.
         .modifier(ProUpsellPresentation(
-            feature: $proAccess.upsell,
+            access: proAccess,
             entitlements: entitlements,
             earlyAdopter: earlyAdopter,
             proStore: proStore,
