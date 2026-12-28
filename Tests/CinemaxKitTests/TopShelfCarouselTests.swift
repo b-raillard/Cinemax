@@ -223,5 +223,17 @@ struct TopShelfCarouselTests {
         #expect(late == nil)
         #expect(await Shelf.within(.seconds(60)) { 2 } == 2)
     }
+
+    @Test("A correction past the shared deadline leaves the list as the server gave it")
+    func lateRefinementKeepsTheAnswer() async {
+        let late = await Shelf.refined(budget: .milliseconds(50), refinement: .seconds(60)) { 1 } refine: { _ in
+            // Suspended until the deadline cancels it.
+            for await _ in AsyncStream<Int>(unfolding: { try? await Task.sleep(for: .seconds(60)); return nil }) {}
+            return Task.isCancelled ? nil : 2
+        }
+        #expect(late == 1)
+        #expect(await Shelf.refined(budget: .seconds(60), refinement: .seconds(60)) { 1 } refine: { $0 + 1 } == 2)
+        #expect(await Shelf.refined(budget: .seconds(60), refinement: .seconds(60)) { nil as Int? } refine: { $0 + 1 } == nil)
+    }
 }
 #endif

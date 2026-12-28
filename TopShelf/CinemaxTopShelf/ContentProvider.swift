@@ -96,7 +96,7 @@ final class ContentProvider: TVTopShelfContentProvider {
         let dialed = await dialing(session)
         logger.info("TopShelf ▸ route \(ExtensionServerRoute.routeClass(publicURL: session.serverURL, dialURL: dialed.serverURL), privacy: .public)")
         async let inProgressFetch = fetchInProgress(session: dialed)
-        async let nextUpFetch = TopShelfCarousel.within(secondaryBudget) { await fetchNextUp(session: dialed) }
+        async let nextUpFetch = fetchNextUp(session: dialed)
         async let recentlyAddedFetch = fetchRecentlyAdded(session: dialed)
         let answers = await [inProgressFetch, nextUpFetch, recentlyAddedFetch]
         // The titles' own ratings are checked; now their series' (one request,
@@ -324,14 +324,16 @@ final class ContentProvider: TVTopShelfContentProvider {
 
     /// The server's rail, then the app's own reading of it (`ExtensionNextUp`,
     /// shared with the widget) when that comes in time: it costs one request
-    /// per recently watched series, five at most here.
+    /// per recently watched series, five at most here. Late, the server's rail
+    /// stays.
     private static func fetchNextUp(session: Session) async -> [Item]? {
-        guard let server = await get("/Shows/NextUp", [
-            "limit": String(TopShelfCarousel.limit), "fields": TopShelfCarousel.fields
-        ], session: session)
-        .flatMap({ try? JSONDecoder().decode(ItemsResponse.self, from: $0) })
-        .map({ passingCap($0.items, session) }) else { return nil }
-        let corrected = await TopShelfCarousel.within(.seconds(2)) {
+        await TopShelfCarousel.refined(budget: secondaryBudget, refinement: .seconds(2)) {
+            await get("/Shows/NextUp", [
+                "limit": String(TopShelfCarousel.limit), "fields": TopShelfCarousel.fields
+            ], session: session)
+            .flatMap { try? JSONDecoder().decode(ItemsResponse.self, from: $0) }
+            .map { passingCap($0.items, session) }
+        } refine: { server in
             await ExtensionNextUp.corrected(
                 server,
                 fields: TopShelfCarousel.fields,
@@ -341,7 +343,6 @@ final class ContentProvider: TVTopShelfContentProvider {
                 fetch: { await get($0, $1, session: session) }
             )
         }
-        return corrected ?? server
     }
 
     /// New films and series, and the series that just received episodes — a

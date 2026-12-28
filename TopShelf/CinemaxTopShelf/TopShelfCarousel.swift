@@ -352,6 +352,22 @@ enum TopShelfCarousel {
         }
     }
 
+    /// `fetch`'s answer within `budget`, then `refine`'s reading of it within
+    /// `refinement` — or the time left of `budget` when that is shorter. A
+    /// refinement that comes too late, or not at all, leaves the answer as
+    /// fetched: it never costs it.
+    static func refined<Value: Sendable>(
+        budget: Duration, refinement: Duration,
+        fetch: @escaping @Sendable () async -> Value?,
+        refine: @escaping @Sendable (Value) async -> Value?
+    ) async -> Value? {
+        let start = ContinuousClock.now
+        guard let fetched = await within(budget, fetch) else { return nil }
+        let left = min(refinement, budget - start.duration(to: .now))
+        guard left > .zero else { return fetched }
+        return await within(left) { await refine(fetched) } ?? fetched
+    }
+
     private static func nonEmpty(_ text: String?) -> String? {
         guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         return trimmed
