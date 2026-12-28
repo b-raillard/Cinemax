@@ -968,6 +968,7 @@
 "settings.autoPlayNextEpisode" = "Auto-play Next Episode";
 "settings.autoSkipIntro" = "Auto-skip Intro";
 "settings.autoSkipCredits" = "Auto-skip Credits";
+"settings.autoSkipRecap" = "Auto-skip Recap";
 "settings.systemSettings" = "System Settings";
 "settings.version" = "Version %@";
 "settings.deviceName" = "Device Name";
@@ -1112,8 +1113,10 @@
 "player.pip" = "Picture in Picture";
 "player.skipIntro" = "Skip Intro";
 "player.skipCredits" = "Skip Credits";
+"player.skipRecap" = "Skip Recap";
 "player.autoSkipped.intro" = "Intro skipped";
 "player.autoSkipped.credits" = "Credits skipped";
+"player.autoSkipped.recap" = "Recap skipped";
 "player.speed" = "Speed";
 "player.tabletop.speed" = "Speed";
 "player.tabletop.pip" = "PiP";

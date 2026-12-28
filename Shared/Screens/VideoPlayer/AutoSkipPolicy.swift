@@ -10,7 +10,7 @@ import JellyfinAPI
 /// caller (`skippedSegmentKeys`, reset at each media open); this type only
 /// reads it.
 ///
-/// Both toggles are OPT-IN (default off, Settings → Playback): with them off
+/// The toggles are OPT-IN (default off, Settings → Playback): with them off
 /// every input maps to `.none` and the player behaves exactly as before.
 ///
 /// Three refusals are load-bearing:
@@ -19,8 +19,8 @@ import JellyfinAPI
 ///   playing.
 /// - **SyncPlay group**: the group owns the playhead; a local seek would go out
 ///   as a server Seek request and drag every participant.
-/// - **unknown segment type**: only intro / outro are ever fetched, anything
-///   else is left alone rather than guessed at.
+/// - **unknown segment type**: only intro / outro / recap are ever fetched,
+///   anything else is left alone rather than guessed at.
 ///
 /// An outro with autoplay armed hands off to the next episode immediately
 /// (`.handOffToNext`) instead of seeking to the end and waiting for the engine
@@ -59,8 +59,7 @@ nonisolated enum AutoSkipPolicy {
     ///   off, no next item, the countdown cancelled for this item).
     static func decide(
         segmentType: MediaSegmentType?,
-        autoSkipIntro: Bool,
-        autoSkipCredits: Bool,
+        autoSkip: AutoSkipPreferences,
         alreadySkipped: Bool,
         isPlaying: Bool,
         inSyncPlayGroup: Bool,
@@ -69,9 +68,11 @@ nonisolated enum AutoSkipPolicy {
         guard isPlaying, !inSyncPlayGroup, !alreadySkipped else { return .none }
         switch segmentType {
         case .intro:
-            return autoSkipIntro ? .seekToEnd : .none
+            return autoSkip.intro ? .seekToEnd : .none
+        case .recap:
+            return autoSkip.recap ? .seekToEnd : .none
         case .outro:
-            guard autoSkipCredits else { return .none }
+            guard autoSkip.credits else { return .none }
             guard let handOff,
                   NextUpCountdownPolicy.shouldShowCard(
                       secondsRemaining: handOff.secondsRemaining, isEpisode: handOff.isEpisode
@@ -83,7 +84,7 @@ nonisolated enum AutoSkipPolicy {
     }
 }
 
-/// The two toggles, read once per media open by the player.
+/// The three toggles, read once per media open by the player.
 ///
 /// Read through `object(forKey:)`, not `bool(forKey:)`: an absent key must
 /// resolve to the documented default, and `bool(forKey:)` reads absent as
@@ -93,13 +94,15 @@ nonisolated enum AutoSkipPolicy {
 nonisolated struct AutoSkipPreferences: Equatable {
     var intro: Bool
     var credits: Bool
+    var recap: Bool
 
-    static let off = AutoSkipPreferences(intro: false, credits: false)
+    static let off = Self(intro: false, credits: false, recap: false)
 
     static func current(defaults: UserDefaults = .standard) -> AutoSkipPreferences {
         AutoSkipPreferences(
             intro: defaults.object(forKey: SettingsKey.autoSkipIntro) as? Bool ?? SettingsKey.Default.autoSkipIntro,
-            credits: defaults.object(forKey: SettingsKey.autoSkipCredits) as? Bool ?? SettingsKey.Default.autoSkipCredits
+            credits: defaults.object(forKey: SettingsKey.autoSkipCredits) as? Bool ?? SettingsKey.Default.autoSkipCredits,
+            recap: defaults.object(forKey: SettingsKey.autoSkipRecap) as? Bool ?? SettingsKey.Default.autoSkipRecap
         )
     }
 }
@@ -136,15 +139,75 @@ nonisolated enum SkipSegmentPresentation: Equatable {
         var isLive: Bool
     }
 
+    /// A segment stops counting this long before its end.
+    private static let tail = 1.0
+    /// A recap shorter than this — a scrap left beside an intro — is dropped.
+    private static let minimumRecap = 5.0
+
+    private static func bounds(_ segment: MediaSegmentDto) -> (start: Double, end: Double) {
+        (Double(segment.startTicks ?? 0) / 10_000_000, Double(segment.endTicks ?? 0) / 10_000_000)
+    }
+
+    /// The segments the player works on, from the server's. A recap gives way
+    /// to an intro or credits it overlaps (it is cut around them), so skipping
+    /// one never lands inside the other; intros and credits are never touched.
+    static func timeline(_ segments: [MediaSegmentDto]) -> [MediaSegmentDto] {
+        let others = segments.filter { $0.type != .recap }.map(bounds).filter { $0.end > $0.start }
+        return segments.flatMap { segment -> [MediaSegmentDto] in
+            guard segment.type == .recap else { return [segment] }
+            let pieces = others.reduce([bounds(segment)]) { pieces, other in
+                pieces.flatMap { piece -> [(start: Double, end: Double)] in
+                    guard other.start < piece.end, other.end > piece.start else { return [piece] }
+                    return [(piece.start, other.start), (other.end, piece.end)]
+                }
+            }
+            return pieces.filter { $0.end - $0.start >= minimumRecap }.map { piece in
+                var cut = segment
+                cut.startTicks = Int((piece.start * 10_000_000).rounded())
+                cut.endTicks = Int((piece.end * 10_000_000).rounded())
+                return cut
+            }
+        }
+    }
+
     /// The first segment holding the playhead, with its end in seconds. A
-    /// segment stops counting 1 s before its end.
+    /// segment stops counting 1 s before its end — except where a recap and
+    /// another segment touch: that second belongs to the one that follows, or
+    /// the button would leave and come back between the two.
     static func activeSegment(in segments: [MediaSegmentDto], at time: Double) -> (segment: MediaSegmentDto, end: Double)? {
         for segment in segments {
-            let start = Double(segment.startTicks ?? 0) / 10_000_000
-            let end = Double(segment.endTicks ?? 0) / 10_000_000
-            if end > start, time >= start, time < end - 1 { return (segment, end) }
+            let (start, end) = bounds(segment)
+            if end > start, time >= start, time < end - tail { return (segment, end) }
+        }
+        for ending in segments {
+            let (start, end) = bounds(ending)
+            guard end > start, time >= max(start, end - tail) else { continue }
+            for next in segments where (ending.type == .recap) != (next.type == .recap) {
+                let (nextStart, nextEnd) = bounds(next)
+                if time < nextStart, nextStart >= end, nextStart - end < tail, nextEnd - tail > nextStart {
+                    return (next, nextEnd)
+                }
+            }
         }
         return nil
+    }
+
+    /// The button's words for a segment. A type nobody knows keeps the credits'.
+    static func buttonKey(for type: MediaSegmentType?) -> String {
+        switch type {
+        case .intro: return "player.skipIntro"
+        case .recap: return "player.skipRecap"
+        default: return "player.skipCredits"
+        }
+    }
+
+    /// What the player says once it has skipped a segment on its own.
+    static func skippedKey(for type: MediaSegmentType?) -> String {
+        switch type {
+        case .intro: return "player.autoSkipped.intro"
+        case .recap: return "player.autoSkipped.recap"
+        default: return "player.autoSkipped.credits"
+        }
     }
 
     static func decide(_ state: State) -> Self {
@@ -152,7 +215,7 @@ nonisolated enum SkipSegmentPresentation: Equatable {
         // a skipped segment never draws either.
         let action = AutoSkipPolicy.decide(
             segmentType: state.segmentType,
-            autoSkipIntro: state.autoSkip.intro, autoSkipCredits: state.autoSkip.credits,
+            autoSkip: state.autoSkip,
             alreadySkipped: state.alreadySkipped, isPlaying: state.isPlaying,
             inSyncPlayGroup: state.inSyncPlayGroup,
             handOff: state.canChain
@@ -182,7 +245,7 @@ nonisolated enum SkipSegmentPresentation: Equatable {
 
 // MARK: - Skip button presentation (spec 2026-11-14, `lecteur`)
 
-/// Why « Passer l'intro / le générique » is being shown or hidden.
+/// Why « Passer l'intro / le résumé / le générique » is being shown or hidden.
 enum SkipButtonChange: Sendable, CaseIterable {
     case setup, itemReset, invalidTime, autoSkipped, handedToNextUpCard
     case segmentEntered, segmentLeft, userSkipped

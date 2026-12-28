@@ -431,6 +431,7 @@ struct SettingsScreen: View {
     @AppStorage(SettingsKey.autoPlayNextEpisode) var autoPlayNextEpisode: Bool = SettingsKey.Default.autoPlayNextEpisode
     @AppStorage(SettingsKey.autoSkipIntro) var autoSkipIntro: Bool = SettingsKey.Default.autoSkipIntro
     @AppStorage(SettingsKey.autoSkipCredits) var autoSkipCredits: Bool = SettingsKey.Default.autoSkipCredits
+    @AppStorage(SettingsKey.autoSkipRecap) var autoSkipRecap: Bool = SettingsKey.Default.autoSkipRecap
     @AppStorage(SettingsKey.remoteControlEnabled) var remoteControlEnabled: Bool = SettingsKey.Default.remoteControlEnabled
     @AppStorage(SettingsKey.homeShowContinueWatching) var showContinueWatching: Bool = SettingsKey.Default.homeShowContinueWatching
     @AppStorage(SettingsKey.homeShowNextUp) var showNextUp: Bool = SettingsKey.Default.homeShowNextUp
@@ -528,10 +529,11 @@ struct SettingsScreen: View {
         [
             .init(id: "4k", icon: "4k.tv", label: loc.localized("settings.4kRendering"), value: $render4K),
             .init(id: "autoPlayNext", icon: "play.square.stack", label: loc.localized("settings.autoPlayNextEpisode"), value: $autoPlayNextEpisode),
-            // Both opt-in: the skip button stays the default, these make it
+            // All opt-in: the skip button stays the default, these make it
             // press itself (once per segment — see `AutoSkipPolicy`).
             .init(id: "autoSkipIntro", icon: "forward.frame", label: loc.localized("settings.autoSkipIntro"), value: $autoSkipIntro),
             .init(id: "autoSkipCredits", icon: "forward.end.alt", label: loc.localized("settings.autoSkipCredits"), value: $autoSkipCredits),
+            .init(id: "autoSkipRecap", icon: "arrow.uturn.forward", label: loc.localized("settings.autoSkipRecap"), value: $autoSkipRecap),
             // Both platforms: an iPhone is a legitimate (if rarer) target too,
             // and the opt-out has to exist wherever the capability is published.
             .init(id: "remoteControl", icon: "tv.badge.wifi", label: loc.localized("settings.playback.remoteControl"), value: $remoteControlEnabled)

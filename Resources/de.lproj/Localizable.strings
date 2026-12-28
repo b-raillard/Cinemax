@@ -968,6 +968,7 @@
 "settings.autoPlayNextEpisode" = "Nächste Folge automatisch abspielen";
 "settings.autoSkipIntro" = "Intro automatisch überspringen";
 "settings.autoSkipCredits" = "Abspann automatisch überspringen";
+"settings.autoSkipRecap" = "Rückblick automatisch überspringen";
 "settings.systemSettings" = "Systemeinstellungen";
 "settings.version" = "Version %@";
 "settings.deviceName" = "Gerätename";
@@ -1112,8 +1113,10 @@
 "player.pip" = "Bild-in-Bild";
 "player.skipIntro" = "Intro überspringen";
 "player.skipCredits" = "Abspann überspringen";
+"player.skipRecap" = "Rückblick überspringen";
 "player.autoSkipped.intro" = "Intro übersprungen";
 "player.autoSkipped.credits" = "Abspann übersprungen";
+"player.autoSkipped.recap" = "Rückblick übersprungen";
 "player.speed" = "Geschwindigkeit";
 "player.tabletop.speed" = "Tempo";
 "player.tabletop.pip" = "PiP";

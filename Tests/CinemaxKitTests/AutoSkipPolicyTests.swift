@@ -15,13 +15,13 @@ struct AutoSkipPolicyTests {
 
     private func decide(
         _ type: MediaSegmentType?,
-        intro: Bool = true, credits: Bool = true,
+        intro: Bool = true, credits: Bool = true, recap: Bool = true,
         alreadySkipped: Bool = false, isPlaying: Bool = true,
         inGroup: Bool = false, canHandOff: Bool = false,
         remaining: Double = 60, isEpisode: Bool = true
     ) -> AutoSkipPolicy.Action {
         AutoSkipPolicy.decide(
-            segmentType: type, autoSkipIntro: intro, autoSkipCredits: credits,
+            segmentType: type, autoSkip: .init(intro: intro, credits: credits, recap: recap),
             alreadySkipped: alreadySkipped, isPlaying: isPlaying,
             inSyncPlayGroup: inGroup,
             handOff: canHandOff ? .init(secondsRemaining: remaining, isEpisode: isEpisode) : nil
@@ -43,6 +43,27 @@ struct AutoSkipPolicyTests {
     func togglesAreIndependent() {
         #expect(decide(.outro, intro: true, credits: false) == .none)
         #expect(decide(.intro, intro: false, credits: true) == .none)
+    }
+
+    @Test("Résumé activé : saut à sa fin, avec son propre réglage")
+    func recapSeeks() {
+        #expect(decide(.recap, intro: false, credits: false) == .seekToEnd)
+        #expect(decide(.recap, recap: false) == .none)
+        #expect(decide(.intro, intro: false) == .none)
+        #expect(decide(.outro, credits: false) == .none)
+    }
+
+    @Test("Un résumé n'est jamais un générique : pas d'enchaînement, même près de la fin")
+    func recapNeverHandsOff() {
+        #expect(decide(.recap, canHandOff: true, remaining: 60) == .seekToEnd)
+        #expect(decide(.recap, canHandOff: true, remaining: 600, isEpisode: false) == .seekToEnd)
+    }
+
+    @Test("Résumé : déjà sauté, en pause ou en groupe, rien")
+    func recapRefusals() {
+        #expect(decide(.recap, alreadySkipped: true) == .none)
+        #expect(decide(.recap, isPlaying: false) == .none)
+        #expect(decide(.recap, inGroup: true) == .none)
     }
 
     @Test("Générique avec épisode suivant : enchaînement immédiat")
@@ -102,7 +123,8 @@ struct AutoSkipPolicyTests {
     @Test("Type inconnu ou absent : laissé tranquille")
     func unknownTypeIsSilent() {
         #expect(decide(nil) == .none)
-        #expect(decide(.recap) == .none)
+        #expect(decide(.preview) == .none)
+        #expect(decide(.commercial) == .none)
     }
 
     @Test("La clé d'identité distingue type et début")
@@ -119,7 +141,9 @@ struct AutoSkipPolicyTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(AutoSkipPreferences.current(defaults: defaults) == .off)
         defaults.set(true, forKey: SettingsKey.autoSkipIntro)
-        #expect(AutoSkipPreferences.current(defaults: defaults) == AutoSkipPreferences(intro: true, credits: false))
+        #expect(AutoSkipPreferences.current(defaults: defaults) == AutoSkipPreferences(intro: true, credits: false, recap: false))
+        defaults.set(true, forKey: SettingsKey.autoSkipRecap)
+        #expect(AutoSkipPreferences.current(defaults: defaults) == AutoSkipPreferences(intro: true, credits: false, recap: true))
     }
 }
 
@@ -144,7 +168,7 @@ struct SkipSegmentPresentationTests {
         ))
     }
 
-    private let both = AutoSkipPreferences(intro: true, credits: true)
+    private let both = AutoSkipPreferences(intro: true, credits: true, recap: false)
 
     @Test("a segment runs from its start to one second before its end")
     func window() {
@@ -188,7 +212,100 @@ struct SkipSegmentPresentationTests {
     func button() {
         #expect(decide(.intro) == .skipButton)
         #expect(decide(nil) == .skipButton)
-        #expect(decide(.recap, autoSkip: both) == .skipButton)
+        #expect(decide(.preview, autoSkip: both) == .skipButton)
+    }
+
+    @Test("a recap: its own button, never the next-up card")
+    func recap() {
+        #expect(decide(.recap) == .skipButton)
+        #expect(decide(.recap, remaining: 60) == .skipButton)
+        #expect(decide(.recap, remaining: 600, isEpisode: false) == .skipButton)
+        #expect(decide(.recap, opening: true) == .unchanged)
+        let on = AutoSkipPreferences(intro: false, credits: false, recap: true)
+        #expect(decide(.recap, autoSkip: on, remaining: 60) == .autoSkip(.seekToEnd))
+        #expect(decide(.recap, autoSkip: on, alreadySkipped: true) == .skipButton)
+    }
+
+    @Test("each type has its own words; an unknown one keeps the credits'")
+    func words() {
+        #expect(SkipSegmentPresentation.buttonKey(for: .intro) == "player.skipIntro")
+        #expect(SkipSegmentPresentation.buttonKey(for: .recap) == "player.skipRecap")
+        #expect(SkipSegmentPresentation.buttonKey(for: .outro) == "player.skipCredits")
+        #expect(SkipSegmentPresentation.buttonKey(for: nil) == "player.skipCredits")
+        #expect(SkipSegmentPresentation.skippedKey(for: .intro) == "player.autoSkipped.intro")
+        #expect(SkipSegmentPresentation.skippedKey(for: .recap) == "player.autoSkipped.recap")
+        #expect(SkipSegmentPresentation.skippedKey(for: .outro) == "player.autoSkipped.credits")
+    }
+
+    // MARK: A recap beside an intro
+
+    /// The type and end of what is active at `time`, as « intro→90 ».
+    private func active(_ segments: [MediaSegmentDto], _ time: Double) -> String? {
+        SkipSegmentPresentation.activeSegment(in: SkipSegmentPresentation.timeline(segments), at: time)
+            .map { "\($0.segment.type?.rawValue ?? "?")→\(Int($0.end))" }
+    }
+
+    @Test("recap glued to the intro: no second without a button between the two")
+    func gluedRecapThenIntro() {
+        let segments = [segment(.intro, 60, 90), segment(.recap, 0, 60)]
+        #expect(active(segments, 58.9) == "Recap→60")
+        // The recap's last second already belongs to the intro.
+        #expect(active(segments, 59) == "Intro→90")
+        #expect(active(segments, 59.99) == "Intro→90")
+        #expect(active(segments, 60) == "Intro→90")
+        #expect(active(segments, 89) == nil)
+    }
+
+    @Test("a gap under a second is glued too, a longer one is not")
+    func nearlyGlued() {
+        let near = [segment(.recap, 0, 60), segment(.intro, 60.8, 90)]
+        for time in [59, 60, 60.5, 60.8] { #expect(active(near, time) == "Intro→90", "\(time)") }
+        let far = [segment(.recap, 0, 60), segment(.intro, 65, 90)]
+        #expect(active(far, 59) == nil)
+        #expect(active(far, 62) == nil)
+        #expect(active(far, 65) == "Intro→90")
+    }
+
+    @Test("intro then recap, glued: the same the other way round")
+    func gluedIntroThenRecap() {
+        let segments = [segment(.intro, 0, 30), segment(.recap, 30, 75)]
+        #expect(active(segments, 28) == "Intro→30")
+        #expect(active(segments, 29.5) == "Recap→75")
+        #expect(active(segments, 30) == "Recap→75")
+    }
+
+    @Test("overlap: the recap gives way, so one skip never lands inside the other")
+    func overlap() {
+        let recapFirst = [segment(.recap, 0, 70), segment(.intro, 60, 90)]
+        #expect(active(recapFirst, 10) == "Recap→60")
+        #expect(active(recapFirst, 65) == "Intro→90")
+        let introFirst = [segment(.recap, 50, 120), segment(.intro, 0, 60)]
+        #expect(active(introFirst, 55) == "Intro→60")
+        #expect(active(introFirst, 60) == "Recap→120")
+    }
+
+    @Test("one inside the other: the intro and the credits stand as they always did")
+    func containment() {
+        #expect(active([segment(.recap, 5, 40), segment(.intro, 0, 60)], 20) == "Intro→60")
+        let around = [segment(.recap, 0, 120), segment(.intro, 30, 60)]
+        #expect(active(around, 10) == "Recap→30")
+        #expect(active(around, 40) == "Intro→60")
+        #expect(active(around, 70) == "Recap→120")
+        #expect(active([segment(.recap, 1000, 1400), segment(.outro, 1300, 1400)], 1350) == "Outro→1400")
+    }
+
+    @Test("a scrap of recap left by an overlap shows nothing")
+    func scraps() {
+        #expect(active([segment(.recap, 0, 64), segment(.intro, 0, 60)], 61) == nil)
+        #expect(active([segment(.recap, 0, 66), segment(.intro, 0, 60)], 61) == "Recap→66")
+    }
+
+    @Test("intro and credits alone: the timeline is what the server sent")
+    func untouchedWithoutRecap() {
+        let segments = [segment(.outro, 100, 200), segment(.intro, 50, 150), segment(.intro, 5, nil)]
+        #expect(SkipSegmentPresentation.timeline(segments) == segments)
+        // Glued or not, their last second still shows nothing.
+        #expect(active([segment(.intro, 0, 30), segment(.outro, 30, 60)], 29.5) == nil)
     }
 
     @Test("credits with a next item: the card inside the countdown window, the button outside it")

@@ -434,6 +434,7 @@
 "settings.autoPlayNextEpisode" = "Enchaîner les épisodes";
 "settings.autoSkipIntro" = "Passer l'intro automatiquement";
 "settings.autoSkipCredits" = "Passer le générique automatiquement";
+"settings.autoSkipRecap" = "Passer automatiquement les résumés";
 "settings.systemSettings" = "Réglages système";
 "settings.version" = "Version %@";
 "settings.deviceName" = "Nom de l'appareil";
@@ -578,8 +579,10 @@
 "player.pip" = "Image dans l'image";
 "player.skipIntro" = "Passer l'intro";
 "player.skipCredits" = "Passer le générique";
+"player.skipRecap" = "Passer le résumé";
 "player.autoSkipped.intro" = "Intro passée";
 "player.autoSkipped.credits" = "Générique passé";
+"player.autoSkipped.recap" = "Résumé passé";
 "player.speed" = "Vitesse";
 "player.tabletop.speed" = "Vitesse";
 "player.tabletop.pip" = "PiP";

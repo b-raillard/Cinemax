@@ -28,11 +28,12 @@ enum SettingsKey {
     /// The lock of the player's deck in table posture (iPhone Duo): `true` = the
     /// deck never hides by itself. Remembered from one video to the next.
     static let playerTabletopHUDLocked = "player.tabletopHUDLocked"
-    /// Opt-in: the player skips a detected intro / outro segment on its own,
+    /// Opt-in: the player skips a detected intro / outro / recap on its own,
     /// once per segment (`AutoSkipPolicy`). Off by default so the skip button
     /// stays the behaviour an untouched install gets.
     static let autoSkipIntro = "playback.autoSkipIntro"
     static let autoSkipCredits = "playback.autoSkipCredits"
+    static let autoSkipRecap = "playback.autoSkipRecap"
     static let sleepTimerDefaultMinutes = "sleepTimerDefaultMinutes"
     /// Whether this device advertises itself as a remote-control target, so
     /// another Jellyfin session can start playback here ("Lire sur…" from an
@@ -266,6 +267,7 @@ enum SettingsKey {
         static let autoPlayNextEpisode = true
         static let autoSkipIntro = false
         static let autoSkipCredits = false
+        static let autoSkipRecap = false
         static let sleepTimerDefaultMinutes = 0
         static let remoteControlEnabled = true
 

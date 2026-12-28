@@ -2354,9 +2354,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let client = apiClient
         let id = itemId
         segmentFetchTask = Task { [weak self] in
-            let fetched = (try? await client.getMediaSegments(itemId: id, includeSegmentTypes: [.intro, .outro])) ?? []
+            let fetched = (try? await client.getMediaSegments(itemId: id, includeSegmentTypes: [.intro, .outro, .recap])) ?? []
             guard !Task.isCancelled else { return }
-            self?.segments = fetched
+            self?.segments = SkipSegmentPresentation.timeline(fetched)
         }
     }
 
@@ -2411,7 +2411,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                     endedAtMs = nil
                 }
             case .seekToEnd:
-                showSkipHUD(loc.localized(segment.type == .intro ? "player.autoSkipped.intro" : "player.autoSkipped.credits"), duration: 1.6)
+                showSkipHUD(loc.localized(SkipSegmentPresentation.skippedKey(for: segment.type)), duration: 1.6)
                 userEngineSeek(ms: Int32(end * 1000), byUser: false)
                 refreshTimeUISoon()
             case .none:
@@ -2432,8 +2432,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             nextUpCard?.hide()
             if activeSegmentType != segment.type {
                 activeSegmentType = segment.type
-                let key = segment.type == .intro ? "player.skipIntro" : "player.skipCredits"
-                skipButton.configuration?.title = loc.localized(key)
+                skipButton.configuration?.title = loc.localized(SkipSegmentPresentation.buttonKey(for: segment.type))
                 setSkipButtonVisible(true, change: .segmentEntered)
                 #if os(tvOS)
                 setNeedsFocusUpdate()
@@ -2545,10 +2544,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // The segment under the playhead, never the first of its type: a media
         // can carry two credits, and the first one's end is behind the second.
         let active = SkipSegmentPresentation.activeSegment(in: segments, at: Double(currentMs) / 1000)
+        let named = activeSegmentType
         setSkipButtonVisible(false, change: .userSkipped)
         activeSegmentType = nil
-        // Pressed in the segment's last second: it ends by itself.
-        guard let active else { return }
+        // Pressed in the segment's last second: it ends by itself — and a
+        // « Passer le résumé » read a moment too late never skips the intro
+        // that follows (the next tick offers that one).
+        guard let active, active.segment.type == named else { return }
         userEngineSeek(ms: Int32(active.end * 1000))
         refreshTimeUISoon()
     }
