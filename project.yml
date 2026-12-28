@@ -257,6 +257,8 @@ targets:
       - path: Widgets/CinemaxWidget/ExtensionNextUp.swift
       - path: Widgets/CinemaxWidget/ExtensionAgeCap.swift
       - path: TopShelf/CinemaxTopShelf/TopShelfCarousel.swift
+      - path: TopShelf/CinemaxTopShelf/ShelfPicture.swift
+      - path: TopShelf/CinemaxTopShelf/ShelfPictureRenderer.swift
       # Same exclusion as the iOS target (per-area CLAUDE.md agent rules).
       - path: Shared
         excludes:

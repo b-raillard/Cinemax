@@ -1,5 +1,6 @@
 import TVServices
 import Foundation
+import os
 import OSLog
 import Security
 
@@ -11,8 +12,8 @@ private let logger = Logger(subsystem: "com.cinemax", category: "TopShelf")
 // access group (`ExtensionSessionBridge` in CinemaxKit — keep the service /
 // account / group / JSON shape in sync; the extension stays dependency-free),
 // then runs the queries; what is shown and said is `TopShelfCarousel`'s. Item
-// artwork is served straight off the Jellyfin image endpoints (the system
-// fetches the URLs itself), and both buttons of an item deep-link via
+// artwork is a page composed here with the title written on it (`ShelfPicture`),
+// or the Jellyfin image endpoint, which the system fetches itself; and both buttons of an item deep-link via
 // cinemax://item/{id}: there is no play link, on purpose (`Shared/Intents/CLAUDE.md`).
 /// Stable ObjC name: `NSExtensionPrincipalClass` resolution of Swift
 /// module-qualified names ("CinemaxTopShelf.ContentProvider") proved flaky
@@ -26,7 +27,7 @@ final class ContentProvider: TVTopShelfContentProvider {
         logger.info("TopShelf ▸ ContentProvider instantiated")
     }
 
-    private struct Session: Codable, Sendable {
+    private struct Session: Codable, Equatable, Sendable {
         let serverURL: URL
         let accessToken: String
         let userId: String
@@ -75,6 +76,7 @@ final class ContentProvider: TVTopShelfContentProvider {
     private static func run(handler: HandlerBox) async {
         logger.info("TopShelf ▸ loadTopShelfContent invoked")
         guard let session = readSession() else {
+            ShelfPictureFolder(appGroup: appGroup)?.removeAll()
             logger.error("TopShelf ▸ no session snapshot in the shared Keychain group (app not opened since install, or keychain-access-group not shared)")
             // No session snapshot visible from the extension. Either the app
             // hasn't been opened since install, or the shared
@@ -89,10 +91,11 @@ final class ContentProvider: TVTopShelfContentProvider {
             return
         }
         logger.info("TopShelf ▸ session ok host=\(session.serverURL.host() ?? "?", privacy: .public)")
-        // « At home, the LAN first » for the queries. The shelf IMAGES keep
-        // the public URL (`session`): the system fetches them from
-        // `setImageURL`, which no delegate reaches, so a self-signed LAN
-        // certificate would blank artwork the public address serves today.
+        // « At home, the LAN first » for the queries and for the pictures the
+        // composed pages are made from. An image the SYSTEM fetches keeps the
+        // public URL (`session`): no delegate reaches that fetch, so a
+        // self-signed LAN certificate would blank artwork the public address
+        // serves today.
         let dialed = await dialing(session)
         logger.info("TopShelf ▸ route \(ExtensionServerRoute.routeClass(publicURL: session.serverURL, dialURL: dialed.serverURL), privacy: .public)")
         async let inProgressFetch = fetchInProgress(session: dialed)
@@ -106,11 +109,11 @@ final class ContentProvider: TVTopShelfContentProvider {
         }
         let (inProgress, nextUp, recentlyAdded) = (shown[0], shown[1], shown[2])
         logger.info("TopShelf ▸ in progress \(count(inProgress), privacy: .public), next up \(count(nextUp), privacy: .public), recently added \(count(recentlyAdded), privacy: .public)")
-        deliver(
-            TopShelfCarousel.outcome(inProgress: inProgress, nextUp: nextUp, recentlyAdded: recentlyAdded),
-            session: session,
-            handler: handler
-        )
+        let outcome = TopShelfCarousel.outcome(inProgress: inProgress, nextUp: nextUp, recentlyAdded: recentlyAdded)
+        let pages = await ShelfPictureQueue.shared.run {
+            await composedPages(for: outcome, session: session, dialed: dialed)
+        }
+        deliver(outcome, pages: pages, session: session, handler: handler)
     }
 
     /// How long the shelf waits for « À suivre » and the recent additions: a
@@ -154,7 +157,9 @@ final class ContentProvider: TVTopShelfContentProvider {
 
     /// Synchronous tail: builds the (non-Sendable) shelf content and hands it
     /// to the framework callback in one region the isolation checker accepts.
-    private static func deliver(_ outcome: TopShelfCarousel.Outcome, session: Session, handler: HandlerBox) {
+    private static func deliver(
+        _ outcome: TopShelfCarousel.Outcome, pages: [String: URL], session: Session, handler: HandlerBox
+    ) {
         switch outcome {
         case .unreachable:
             // Session OK but the server didn't answer (network / auth / TLS).
@@ -167,7 +172,7 @@ final class ContentProvider: TVTopShelfContentProvider {
             // Genuinely nothing to show — the static image is correct.
             handler.call(nil)
         case .titles(let entries):
-            handler.call(makeContent(entries: entries, session: session))
+            handler.call(makeContent(entries: entries, pages: pages, session: session))
         }
     }
 
@@ -185,18 +190,24 @@ final class ContentProvider: TVTopShelfContentProvider {
         return TVTopShelfSectionedContent(sections: [section])
     }
 
-    private static func makeContent(entries: [TopShelfCarousel.Entry], session: Session) -> any TVTopShelfContent {
+    private static func makeContent(
+        entries: [TopShelfCarousel.Entry], pages: [String: URL], session: Session
+    ) -> any TVTopShelfContent {
         let items = entries.map { entry -> TVTopShelfCarouselItem in
             let item = entry.item
             let shelf = TVTopShelfCarouselItem(identifier: item.id)
+            // Not drawn by tvOS 27.2: VoiceOver's, and what `summary` repeats.
             shelf.contextTitle = TopShelfCarousel.contextTitle(entry, language)
             shelf.title = TopShelfCarousel.title(item)
-            shelf.summary = TopShelfCarousel.summary(item)
+            shelf.summary = TopShelfCarousel.summary(entry, language)
             shelf.genre = TopShelfCarousel.genre(item)
             shelf.duration = TopShelfCarousel.duration(item)
             shelf.creationDate = TopShelfCarousel.creationDate(item)
             shelf.mediaOptions = mediaOptions(TopShelfCarousel.quality(item))
-            if let artwork = TopShelfCarousel.artwork(for: item) {
+            if let page = pages[item.id] {
+                shelf.setImageURL(page, for: .screenScale1x)
+                shelf.setImageURL(page, for: .screenScale2x)
+            } else if let artwork = TopShelfCarousel.artwork(for: item) {
                 // `maxWidth` never enlarges: a 1920 px backdrop is served as it
                 // is to both scales (measured, 10.11).
                 for (traits, width) in [(TVTopShelfItem.ImageTraits.screenScale1x, 1920), (.screenScale2x, 3840)] {
@@ -210,6 +221,125 @@ final class ContentProvider: TVTopShelfContentProvider {
             return shelf
         }
         return TVTopShelfCarouselContent(style: .details, items: items)
+    }
+
+    // MARK: - Composed pages
+
+    private static let appGroup = "group.com.cinemax.shared"
+    /// What composing may add to the shelf's answer, downloads included.
+    private static let composingBudget: Duration = .seconds(3)
+
+    /// The pages with their title written on them, by item id. A title that is
+    /// late, fails or finds too little memory is simply missing: its page is
+    /// the server's own picture, and the next load tries again.
+    private static func composedPages(
+        for outcome: TopShelfCarousel.Outcome, session: Session, dialed: Session
+    ) async -> [String: URL] {
+        guard ShelfPicture.isEnabled, let folder = ShelfPictureFolder(appGroup: appGroup) else { return [:] }
+        let entries: [TopShelfCarousel.Entry]
+        switch outcome {
+        case .unreachable: return [:]
+        case .nothing: entries = []
+        case .titles(let titles): entries = titles
+        }
+        let wanted = entries.compactMap { entry in
+            ShelfPicture(entry, language).map {
+                Page(itemId: entry.item.id, name: $0.fileName(serverURL: session.serverURL, userId: session.userId), picture: $0)
+            }
+        }
+        folder.keepOnly(Set(wanted.map(\.name)))
+        let missing = wanted.filter { !folder.contains($0.name) }
+        if !missing.isEmpty { await compose(missing, in: folder, session: dialed) }
+        // The app empties the folder with the session; a page finished after
+        // that must not outlive it.
+        guard readSession() == session else {
+            folder.removeAll()
+            return [:]
+        }
+        let ready = wanted.filter { folder.contains($0.name) }
+        logger.info("TopShelf ▸ pages \(ready.count, privacy: .public) of \(entries.count, privacy: .public), \(wanted.count - missing.count, privacy: .public) reused")
+        return Dictionary(ready.map { ($0.itemId, folder.url($0.name)) }) { first, _ in first }
+    }
+
+    private struct Page: Sendable {
+        let itemId: String
+        let name: String
+        let picture: ShelfPicture
+    }
+
+    /// Downloads together, draws one at a time.
+    private static func compose(_ pages: [Page], in folder: ShelfPictureFolder, session: Session) async {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        guard folder.prepare(), folder.mayCompose(build: build) else {
+            logger.error("TopShelf ▸ pages not composed: no folder, or interrupted twice in this build")
+            return
+        }
+        folder.willCompose(build: build)
+        defer { folder.didCompose(build: build) }
+        let clock = ContinuousClock(), start = clock.now, deadline = start + composingBudget
+        await withTaskGroup(of: (Page, Downloads?).self) { group in
+            for page in pages {
+                group.addTask {
+                    (page, await TopShelfCarousel.within(composingBudget) { await download(page.picture, session: session) })
+                }
+            }
+            for await (page, downloads) in group {
+                guard let downloads, clock.now < deadline,
+                      ShelfPicture.allowsComposing(available: availableMemory, isLimited: isMemoryLimited) else { continue }
+                let content = ShelfPictureRenderer.Content(
+                    title: page.picture.title, context: page.picture.context, progress: page.picture.progress
+                )
+                _ = ShelfPictureRenderer.render(
+                    content, backdrop: downloads.backdrop.url, logo: downloads.logo?.url,
+                    scratch: folder.url("scratch"), output: folder.url(page.name)
+                )
+            }
+        }
+        logger.info("TopShelf ▸ composing took \(String(describing: start.duration(to: clock.now)), privacy: .public), memory left \(availableMemory / 1_048_576, privacy: .public) MB")
+    }
+
+    private static var availableMemory: Int { os_proc_available_memory() }
+
+    #if targetEnvironment(simulator)
+    private static let isMemoryLimited = false
+    #else
+    private static let isMemoryLimited = true
+    #endif
+
+    /// A downloaded picture, deleted with its last owner — a task given up on
+    /// included.
+    private final class Download: Sendable {
+        let url: URL
+        init(url: URL) { self.url = url }
+        deinit { try? FileManager.default.removeItem(at: url) }
+    }
+
+    private struct Downloads: Sendable {
+        let backdrop: Download
+        let logo: Download?
+    }
+
+    /// `nil` when either is missing: a page without the logo it should have
+    /// would be kept under that logo's name.
+    private static func download(_ picture: ShelfPicture, session: Session) async -> Downloads? {
+        async let backdrop = download(picture.backdrop, maxWidth: ShelfPictureRenderer.backdropWidth, session: session)
+        guard let source = picture.logo else { return await backdrop.map { Downloads(backdrop: $0, logo: nil) } }
+        async let logo = download(source, maxWidth: ShelfPictureRenderer.logoWidth, session: session)
+        guard let backdrop = await backdrop, let logo = await logo else { return nil }
+        return Downloads(backdrop: backdrop, logo: logo)
+    }
+
+    /// To a file, never into memory.
+    private static func download(_ source: ShelfPicture.Source, maxWidth: Int, session: Session) async -> Download? {
+        let artwork = TopShelfCarousel.Artwork(itemId: source.itemId, type: source.type)
+        guard let url = imageURL(session: session, artwork: artwork, maxWidth: maxWidth) else { return nil }
+        let pin = ExtensionServerTrust.pin(serverURL: session.serverURL, fingerprint: session.pinnedCertificateSHA256)
+        guard let (file, response) = try? await httpSession.download(
+            for: authenticated(url, session: session), delegate: ExtensionServerTrust { pin }
+        ) else { return nil }
+        let download = Download(url: file)
+        guard (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true else { return nil }
+        return download
     }
 
     private static func mediaOptions(_ quality: TopShelfCarousel.Quality) -> TVTopShelfCarouselItem.MediaOptions {
@@ -273,9 +403,9 @@ final class ContentProvider: TVTopShelfContentProvider {
         config.timeoutIntervalForRequest = 10
         config.waitsForConnectivity = false
         // No session delegate: each request carries its own
-        // `ExtensionServerTrust` (`send(_:session:)`). The shelf IMAGES are
-        // fetched by the system (`setImageURL`), which no delegate reaches: on
-        // such a server the shelf lists its items but its artwork stays blank.
+        // `ExtensionServerTrust` (`send(_:session:)`, `download`). A picture
+        // the SYSTEM fetches (`setImageURL`, a page not composed) reaches no
+        // delegate: on such a server that page stays blank.
         return URLSession(configuration: config)
     }()
 
@@ -288,6 +418,12 @@ final class ContentProvider: TVTopShelfContentProvider {
         return try await httpSession.data(for: request, delegate: ExtensionServerTrust { pin })
     }
 
+    private static func authenticated(_ url: URL, session: Session) -> URLRequest {
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue("MediaBrowser Token=\(session.accessToken)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
     /// One authenticated GET; nil = it failed (network / auth). No `ApiKey`
     /// query item — auth rides the Authorization header, so the token never
     /// lands in a URL log or cache key.
@@ -297,9 +433,7 @@ final class ContentProvider: TVTopShelfContentProvider {
         comps.queryItems = [URLQueryItem(name: "userId", value: session.userId)]
             + query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let url = comps.url else { return nil }
-        var request = URLRequest(url: url, timeoutInterval: 10)
-        request.setValue("MediaBrowser Token=\(session.accessToken)", forHTTPHeaderField: "Authorization")
-        guard let (data, resp) = try? await send(request, session: session),
+        guard let (data, resp) = try? await send(authenticated(url, session: session), session: session),
               (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true else { return nil }
         return data
     }
@@ -380,8 +514,8 @@ final class ContentProvider: TVTopShelfContentProvider {
     /// put a non-expiring token in PineBoard's cache and in every reverse-proxy
     /// access log on each shelf refresh (audit 2026-09-22, S5).
     ///
-    /// Built on the PUBLIC URL even at home (`run` passes the undialled
-    /// session): no delegate reaches the system's fetch, so a self-signed LAN
+    /// For the system, built on the PUBLIC URL even at home (`makeContent` gets
+    /// the undialled session): no delegate reaches the system's fetch, so a self-signed LAN
     /// certificate would blank artwork the public address serves.
     private static func imageURL(session: Session, artwork: TopShelfCarousel.Artwork, maxWidth: Int) -> URL? {
         guard var comps = URLComponents(url: session.serverURL, resolvingAgainstBaseURL: false) else { return nil }

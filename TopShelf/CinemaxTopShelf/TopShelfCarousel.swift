@@ -41,6 +41,9 @@ enum TopShelfCarousel {
         let parentBackdropItemId: String?
         let parentBackdropImageTags: [String]?
         let parentThumbItemId: String?
+        let parentThumbImageTag: String?
+        let parentLogoItemId: String?
+        let parentLogoImageTag: String?
         let seriesPrimaryImageTag: String?
 
         enum CodingKeys: String, CodingKey {
@@ -51,7 +54,8 @@ enum TopShelfCarousel {
             case userData = "UserData", mediaSources = "MediaSources"
             case imageTags = "ImageTags", backdropImageTags = "BackdropImageTags"
             case parentBackdropItemId = "ParentBackdropItemId", parentBackdropImageTags = "ParentBackdropImageTags"
-            case parentThumbItemId = "ParentThumbItemId", seriesPrimaryImageTag = "SeriesPrimaryImageTag"
+            case parentThumbItemId = "ParentThumbItemId", parentThumbImageTag = "ParentThumbImageTag"
+            case parentLogoItemId = "ParentLogoItemId", parentLogoImageTag = "ParentLogoImageTag", seriesPrimaryImageTag = "SeriesPrimaryImageTag"
         }
 
         /// An episode and its series are one work: the shelf shows it once.
@@ -190,26 +194,31 @@ enum TopShelfCarousel {
         )
     }
 
-    /// An episode goes by its series; which episode it is opens the summary.
+    /// An episode goes by its series; the summary says which episode it is.
     static func title(_ item: Item) -> String {
         nonEmpty(item.seriesName) ?? nonEmpty(item.name) ?? ""
     }
 
-    static func summary(_ item: Item) -> String? {
-        let lines = [episodeLine(item), nonEmpty(item.overview)].compactMap { $0 }
-        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    /// The only text tvOS draws (27.2: neither `title` nor `contextTitle` is),
+    /// about four lines: the title, why it is here and which episode, then what
+    /// is left for the synopsis — on one run, a line break would cost a line.
+    static func summary(_ entry: Entry, _ language: Language) -> String {
+        let why = [contextTitle(entry, language), episodeLine(entry.item)].compactMap { $0 }.joined(separator: " · ")
+        let synopsis = entry.item.overview?.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return [nonEmpty(title(entry.item)), why, nonEmpty(synopsis)].compactMap { $0 }.joined(separator: "\n")
     }
 
     /// « S1:E2 · Deux hommes morts », or whichever half the server knows.
     static func episodeLine(_ item: Item) -> String? {
         guard nonEmpty(item.seriesName) != nil else { return nil }
-        let code: String? = if let season = item.parentIndexNumber, let episode = item.indexNumber {
-            "S\(season):E\(episode)"
-        } else {
-            nil
-        }
-        let parts = [code, nonEmpty(item.name)].compactMap { $0 }
+        let parts = [episodeCode(item), nonEmpty(item.name)].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static func episodeCode(_ item: Item) -> String? {
+        guard nonEmpty(item.seriesName) != nil,
+              let season = item.parentIndexNumber, let episode = item.indexNumber else { return nil }
+        return "S\(season):E\(episode)"
     }
 
     static func genre(_ item: Item) -> String? {
