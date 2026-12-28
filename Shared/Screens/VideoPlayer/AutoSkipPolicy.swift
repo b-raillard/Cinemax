@@ -127,6 +127,10 @@ nonisolated enum SkipSegmentPresentation: Equatable {
         /// inside the segment may be the echo of a target the engine has not
         /// reached yet.
         var isPlaying: Bool
+        /// The resume seek has not left yet: the playhead near 0 is not where
+        /// the viewer is, and skipping the recap there would spend the skip —
+        /// and send a seek of its own — ahead of the resume.
+        var startSeekPending: Bool
         var inSyncPlayGroup: Bool
         /// Auto-play is on, there is a next item and its countdown was not
         /// cancelled for this one.
@@ -216,7 +220,7 @@ nonisolated enum SkipSegmentPresentation: Equatable {
         let action = AutoSkipPolicy.decide(
             segmentType: state.segmentType,
             autoSkip: state.autoSkip,
-            alreadySkipped: state.alreadySkipped, isPlaying: state.isPlaying,
+            alreadySkipped: state.alreadySkipped, isPlaying: state.isPlaying && !state.startSeekPending,
             inSyncPlayGroup: state.inSyncPlayGroup,
             handOff: state.canChain
                 ? .init(secondsRemaining: state.secondsRemaining, isEpisode: state.isEpisode) : nil

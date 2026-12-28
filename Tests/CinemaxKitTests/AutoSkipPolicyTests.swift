@@ -158,17 +158,26 @@ struct SkipSegmentPresentationTests {
 
     private func decide(
         _ type: MediaSegmentType?, autoSkip: AutoSkipPreferences = .off, alreadySkipped: Bool = false,
-        isPlaying: Bool = true, inGroup: Bool = false, canChain: Bool = true, remaining: Double = 60,
-        isEpisode: Bool = true, opening: Bool = false, isLive: Bool = false
+        isPlaying: Bool = true, resuming: Bool = false, inGroup: Bool = false, canChain: Bool = true,
+        remaining: Double = 60, isEpisode: Bool = true, opening: Bool = false, isLive: Bool = false
     ) -> SkipSegmentPresentation {
         SkipSegmentPresentation.decide(.init(
             segmentType: type, autoSkip: autoSkip, alreadySkipped: alreadySkipped, isPlaying: isPlaying,
-            inSyncPlayGroup: inGroup, canChain: canChain, secondsRemaining: remaining, isEpisode: isEpisode,
+            startSeekPending: resuming, inSyncPlayGroup: inGroup, canChain: canChain, secondsRemaining: remaining, isEpisode: isEpisode,
             openingOnScreen: opening, isLive: isLive
         ))
     }
 
     private let both = AutoSkipPreferences(intro: true, credits: true, recap: false)
+
+    @Test("nothing is skipped by itself before the resume seek has left")
+    func resumeSeekPending() {
+        let all = AutoSkipPreferences(intro: true, credits: true, recap: true)
+        for type in [MediaSegmentType.recap, .intro, .outro] {
+            if case .autoSkip = decide(type, autoSkip: all, resuming: true) { Issue.record("\(type) skipped") }
+            guard case .autoSkip = decide(type, autoSkip: all) else { Issue.record("\(type) not skipped"); continue }
+        }
+    }
 
     @Test("a segment runs from its start to one second before its end")
     func window() {

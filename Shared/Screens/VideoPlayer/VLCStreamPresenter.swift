@@ -2382,6 +2382,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             autoSkip: autoSkip,
             alreadySkipped: autoSkippedSegmentKeys.contains(key),
             isPlaying: enginePlaying && !seeks.isSettling,
+            startSeekPending: startSeekPending,
             inSyncPlayGroup: syncPlay.isInGroup,
             canChain: autoPlayNext && nextEpisode != nil && episodeNavigator != nil && !nextUpCancelledForThisItem,
             secondsRemaining: secondsRemaining,
