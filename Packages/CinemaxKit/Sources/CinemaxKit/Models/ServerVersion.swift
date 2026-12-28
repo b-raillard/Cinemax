@@ -106,6 +106,11 @@ public extension ServerVersion {
     /// switch we can't promise does anything").
     static let upnpPortForwarding = ServerVersion(12, 0, 0)
 
+    /// First server whose web client has a `#/quickconnect` page that reads
+    /// `?code=` and returns to it after a sign-in (jellyfin-web v10.9.0). 10.8
+    /// has another address and ignores the code, so no link is offered there.
+    static let quickConnectWebPage = ServerVersion(10, 9)
+
     /// Whether this server is at least `required`. Reads better at call sites
     /// than a bare `>=` against a constant whose meaning isn't obvious.
     func supports(_ required: ServerVersion) -> Bool { self >= required }

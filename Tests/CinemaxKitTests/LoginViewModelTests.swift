@@ -1,3 +1,4 @@
+import CoreImage
 import Testing
 import Foundation
 import CinemaxKit
@@ -162,4 +163,141 @@ struct LoginViewModelTests {
         // Loop actually stopped — not just "no error surfaced".
         #expect(api.quickConnectPollCount <= pollsAtCancel + 1)
     }
+
+    // MARK: - Quick Connect web page (the Apple TV's QR code)
+
+    private func quickConnectApp(_ api: MockAPIClient, version: ServerVersion? = ServerVersion(12, 4)) -> AppState {
+        api.learnedVersion = version
+        let app = makeAppState(api: api)
+        app.serverURL = URL(string: "https://media.example.com/jellyfin")!
+        app.accessToken = "tok"
+        return app
+    }
+
+    @Test("The page follows the code on screen and goes with it", .timeLimit(.minutes(1)))
+    func quickConnectPageFollowsTheCode() async {
+        let api = MockAPIClient()
+        api.quickConnectAuthorizedHandler = { _ in false }
+        let vm = LoginViewModel()
+        vm.quickConnectPollInterval = .milliseconds(1)
+        #expect(vm.quickConnectPageURL == nil)
+
+        vm.startQuickConnect(using: quickConnectApp(api), loc: LocalizationManager())
+        await eventually { vm.quickConnectCode != nil }
+        #expect(vm.quickConnectPageURL?.absoluteString
+            == "https://media.example.com/jellyfin/web/#/quickconnect?code=123456")
+        // A new code on screen is a new page.
+        vm.quickConnectCode = "654321"
+        #expect(vm.quickConnectPageURL?.absoluteString.hasSuffix("?code=654321") == true)
+
+        vm.cancelQuickConnect()
+        #expect(vm.quickConnectPageURL == nil)
+    }
+
+    /// An expired code answers an error to every poll: same end.
+    @Test("A failed flow keeps its digits but offers no page")
+    func quickConnectPageGoesWithAFailure() async {
+        let api = MockAPIClient()
+        api.quickConnectAuthorizedHandler = { _ in throw MockError.genericFailure }
+        let vm = LoginViewModel()
+        vm.quickConnectPollInterval = .milliseconds(1)
+        vm.startQuickConnect(using: quickConnectApp(api), loc: LocalizationManager())
+        await eventually { vm.quickConnectError != nil }
+        #expect(vm.quickConnectCode == "123456")
+        #expect(vm.quickConnectPageURL == nil)
+    }
+
+    @Test("A server too old, or of unknown version, offers no page")
+    func quickConnectPageNeedsAKnownVersion() async {
+        for version in [nil, ServerVersion(10, 8, 13)] {
+            let api = MockAPIClient()
+            api.quickConnectAuthorizedHandler = { _ in false }
+            let vm = LoginViewModel()
+            vm.startQuickConnect(using: quickConnectApp(api, version: version), loc: LocalizationManager())
+            await eventually { vm.quickConnectCode != nil }
+            #expect(vm.quickConnectCode != nil)
+            #expect(vm.quickConnectPageURL == nil)
+            vm.cancelQuickConnect()
+        }
+    }
+}
+
+@Suite("Quick Connect web page")
+struct QuickConnectWebPageTests {
+    private func page(_ server: String, code: String = "123456", version: ServerVersion? = ServerVersion(10, 11)) throws -> String? {
+        QuickConnectWebPage.url(code: code, serverURL: try #require(URL(string: server)), version: version)?.absoluteString
+    }
+
+    @Test(arguments: [
+        ("https://media.example.com", "https://media.example.com/web/"),
+        ("https://media.example.com/", "https://media.example.com/web/"),
+        ("https://media.example.com/jellyfin", "https://media.example.com/jellyfin/web/"),
+        ("https://media.example.com/a/jellyfin/", "https://media.example.com/a/jellyfin/web/"),
+        ("https://media.example.com/mes%20films", "https://media.example.com/mes%20films/web/"),
+        ("http://192.168.1.10:8096", "http://192.168.1.10:8096/web/"),
+        ("http://nas.local:8096/jellyfin", "http://nas.local:8096/jellyfin/web/"),
+        ("http://[fd00::1]:8096", "http://[fd00::1]:8096/web/"),
+        ("https://[2001:db8::1]/jellyfin", "https://[2001:db8::1]/jellyfin/web/")
+    ])
+    func theServersOwnAddressIsKept(server: String, expected: String) throws {
+        #expect(try page(server) == expected + "#/quickconnect?code=123456")
+    }
+
+    @Test func theCodeIsEscaped() throws {
+        #expect(try page("https://h.example", code: "1 2&a=b#c+é")
+            == "https://h.example/web/#/quickconnect?code=1%202%26a%3Db%23c%2B%C3%A9")
+        #expect(try page("https://h.example", code: "") == nil)
+    }
+
+    @Test func nothingElseOfTheAddressGoesIn() throws {
+        #expect(try page("https://alice:pw@h.example/jf?ApiKey=tok#x") == "https://h.example/jf/web/#/quickconnect?code=123456")
+    }
+
+    /// An address only the TV itself can dial.
+    @Test(arguments: ["http://localhost:8096", "http://LOCALHOST", "http://tv.localhost", "http://127.0.0.1:8096",
+                      "http://127.1.2.3", "http://[::1]:8096", "http://0.0.0.0:8096", "http://[fe80::1]:8096",
+                      "http://[fe80::1%25en0]:8096", "ftp://h.example"])
+    func noPhoneCouldOpenIt(server: String) throws {
+        #expect(try page(server) == nil)
+    }
+
+    @Test func onlyServersWhosePageReadsTheCode() throws {
+        #expect(try page("https://h.example", version: nil) == nil)
+        #expect(try page("https://h.example", version: ServerVersion(10, 8, 13)) == nil)
+        for version in [ServerVersion(10, 9), ServerVersion(10, 10, 7), ServerVersion(10, 11, 11), ServerVersion(12, 4)] {
+            #expect(try page("https://h.example", version: version) != nil)
+        }
+    }
+
+    // MARK: The code itself, read back
+
+    private func decoded(_ image: CGImage, scale: CGFloat = 1) -> [String] {
+        let ciImage = CIImage(cgImage: image).transformed(by: .init(scaleX: scale, y: scale))
+        let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: nil,
+                                  options: [CIDetectorAccuracy: CIDetectorAccuracyHigh])
+        return (detector?.features(in: ciImage) ?? []).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
+    }
+
+    @Test func itReadsBackAsThePageAlone() throws {
+        let payload = try #require(try page("https://media.example.com/jellyfin"))
+        let image = try #require(QRCodeImage.make(payload, pixelsPerModule: 24))
+        #expect(decoded(image) == ["https://media.example.com/jellyfin/web/#/quickconnect?code=123456"])
+        #expect(decoded(image, scale: 1.0 / 3) == [payload])
+    }
+
+    #if os(tvOS)
+    /// A long address has more modules: they shrink by whole points, the code
+    /// stays within its side and still reads.
+    @MainActor @Test func aLongAddressStaysOnScreen() throws {
+        let long = "https://" + String(repeating: "tres-long-", count: 12) + "nom.example.com:8920/media/jellyfin"
+        for server in ["http://192.168.1.10:8096", long] {
+            let payload = try #require(try page(server))
+            let image = try #require(QRCodeView.draw(payload))
+            #expect(image.width <= QRCodeView.maxSide * 2)
+            let modules = try #require(QRCodeImage.modules(payload)).count + 2 * QRCodeImage.quietZone
+            #expect(image.width % (modules * 2) == 0)
+            #expect(decoded(image) == [payload])
+        }
+    }
+    #endif
 }
