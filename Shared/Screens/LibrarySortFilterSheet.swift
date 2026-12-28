@@ -136,6 +136,11 @@ struct LibrarySortFilterSheet: View {
                 }
                 .padding(.horizontal, sheetHorizontalPadding)
                 .padding(.vertical, CinemaSpacing.spacing5)
+                // Full width as one focus section: both buttons sit at the
+                // left, and Down from a genre chip further right found
+                // nothing below it (recette 2026-12-28).
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .focusSection()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .glassPanel(cornerRadius: 0)

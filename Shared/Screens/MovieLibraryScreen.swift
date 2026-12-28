@@ -522,6 +522,11 @@ struct MediaLibraryScreen: View {
                     } else if viewModel.filteredLoader.items.isEmpty {
                         filteredEmptyState
                     } else {
+                            #if os(tvOS)
+                            // As the grid below: « Effacer les filtres » is
+                            // centred, under neither pill.
+                            .focusSection()
+                            #endif
                         LazyVGrid(columns: filteredColumns, spacing: gridSpacing) {
                             ForEach(viewModel.filteredLoader.items, id: \.id) { item in
                                 #if os(iOS)
@@ -544,6 +549,15 @@ struct MediaLibraryScreen: View {
                         .padding(.horizontal, gridPadding)
                         .cardZoomScope(zoomNamespace, surface: "library.grid")
 
+                        #if os(tvOS)
+                        // Full width as one focus section: Down from the sort
+                        // and « Filtres » pills — at the RIGHT of the bar —
+                        // found nothing below them when a genre held one or
+                        // two titles, all at the left, and the grid could not
+                        // be reached at all (recette 2026-12-28).
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .focusSection()
+                        #endif
                         if viewModel.filteredLoader.isLoadingMore {
                             filteredPaginationFooter
                         }
