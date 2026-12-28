@@ -378,5 +378,8 @@ struct FavoritesSheet: View {
         NavigationStack {
             FavoritesScreen(isModal: true)
         }
+        #if os(tvOS)
+        .tvCoverColorScheme()
+        #endif
     }
 }

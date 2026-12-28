@@ -26,7 +26,7 @@ extension SettingsScreen {
                     if showsAppIconPage {
                         // Apparence → « Icône de l'app » (lot D, design B).
                         tvAppIconPage
-                            .tvBackAction { showsAppIconPage = false }
+                            .tvBackAction { closeAppIconPage() }
                     } else if let sub = selectedInterfaceSub {
                         // Three-level state: pop sub → hub.
                         //
@@ -36,10 +36,10 @@ extension SettingsScreen {
                         // a handler here would simply never run, and Menu would
                         // skip the sub-page: focus would go up into the tab bar.
                         tvInterfaceSubDetailView(for: sub)
-                            .tvBackAction { selectedInterfaceSub = nil }
+                            .tvBackAction { closeInterfaceSub() }
                     } else if let category = selectedCategory {
                         tvDetailView(for: category)
-                            .tvBackAction { selectedCategory = nil }
+                            .tvBackAction { closeCategory() }
                     } else {
                         tvLandingPage
                     }
@@ -142,6 +142,36 @@ extension SettingsScreen {
         } message: {
             Text(loc.localized("settings.logOutConfirm"))
         }
+    }
+
+    // MARK: Closing a page (Menu or its « ‹ » row)
+
+    /// Each closes the page AND gives the focus back to the row that opened
+    /// it (`SettingsReturnFocus`). In these three, never in an `onChange` of
+    /// the page: a page also closes by itself (another account, a route
+    /// elsewhere), and that must not move the focus.
+    func closeCategory() {
+        let closed = selectedCategory
+        selectedCategory = nil
+        returnFocus(to: closed.flatMap(SettingsReturnFocus.row(closing:)))
+    }
+
+    func closeInterfaceSub() {
+        let closed = selectedInterfaceSub
+        selectedInterfaceSub = nil
+        returnFocus(to: closed.map(SettingsReturnFocus.row(closing:)))
+    }
+
+    func closeAppIconPage() {
+        showsAppIconPage = false
+        returnFocus(to: SettingsReturnFocus.appIconRow)
+    }
+
+    /// Next turn: the row is drawn by then (Demandes' and the Live TV
+    /// sources' pattern).
+    private func returnFocus(to row: SettingsFocus?) {
+        guard let row else { return }
+        Task { @MainActor in focusedItem = row }
     }
 
     // MARK: tvOS Landing Page
@@ -467,7 +497,7 @@ extension SettingsScreen {
                         // walks its steps and ignores it mid-add.
                         settingsNav.liveTvSourcesBack()
                     } else {
-                        selectedCategory = nil
+                        closeCategory()
                     }
                 } label: {
                     HStack(spacing: CinemaSpacing.spacing2) {
@@ -913,7 +943,7 @@ extension SettingsScreen {
             VStack(alignment: .leading, spacing: CinemaSpacing.spacing5) {
                 let backFocused = focusedItem == .back
                 Button {
-                    selectedInterfaceSub = nil
+                    closeInterfaceSub()
                 } label: {
                     HStack(spacing: CinemaSpacing.spacing2) {
                         Image(systemName: "chevron.left")

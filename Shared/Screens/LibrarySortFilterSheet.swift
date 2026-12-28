@@ -11,13 +11,7 @@ struct LibrarySortFilterSheet: View {
     var availableGenres: [String] = []
 
     private var sortOptions: [(label: String, value: ItemSortBy)] {
-        [
-            (loc.localized("sort.dateAdded"), .dateCreated),
-            (loc.localized("sort.name"), .sortName),
-            (loc.localized("sort.releaseYear"), .productionYear),
-            (loc.localized("sort.rating"), .communityRating),
-            (loc.localized("sort.runtime"), .runtime)
-        ]
+        LibrarySortOption.all.map { (loc.localized($0.labelKey), $0.value) }
     }
 
     var body: some View {
@@ -142,10 +136,16 @@ struct LibrarySortFilterSheet: View {
                 }
                 .padding(.horizontal, sheetHorizontalPadding)
                 .padding(.vertical, CinemaSpacing.spacing5)
+                // Full width as one focus section: both buttons sit at the
+                // left, and Down from a genre chip further right found
+                // nothing below it (recette 2026-12-28).
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .focusSection()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .glassPanel(cornerRadius: 0)
         }
+        .tvCoverColorScheme()
     }
     #endif
 

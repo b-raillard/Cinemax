@@ -16,7 +16,7 @@ extension SettingsScreen {
     }
 
     private var tvAppIconEntryRow: some View {
-        let isFocused = focusedItem == .toggle("appIcon")
+        let isFocused = focusedItem == SettingsReturnFocus.appIconRow
         let current = AppIconCatalogue.choice(alternateName: appIconName) ?? AppIconCatalogue.primary
 
         return Button {
@@ -53,7 +53,7 @@ extension SettingsScreen {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(loc.localized("settings.appIcon.title"))
         .accessibilityValue(loc.localized(current.labelKey))
-        .focused($focusedItem, equals: .toggle("appIcon"))
+        .focused($focusedItem, equals: SettingsReturnFocus.appIconRow)
         .onAppear { appIconName = AppIconSwitcher.currentName }
     }
 
@@ -127,7 +127,7 @@ extension SettingsScreen {
     private var tvAppIconBackButton: some View {
         let backFocused = focusedItem == .back
         return Button {
-            showsAppIconPage = false
+            closeAppIconPage()
         } label: {
             HStack(spacing: CinemaSpacing.spacing2) {
                 Image(systemName: "chevron.left")

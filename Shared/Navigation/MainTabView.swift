@@ -452,6 +452,7 @@ struct MainTabView: View {
         #endif
         #if os(tvOS)
         .environment(playerCoordinator)
+        .tvCoverColorScheme()
         .onExitCommand { deepLinkFallback = nil }
         #endif
     }

@@ -67,24 +67,55 @@ enum CinemaTVFocus {
 // MARK: - tvOS Card Button Style
 
 struct CinemaTVCardButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.modifier(CinemaTVCardFocusModifier(isPressed: configuration.isPressed))
+    }
+}
+
+/// Whether a card's press is still a press. A long press opens the card's
+/// context menu, which takes the focus — and the release with it: SwiftUI
+/// leaves `configuration.isPressed` at `true` until the NEXT press ends
+/// (measured with a 0.6, 1.3 and 3 s press, tvOS 27, 2026-12-28). The card
+/// came back from its menu dipped to 0.97 and stayed so. A press the focus
+/// left is over, whatever `isPressed` still says.
+struct CinemaTVCardPress: Equatable {
+    private var isAbandoned = false
+
+    mutating func focusChanged(isFocused: Bool, isPressed: Bool) {
+        if !isFocused, isPressed { isAbandoned = true }
+    }
+
+    mutating func pressChanged(isPressed: Bool) {
+        if !isPressed { isAbandoned = false }
+    }
+
+    func shows(isPressed: Bool) -> Bool { isPressed && !isAbandoned }
+}
+
+private struct CinemaTVCardFocusModifier: ViewModifier {
+    let isPressed: Bool
+    @State private var press = CinemaTVCardPress()
     @Environment(\.isFocused) private var isFocused
     @Environment(\.motionEffectsEnabled) private var motionEnabled
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+    func body(content: Content) -> some View {
+        let showsPress = press.shows(isPressed: isPressed)
+        content
             // Focus grows the card 1.06× so it visibly "pops" out of a dense
             // grid at 10-foot distance (repérage). A pressed card wins with the
             // 0.97 dip. The growth (~8 pt on a ~274 pt tvOS grid poster) stays
             // well inside the 32 pt gutter, so a single focused card never
             // overlaps its neighbours — see the grid's `.scrollClipDisabled()`.
             .scaleEffect(
-                configuration.isPressed
+                showsPress
                     ? CinemaTVFocus.cardPressScale
                     : (isFocused ? CinemaTVFocus.cardScale : 1.0)
             )
             .brightness(isFocused ? CinemaTVFocus.cardBrightness : 0)
             .animation(motionEnabled ? .easeInOut(duration: CinemaTVFocus.cardDuration) : nil, value: isFocused)
-            .animation(motionEnabled ? .easeInOut(duration: CinemaTVFocus.pressDuration) : nil, value: configuration.isPressed)
+            .animation(motionEnabled ? .easeInOut(duration: CinemaTVFocus.pressDuration) : nil, value: showsPress)
+            .onChange(of: isFocused) { _, focused in press.focusChanged(isFocused: focused, isPressed: isPressed) }
+            .onChange(of: isPressed) { _, pressed in press.pressChanged(isPressed: pressed) }
     }
 }
 

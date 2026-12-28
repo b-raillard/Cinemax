@@ -26,6 +26,25 @@ struct LibrarySortFilterState: Equatable {
     }
 }
 
+/// One sort the library offers, with the label it shows — the ONE list behind
+/// the sheet's rows and the Apple TV sort pill. The pill used to carry its own
+/// `switch` whose `default` read « Date d'ajout »: « Durée », the one sort it
+/// did not know, was shown under that name (recette 2026-12-28).
+enum LibrarySortOption {
+    static let all: [(value: ItemSortBy, labelKey: String)] = [
+        (.dateCreated, "sort.dateAdded"),
+        (.sortName, "sort.name"),
+        (.productionYear, "sort.releaseYear"),
+        (.communityRating, "sort.rating"),
+        (.runtime, "sort.runtime")
+    ]
+
+    /// `nil` for a sort the library does not offer.
+    static func labelKey(for sort: ItemSortBy) -> String? {
+        all.first { $0.value == sort }?.labelKey
+    }
+}
+
 // MARK: - Deferred refresh
 
 /// The two refresh tiers a library page answers (Settings RULE « two-tier

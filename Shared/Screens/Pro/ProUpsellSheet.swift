@@ -38,6 +38,7 @@ struct ProUpsellSheet: View {
                     .frame(width: 760)
             }
         }
+        .tvCoverColorScheme()
         .onExitCommand { if showAll { showAll = false } else { dismiss() } }
         .proPurchaseResultAlert { dismiss() }
         #else

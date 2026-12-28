@@ -192,6 +192,7 @@ struct AddToPlaylistSheet: View {
                 .padding(.vertical, CinemaSpacing.spacing8)
             }
         }
+        .tvCoverColorScheme()
         .task { await reload() }
     }
     #endif

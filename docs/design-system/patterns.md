@@ -75,7 +75,7 @@ LazyVStack(alignment: .leading) {                 // ← LazyVStack, not VStack
 
 - **Hero is never gated** by user settings. The rows below it are toggleable via `home.showContinueWatching`, `home.showRecentlyAdded`, `home.showGenreRows`, `home.showWatchingNow`.
 - **Every hero-adjacent image must use `CinemaLazyImage` with `.frame(maxWidth: .infinity, maxHeight: .infinity)`** when nested in a `ZStack` — otherwise the image takes its natural 1920-px size and pushes the title VStack off-screen.
-- **tvOS landing screens wrap in `ScrollViewReader` + zero-height `.id("home.top")` sentinel** and call `proxy.scrollTo("home.top", anchor: .top)` on `.onAppear` so the top tab bar resurfaces after deep navigation. Same pattern in `MovieLibraryScreen`, `SearchScreen`, and Settings tvOS landing.
+- **tvOS landing screens wrap in `ScrollViewReader` + zero-height `.id("home.top")` sentinel** and call `proxy.scrollTo("home.top", anchor: .top)` in `.onTVTabEntry { }` so the top tab bar shows on entering the tab — never `.onAppear`, which also fires when a fiche is popped and took the focus away from the card (`Shared/Navigation/CLAUDE.md`). Same pattern in `MovieLibraryScreen` and `LiveTvScreen`.
 
 ---
 

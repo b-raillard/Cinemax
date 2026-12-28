@@ -125,6 +125,7 @@ struct QuickConnectSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .tvCoverColorScheme()
         .onExitCommand { dismiss() }
     }
 

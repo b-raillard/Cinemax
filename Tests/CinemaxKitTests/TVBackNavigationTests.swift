@@ -395,3 +395,38 @@ struct TVBackCoordinatorTests {
 private final class SubMenuChanges: @unchecked Sendable {
     var count = 0
 }
+
+@MainActor
+@Suite("tvOS tab entry or return")
+struct TVPageReturnTests {
+
+    /// The order SwiftUI drives (see `TVBackCoordinator`): the pushed screen
+    /// registers, then the page disappears; the page appears, then the pushed
+    /// screen unregisters.
+    @Test("a popped fiche is a return, a tab switch an entry")
+    func pushAndPop() {
+        let coordinator = TVBackCoordinator()
+        var page = TVPageReturn()
+        let first = page.appeared()
+        #expect(first, "the first appearance enters the tab")
+
+        let fiche = UUID()
+        coordinator.register(fiche, tabID: "movies", action: {})
+        page.disappeared(underPushedScreen: coordinator.canGoBack(in: "movies"))
+        let afterPop = page.appeared()
+        #expect(!afterPop, "the page must stay on the card that opened the fiche")
+        coordinator.unregister(fiche, tabID: "movies")
+
+        page.disappeared(underPushedScreen: coordinator.canGoBack(in: "movies"))
+        let afterTabSwitch = page.appeared()
+        #expect(afterTabSwitch, "another tab and back is an entry")
+    }
+
+    @Test("a return is told once")
+    func returnIsConsumed() {
+        var page = TVPageReturn()
+        page.disappeared(underPushedScreen: true)
+        let told = [page.appeared(), page.appeared()]
+        #expect(told == [false, true])
+    }
+}

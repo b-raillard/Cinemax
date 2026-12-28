@@ -58,6 +58,9 @@ struct OnboardingScreen: View {
         // tvOS Menu-button RULE.
         .tvExitCommand(exitAction)
         .serverHelpPresentation(isPresented: $showServerHelp)
+        #if os(tvOS)
+        .tvCoverColorScheme()
+        #endif
         .detectsIPhoneDuo($isDuo)
     }
 

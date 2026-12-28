@@ -267,6 +267,7 @@ struct LiveTvFavouritesCover: View {
                 .background(CinemaColor.surface.ignoresSafeArea())
                 .onExitCommand { dismiss() }
         }
+        .tvCoverColorScheme()
     }
 }
 #endif

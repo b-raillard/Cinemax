@@ -32,6 +32,42 @@ struct TVLayoutMetricsTests {
         #expect(growthPerSide < CinemaTVLayout.gridGutter / 2)
     }
 
+    @Test("a card the context menu took the focus from no longer shows its press")
+    func cardPressEndsWithFocus() {
+        var press = CinemaTVCardPress()
+        press.pressChanged(isPressed: true)
+        #expect(press.shows(isPressed: true), "an ordinary press dips the card")
+        // The long press opens the menu: focus leaves, `isPressed` stays true.
+        press.focusChanged(isFocused: false, isPressed: true)
+        #expect(!press.shows(isPressed: true))
+        // Back from the menu, `isPressed` still stuck.
+        press.focusChanged(isFocused: true, isPressed: true)
+        #expect(!press.shows(isPressed: true))
+        // The next press ends: the card answers again.
+        press.pressChanged(isPressed: false)
+        press.pressChanged(isPressed: true)
+        #expect(press.shows(isPressed: true))
+    }
+
+    @Test("moving the focus off a card that is not pressed changes nothing")
+    func focusAloneIsNoPress() {
+        var press = CinemaTVCardPress()
+        press.focusChanged(isFocused: false, isPressed: false)
+        press.focusChanged(isFocused: true, isPressed: false)
+        #expect(!press.shows(isPressed: false))
+        #expect(press.shows(isPressed: true))
+    }
+
+    @Test("a closed Réglages page gives the focus back to the row that opened it")
+    func settingsReturnFocus() {
+        for category in SettingsCategory.allCases where category != .pro {
+            #expect(SettingsReturnFocus.row(closing: category) == .category(category.rawValue))
+        }
+        // RULE: the landing never comes back on the « Votre niveau » chip.
+        #expect(SettingsReturnFocus.row(closing: SettingsCategory.pro) == nil)
+        #expect(SettingsReturnFocus.row(closing: InterfaceSubcategory.library) == .interfaceSub(InterfaceSubcategory.library.rawValue))
+    }
+
     @Test("rows and chips accuse focus with one stroke, never a ghost")
     func rowFocusIsOpaque() {
         #expect(CinemaTVFocus.strokeOpacity == 1)
