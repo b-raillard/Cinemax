@@ -56,6 +56,12 @@ final class VLCStreamPresenter: NSObject {
     /// closed iOS shell is refused there, its session released. Set before
     /// `present`.
     var isStillWanted: (@MainActor () -> Bool)?
+    /// Whether the screen the player goes over is up (the iOS shell); `nil` =
+    /// nothing to wait for. Set before `present`.
+    var isHostReady: (@MainActor () -> Bool)?
+    /// Nothing could be presented and the session was released — `onDismiss`
+    /// when not set. Set before `present`.
+    var onRefused: (@MainActor () -> Void)?
 
     /// Stream init — online playback negotiated through Jellyfin's PlaybackInfo
     /// flow with VLC's broad DirectPlay profile.
@@ -113,7 +119,8 @@ final class VLCStreamPresenter: NSObject {
         PlayerPresentation.presentPlayer(
             "VLC stream present", info: info, client: apiClient,
             isWanted: isStillWanted,
-            onRefused: { onDismiss?() },
+            isHostReady: isHostReady,
+            onRefused: { [onRefused] in (onRefused ?? onDismiss)?() },
             // Strong: a replacement builds in a dismissal's completion, and
             // its negotiated info must reach a player (or the refusal's
             // release) even if the owner dropped this presenter meanwhile.

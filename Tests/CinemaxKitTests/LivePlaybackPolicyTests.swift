@@ -511,6 +511,29 @@ struct PlayerReplacementTests {
         #expect(PlayerPresentation.pendingWaitLimit == Int(PlayerPresentation.presentationDeadline * 10))
     }
 
+    /// The card menu of « Historique de visionnage »: SwiftUI closes that
+    /// sheet before raising the player's screen, and the stream can be ready
+    /// first. Refused there, the screen came up with nothing behind it.
+    @Test("A screen on its way out, or the player's own not up yet, is waited for, never refused at once")
+    func presentWaitsForItsScreen() {
+        func step(_ waits: Int = 0, ready: Bool = true, busy: Bool = false, host: Bool = true) -> PlayerPresentation.PresentStep {
+            PlayerPresentation.presentStep(pendingWaits: waits, presenterReady: ready, presenterBusy: busy, hostReady: host)
+        }
+        #expect(step() == .present)                       // the everyday case stays synchronous
+        #expect(step(ready: false, host: false) == .wait) // the sheet is leaving
+        #expect(step(host: false) == .wait)               // it left, the player's screen is not up
+        #expect(step(ready: false) == .wait)
+        // Bounded: past the deadline the caller is told, it never hangs.
+        let last = PlayerPresentation.pendingWaitLimit
+        #expect(step(last - 1, ready: false) == .wait)
+        #expect(step(last, ready: false) == .refuse)
+        #expect(step(last, host: false) == .refuse)
+        #expect(step(last) == .present)
+        // Something newer took the place: waiting would let the older request win.
+        #expect(step(busy: true) == .refuse)
+        #expect(step(ready: false, busy: true, host: false) == .refuse)
+    }
+
     @Test("A replaced player owes exactly one close: its stop if reported, a release if it never loaded, nothing twice")
     func replacedPlayerOwesOneClose() {
         // Reported (its view loaded, the reporter started the session): the
