@@ -715,6 +715,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     // P3: sleep timer
     private var sleepRemaining: TimeInterval = 0
     private var sleepActive = false
+    /// The sleep timer has just asked for a pause the engine has not confirmed:
+    /// a media that runs out in between must not chain (`EpisodeEndPolicy`).
+    private var sleepPausePending = false
+    /// The media ended under that pause: the next play press acts on the end.
+    private var endHeldBySleepTimer = false
 
     // P3: end-of-series / error
     private var didReportEnd = false
@@ -1325,6 +1330,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     private func enginePlay() {
+        sleepPausePending = false
+        if endHeldBySleepTimer {
+            // « Continuer » over a media that ended as the timer fired.
+            endHeldBySleepTimer = false
+            pauseIntended = false
+            handlePlaybackEnded()
+            return
+        }
         // Behind « La chaîne ne répond plus » a play press (lock screen,
         // Control Center, a remote Unpause) must not re-open the channel and
         // take the alert down: « Réessayer » is the way back.
@@ -1701,6 +1714,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         mediaSwapAwaitingPlay = false
         lateSubtitlesAdded = 0
         pauseOnOpen = false
+        sleepPausePending = false
+        endHeldBySleepTimer = false
         endedAtMs = nil
         // Until this open reaches its `play()`, any `.stopped` is the media it
         // replaces winding down — including the trailing stop of an attempt
@@ -1952,7 +1967,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         if statsVisible { refreshStats() }
         if sleepActive {
             sleepRemaining -= 1
-            if sleepRemaining <= 0 { fireSleepTimer() }
+            if SleepTimerPolicy.fires(remaining: sleepRemaining, isOpening: isOpeningForSleepTimer) { fireSleepTimer() }
         }
     }
 
@@ -2545,10 +2560,22 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         guard seconds > 0 else { sleepActive = false; return }
         sleepRemaining = seconds
         sleepActive = true
+        logger.notice("sleep-timer armed for \(Int(seconds), privacy: .public) s")
+    }
+
+    /// A media is on its way: an episode change (the heartbeat stopped at its
+    /// entry), an open not confirmed, its resume seek or its opening screen
+    /// still pending. A channel's own opens keep a pause (`enginePause` →
+    /// `pauseOnOpen`), except during a swap, which drops it.
+    private var isOpeningForSleepTimer: Bool {
+        if isLive { return liveSwapInFlight }
+        return progressTimer?.isValid != true || !mediaConfirmedOpen || startSeekPending || openingLoader.isOnScreen
     }
 
     private func fireSleepTimer() {
         sleepActive = false
+        sleepPausePending = player.state != .paused
+        logger.notice("sleep-timer fired at \(self.currentMs / 1000, privacy: .public) s of \(self.itemId, privacy: .public)")
         enginePause()
         #if os(iOS)
         // An approximation of PiP gating (SwiftVLC's PiPController exposes
@@ -6165,9 +6192,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     // MARK: - Episode navigation
 
-    /// `isAutoplay` marks the end-of-episode hand-off (`handlePlaybackEnded`),
-    /// where nothing is playing any more — it selects the recovery surface used
-    /// when the negotiation fails (see `handleFailedEpisodeNav`).
+    /// `isAutoplay` marks the next episode starting BY ITSELF: the end of the
+    /// one before (`handlePlaybackEnded`) or its credits skipped automatically
+    /// (`updateSkipButton`). It selects the recovery surface used when the
+    /// negotiation fails (see `handleFailedEpisodeNav`) and keeps the sleep
+    /// timer counting (`SleepTimerPolicy`). Every other caller is a choice.
     private func navigateToEpisode(_ ref: EpisodeRef, isAutoplay: Bool = false) {
         // Only navigable when the episode-nav graph is present.
         guard let navigator = episodeNavigator else { return }
@@ -6361,10 +6390,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.reporter?.reportStart(startTime: nil)
             self.startProgressTimer()
             self.fetchSegments()
-            // A zap is not a new viewing session: the sleep timer armed at
-            // the first open keeps counting (30 min still fires 30 min after
-            // it was armed). An episode change restarts it, as before.
-            if !leavingLive { self.startSleepTimerIfNeeded() }
+            // A zap, and an episode that starts by itself, are not a new
+            // viewing session: the timer keeps counting.
+            if SleepTimerPolicy.rearmsOnItemChange(
+                isAutomatic: isAutoplay, leavingLive: leavingLive, isRunning: self.sleepActive
+            ) {
+                self.startSleepTimerIfNeeded()
+            }
             self.fetchChapters()
             self.applyLiveMode()
             self.refreshLiveProgramme()
@@ -8717,6 +8749,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             refreshNowPlayingRate(playing: true)
             announceSyncPlayReadyIfPositionIsReal(isPlaying: true)
         case .paused:
+            sleepPausePending = false
             seeks.endSettleInPause()
             clearLoadingIfOpen()
             #if os(iOS)
@@ -8754,14 +8787,22 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         nextUpCard?.hide()
         let action = EpisodeEndPolicy.action(
             autoPlayNext: autoPlayNext, nextUpCancelled: nextUpCancelledForThisItem,
-            hasNext: nextEpisode != nil, hasNavigator: episodeNavigator != nil
+            hasNext: nextEpisode != nil, hasNavigator: episodeNavigator != nil,
+            sleepPausePending: sleepPausePending
         )
+        if action == .hold {
+            logger.notice("end held: the sleep timer's pause came too late")
+            endHeldBySleepTimer = true
+            didReportEnd = false
+            return
+        }
         if action == .playNext, let next = nextEpisode {
             didReportEnd = false
             navigateToEpisode(next, isAutoplay: true)
             return
         }
         reporter?.reportStop()
+        sleepActive = false // nothing left to pause
         if action == .endOfSeries {
             showEndOfSeriesOverlay()
         } else {

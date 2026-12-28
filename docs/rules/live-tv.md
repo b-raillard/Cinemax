@@ -84,7 +84,7 @@
 ### Zapping
 
 - **RULE — previous / next count from the channel the player is HEADING to, not the one on screen** (`liveHeadingId`, `LiveChannelNavigation.zapTarget`, `headLiveZap`): five quick « next » presses end on the fifth neighbour, each overtaken swap skipping or releasing its own negotiation. Counting from the screen sent all five to the same neighbour. A pick in the panel / strip goes through the same entry (`zapLive(to:)` → `navigateToEpisode`); picking the channel already headed to only closes the panel. The pure fold is tested (`LiveChannelTests.rapidPressesAdvanceFromTheHeadingChannel`, `LiveChannelPanelTests.pickingTheChannelHeadedToOnlyCloses` / `pickingAnotherChannelZapsToIt`); `liveHeadingId` in the presenter is wiring, checked on the bench (five NextTrack in 1.5 s).
-- **RULE — a zap does not restart the sleep timer** (`navigateToEpisode`: `startSleepTimerIfNeeded` only when `!leavingLive`): a timer set for 30 min fires 30 min after it was armed, however many zaps. An episode change restarts it, as before.
+- **RULE — a zap does not restart the sleep timer** (`SleepTimerPolicy.rearmsOnItemChange(… leavingLive:)`, asked by `navigateToEpisode`): a timer set for 30 min fires 30 min after it was armed, however many zaps. For an episode, only one the viewer CHOSE restarts it — see « Sleep timer » in `Shared/Screens/VideoPlayer/CLAUDE.md`.
 
 ### The opening screen (owner, 11/12 — mockup variants A and B; fix round 1 the same day)
 
