@@ -67,6 +67,7 @@ struct SeerrRequestTVFiche: View {
         // Opens on « Demander »; answers before the cast section's own
         // default below (the library fiche's outer-default RULE).
         .defaultFocus($requestFocused, true, priority: .userInitiated)
+        .tvCoverColorScheme()
         .onExitCommand { dismiss() }
         .task(id: draft.id) {
             guard details == nil, let title else { return }

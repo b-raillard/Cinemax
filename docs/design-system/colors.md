@@ -27,14 +27,14 @@ static func dynamic(light: UInt, dark: UInt) -> Color {
 
 Every `CinemaColor` and every accent slot is a `Color.dynamic(light:dark:)` backed by a `UIColor(dynamicProvider:)`. The colour *resolves* against the active `UITraitCollection` at render time, so flipping mode is a trait-change, not a view reload.
 
-The mode itself is driven at the app root only:
+The mode itself is driven at the app root:
 
 ```swift
-// AppNavigation — the ONE place .preferredColorScheme is set
+// AppNavigation
 .preferredColorScheme(themeManager.colorScheme)
 ```
 
-**Never set `.preferredColorScheme` anywhere else.** It breaks the trait-collection propagation.
+**Never set `.preferredColorScheme` on a child view.** It breaks the trait-collection propagation. The one exception is the ROOT of a presentation, which does not reliably inherit it: every tvOS `fullScreenCover` carries `.tvCoverColorScheme()`.
 
 **Always route mode changes through the manager:**
 

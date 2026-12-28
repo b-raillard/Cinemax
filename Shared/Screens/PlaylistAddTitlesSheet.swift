@@ -294,6 +294,7 @@ struct PlaylistAddTitlesSheet: View {
                 }
             }
         }
+        .tvCoverColorScheme()
         .onExitCommand { dismiss() }
         .task { reload() }
     }

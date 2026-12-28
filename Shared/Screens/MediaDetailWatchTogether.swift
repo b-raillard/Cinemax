@@ -138,6 +138,7 @@ struct WatchTogetherSheet: View {
                 .frame(maxWidth: .infinity, alignment: .center)
             }
         }
+        .tvCoverColorScheme()
         .task { await model.load(api: appState.apiClient, loc: loc) }
     }
 

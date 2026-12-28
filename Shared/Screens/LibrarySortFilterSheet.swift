@@ -145,6 +145,7 @@ struct LibrarySortFilterSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .glassPanel(cornerRadius: 0)
         }
+        .tvCoverColorScheme()
     }
     #endif
 

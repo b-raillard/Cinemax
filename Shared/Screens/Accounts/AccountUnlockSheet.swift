@@ -71,6 +71,7 @@ struct AccountUnlockSheet: View {
             }
         }
         #if os(tvOS)
+        .tvCoverColorScheme()
         .onExitCommand { dismiss() }
         #endif
         .onChange(of: entry) { _, value in

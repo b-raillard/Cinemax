@@ -896,6 +896,7 @@ struct SettingsScreen: View {
         .environment(themeManager)
         .environment(loc)
         .environment(toasts)
+        .tvCoverColorScheme()
         .onExitCommand { showProfile = false }
         #endif
     }

@@ -318,6 +318,7 @@ private struct LanguageTVOptionList: View {
         }
         .background(CinemaColor.surface.ignoresSafeArea())
         .defaultFocus($focused, selectedCode)
+        .tvCoverColorScheme()
         .onExitCommand { dismiss() }
     }
 

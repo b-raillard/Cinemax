@@ -41,3 +41,26 @@ extension View {
         modifier(GlassPanelModifier(cornerRadius: cornerRadius))
     }
 }
+
+#if os(tvOS)
+// MARK: - A cover follows the app's Dark / Light choice
+
+/// `.preferredColorScheme` for a tvOS `fullScreenCover`. A presentation does
+/// not reliably inherit the root's: with the app in light mode, « Trier et
+/// filtrer », Quick Connect, « Mes serveurs »… stayed dark, their rows light
+/// and their focused text invisible (recette 2026-12-28).
+private struct TVCoverColorSchemeModifier: ViewModifier {
+    // Optional: an absent `@Observable` environment value traps, and a cover's
+    // environment is re-injected by hand.
+    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
+
+    func body(content: Content) -> some View {
+        content.preferredColorScheme(themeManager?.colorScheme)
+    }
+}
+
+extension View {
+    /// On the root of EVERY view a tvOS `fullScreenCover` presents.
+    func tvCoverColorScheme() -> some View { modifier(TVCoverColorSchemeModifier()) }
+}
+#endif

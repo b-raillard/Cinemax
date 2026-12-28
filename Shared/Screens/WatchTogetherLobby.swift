@@ -58,6 +58,7 @@ struct WatchTogetherLobby: View {
             .background { backdrop }
             .task { await loadInvitees() }
         #if os(tvOS)
+        .tvCoverColorScheme()
         // Menu is a « back » reflex, and here it ends the session for this
         // viewer — ask first, the way closing the player does (audit §5). The
         // on-screen « Quitter la séance » button is already an explicit choice
