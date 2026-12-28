@@ -308,4 +308,18 @@ struct CardRemoteStartTests {
         #expect(!start.covers(itemId: "a", playersEnded: 4, at: start.at))
         #expect(!start.covers(itemId: "a", playersEnded: 3, at: start.at + CardRemoteStart.patience))
     }
+
+    #if os(tvOS)
+    /// What a card still resolving compares before it opens a player.
+    @Test("Toute lecture demandée ailleurs se voit, avant même que son lecteur s'ouvre")
+    @MainActor
+    func anotherPlaybackIsNoticed() {
+        let coordinator = VideoPlayerCoordinator()
+        coordinator.localizationManager = LocalizationManager()
+        let before = coordinator.currentGeneration
+        // Signed out: `play` stops before any request.
+        coordinator.play(itemId: "b", title: "B", using: .forTesting(api: MockAPIClient(), userId: nil))
+        #expect(coordinator.currentGeneration != before)
+    }
+    #endif
 }

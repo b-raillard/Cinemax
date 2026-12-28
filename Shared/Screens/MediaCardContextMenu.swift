@@ -286,6 +286,9 @@ private struct CardPlayback {
     /// `fullScreenCover` hosted by `AppNavigation`, because a menu button
     /// inside a lazy container can't push a `NavigationLink`.
     func start(fromStart: Bool, positionTicks: Int) async {
+        #if os(tvOS)
+        let generation = coordinator?.currentGeneration
+        #endif
         guard let target = await target(positionTicks: positionTicks) else { return }
         // The screen's own trio when it has one (Home's two rails), else
         // resolve it here — without this, an episode played from Search or
@@ -307,8 +310,9 @@ private struct CardPlayback {
         )
 
         #if os(tvOS)
-        // Another card's Play/Pause took over while this one resolved.
-        guard !Task.isCancelled else { return }
+        // Another card's Play/Pause, or any playback started elsewhere, took
+        // over while this one resolved: it opens nothing.
+        guard !Task.isCancelled, coordinator?.currentGeneration == generation else { return }
         coordinator?.play(
             itemId: nav?.episodeId ?? target.itemId, title: target.title, startTime: opening.startTime,
             previousEpisode: nav?.previous, nextEpisode: nav?.next,

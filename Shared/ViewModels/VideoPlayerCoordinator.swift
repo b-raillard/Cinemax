@@ -29,8 +29,9 @@ final class VideoPlayerCoordinator {
     /// Monotonic counter used to identify the current play session. Incremented each
     /// time `play()` starts a new session, so a stale `onDismiss` firing after a
     /// second `play()` (e.g. dismiss delegate arriving late) can't nil out the
-    /// replacement presenter.
-    private var currentGeneration: UInt = 0
+    /// replacement presenter. Readable so a card still resolving what to play
+    /// can tell that another playback was asked for meanwhile.
+    private(set) var currentGeneration: UInt = 0
 
     /// Bumped every time a player this coordinator presented goes away.
     ///
