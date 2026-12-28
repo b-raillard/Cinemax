@@ -80,17 +80,30 @@ struct QuickConnectSheet: View {
             VStack(spacing: 0) {
                 tvHeader
 
-                // The header carries the title, so the column keeps only the
-                // glyph above the instructions.
-                VStack(spacing: CinemaSpacing.spacing6) {
-                    Image(systemName: "qrcode")
-                        .font(.system(size: CinemaScale.pt(40)))
-                        .foregroundStyle(themeManager.accent)
+                Group {
+                    if let page = viewModel.quickConnectPageURL {
+                        HStack(spacing: CinemaSpacing.spacing20) {
+                            VStack(spacing: CinemaSpacing.spacing6) { contentColumn }
+                                // Narrower than the column: the sentence breaks
+                                // before « Quick Connect », not inside it.
+                                .frame(maxWidth: 560)
+                                .frame(maxWidth: .infinity)
+                            QuickConnectQRPanel(url: page)
+                        }
+                    } else {
+                        // The header carries the title, so the column keeps
+                        // only the glyph above the instructions.
+                        VStack(spacing: CinemaSpacing.spacing6) {
+                            Image(systemName: "qrcode")
+                                .font(.system(size: CinemaScale.pt(40)))
+                                .foregroundStyle(themeManager.accent)
 
-                    contentColumn
+                            contentColumn
+                        }
+                        .frame(maxWidth: CinemaTVLayout.readingMaxWidth)
+                        .frame(maxWidth: .infinity)
+                    }
                 }
-                .frame(maxWidth: CinemaTVLayout.readingMaxWidth)
-                .frame(maxWidth: .infinity)
                 .padding(.horizontal, CinemaTVLayout.pagePadding)
                 .padding(.top, CinemaSpacing.spacing6)
 
@@ -155,11 +168,18 @@ struct QuickConnectSheet: View {
         }
     }
 
+    /// Larger on the TV: the digits stay the main path beside the QR code.
+    #if os(tvOS)
+    private static let codeSize: CGFloat = 64
+    #else
+    private static let codeSize: CGFloat = 40
+    #endif
+
     @ViewBuilder
     private var codeBlock: some View {
         if let code = viewModel.quickConnectCode {
             Text(code)
-                .font(.system(size: CinemaScale.pt(40), weight: .heavy, design: .monospaced))
+                .font(.system(size: CinemaScale.pt(Self.codeSize), weight: .heavy, design: .monospaced))
                 .tracking(8)
                 .foregroundStyle(CinemaColor.onSurface)
                 .padding(.vertical, CinemaSpacing.spacing4)
@@ -172,3 +192,31 @@ struct QuickConnectSheet: View {
         }
     }
 }
+
+#if os(tvOS)
+/// The shortcut beside the digits: the server's own web page with the code
+/// filled in (`QuickConnectWebPage`), so the phone only has to confirm. The
+/// digits stay the main path; nothing here takes the focus.
+private struct QuickConnectQRPanel: View {
+    let url: URL
+    @Environment(LocalizationManager.self) private var loc
+
+    var body: some View {
+        let code = QRCodeView(payload: url.absoluteString)
+        if code.side > 0 {
+            VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
+                code
+                Text(loc.localized("quickConnect.qr.title"))
+                    .font(.system(size: CinemaScale.pt(20), weight: .semibold))
+                    .foregroundStyle(CinemaColor.onSurface)
+                    .fixedSize(horizontal: false, vertical: true)
+                LiveTvTVText.hint(loc.localized("quickConnect.qr.body"))
+            }
+            .frame(width: code.side, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(loc.localized("quickConnect.qr.label"))
+            .accessibilityValue(loc.localized("quickConnect.qr.body"))
+        }
+    }
+}
+#endif

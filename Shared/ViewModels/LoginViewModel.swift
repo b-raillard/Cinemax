@@ -25,6 +25,16 @@ final class LoginViewModel {
     /// Non-nil while a Quick Connect request is in flight; drives the sheet.
     var quickConnectCode: String?
     var quickConnectError: String?
+    /// The server the code was asked of, as its IDENTITY (`AppState.serverURL`),
+    /// never the LAN address being dialled: see `quickConnectPageURL`.
+    private var quickConnectServer: (url: URL, version: ServerVersion?)?
+    /// The server's web page approving the code on screen — the Apple TV's QR
+    /// code. Derived from that code, so the two can never disagree; gone with
+    /// it, and as soon as the flow has failed (an expired code included).
+    var quickConnectPageURL: URL? {
+        guard quickConnectError == nil, let code = quickConnectCode, let server = quickConnectServer else { return nil }
+        return QuickConnectWebPage.url(code: code, serverURL: server.url, version: server.version)
+    }
     /// Readable (not writable) outside the type so a test can await the poll
     /// loop's exit after a cancel instead of sleeping.
     private(set) var quickConnectTask: Task<Void, Never>?
@@ -60,7 +70,9 @@ final class LoginViewModel {
         quickConnectTask = Task { [weak self] in
             guard let self else { return }
             do {
+                let server = appState.serverURL.map { (url: $0, version: appState.apiClient.knownServerVersion()) }
                 let request = try await appState.apiClient.initiateQuickConnect()
+                self.quickConnectServer = server
                 self.quickConnectCode = request.code
 
                 // Poll ~every 3s until authorized or cancelled. The server

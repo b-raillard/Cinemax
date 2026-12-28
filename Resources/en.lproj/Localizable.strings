@@ -1022,6 +1022,9 @@
 "quickConnect.title" = "Quick Connect";
 "quickConnect.instructions" = "On a device that's already signed in, open your profile → Quick Connect and enter this code.";
 "quickConnect.waiting" = "Waiting for approval…";
+"quickConnect.qr.title" = "Scan with your phone, then confirm";
+"quickConnect.qr.body" = "The TV will sign in with the account open in the phone's browser.";
+"quickConnect.qr.label" = "QR code to approve the TV from your phone";
 "settings.quickConnect" = "Quick Connect";
 "quickConnect.authorize.title" = "Quick Connect";
 "quickConnect.authorize.instructions" = "Enter the 6-digit code shown on the other device's sign-in screen to approve it.";

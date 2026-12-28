@@ -488,6 +488,9 @@
 "quickConnect.title" = "Quick Connect";
 "quickConnect.instructions" = "Sur un appareil déjà connecté, ouvrez votre profil → Quick Connect et saisissez ce code.";
 "quickConnect.waiting" = "En attente d'approbation…";
+"quickConnect.qr.title" = "Scannez avec votre téléphone, puis confirmez";
+"quickConnect.qr.body" = "La TV sera connectée avec le compte ouvert dans le navigateur du téléphone.";
+"quickConnect.qr.label" = "Code QR pour autoriser la TV depuis votre téléphone";
 "settings.quickConnect" = "Quick Connect";
 "quickConnect.authorize.title" = "Quick Connect";
 "quickConnect.authorize.instructions" = "Saisissez le code à 6 chiffres affiché sur l'écran de connexion de l'autre appareil pour l'autoriser.";

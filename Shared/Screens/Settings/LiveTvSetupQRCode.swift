@@ -52,46 +52,72 @@ enum QRCodeImage {
 }
 
 #if os(tvOS)
-/// « Configurer depuis l'iPhone », beside step 1 of the setup assistant: the
-/// code (`DeepLinkRoute.liveTvSetupURL`: the server's public id, nothing else)
-/// and one line. An option, never a step: nothing here takes the focus, and
-/// the address field keeps it. Black on white in both themes — a phone reads
-/// that, not the app's colours.
-struct LiveTvSetupQRPanel: View {
-    @Environment(LocalizationManager.self) private var loc
-
+/// The one way a QR code is drawn on the Apple TV: black on white in both
+/// themes — a phone reads that, not the app's colours. Decorative: the panel
+/// around it carries the VoiceOver label. Nothing in it takes the focus.
+struct QRCodeView: View {
     /// 12 pt a module: about 7.5 mm on a 55-inch screen.
     static let modulePoints = 12
-
-    private let image: CGImage?
-    private var side: CGFloat { CGFloat(image?.width ?? 0) / CGFloat(Self.pixelsPerPoint) }
+    /// A longer payload has more modules: they shrink, by whole points, rather
+    /// than let the code outgrow the screen.
+    static let maxSide = 560
     private static let pixelsPerPoint = 2
 
-    /// The last code drawn: the form's body — hence this init — runs at every
-    /// key typed.
-    private static var drawn: (url: URL, image: CGImage)?
+    private let image: CGImage?
 
-    init(url: URL) {
-        if Self.drawn?.url != url {
-            Self.drawn = QRCodeImage.make(url.absoluteString, pixelsPerModule: Self.modulePoints * Self.pixelsPerPoint)
-                .map { (url, $0) }
+    /// The last code drawn: the body of a form — hence this init — runs at
+    /// every key typed.
+    private static var drawn: (payload: String, image: CGImage)?
+
+    init(payload: String) {
+        if Self.drawn?.payload != payload {
+            Self.drawn = Self.draw(payload).map { (payload, $0) }
         }
         image = Self.drawn?.image
     }
 
+    /// Side in points, quiet zone included; 0 without an image.
+    var side: CGFloat { CGFloat(image?.width ?? 0) / CGFloat(Self.pixelsPerPoint) }
+
+    static func draw(_ payload: String) -> CGImage? {
+        guard let modules = QRCodeImage.modules(payload) else { return nil }
+        let points = min(modulePoints, maxSide / (modules.count + 2 * QRCodeImage.quietZone))
+        return QRCodeImage.make(payload, pixelsPerModule: points * pixelsPerPoint)
+    }
+
     var body: some View {
         if let image {
+            Image(decorative: image, scale: CGFloat(Self.pixelsPerPoint))
+                .interpolation(.none)
+                .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
+        }
+    }
+}
+
+/// « Configurer depuis l'iPhone », beside step 1 of the setup assistant: the
+/// code (`DeepLinkRoute.liveTvSetupURL`: the server's public id, nothing else)
+/// and one line. An option, never a step: nothing here takes the focus, and
+/// the address field keeps it.
+struct LiveTvSetupQRPanel: View {
+    @Environment(LocalizationManager.self) private var loc
+
+    private let code: QRCodeView
+
+    init(url: URL) {
+        code = QRCodeView(payload: url.absoluteString)
+    }
+
+    var body: some View {
+        if code.side > 0 {
             VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
-                Image(decorative: image, scale: CGFloat(Self.pixelsPerPoint))
-                    .interpolation(.none)
-                    .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
+                code
                 Text(loc.localized("admin.liveTv.setup.qr.title"))
                     .font(.system(size: CinemaScale.pt(20), weight: .semibold))
                     .foregroundStyle(CinemaColor.onSurface)
                     .fixedSize(horizontal: false, vertical: true)
                 LiveTvTVText.hint(loc.localized("admin.liveTv.setup.qr.body"))
             }
-            .frame(width: side, alignment: .leading)
+            .frame(width: code.side, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(loc.localized("admin.liveTv.setup.qr.label"))
             .accessibilityValue(loc.localized("admin.liveTv.setup.qr.body"))
