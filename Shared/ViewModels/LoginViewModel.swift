@@ -74,6 +74,8 @@ final class LoginViewModel {
                 let request = try await appState.apiClient.initiateQuickConnect()
                 self.quickConnectServer = server
                 self.quickConnectCode = request.code
+                // Beside the poll: the digits are up, the page follows.
+                async let _: Void = self.learnQuickConnectServerVersion(using: appState)
 
                 // Poll ~every 3s until authorized or cancelled. The server
                 // expires unapproved requests on its own; we stop on cancel.
@@ -120,6 +122,16 @@ final class LoginViewModel {
                 self.quickConnectError = loc.userFacingMessage(for: error)
             }
         }
+    }
+
+    /// The version decides whether the page exists. It is unknown when the
+    /// launch's own `fetchServerInfo` failed or is still out — a session that
+    /// expired at launch lands on the login screen in that state.
+    private func learnQuickConnectServerVersion(using appState: AppState) async {
+        guard let server = quickConnectServer, server.version == nil,
+              (try? await appState.apiClient.fetchServerInfo()) != nil,
+              !Task.isCancelled, appState.serverURL == server.url, quickConnectServer?.url == server.url else { return }
+        quickConnectServer = (url: server.url, version: appState.apiClient.knownServerVersion())
     }
 
     func cancelQuickConnect() {

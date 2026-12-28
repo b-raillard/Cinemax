@@ -207,6 +207,26 @@ struct LoginViewModelTests {
         #expect(vm.quickConnectPageURL == nil)
     }
 
+    @Test("An unknown version is asked: the digits do not wait, the page follows", .timeLimit(.minutes(1)))
+    func quickConnectPageFollowsTheVersion() async {
+        let api = MockAPIClient()
+        api.quickConnectAuthorizedHandler = { _ in false }
+        api.versionTaughtByServerInfo = ServerVersion(12, 4)
+        let latch = TestLatch()
+        api.serverInfoLatch = latch
+        let vm = LoginViewModel()
+        vm.startQuickConnect(using: quickConnectApp(api, version: nil), loc: LocalizationManager())
+        await eventually { vm.quickConnectCode != nil }
+        #expect(vm.quickConnectCode == "123456")
+        #expect(vm.quickConnectPageURL == nil)
+
+        latch.open()
+        await eventually { vm.quickConnectPageURL != nil }
+        #expect(vm.quickConnectPageURL?.absoluteString
+            == "https://media.example.com/jellyfin/web/#/quickconnect?code=123456")
+        vm.cancelQuickConnect()
+    }
+
     @Test("A server too old, or of unknown version, offers no page")
     func quickConnectPageNeedsAKnownVersion() async {
         for version in [nil, ServerVersion(10, 8, 13)] {

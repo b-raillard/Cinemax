@@ -151,8 +151,14 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         return stubbedServerInfo
     }
 
+    /// The version a `fetchServerInfo` teaches the client, as the real one does.
+    var versionTaughtByServerInfo: ServerVersion?
+    /// Holds `fetchServerInfo`'s answer back while set and closed.
+    var serverInfoLatch: TestLatch?
     func fetchServerInfo() async throws -> ServerInfo {
+        await serverInfoLatch?.wait()
         if shouldThrow { throw stubbedError }
+        if let versionTaughtByServerInfo { recordLock.withLock { learnedVersion = versionTaughtByServerInfo } }
         return stubbedServerInfo
     }
 
