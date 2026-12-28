@@ -254,6 +254,44 @@ struct ResumeSourceTests {
     }
 }
 
+@Suite("Carte ouverte sur un autre appareil")
+@MainActor
+struct CardHandOffTests {
+    @Test("Lecture / Reprendre part de l'autre appareil et l'arrête")
+    func playTakesOver() {
+        var stopped = 0
+        let handOff = CardHandOff(startSeconds: { 742 }, onStart: { stopped += 1 })
+        let opening = CardHandOff.opening(fromStart: false, ownStart: 60, handOff: handOff)
+        #expect(opening.startTime == 742)
+        #expect(stopped == 0, "seulement une fois la lecture partie ici")
+        opening.onStart?()
+        #expect(stopped == 1)
+    }
+
+    @Test("Sans position rapportée, la sienne ; l'autre appareil est quand même arrêté")
+    func unknownPositionFallsBack() {
+        let handOff = CardHandOff(startSeconds: { nil }, onStart: {})
+        let opening = CardHandOff.opening(fromStart: false, ownStart: 60, handOff: handOff)
+        #expect(opening.startTime == 60)
+        #expect(opening.onStart != nil)
+    }
+
+    @Test("Depuis le début part de 0 et laisse l'autre appareil")
+    func fromStartStaysAtZero() {
+        let handOff = CardHandOff(startSeconds: { 742 }, onStart: {})
+        let opening = CardHandOff.opening(fromStart: true, ownStart: 60, handOff: handOff)
+        #expect(opening.startTime == nil)
+        #expect(opening.onStart == nil)
+    }
+
+    @Test("Rien ailleurs : la carte garde sa propre reprise")
+    func nothingElsewhere() {
+        let opening = CardHandOff.opening(fromStart: false, ownStart: 60, handOff: nil)
+        #expect(opening.startTime == 60)
+        #expect(opening.onStart == nil)
+    }
+}
+
 @Suite("Lecture depuis une carte, bouton Lecture/Pause")
 struct CardRemoteStartTests {
     private let start = CardRemoteStart(itemId: "a", playersEnded: 3, at: .now)

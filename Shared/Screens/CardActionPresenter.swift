@@ -13,6 +13,8 @@ struct CardPlaybackRequest: Identifiable {
     let previousEpisode: EpisodeRef?
     let nextEpisode: EpisodeRef?
     let episodeNavigator: EpisodeNavigator?
+    /// Runs once, when playback has really started — see `PlayLink.onStart`.
+    var onPlaybackStarted: (@MainActor () -> Void)?
     /// A live TV channel's list, re-fetched on demand — what `PlayLink`
     /// carries for a channel (the VLC presenter, the « Chaînes » panel, the
     /// star). `nil` for anything else.
@@ -146,6 +148,7 @@ struct CardPlaybackPresentation: ViewModifier {
                 previousEpisode: request.previousEpisode,
                 nextEpisode: request.nextEpisode,
                 episodeNavigator: request.episodeNavigator,
+                onPlaybackStarted: request.onPlaybackStarted,
                 liveChannels: request.liveChannels
             )
             .environment(appState)

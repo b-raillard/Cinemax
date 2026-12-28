@@ -14,6 +14,27 @@ struct CardPlayTarget: Sendable, Equatable {
     let startSeconds: Double?
 }
 
+/// « Reprendre ici » on a card: the title is open on another device
+/// (`ElsewherePlayback`). OK, the remote's Play/Pause and the menu all read
+/// this ONE value, which exists only where the Pro gate let the pill show.
+@MainActor
+struct CardHandOff {
+    /// Where the other device is — asked when the player opens, never earlier.
+    let startSeconds: @MainActor () -> Double?
+    /// Stops the other device; run once playback has really started here.
+    let onStart: @MainActor () -> Void
+
+    /// How « Lecture / Reprendre » opens a card whose own resume point is
+    /// `ownStart`. « Depuis le début » is a playback of its own: from 0, and
+    /// the other device is left alone.
+    static func opening(
+        fromStart: Bool, ownStart: Double?, handOff: Self?
+    ) -> (startTime: Double?, onStart: (@MainActor () -> Void)?) {
+        if fromStart { return (nil, nil) }
+        return (handOff?.startSeconds() ?? ownStart, handOff?.onStart)
+    }
+}
+
 /// A card menu's optimistic mirror of a server-side flag (watched, favourite).
 ///
 /// Lives here, next to `isResumable`, because the watched override *modifies*

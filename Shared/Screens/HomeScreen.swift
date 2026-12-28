@@ -1651,17 +1651,20 @@ struct HomeScreen: View {
             // Same SSOT as the hero above and as this card's own context menu —
             // unless the film is open on another device (« Reprendre ici »):
             // then from where THAT device is, and it stops as the player opens.
+            // One value for OK, Play/Pause and the menu.
             let elsewhere = elsewhereEntry(for: item)
-            let startSeconds = elsewhere?.startSeconds ?? CardPlayTargetResolver.resumeSeconds(
-                positionTicks: item.userData?.playbackPositionTicks ?? 0
-            )
+            let handOff = elsewhere.map { entry in
+                CardHandOff(startSeconds: { entry.startSeconds(at: Date()) }, onStart: { startHandOff(entry) })
+            }
             PlayLink(
                 itemId: id, title: item.name ?? "",
-                startTime: startSeconds,
+                startTime: CardPlayTargetResolver.resumeSeconds(
+                    positionTicks: item.userData?.playbackPositionTicks ?? 0
+                ),
                 previousEpisode: nav?.previous, nextEpisode: nav?.next,
                 episodeNavigator: nav?.navigator,
-                onStart: elsewhere.map { entry in { startHandOff(entry) } },
-                startTimeAtOpen: elsewhere.map { entry in { entry.startSeconds(at: Date()) } }
+                onStart: handOff?.onStart,
+                startTimeAtOpen: handOff?.startSeconds
             ) {
                 continueWatchingCard(item)
                     // Decorative: no new focusable on tvOS, said by the
@@ -1690,6 +1693,7 @@ struct HomeScreen: View {
                 // image than the card the finger is on.
                 artwork: .backdrop,
                 navigation: CardPlaybackNavigation(nav),
+                handOff: handOff,
                 onRemoveFromResume: {
                     Task { await viewModel.removeResumeItem(item, using: appState, toast: toast, loc: loc) }
                 },

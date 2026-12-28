@@ -28,12 +28,13 @@ extension View {
         // error instead of a mismatched preview.
         artwork: CardArtwork,
         navigation: CardPlaybackNavigation? = nil,
+        handOff: CardHandOff? = nil,
         onRemoveFromResume: (() -> Void)? = nil,
         onRemoveFromNextUp: (() -> Void)? = nil,
         onGoToSeries: ((String) -> Void)? = nil
     ) -> some View {
         modifier(MediaCardContextMenu(
-            item: CardMenuItem(item), artwork: artwork, navigation: navigation,
+            item: CardMenuItem(item), artwork: artwork, navigation: navigation, handOff: handOff,
             onRemoveFromResume: onRemoveFromResume, onRemoveFromNextUp: onRemoveFromNextUp,
             onGoToSeries: onGoToSeries
         ))
@@ -151,6 +152,7 @@ private struct MediaCardContextMenu: ViewModifier {
     let item: CardMenuItem
     let artwork: CardArtwork
     let navigation: CardPlaybackNavigation?
+    let handOff: CardHandOff?
     let onRemoveFromResume: (() -> Void)?
     /// « Retirer de À suivre » — only Home's next-up rail provides it.
     let onRemoveFromNextUp: (() -> Void)?
@@ -202,9 +204,9 @@ private struct MediaCardContextMenu: ViewModifier {
 
     private var playback: CardPlayback {
         #if os(tvOS)
-        CardPlayback(item: item, navigation: navigation, appState: appState, coordinator: coordinator)
+        CardPlayback(item: item, navigation: navigation, handOff: handOff, appState: appState, coordinator: coordinator)
         #else
-        CardPlayback(item: item, navigation: navigation, appState: appState, cardActions: cardActions)
+        CardPlayback(item: item, navigation: navigation, handOff: handOff, appState: appState, cardActions: cardActions)
         #endif
     }
 
@@ -251,6 +253,7 @@ private struct MediaCardContextMenu: ViewModifier {
 private struct CardPlayback {
     let item: CardMenuItem
     let navigation: CardPlaybackNavigation?
+    let handOff: CardHandOff?
     let appState: AppState
     #if os(tvOS)
     let coordinator: VideoPlayerCoordinator?
@@ -284,7 +287,6 @@ private struct CardPlayback {
     /// inside a lazy container can't push a `NavigationLink`.
     func start(fromStart: Bool, positionTicks: Int) async {
         guard let target = await target(positionTicks: positionTicks) else { return }
-        let startTime = fromStart ? nil : target.startSeconds
         // The screen's own trio when it has one (Home's two rails), else
         // resolve it here — without this, an episode played from Search or
         // Watch History reached the player with no neighbours and no
@@ -299,20 +301,27 @@ private struct CardPlayback {
             nav = await resolvedEpisodeNavigation(for: target)
         }
 
+        // Asked last: the other device plays on while this one resolves.
+        let opening = CardHandOff.opening(
+            fromStart: fromStart, ownStart: target.startSeconds, handOff: handOff
+        )
+
         #if os(tvOS)
         // Another card's Play/Pause took over while this one resolved.
         guard !Task.isCancelled else { return }
         coordinator?.play(
-            itemId: nav?.episodeId ?? target.itemId, title: target.title, startTime: startTime,
+            itemId: nav?.episodeId ?? target.itemId, title: target.title, startTime: opening.startTime,
             previousEpisode: nav?.previous, nextEpisode: nav?.next,
             episodeNavigator: nav?.navigator,
+            onPlaybackStarted: opening.onStart,
             using: appState
         )
         #else
         cardActions?.present(playback: CardPlaybackRequest(
-            itemId: nav?.episodeId ?? target.itemId, title: target.title, startTime: startTime,
+            itemId: nav?.episodeId ?? target.itemId, title: target.title, startTime: opening.startTime,
             previousEpisode: nav?.previous, nextEpisode: nav?.next,
-            episodeNavigator: nav?.navigator
+            episodeNavigator: nav?.navigator,
+            onPlaybackStarted: opening.onStart
         ))
         #endif
     }
@@ -408,6 +417,7 @@ private struct CardMenuContent: View {
         let localResume: Bool = {
             guard item.type == .movie || item.type == .episode else { return false }
             return CardPlayTargetResolver.isResumable(positionTicks: effectiveTicks)
+                || playback.handOff?.startSeconds() != nil
         }()
 
         Group {
