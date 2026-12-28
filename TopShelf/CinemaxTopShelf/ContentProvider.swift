@@ -110,7 +110,9 @@ final class ContentProvider: TVTopShelfContentProvider {
         let (inProgress, nextUp, recentlyAdded) = (shown[0], shown[1], shown[2])
         logger.info("TopShelf ▸ in progress \(count(inProgress), privacy: .public), next up \(count(nextUp), privacy: .public), recently added \(count(recentlyAdded), privacy: .public)")
         let outcome = TopShelfCarousel.outcome(inProgress: inProgress, nextUp: nextUp, recentlyAdded: recentlyAdded)
-        let pages = await composedPages(for: outcome, session: session, dialed: dialed)
+        let pages = await ShelfPictureQueue.shared.run {
+            await composedPages(for: outcome, session: session, dialed: dialed)
+        }
         deliver(outcome, pages: pages, session: session, handler: handler)
     }
 

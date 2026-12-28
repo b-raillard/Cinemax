@@ -131,6 +131,27 @@ struct ShelfPictureTests {
         }
     }
 
+    @Test("A second load waits for the first to be done")
+    func queue() async {
+        let queue = ShelfPictureQueue()
+        let (started, start) = AsyncStream<Void>.makeStream()
+        let (released, release) = AsyncStream<Void>.makeStream()
+        let (events, event) = AsyncStream<String>.makeStream()
+        async let first: Void = queue.run {
+            start.finish()
+            for await _ in released {}
+            event.yield("first done")
+        }
+        for await _ in started {}
+        async let second: Void = queue.run { event.yield("second") }
+        // Give a queue that does not wait every chance to run the second.
+        for _ in 0..<100 { await Task.yield() }
+        release.finish()
+        _ = await (first, second)
+        event.finish()
+        #expect(await events.reduce(into: [String]()) { $0.append($1) } == ["first done", "second"])
+    }
+
     @Test("Only the pages now shown are kept")
     func cleaning() throws {
         try withFolder { folder in

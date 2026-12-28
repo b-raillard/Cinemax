@@ -154,3 +154,21 @@ struct ShelfPictureFolder: Sendable {
         (try? String(contentsOf: url(Self.counterPrefix + build), encoding: .utf8)).flatMap(Int.init) ?? 0
     }
 }
+
+/// One load at a time: a session change and the app leaving the screen each ask
+/// for one, and two together would draw two pages at once and clean up each
+/// other's files. The second finds the first one's pages.
+actor ShelfPictureQueue {
+    static let shared = ShelfPictureQueue()
+    private var last: Task<Void, Never>?
+
+    func run<Value: Sendable>(_ operation: @escaping @Sendable () async -> Value) async -> Value {
+        let previous = last
+        let task = Task {
+            await previous?.value
+            return await operation()
+        }
+        last = Task { _ = await task.value }
+        return await task.value
+    }
+}
