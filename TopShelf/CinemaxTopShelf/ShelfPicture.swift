@@ -9,8 +9,9 @@ struct ShelfPicture: Equatable, Sendable {
     /// Off = every page is the server's own picture, the summary alone naming
     /// the title.
     static let isEnabled = true
-    /// Bumped whenever the drawing changes, so older files are not reused.
-    static let layoutVersion = 1
+    /// Bumped whenever the drawing changes: older files are not reused, and
+    /// tvOS, which keeps a picture by its URL (seen), does not show the old one.
+    static let layoutVersion = 2
 
     struct Source: Equatable, Sendable {
         let itemId: String

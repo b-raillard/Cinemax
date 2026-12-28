@@ -217,6 +217,58 @@ struct ShelfPictureTests {
         }
     }
 
+    /// The page over a plain backdrop, read back at one pixel per four points.
+    private func luminances(backdrop shade: CGFloat, logo: CGFloat? = nil, _ folder: ShelfPictureFolder) throws -> (Int, Int) -> Double {
+        let backdrop = folder.url("backdrop.png"), mark = folder.url("logo.png"), page = folder.url("page.jpg")
+        try write(CGSize(width: 1280, height: 720), CGColor(red: shade, green: shade, blue: shade, alpha: 1), to: backdrop)
+        if let logo { try write(CGSize(width: 640, height: 190), CGColor(red: logo, green: logo, blue: logo, alpha: 1), to: mark) }
+        #expect(ShelfPictureRenderer.render(
+            .init(title: " ", context: " ", progress: nil), backdrop: backdrop, logo: logo == nil ? nil : mark,
+            scratch: folder.url("scratch"), output: page
+        ))
+        let source = try #require(CGImageSourceCreateWithURL(page as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let width = 480, height = 270
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { bytes in
+            CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?
+                .draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        return { x, y in
+            let value = Double(pixels[(y / 4 * width + x / 4) * 4]) / 255
+            return ShelfPictureRenderer.luminance(red: value, green: value, blue: value)
+        }
+    }
+
+    @Test("White text reads over a white picture, which is left alone further out")
+    func shade() throws {
+        try withFolder { folder in
+            let luminance = try luminances(backdrop: 1, folder)
+            // The name's lines, then the narrower one under them.
+            for y in stride(from: 90, to: 350, by: 20) {
+                for x in stride(from: 90, to: y < 280 ? 870 : 740, by: 20) {
+                    let contrast = ShelfPictureRenderer.contrast(1, over: luminance(x, y))
+                    #expect(contrast >= 4.5, "\(contrast) at \(x), \(y)")
+                }
+            }
+            #expect(luminance(1_800, 200) > 0.95)
+            #expect(luminance(960, 900) > 0.95)
+        }
+    }
+
+    @Test("A logo that would vanish in its background gives way to the name")
+    func logoLegibility() throws {
+        try withFolder { folder in
+            func isDrawn(_ logo: CGFloat, over backdrop: CGFloat) throws -> Bool {
+                let with = try luminances(backdrop: backdrop, logo: logo, folder)(400, 180)
+                return abs(with - (try luminances(backdrop: backdrop, folder))(400, 180)) > 0.02
+            }
+            let drawn = try [(1, 1), (0.5, 0.2), (0.5, 1), (0, 0.5)].map { try isDrawn($0.0, over: $0.1) }
+            #expect(drawn == [true, true, false, false])
+        }
+    }
+
     @Test("An unreadable backdrop leaves no file")
     func unreadable() throws {
         try withFolder { folder in

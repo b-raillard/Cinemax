@@ -113,7 +113,7 @@ extension SettingsScreen {
                 // « Votre niveau » (design D): the tier's material, edge to
                 // edge — the screen is the membership card.
                 ProTierMaterial(tier: entitlements.proTier(earlyAdopter: earlyAdopter),
-                                accent: themeManager.accent, glowRadius: 1400)
+                                accent: themeManager.accent(onDarkImage: true), glowRadius: 1400)
                     // The pills and the small print sit low: shade the foot.
                     .overlay {
                         LinearGradient(colors: [.clear, CinemaColor.metalShade.opacity(0.55)],
@@ -508,7 +508,7 @@ extension SettingsScreen {
                     }
                     // On the Pro page's material (dark in both modes) the
                     // resting ink is the material's, not the page's.
-                    .foregroundStyle(backFocused ? themeManager.accent
+                    .foregroundStyle(backFocused ? themeManager.accent(onDarkImage: category == .pro)
                                      : (category == .pro ? CinemaColor.onTitanium : CinemaColor.onSurface))
                     // Row-level focus (`CinemaTVFocus` stroke + brightness) —
                     // text colour alone was the only signal. The stroke BLEEDS
@@ -520,7 +520,8 @@ extension SettingsScreen {
                     .overlay {
                         RoundedRectangle(cornerRadius: CinemaRadius.large)
                             .strokeBorder(
-                                themeManager.accent.opacity(backFocused ? CinemaTVFocus.strokeOpacity : 0),
+                                themeManager.accent(onDarkImage: category == .pro)
+                                    .opacity(backFocused ? CinemaTVFocus.strokeOpacity : 0),
                                 lineWidth: CinemaTVFocus.strokeWidth
                             )
                             .padding(.horizontal, -CinemaSpacing.spacing3)
@@ -532,6 +533,7 @@ extension SettingsScreen {
                 .focusEffectDisabled()
                 .hoverEffectDisabled()
                 .focused($focusedItem, equals: .back)
+                .environment(\.colorScheme, category == .pro || themeManager.darkModeEnabled ? .dark : .light)
 
                 switch category {
                 case .pro:

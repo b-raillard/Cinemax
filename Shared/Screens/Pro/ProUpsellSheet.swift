@@ -33,6 +33,11 @@ struct ProUpsellSheet: View {
                     .padding(.vertical, CinemaSpacing.spacing8)
                 }
                 .scrollClipDisabled()
+                // `ProScreen` is dark in both modes on the Apple TV: so is
+                // what it stands on.
+                .background(CinemaColor.surface.ignoresSafeArea())
+                .environment(\.colorScheme, .dark)
+                .environment(\.accentOnDarkImage, true)
             } else {
                 content
                     .frame(width: 760)

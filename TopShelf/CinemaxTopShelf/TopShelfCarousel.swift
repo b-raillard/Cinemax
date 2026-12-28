@@ -202,10 +202,20 @@ enum TopShelfCarousel {
     /// The only text tvOS draws (27.2: neither `title` nor `contextTitle` is),
     /// about four lines: the title, why it is here and which episode, then what
     /// is left for the synopsis — on one run, a line break would cost a line.
-    static func summary(_ entry: Entry, _ language: Language) -> String {
-        let why = [contextTitle(entry, language), episodeLine(entry.item)].compactMap { $0 }.joined(separator: " · ")
-        let synopsis = entry.item.overview?.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return [nonEmpty(title(entry.item)), why, nonEmpty(synopsis)].compactMap { $0 }.joined(separator: "\n")
+    /// A page with all that written on it (`isOnPicture`) only gets what the
+    /// picture does not say: the episode's own name, and the synopsis.
+    static func summary(_ entry: Entry, _ language: Language, isOnPicture: Bool) -> String? {
+        let item = entry.item
+        let synopsis = nonEmpty(item.overview?.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+        let head: [String?] = if isOnPicture {
+            [nonEmpty(item.seriesName) == nil ? nil : nonEmpty(item.name)]
+        } else {
+            [
+                nonEmpty(title(item)),
+                [contextTitle(entry, language), episodeLine(item)].compactMap { $0 }.joined(separator: " · ")
+            ]
+        }
+        return nonEmpty((head + [synopsis]).compactMap { $0 }.joined(separator: "\n"))
     }
 
     /// « S1:E2 · Deux hommes morts », or whichever half the server knows.
