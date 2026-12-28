@@ -280,17 +280,26 @@ struct RemotePlaySheet: View {
 /// are re-injected so the sheet's own `@Environment` reads resolve regardless of
 /// automatic propagation. Same shape as `WatchTogetherPresentation`.
 struct RemotePlayPresentation: ViewModifier {
-    @Binding var sheet: RemotePlayIntent?
+    let presenter: CardActionPresenter
     let appState: AppState
     let themeManager: ThemeManager
     let loc: LocalizationManager
     let toast: ToastCenter
+    /// `.modal`: hosted inside the deep-link fiche (`MainTabView`), which
+    /// then presents instead of the root — see `PresentationHost`.
+    var host: PresentationHost = .root
 
     func body(content: Content) -> some View {
+        presented(content)
+    }
+
+    @ViewBuilder
+    private func presented(_ content: Content) -> some View {
+        let sheet = Binding(get: { presenter.remotePlay(for: host) }, set: { presenter.remotePlay = $0 })
         #if os(tvOS)
-        content.fullScreenCover(item: $sheet) { intent in sheetView(intent) }
+        content.fullScreenCover(item: sheet) { intent in sheetView(intent) }
         #else
-        content.sheet(item: $sheet) { intent in sheetView(intent) }
+        content.sheet(item: sheet) { intent in sheetView(intent) }
         #endif
     }
 

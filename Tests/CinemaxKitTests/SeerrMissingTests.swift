@@ -990,6 +990,38 @@ struct ModalPresentationHostTests {
         #expect(playlists.request(for: .root)?.itemId == "item")
     }
 
+    /// « Lecture » in the card menu of a similar title or of an actor's page,
+    /// inside a fiche opened by a widget: the root asked for the player and
+    /// nothing came up until the fiche was closed.
+    @Test("a card's playback and « Lire sur… » follow the same rule")
+    func cardActionsHaveOneHost() {
+        let presenter = CardActionPresenter()
+        let playback = CardPlaybackRequest(
+            itemId: "item", title: "Film", startTime: nil, previousEpisode: nil, nextEpisode: nil, episodeNavigator: nil)
+        let remotePlay = RemotePlayIntent(itemId: "item", title: "Film", startPositionTicks: nil, mediaSourceId: nil)
+        func raise() {
+            presenter.present(playback: playback)
+            presenter.present(remotePlay: remotePlay)
+        }
+        raise()
+        #expect(presenter.playback(for: .root)?.itemId == "item")
+        #expect(presenter.remotePlay(for: .root)?.itemId == "item")
+
+        presenter.modalChanged(isUp: true)
+        #expect(presenter.playback == nil && presenter.remotePlay == nil)
+        raise()
+        #expect(presenter.playback(for: .root) == nil)
+        #expect(presenter.remotePlay(for: .root) == nil)
+        #expect(presenter.playback(for: .modal)?.itemId == "item")
+        #expect(presenter.remotePlay(for: .modal)?.itemId == "item")
+
+        presenter.modalChanged(isUp: false)
+        #expect(presenter.playback == nil && presenter.remotePlay == nil)
+        raise()
+        #expect(presenter.playback(for: .root)?.itemId == "item")
+        #expect(presenter.remotePlay(for: .root)?.itemId == "item")
+    }
+
     @Test("« Ajouter à une playlist » follows the same rule")
     func playlistRequestHasOneHost() {
         let presenter = AddToPlaylistPresenter()

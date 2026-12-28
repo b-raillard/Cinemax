@@ -108,6 +108,28 @@ final class CardActionPresenter {
     }
     #endif
 
+    /// The requests as `host` should present them: while the deep-link modal
+    /// is up it is the one presenter (the root cannot present over it: the
+    /// card menu's « Lecture » did nothing until the fiche was closed) — see
+    /// `PresentationHost`.
+    func playback(for host: PresentationHost) -> CardPlaybackRequest? {
+        host == .modal || !modalIsUp ? playback : nil
+    }
+
+    func remotePlay(for host: PresentationHost) -> RemotePlayIntent? {
+        host == .modal || !modalIsUp ? remotePlay : nil
+    }
+
+    /// Whether the deep-link modal fiche is up — assigned by `MainTabView`
+    /// from `deepLinkFallback`, as `SeerrRequestPresenter.modalIsUp`.
+    private(set) var modalIsUp = false
+    /// The modal came, went or was replaced: the open requests go with it.
+    func modalChanged(isUp: Bool) {
+        modalIsUp = isUp
+        playback = nil
+        remotePlay = nil
+    }
+
     /// Playback: NEVER gated (RULE « playback is never paid »).
     func present(playback request: CardPlaybackRequest) {
         playback = request
@@ -129,7 +151,7 @@ final class CardActionPresenter {
 /// calls `dismiss()` — which closes this cover just as it would pop a push.
 /// Environment objects are re-injected, same as `AddToPlaylistPresentation`.
 struct CardPlaybackPresentation: ViewModifier {
-    @Binding var request: CardPlaybackRequest?
+    let presenter: CardActionPresenter
     let appState: AppState
     let themeManager: ThemeManager
     let loc: LocalizationManager
@@ -138,9 +160,14 @@ struct CardPlaybackPresentation: ViewModifier {
     /// The favourites' owner — a channel played from a TV-tab menu gets its
     /// star in the player through it.
     let liveTv: LiveTvStore
+    /// `.modal`: hosted inside the deep-link fiche (`MainTabView`), which
+    /// then presents instead of the root — see `PresentationHost`.
+    var host: PresentationHost = .root
 
     func body(content: Content) -> some View {
-        content.fullScreenCover(item: $request) { request in
+        content.fullScreenCover(item: Binding(
+            get: { presenter.playback(for: host) }, set: { presenter.playback = $0 }
+        )) { request in
             VideoPlayerView(
                 itemId: request.itemId,
                 title: request.title,

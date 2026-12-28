@@ -1211,7 +1211,7 @@ struct AppNavigation: View {
         // `VideoPlayerCoordinator` directly.
         #if os(iOS)
         .modifier(CardPlaybackPresentation(
-            request: $cardActions.playback,
+            presenter: cardActions,
             appState: appState,
             themeManager: themeManager,
             loc: loc,
@@ -1224,7 +1224,7 @@ struct AppNavigation: View {
         // hosted here rather than by the detail screen. The modifier already
         // takes a binding: this is a relocation, not a rewrite.
         .modifier(RemotePlayPresentation(
-            sheet: $cardActions.remotePlay,
+            presenter: cardActions,
             appState: appState,
             themeManager: themeManager,
             loc: loc,

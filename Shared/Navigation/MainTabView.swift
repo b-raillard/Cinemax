@@ -19,9 +19,13 @@ struct MainTabView: View {
     /// (`deepLinkDetail`, `PresentationHost`).
     @Environment(AddToPlaylistPresenter.self) private var playlists
     @Environment(SeerrRequestPresenter.self) private var seerrRequests
+    @Environment(CardActionPresenter.self) private var cardActions
     @Environment(SeerrSession.self) private var seerr
     @Environment(ToastCenter.self) private var toasts
     @Environment(LiveTvStore.self) private var liveTv
+    #if os(iOS)
+    @Environment(ReviewPromptTracker.self) private var reviewPrompt
+    #endif
     @State private var selectedTabID: String = "home"
     /// Deep-link item to present modally from the tab root when the user's
     /// custom menu has no Home tab to route through (see the deep-link
@@ -326,6 +330,7 @@ struct MainTabView: View {
         .onChange(of: deepLinkFallback, initial: true) { _, target in
             playlists.modalChanged(isUp: target != nil)
             seerrRequests.modalChanged(isUp: target != nil)
+            cardActions.modalChanged(isUp: target != nil)
         }
         #if os(tvOS)
         .onAppear {
@@ -397,12 +402,13 @@ struct MainTabView: View {
     /// environment is re-injected because the cover renders outside the tab
     /// content that carries it.
     ///
-    /// The playlist sheet and the Seerr request are hosted at the app's root,
-    /// which cannot present over this modal: on tvOS the root's dialog tore
-    /// this fiche down and came up over Accueil. While the modal is up it
-    /// hosts both itself (`host: .modal`) and the root stands down
-    /// (`PresentationHost`, told from `deepLinkFallback`) — one presentation
-    /// context at a time, one presenter.
+    /// The playlist sheet, the Seerr request, the card menu's playback and
+    /// « Lire sur… » are hosted at the app's root, which cannot present over
+    /// this modal: on tvOS the root's dialog tore this fiche down and came up
+    /// over Accueil. While the modal is up it hosts them itself
+    /// (`host: .modal`) and the root stands down (`PresentationHost`, told
+    /// from `deepLinkFallback`) — one presentation context at a time, one
+    /// presenter.
     @ViewBuilder
     private func deepLinkDetail(_ target: DeepLinkFallback) -> some View {
         NavigationStack {
@@ -436,6 +442,14 @@ struct MainTabView: View {
         .modifier(SeerrRequestPresentation(
             presenter: seerrRequests, session: seerr, appState: appState, themeManager: themeManager,
             loc: loc, toasts: toasts, host: .modal))
+        .modifier(RemotePlayPresentation(
+            presenter: cardActions, appState: appState, themeManager: themeManager, loc: loc, toast: toasts,
+            host: .modal))
+        #if os(iOS)
+        .modifier(CardPlaybackPresentation(
+            presenter: cardActions, appState: appState, themeManager: themeManager, loc: loc, toast: toasts,
+            reviewPrompt: reviewPrompt, liveTv: liveTv, host: .modal))
+        #endif
         #if os(tvOS)
         .environment(playerCoordinator)
         .onExitCommand { deepLinkFallback = nil }
