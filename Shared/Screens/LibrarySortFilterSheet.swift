@@ -11,13 +11,7 @@ struct LibrarySortFilterSheet: View {
     var availableGenres: [String] = []
 
     private var sortOptions: [(label: String, value: ItemSortBy)] {
-        [
-            (loc.localized("sort.dateAdded"), .dateCreated),
-            (loc.localized("sort.name"), .sortName),
-            (loc.localized("sort.releaseYear"), .productionYear),
-            (loc.localized("sort.rating"), .communityRating),
-            (loc.localized("sort.runtime"), .runtime)
-        ]
+        LibrarySortOption.all.map { (loc.localized($0.labelKey), $0.value) }
     }
 
     var body: some View {

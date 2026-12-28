@@ -26,6 +26,17 @@ struct LibrarySortFilterStateTests {
         #expect(state.expandedYears == nil)
     }
 
+    /// The Apple TV sort pill reads its label here: a sort offered without its
+    /// own label showed « Date d'ajout » while the grid was sorted by length.
+    @Test("each sort offered has its own label, « Durée » included")
+    func sortLabels() {
+        #expect(LibrarySortOption.labelKey(for: .runtime) == "sort.runtime")
+        let labels = LibrarySortOption.all.map { LibrarySortOption.labelKey(for: $0.value) }
+        #expect(labels == LibrarySortOption.all.map(\.labelKey))
+        #expect(Set(labels).count == LibrarySortOption.all.count)
+        #expect(LibrarySortOption.labelKey(for: LibrarySortFilterState().sortBy) == "sort.dateAdded")
+    }
+
     @Test("default state is neither filtered nor non-default")
     func defaultState() {
         let state = LibrarySortFilterState()

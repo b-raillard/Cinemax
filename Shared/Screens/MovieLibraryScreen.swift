@@ -1158,15 +1158,8 @@ struct LibraryTVSortFilterControls: View {
 
     /// Label shown on the sort button — current field + direction arrow.
     private var currentSortLabel: String {
-        let fieldLabel: String
-        switch viewModel.sortFilter.sortBy {
-        case .dateCreated:     fieldLabel = loc.localized("sort.dateAdded")
-        case .sortName:        fieldLabel = loc.localized("sort.name")
-        case .productionYear:  fieldLabel = loc.localized("sort.releaseYear")
-        case .communityRating: fieldLabel = loc.localized("sort.rating")
-        default:               fieldLabel = loc.localized("sort.dateAdded")
-        }
-        return "\(fieldLabel) \(viewModel.sortFilter.sortAscending ? "↑" : "↓")"
+        let field = LibrarySortOption.labelKey(for: viewModel.sortFilter.sortBy) ?? "sort.dateAdded"
+        return "\(loc.localized(field)) \(viewModel.sortFilter.sortAscending ? "↑" : "↓")"
     }
 
     /// Count of active filters shown as a numeric badge on the filters button.
