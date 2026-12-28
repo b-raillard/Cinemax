@@ -390,12 +390,13 @@ struct SideColumnReach: Equatable {
     }
 }
 
-/// The live player's « EN DIRECT » badge: a capsule label with padding of
-/// its own (a bare `UILabel` draws its text edge to edge). Not hit-testable,
-/// as every `UILabel`: a tap on it falls through to the video like one on
-/// the HUD's empty area.
-final class LiveBadgeLabel: UILabel {
-    private let insets = UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9)
+/// A label with padding of its own (a bare `UILabel` draws its text edge to
+/// edge). Never padded with spaces: UIKit leaves the trailing ones out when it
+/// centres, and « Résumé passé » sat to the right in its pill. Not
+/// hit-testable, as every `UILabel`: a tap on it falls through to the video
+/// like one on the HUD's empty area.
+class InsetLabel: UILabel {
+    var insets = UIEdgeInsets.zero
 
     override var intrinsicContentSize: CGSize {
         let size = super.intrinsicContentSize
@@ -406,6 +407,17 @@ final class LiveBadgeLabel: UILabel {
     override func drawText(in rect: CGRect) {
         super.drawText(in: rect.inset(by: insets))
     }
+}
+
+/// The live player's « EN DIRECT » badge: a capsule label.
+final class LiveBadgeLabel: InsetLabel {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        insets = UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func layoutSubviews() {
         super.layoutSubviews()

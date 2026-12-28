@@ -354,7 +354,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     #endif
     private let timeLabel = UILabel()
     private let durationLabel = UILabel()
-    private let skipHUD = UILabel()
+    private let skipHUD = InsetLabel()
     private var skipHUDHide: DispatchWorkItem?
     /// Multi-line notice for something the user must READ — the explanation a
     /// hand-picked TrueHD track gets. Not `ToastCenter`: its overlay is mounted
@@ -2789,6 +2789,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         skipHUD.font = .systemFont(ofSize: hudFont, weight: .bold)
         skipHUD.textColor = .white
         skipHUD.textAlignment = .center
+        skipHUD.insets = UIEdgeInsets(top: 0, left: hudFont * 0.7, bottom: 0, right: hudFont * 0.7)
         skipHUD.backgroundColor = UIColor.black.withAlphaComponent(0.55)
         skipHUD.layer.cornerRadius = 16
         skipHUD.clipsToBounds = true
@@ -4064,7 +4065,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// longer dwell so a sentence is actually readable.
     private func showSkipHUD(_ text: String, duration: TimeInterval = 0.9) {
         skipHUDHide?.cancel()
-        skipHUD.text = "  \(text)  "
+        skipHUD.text = text
         skipHUD.alpha = 1
         let work = DispatchWorkItem { [weak self] in
             UIView.animate(withDuration: 0.3) { self?.skipHUD.alpha = 0 }
@@ -8404,7 +8405,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             isHoldBoosting = true
             try? player.setPlaybackRate(.double)
             skipHUDHide?.cancel()
-            skipHUD.text = "  2× ▸▸  "
+            skipHUD.text = "2× ▸▸"
             skipHUD.alpha = 1
         case .ended, .cancelled, .failed:
             guard isHoldBoosting else { return }
