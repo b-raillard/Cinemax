@@ -1069,6 +1069,46 @@ struct HomeReturnTests {
         #expect(vm.nextUpItems.map(\.id) == ["n"])
     }
 
+    @Test("Rechargement en échec sous des rangées affichées : le retour les relit quand même")
+    func returnRefreshesRowsAFailedReloadLeft() async {
+        let api = MockAPIClient()
+        api.stubbedResumeItems = [makeItem(id: "before", positionTicks: 7)]
+        let appState = AppState.forTesting(api: api)
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        await vm.load(using: appState)
+        #expect(vm.lastLoadIsComplete)
+
+        api.shouldThrow = true
+        api.seriesWithRecentEpisodesShouldThrow = true
+        await vm.load(using: appState)
+        #expect(vm.loadFailure != nil, "pré-condition : tout a échoué")
+        #expect(!vm.isHomeEmpty, "pré-condition : les rangées sont restées")
+        #expect(!vm.lastLoadIsComplete)
+
+        api.shouldThrow = false
+        api.stubbedResumeItems = [makeItem(id: "after", positionTicks: 9)]
+        let read = await vm.refreshAfterAbsence(using: appState)
+
+        #expect(read)
+        #expect(vm.resumeItems.map(\.id) == ["after"])
+    }
+
+    @Test("Rechargement incomplet : ce qu'il remplaçait reste dû")
+    func anIncompleteReloadLeavesTheRefreshOwed() async {
+        #expect(HomeReturnPolicy.stillOwed(owedBefore: true, reloadIsComplete: false))
+        #expect(!HomeReturnPolicy.stillOwed(owedBefore: true, reloadIsComplete: true))
+        #expect(!HomeReturnPolicy.stillOwed(owedBefore: false, reloadIsComplete: false))
+
+        // One silent rail is enough, though the page itself loaded.
+        let api = MockAPIClient()
+        api.nextUpEpisodesShouldThrow = true
+        api.stubbedResumeItems = [makeItem(id: "r", positionTicks: 7)]
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        await vm.load(using: .forTesting(api: api))
+        #expect(vm.loadFailure == nil)
+        #expect(!vm.lastLoadIsComplete)
+    }
+
     @Test("Page d'erreur : elle garde sa propre relance")
     func errorPageIsLeftAlone() async {
         let api = MockAPIClient()

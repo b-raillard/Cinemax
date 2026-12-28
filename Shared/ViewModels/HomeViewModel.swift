@@ -40,6 +40,12 @@ enum HomeReturnPolicy {
     static func refreshesNow(isVisible: Bool, playerIsUp: Bool) -> Bool {
         isVisible && !playerIsUp
     }
+
+    /// A full reload is running in place of what was owed: whether it is owed
+    /// again once it has landed. An incomplete one leaves rows as they were.
+    static func stillOwed(owedBefore: Bool, reloadIsComplete: Bool) -> Bool {
+        owedBefore && !reloadIsComplete
+    }
 }
 
 /// What seeded the « Parce que vous avez vu … » rail — the movie, or the
@@ -257,6 +263,9 @@ final class HomeViewModel {
     /// shows an error state for it only while there is nothing on screen, so
     /// a failed refresh never blanks rails that loaded earlier.
     private(set) var loadFailure: (any Error)?
+    /// No phase-1 source of the last load reported an error. `loadFailure` only
+    /// says that NONE answered.
+    @ObservationIgnored private(set) var lastLoadIsComplete = false
 
     /// How many cards "Recently Added" shows, and how many of them may be
     /// shows-that-just-got-episodes. The cap is what keeps the second source a
@@ -382,6 +391,11 @@ final class HomeViewModel {
         resumeItems.isEmpty && latestItems.isEmpty && favoriteItems.isEmpty
             && nextUpItems.isEmpty && playlists.isEmpty && upcomingItems.isEmpty
             && collections.isEmpty
+    }
+
+    /// Nothing the page can draw: skeleton, error page or empty state.
+    var isHomeEmpty: Bool {
+        heroItem == nil && resumeItems.isEmpty && latestItems.isEmpty && genreRows.isEmpty
     }
 
     private func clearPhaseOneRails() {
@@ -510,6 +524,7 @@ final class HomeViewModel {
         }
         isLoading = true
         isFullyLoaded = false
+        lastLoadIsComplete = false
 
         enum Section {
             case resume([BaseItemDto]); case latest([BaseItemDto]); case favorites([BaseItemDto])
@@ -722,6 +737,7 @@ final class HomeViewModel {
 
         heroItem = resumeItems.first ?? latestItems.first
         nextUpHiddenIds = Set(resumeItems.compactMap(\.id))
+        lastLoadIsComplete = anySucceeded && firstError == nil
 
         // A clean phase 1 becomes the next cold start's first paint — only
         // while that same account is still the one signed in: a load landing
@@ -1286,8 +1302,9 @@ final class HomeViewModel {
     @discardableResult
     func refreshAfterAbsence(using appState: AppState) async -> Bool {
         // The error page has its own retry; two rails alone would replace it
-        // with a Home missing everything else.
-        guard loadFailure == nil else { return true }
+        // with a Home missing everything else. A reload that failed over rows
+        // still on screen is another matter: those rows are refreshed.
+        guard loadFailure == nil || !isHomeEmpty else { return true }
         await awaitRoute()
         let rails = HomeRailPreferences.snapshot(in: defaults)
         async let resume = refreshResume(using: appState)

@@ -298,10 +298,11 @@ struct HomeScreen: View {
             // Consume any refresh deferred while hidden. A pending full reload
             // subsumes a pending targeted refresh — run only the heavier one.
             if pendingFullReload {
+                let owed = pendingUserDataRefresh || pendingReturnRefresh
                 pendingFullReload = false
                 pendingUserDataRefresh = false
                 pendingReturnRefresh = false
-                performFullReload()
+                performFullReload(inPlaceOfRefresh: owed)
             } else if pendingUserDataRefresh || pendingReturnRefresh {
                 let userDataChanged = pendingUserDataRefresh
                 pendingUserDataRefresh = false
@@ -395,11 +396,15 @@ struct HomeScreen: View {
     }
 
     /// Full Home reload + poster re-prefetch. Shared by the tier-1 observer and
-    /// the deferred-on-appear path.
-    private func performFullReload() {
+    /// the deferred-on-appear path. `inPlaceOfRefresh`: a lighter refresh was
+    /// due and this reload stands for it — due again if the reload falls short.
+    private func performFullReload(inPlaceOfRefresh owed: Bool = false) {
         Task {
             prefetcher.reset()
             await viewModel.reload(using: appState)
+            if HomeReturnPolicy.stillOwed(owedBefore: owed, reloadIsComplete: viewModel.lastLoadIsComplete) {
+                pendingReturnRefresh = true
+            }
             // `reload` returns after phase 1; the genre rows' posters too.
             await viewModel.reloadTask?.value
             prefetchCardImages()
@@ -529,12 +534,7 @@ struct HomeScreen: View {
 
     /// True when there's no hero, no resume items, no recently added items, and no genre rows.
     /// Happens on a fresh Jellyfin install or a server with no media.
-    private var isHomeEmpty: Bool {
-        viewModel.heroItem == nil
-            && viewModel.resumeItems.isEmpty
-            && viewModel.latestItems.isEmpty
-            && viewModel.genreRows.isEmpty
-    }
+    private var isHomeEmpty: Bool { viewModel.isHomeEmpty }
 
     /// Layout-shaped placeholder shown during the initial load — sketches the
     /// hero + continue-watching + poster rows the real content will occupy.
