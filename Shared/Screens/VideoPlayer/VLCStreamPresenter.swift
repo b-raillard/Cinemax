@@ -2594,8 +2594,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: loc.localized("sleep.prompt.keepWatching"), style: .default) { [weak self] _ in
-            self?.enginePlay()
+            // Armed first: the play may act on a held end, which stops the
+            // timer when nothing follows.
             self?.startSleepTimerIfNeeded()
+            self?.enginePlay()
         })
         alert.addAction(UIAlertAction(title: loc.localized("sleep.prompt.stop"), style: .destructive) { [weak self] _ in
             self?.closePlayer(.user)
