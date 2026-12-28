@@ -133,8 +133,9 @@ struct TopShelfCarouselTests {
     /// tvOS draws neither the title nor the line above it: the summary has both.
     @Test("The summary says the title, why it is here, which episode, then the synopsis")
     func summary() throws {
-        func summary(_ json: String, _ source: Shelf.Source, _ language: Shelf.Language = .french) throws -> String {
-            Shelf.summary(Shelf.Entry(item: try item(json), source: source), language)
+        func summary(_ json: String, _ source: Shelf.Source, _ language: Shelf.Language = .french,
+                     isOnPicture: Bool = false) throws -> String? {
+            Shelf.summary(Shelf.Entry(item: try item(json), source: source), language, isOnPicture: isOnPicture)
         }
         #expect(try summary("""
         {"Id":"e","Name":"Deux hommes morts","SeriesName":"Dexter","ParentIndexNumber":1,"IndexNumber":2,"Overview":" Un soir.\\n\\nPuis rien. "}
@@ -144,7 +145,14 @@ struct TopShelfCarouselTests {
         #expect(try summary(#"{"Id":"f","Name":"Alien","Overview":"Un cargo."}"#, .recentlyAdded)
             == "Alien\nAjouté récemment\nUn cargo.")
         #expect(try summary(#"{"Id":"f"}"#, .inProgress, .english) == "Resume")
-        #expect(Shelf.summary(try started(minutesLeft: 9), .french) == "Reprendre · 9 min restantes")
+        // Written on the picture: only what the picture does not say.
+        #expect(try summary(
+            #"{"Id":"e","Name":"Pilote","SeriesName":"Dexter","ParentIndexNumber":1,"IndexNumber":2,"Overview":"Un soir."}"#,
+            .nextUp, isOnPicture: true
+        ) == "Pilote\nUn soir.")
+        #expect(try summary(#"{"Id":"f","Name":"Alien","Overview":"Un cargo."}"#, .recentlyAdded, isOnPicture: true) == "Un cargo.")
+        #expect(try summary(#"{"Id":"f","Name":"Alien"}"#, .recentlyAdded, isOnPicture: true) == nil)
+        #expect(Shelf.summary(try started(minutesLeft: 9), .french, isOnPicture: false) == "Reprendre · 9 min restantes")
     }
 
     @Test("The date is the release day, unless the production year says otherwise")

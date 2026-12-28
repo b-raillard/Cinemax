@@ -36,7 +36,8 @@ enum ShelfPictureRenderer {
         static let top: CGFloat = 90
         static let logo = CGSize(width: 640, height: 190)
         static let titleWidth: CGFloat = 780
-        static let titleSizes: [CGFloat] = [84, 68, 56]
+        /// The largest size the whole name fits at, in that many lines.
+        static let titleSizes: [(size: CGFloat, lines: Int)] = [(84, 2), (68, 2), (56, 3)]
         static let contextSize: CGFloat = 36
         static let gap: CGFloat = 30
         static let bar = CGSize(width: 400, height: 8)
@@ -64,11 +65,15 @@ enum ShelfPictureRenderer {
             drawShade(context)
 
             var y = Layout.top
-            let mark = logo.flatMap { decoded($0, maxPixels: logoWidth) }.flatMap { isLegible($0) ? $0 : nil }
-            if let mark {
-                let size = fitting(CGSize(width: mark.width, height: mark.height), in: Layout.logo)
-                draw(mark, in: CGRect(x: Layout.left, y: y, width: size.width, height: size.height), context)
-                y += size.height
+            let mark = logo.flatMap { decoded($0, maxPixels: logoWidth) }.map { image in
+                (image, CGRect(
+                    origin: CGPoint(x: Layout.left, y: y),
+                    size: fitting(CGSize(width: image.width, height: image.height), in: Layout.logo)
+                ))
+            }
+            if let (image, rect) = mark, isLegible(image, over: bitmap.luminance(in: rect, scale: scale)) {
+                draw(image, in: rect, context)
+                y += rect.height
             } else {
                 y += drawTitle(content.title, at: y, context)
             }
@@ -120,9 +125,9 @@ enum ShelfPictureRenderer {
         context.restoreGState()
     }
 
-    /// A dark logo would vanish in the shade: the name is written instead.
-    /// Read on a small copy, each pixel counting for what it covers.
-    private static func isLegible(_ logo: CGImage) -> Bool {
+    /// A logo too close to what is behind it would vanish: the name is written
+    /// instead. Read on a small copy, each pixel counting for what it covers.
+    private static func isLegible(_ logo: CGImage, over background: Double) -> Bool {
         let side = 48
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
@@ -136,28 +141,46 @@ enum ShelfPictureRenderer {
         guard drawn else { return false }
         var light = 0.0, cover = 0.0
         for index in stride(from: 0, to: pixels.count, by: 4) {
-            light += 0.2126 * Double(pixels[index]) + 0.7152 * Double(pixels[index + 1]) + 0.0722 * Double(pixels[index + 2])
-            cover += Double(pixels[index + 3])
+            let alpha = Double(pixels[index + 3])
+            guard alpha > 0 else { continue }
+            light += alpha * luminance(
+                red: Double(pixels[index]) / alpha, green: Double(pixels[index + 1]) / alpha, blue: Double(pixels[index + 2]) / alpha
+            )
+            cover += alpha
         }
-        return cover > 0 && light / cover > 0.3
+        return cover > 0 && contrast(light / cover, over: background) >= 2.5
+    }
+
+    /// WCAG's relative luminance and contrast, for a light mark on a darker one.
+    static func luminance(red: Double, green: Double, blue: Double) -> Double {
+        func linear(_ value: Double) -> Double { value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
+
+    static func contrast(_ light: Double, over dark: Double) -> Double {
+        (light + 0.05) / (dark + 0.05)
     }
 
     // MARK: - Shade, text, bar
 
     private static func drawShade(_ context: CGContext) {
-        let stops: [(CGFloat, CGFloat)] = [(0, 0.8), (0.35, 0.66), (0.65, 0.3), (0.85, 0.08), (1, 0)]
+        // As light as white text over a WHITE picture allows (4.5:1 wherever
+        // the block may write, `ShelfPictureTests`), then an even way out: a
+        // steeper one draws the outline of a stain on a plain picture.
+        let stops = stride(from: CGFloat(0), through: 1, by: 0.05).map { distance -> (CGFloat, CGFloat) in
+            let out = max(0, (distance - 0.35) / 0.65)
+            return (distance, 0.62 * (1 - out * out * (3 - 2 * out)))
+        }
         guard let gradient = CGGradient(
             colorsSpace: CGColorSpaceCreateDeviceRGB(),
             colors: stops.map { CGColor(srgbRed: 0, green: 0, blue: 0, alpha: $0.1) } as CFArray,
             locations: stops.map(\.0)
         ) else { return }
         context.saveGState()
-        // An ellipse over the top-left corner, wide enough for the end of a
-        // full line to stay readable over a white picture.
-        context.translateBy(x: 180, y: 160)
-        context.scaleBy(x: 2.2, y: 1)
+        context.translateBy(x: 180, y: 140)
+        context.scaleBy(x: 2.15, y: 1)
         context.drawRadialGradient(
-            gradient, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 640, options: []
+            gradient, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 700, options: []
         )
         context.restoreGState()
     }
@@ -180,26 +203,32 @@ enum ShelfPictureRenderer {
         ] as CFDictionary)
     }
 
-    /// The name in two lines at most: smaller when it needs a third, cut with
-    /// an ellipsis when the smallest size is not enough. Returns its height.
+    /// The name, at the largest size it fits whole, cut with an ellipsis when
+    /// even the smallest is too large. Returns its height.
     private static func drawTitle(_ title: String, at y: CGFloat, _ context: CGContext) -> CGFloat {
-        for size in Layout.titleSizes {
-            let last = size == Layout.titleSizes.last
+        for (size, lines) in Layout.titleSizes {
             guard let text = attributed(title, size: size, bold: true, lineBreak: .byWordWrapping) else { return 0 }
             let setter = CTTypesetterCreateWithAttributedString(text)
             let length = CFAttributedStringGetLength(text)
-            let first = CTTypesetterSuggestLineBreak(setter, 0, Layout.titleWidth)
-            let second = first < length ? CTTypesetterSuggestLineBreak(setter, first, Layout.titleWidth) : 0
-            guard first + second >= length || last else { continue }
-            let lineHeight = size * 1.12
-            drawText(CTTypesetterCreateLine(setter, CFRange(location: 0, length: first)), size: size, top: y, context)
-            guard second > 0 else { return lineHeight }
-            var line = CTTypesetterCreateLine(setter, CFRange(location: first, length: length - first))
-            if first + second < length, let dots = attributed("…", size: size, bold: true, lineBreak: .byWordWrapping) {
-                line = CTLineCreateTruncatedLine(line, Layout.titleWidth, .end, CTLineCreateWithAttributedString(dots)) ?? line
+            var ranges: [CFRange] = [], start = 0
+            while start < length, ranges.count < lines {
+                let count = CTTypesetterSuggestLineBreak(setter, start, Layout.titleWidth)
+                ranges.append(CFRange(location: start, length: count))
+                start += count
             }
-            drawText(line, size: size, top: y + lineHeight, context)
-            return lineHeight * 2
+            let isWhole = start >= length
+            guard isWhole || size == Layout.titleSizes.last?.size else { continue }
+            let lineHeight = size * 1.12
+            for (index, range) in ranges.enumerated() {
+                var line = CTTypesetterCreateLine(setter, range)
+                if !isWhole, index == ranges.count - 1,
+                   let dots = attributed("…", size: size, bold: true, lineBreak: .byWordWrapping) {
+                    let rest = CTTypesetterCreateLine(setter, CFRange(location: range.location, length: length - range.location))
+                    line = CTLineCreateTruncatedLine(rest, Layout.titleWidth, .end, CTLineCreateWithAttributedString(dots)) ?? line
+                }
+                drawText(line, size: size, top: y + CGFloat(index) * lineHeight, context)
+            }
+            return CGFloat(ranges.count) * lineHeight
         }
         return 0
     }
@@ -261,6 +290,23 @@ private final class MappedBitmap {
     }
 
     deinit { munmap(address, length) }
+
+    /// The mean luminance of an area given in canvas points, one point in eight.
+    func luminance(in area: CGRect, scale: CGFloat) -> Double {
+        context.flush()
+        let pixels = address.assumingMemoryBound(to: UInt8.self)
+        var total = 0.0, count = 0.0
+        for y in stride(from: area.minY, to: area.maxY, by: 8) {
+            for x in stride(from: area.minX, to: area.maxX, by: 8) {
+                let pixel = pixels + Int(y * scale) * context.bytesPerRow + Int(x * scale) * 4
+                total += ShelfPictureRenderer.luminance(
+                    red: Double(pixel[2]) / 255, green: Double(pixel[1]) / 255, blue: Double(pixel[0]) / 255
+                )
+                count += 1
+            }
+        }
+        return count > 0 ? total / count : 0
+    }
 
     /// Reads the mapped pixels in place (`makeImage()` would copy them). The
     /// caller keeps the bitmap alive for the whole call.
