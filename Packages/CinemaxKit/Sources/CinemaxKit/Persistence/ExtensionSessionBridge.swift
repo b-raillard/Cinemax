@@ -182,6 +182,14 @@ public enum ExtensionSessionBridge {
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadAllTimelines()
         #endif
+        refreshTopShelf()
+    }
+
+    /// Asks tvOS to load the Top Shelf again. Besides a session change, the app
+    /// calls it each time it leaves the screen: a playback, a « vu » mark or a
+    /// title added since are only visible on the shelf after a reload, and the
+    /// shelf is only visible once the app is gone. No-op on iOS.
+    public static func refreshTopShelf() {
         #if canImport(TVServices)
         TVTopShelfContentProvider.topShelfContentDidChange()
         #endif

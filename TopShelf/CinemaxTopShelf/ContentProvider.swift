@@ -5,14 +5,15 @@ import Security
 
 private let logger = Logger(subsystem: "com.cinemax", category: "TopShelf")
 
-// Apple TV Top Shelf: a "Continue Watching" row above the app icon when
-// Cinemax sits in the dock's top row. Reads the session snapshot the app
-// publishes to the shared Keychain access group (`ExtensionSessionBridge` in
-// CinemaxKit — keep the service / account / group / JSON shape in sync; the
-// extension stays dependency-free), then queries the resume list. Item
+// Apple TV Top Shelf: a full-screen carousel above the app icon when the app
+// sits in the dock's top row — titles in progress, then next up, then recently
+// added. Reads the session snapshot the app publishes to the shared Keychain
+// access group (`ExtensionSessionBridge` in CinemaxKit — keep the service /
+// account / group / JSON shape in sync; the extension stays dependency-free),
+// then runs the queries; what is shown and said is `TopShelfCarousel`'s. Item
 // artwork is served straight off the Jellyfin image endpoints (the system
-// fetches the URLs itself), and selecting an item deep-links via
-// cinemax://item/{id}.
+// fetches the URLs itself), and both buttons of an item deep-link via
+// cinemax://item/{id}: there is no play link, on purpose (`Shared/Intents/CLAUDE.md`).
 /// Stable ObjC name: `NSExtensionPrincipalClass` resolution of Swift
 /// module-qualified names ("CinemaxTopShelf.ContentProvider") proved flaky
 /// here — the extension process launched and exited within ~60ms without
@@ -45,22 +46,11 @@ final class ContentProvider: TVTopShelfContentProvider {
         let localPinnedCertificateSHA256: String?
     }
 
+    private typealias Item = TopShelfCarousel.Item
+
     private struct ItemsResponse: Decodable, Sendable {
         let items: [Item]
         enum CodingKeys: String, CodingKey { case items = "Items" }
-    }
-
-    private struct Item: Decodable, Sendable {
-        let id: String
-        let name: String?
-        let seriesName: String?
-        let seriesId: String?
-        let officialRating: String?
-        enum CodingKeys: String, CodingKey {
-            case id = "Id", name = "Name", seriesName = "SeriesName"
-            case seriesId = "SeriesId"
-            case officialRating = "OfficialRating"
-        }
     }
 
     /// Wraps the framework's non-Sendable completion so it can cross into the
@@ -99,15 +89,36 @@ final class ContentProvider: TVTopShelfContentProvider {
             return
         }
         logger.info("TopShelf ▸ session ok host=\(session.serverURL.host() ?? "?", privacy: .public)")
-        // « At home, the LAN first » for the resume fetch. The shelf IMAGES keep
+        // « At home, the LAN first » for the queries. The shelf IMAGES keep
         // the public URL (`session`): the system fetches them from
         // `setImageURL`, which no delegate reaches, so a self-signed LAN
         // certificate would blank artwork the public address serves today.
         let dialed = await dialing(session)
         logger.info("TopShelf ▸ route \(ExtensionServerRoute.routeClass(publicURL: session.serverURL, dialURL: dialed.serverURL), privacy: .public)")
-        let items = await fetchResumeItems(session: dialed, limit: 8)
-        logger.info("TopShelf ▸ resume fetch → \(items.map { String($0.count) } ?? "FAILED", privacy: .public)")
-        deliver(items: items, session: session, handler: handler)
+        async let inProgressFetch = fetchInProgress(session: dialed)
+        async let nextUpFetch = TopShelfCarousel.within(secondaryBudget) { await fetchNextUp(session: dialed) }
+        async let recentlyAddedFetch = fetchRecentlyAdded(session: dialed)
+        let answers = await [inProgressFetch, nextUpFetch, recentlyAddedFetch]
+        // The titles' own ratings are checked; now their series' (one request,
+        // only with a cap). Too slow counts as failed: the episodes are left out.
+        let shown = await ExtensionAgeCap.passing(answers, maxAge: dialed.maxContentAge ?? 0) { endpoint, query in
+            await TopShelfCarousel.within(secondaryBudget) { await get(endpoint, query, session: dialed) }
+        }
+        let (inProgress, nextUp, recentlyAdded) = (shown[0], shown[1], shown[2])
+        logger.info("TopShelf ▸ in progress \(count(inProgress), privacy: .public), next up \(count(nextUp), privacy: .public), recently added \(count(recentlyAdded), privacy: .public)")
+        deliver(
+            TopShelfCarousel.outcome(inProgress: inProgress, nextUp: nextUp, recentlyAdded: recentlyAdded),
+            session: session,
+            handler: handler
+        )
+    }
+
+    /// How long the shelf waits for « À suivre » and the recent additions: a
+    /// slow one is left out rather than holding back what is in progress.
+    private static let secondaryBudget: Duration = .seconds(4)
+
+    private static func count(_ items: [Item]?) -> String {
+        items.map { String($0.count) } ?? "FAILED"
     }
 
     /// A copy of `stored` whose `serverURL` is the address to dial — the LAN
@@ -143,22 +154,21 @@ final class ContentProvider: TVTopShelfContentProvider {
 
     /// Synchronous tail: builds the (non-Sendable) shelf content and hands it
     /// to the framework callback in one region the isolation checker accepts.
-    private static func deliver(items: [Item]?, session: Session, handler: HandlerBox) {
-        guard let items else {
+    private static func deliver(_ outcome: TopShelfCarousel.Outcome, session: Session, handler: HandlerBox) {
+        switch outcome {
+        case .unreachable:
             // Session OK but the server didn't answer (network / auth / TLS).
             handler.call(diagnosticContent(
                 fr: "Serveur Jellyfin inaccessible",
                 en: "Jellyfin server unreachable",
                 de: "Jellyfin-Server nicht erreichbar"
             ))
-            return
-        }
-        guard !items.isEmpty else {
-            // Genuinely nothing in progress — the static image is correct.
+        case .nothing:
+            // Genuinely nothing to show — the static image is correct.
             handler.call(nil)
-            return
+        case .titles(let entries):
+            handler.call(makeContent(entries: entries, session: session))
         }
-        handler.call(makeContent(items: items, session: session))
     }
 
     /// Single text-only tile naming the failing branch — selecting it opens
@@ -175,14 +185,23 @@ final class ContentProvider: TVTopShelfContentProvider {
         return TVTopShelfSectionedContent(sections: [section])
     }
 
-    private static func makeContent(items: [Item], session: Session) -> any TVTopShelfContent {
-        let shelfItems = items.map { item -> TVTopShelfSectionedItem in
-            let shelf = TVTopShelfSectionedItem(identifier: item.id)
-            shelf.title = item.seriesName ?? item.name ?? ""
-            shelf.imageShape = .poster
-            let posterId = item.seriesId ?? item.id
-            if let url = imageURL(session: session, itemId: posterId, type: "Primary", maxWidth: 600) {
-                shelf.setImageURL(url, for: [.screenScale1x, .screenScale2x])
+    private static func makeContent(entries: [TopShelfCarousel.Entry], session: Session) -> any TVTopShelfContent {
+        let items = entries.map { entry -> TVTopShelfCarouselItem in
+            let item = entry.item
+            let shelf = TVTopShelfCarouselItem(identifier: item.id)
+            shelf.contextTitle = TopShelfCarousel.contextTitle(entry, language)
+            shelf.title = TopShelfCarousel.title(item)
+            shelf.summary = TopShelfCarousel.summary(item)
+            shelf.genre = TopShelfCarousel.genre(item)
+            shelf.duration = TopShelfCarousel.duration(item)
+            shelf.creationDate = TopShelfCarousel.creationDate(item)
+            shelf.mediaOptions = mediaOptions(TopShelfCarousel.quality(item))
+            if let artwork = TopShelfCarousel.artwork(for: item) {
+                // `maxWidth` never enlarges: a 1920 px backdrop is served as it
+                // is to both scales (measured, 10.11).
+                for (traits, width) in [(TVTopShelfItem.ImageTraits.screenScale1x, 1920), (.screenScale2x, 3840)] {
+                    shelf.setImageURL(imageURL(session: session, artwork: artwork, maxWidth: width), for: traits)
+                }
             }
             if let deepLink = URL(string: "cinemax://item/\(item.id)") {
                 shelf.displayAction = TVTopShelfAction(url: deepLink)
@@ -190,25 +209,29 @@ final class ContentProvider: TVTopShelfContentProvider {
             }
             return shelf
         }
-
-        let section = TVTopShelfItemCollection(items: shelfItems)
-        section.title = localized(fr: "Reprendre la lecture", en: "Continue Watching", de: "Weiterschauen")
-        return TVTopShelfSectionedContent(sections: [section])
+        return TVTopShelfCarouselContent(style: .details, items: items)
     }
 
-    /// The device's first preferred language the app ships (fr / en / de),
-    /// English otherwise — the app's `AppLanguage` reading, which the
-    /// extension cannot link.
-    private static func localized(fr: String, en: String, de: String) -> String {
-        for tag in Locale.preferredLanguages {
-            switch tag.prefix(2).lowercased() {
-            case "fr": return fr
-            case "en": return en
-            case "de": return de
-            default: continue
-            }
+    private static func mediaOptions(_ quality: TopShelfCarousel.Quality) -> TVTopShelfCarouselItem.MediaOptions {
+        var options: TVTopShelfCarouselItem.MediaOptions = []
+        switch quality.resolution {
+        case .highDefinition: options.insert(.videoResolutionHD)
+        case .ultraHD: options.insert(.videoResolution4K)
+        case nil: break
         }
-        return en
+        switch quality.range {
+        case .hdr: options.insert(.videoColorSpaceHDR)
+        case .dolbyVision: options.insert(.videoColorSpaceDolbyVision)
+        case nil: break
+        }
+        if quality.atmos { options.insert(.audioDolbyAtmos) }
+        return options
+    }
+
+    private static var language: TopShelfCarousel.Language { .init(preferred: Locale.preferredLanguages) }
+
+    private static func localized(fr: String, en: String, de: String) -> String {
+        language.text(fr: fr, en: en, de: de)
     }
 
     /// Sole store: the shared, device-only Keychain group the app publishes
@@ -265,37 +288,85 @@ final class ContentProvider: TVTopShelfContentProvider {
         return try await httpSession.data(for: request, delegate: ExtensionServerTrust { pin })
     }
 
-    /// nil = the request failed (network / auth); empty = nothing in progress.
-    private static func fetchResumeItems(session: Session, limit: Int) async -> [Item]? {
+    /// One authenticated GET; nil = it failed (network / auth). No `ApiKey`
+    /// query item — auth rides the Authorization header, so the token never
+    /// lands in a URL log or cache key.
+    private static func get(_ endpoint: String, _ query: [String: String], session: Session) async -> Data? {
         guard var comps = URLComponents(url: session.serverURL, resolvingAgainstBaseURL: false) else { return nil }
-        comps.path = endpointPath("/UserItems/Resume", serverURL: session.serverURL)
-        // No `ApiKey` query item — auth rides the Authorization header below,
-        // so the token never lands in a URL log or cache key.
-        comps.queryItems = [
-            URLQueryItem(name: "userId", value: session.userId),
-            URLQueryItem(name: "limit", value: String(limit)),
-            URLQueryItem(name: "mediaTypes", value: "Video"),
-            // `OfficialRating` is asked for EXPLICITLY rather than relying on the
-            // server's default field set: measured on the captured fixtures of
-            // all three supported generations, `/UserItems/Resume` returns it
-            // unasked but `/Shows/NextUp` returns it on none — so the app-side
-            // habit of not asking is not a guarantee to inherit here.
-            URLQueryItem(name: "fields", value: "OfficialRating")
-        ]
+        comps.path = endpointPath(endpoint, serverURL: session.serverURL)
+        comps.queryItems = [URLQueryItem(name: "userId", value: session.userId)]
+            + query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let url = comps.url else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.setValue("MediaBrowser Token=\(session.accessToken)", forHTTPHeaderField: "Authorization")
         guard let (data, resp) = try? await send(request, session: session),
-              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
-              let decoded = try? JSONDecoder().decode(ItemsResponse.self, from: data) else { return nil }
-        // The Apple TV shelf is the family screen: without this, a title rated
-        // above the user's cap reached it with no interaction at all (#230).
-        return decoded.items.filter {
-            ContentRatingClassifier.passes(rating: $0.officialRating, maxAge: session.maxContentAge ?? 0)
-        }
+              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true else { return nil }
+        return data
     }
 
-    /// These URLs are handed to `TVTopShelfSectionedItem.setImageURL`, i.e. the
+    /// The Apple TV shelf is the family screen: without this, a title rated
+    /// above the user's cap reached it with no interaction at all (#230). Every
+    /// query goes through it, and every one asks for `OfficialRating`
+    /// EXPLICITLY (`TopShelfCarousel.fields`): `/UserItems/Resume` returns it
+    /// unasked, `/Shows/NextUp` on no supported server. Only the title's OWN
+    /// rating: `run` then checks the series' of every episode.
+    private static func passingCap(_ items: [Item], _ session: Session) -> [Item] {
+        items.filter { ContentRatingClassifier.passes(rating: $0.officialRating, maxAge: session.maxContentAge ?? 0) }
+    }
+
+    private static func fetchInProgress(session: Session) async -> [Item]? {
+        await get("/UserItems/Resume", [
+            "limit": String(TopShelfCarousel.limit), "mediaTypes": "Video", "fields": TopShelfCarousel.fields
+        ], session: session)
+        .flatMap { try? JSONDecoder().decode(ItemsResponse.self, from: $0) }
+        .map { passingCap($0.items, session) }
+    }
+
+    /// The server's rail, then the app's own reading of it (`ExtensionNextUp`,
+    /// shared with the widget) when that comes in time: it costs one request
+    /// per recently watched series, five at most here.
+    private static func fetchNextUp(session: Session) async -> [Item]? {
+        guard let server = await get("/Shows/NextUp", [
+            "limit": String(TopShelfCarousel.limit), "fields": TopShelfCarousel.fields
+        ], session: session)
+        .flatMap({ try? JSONDecoder().decode(ItemsResponse.self, from: $0) })
+        .map({ passingCap($0.items, session) }) else { return nil }
+        let corrected = await TopShelfCarousel.within(.seconds(2)) {
+            await ExtensionNextUp.corrected(
+                server,
+                fields: TopShelfCarousel.fields,
+                limit: TopShelfCarousel.limit,
+                maxSeries: 5,
+                passingCap: { passingCap($0, session) },
+                fetch: { await get($0, $1, session: session) }
+            )
+        }
+        return corrected ?? server
+    }
+
+    /// New films and series, and the series that just received episodes — a
+    /// long-owned series keeps its own old creation date, so the first query
+    /// alone never brings it back. Same two queries as the widget. Each has its
+    /// own deadline: a slow one does not cost the other.
+    private static func fetchRecentlyAdded(session: Session) async -> [Item]? {
+        @Sendable func latest(_ query: [String: String], limit: Int) async -> [Item]? {
+            // `/Items/Latest` answers with a bare array, not the envelope.
+            await get("/Items/Latest", query.merging([
+                "limit": String(limit), "fields": TopShelfCarousel.fields
+            ]) { $1 }, session: session)
+            .flatMap { try? JSONDecoder().decode([Item].self, from: $0) }
+            .map { passingCap($0, session) }
+        }
+        async let shows = TopShelfCarousel.within(secondaryBudget) {
+            await latest(["includeItemTypes": "Episode", "groupItems": "true"], limit: 4)
+        }
+        async let titles = TopShelfCarousel.within(secondaryBudget) {
+            await latest(["includeItemTypes": "Movie,Series"], limit: TopShelfCarousel.limit)
+        }
+        return await TopShelfCarousel.recentlyAdded(shows: shows, titles: titles)
+    }
+
+    /// These URLs are handed to `TVTopShelfCarouselItem.setImageURL`, i.e. the
     /// SYSTEM fetches them, so no header can ride along — and none is needed:
     /// `GET /Items/{id}/Images/{type}` carries no `[Authorize]` on any supported
     /// server (verified 10.9 → 12.0), which is why the app's own posters load
@@ -306,9 +377,9 @@ final class ContentProvider: TVTopShelfContentProvider {
     /// Built on the PUBLIC URL even at home (`run` passes the undialled
     /// session): no delegate reaches the system's fetch, so a self-signed LAN
     /// certificate would blank artwork the public address serves.
-    private static func imageURL(session: Session, itemId: String, type: String, maxWidth: Int) -> URL? {
+    private static func imageURL(session: Session, artwork: TopShelfCarousel.Artwork, maxWidth: Int) -> URL? {
         guard var comps = URLComponents(url: session.serverURL, resolvingAgainstBaseURL: false) else { return nil }
-        comps.path = endpointPath("/Items/\(itemId)/Images/\(type)", serverURL: session.serverURL)
+        comps.path = endpointPath("/Items/\(artwork.itemId)/Images/\(artwork.type)", serverURL: session.serverURL)
         comps.queryItems = [
             URLQueryItem(name: "maxWidth", value: String(maxWidth)),
             URLQueryItem(name: "quality", value: "90")
