@@ -67,4 +67,12 @@ enum SleepTimerPolicy {
     static func fires(remaining: TimeInterval, isOpening: Bool) -> Bool {
         remaining <= 0 && !isOpening
     }
+
+    /// Back in the app after leaving it mid-playback: whether the player is
+    /// rebuilt where it was left. A stopped engine is a dead stream — unless
+    /// the media ENDED behind the timer's pause (`EpisodeEndAction.hold`):
+    /// a rebuild would replay it and forget the end the next play press owes.
+    static func rebuildsOnReturn(engineStopped: Bool, sleptLong: Bool, endHeld: Bool) -> Bool {
+        !endHeld && (engineStopped || sleptLong)
+    }
 }

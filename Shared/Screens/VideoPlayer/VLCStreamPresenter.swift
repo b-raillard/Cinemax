@@ -9342,25 +9342,22 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         guard didBackgroundWhilePlaying else { return }
         didBackgroundWhilePlaying = false
         defer { backgroundedAt = nil }
-        switch player.state {
-        case .error, .stopped, .stopping, .idle:
-            // Engine died with the socket — rebuild and resume.
-            reResolveAndResume(from: positionAtBackgroundMs)
-        default:
-            // Engine still REPORTS alive, but on tvOS a genuine sleep/power-off
-            // invalidated the VT decode + audio sessions underneath it (the
-            // "audio but black video" symptom). A real sleep ⇒ rebuild anyway.
-            // iOS deliberately skips this: PiP and locked-screen-with-audio keep
-            // a healthy session playing in the background, so a "reports alive"
-            // engine there really IS alive — rebuilding would nuke working PiP.
-            // A genuinely dead iOS stream falls into the `.error/.stopped` case.
-            #if os(tvOS)
-            let backgroundDuration = backgroundedAt.map { Date().timeIntervalSince($0) } ?? 0
-            if backgroundDuration >= Self.wakeRebuildThreshold {
-                reResolveAndResume(from: positionAtBackgroundMs)
-            }
-            #endif
-        }
+        // Engine still REPORTS alive, but on tvOS a genuine sleep/power-off
+        // invalidated the VT decode + audio sessions underneath it (the
+        // "audio but black video" symptom). A real sleep ⇒ rebuild anyway.
+        // iOS deliberately skips this: PiP and locked-screen-with-audio keep
+        // a healthy session playing in the background, so a "reports alive"
+        // engine there really IS alive — rebuilding would nuke working PiP.
+        // A genuinely dead iOS stream has its engine stopped.
+        #if os(tvOS)
+        let sleptLong = (backgroundedAt.map { Date().timeIntervalSince($0) } ?? 0) >= Self.wakeRebuildThreshold
+        #else
+        let sleptLong = false
+        #endif
+        guard SleepTimerPolicy.rebuildsOnReturn(
+            engineStopped: engineIsStopped, sleptLong: sleptLong, endHeld: endHeldBySleepTimer
+        ) else { return }
+        reResolveAndResume(from: positionAtBackgroundMs)
     }
 
     /// Back from the background with the opening screen up (an open spanning

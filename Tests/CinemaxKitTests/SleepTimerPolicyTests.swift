@@ -46,4 +46,13 @@ struct SleepTimerPolicyTests {
         #expect(!SleepTimerPolicy.fires(remaining: -4, isOpening: true))
         #expect(SleepTimerPolicy.fires(remaining: -5, isOpening: false))
     }
+
+    @Test("back in the app: a dead or long-asleep engine is rebuilt, never an end the timer holds")
+    func returnKeepsAHeldEnd() {
+        #expect(SleepTimerPolicy.rebuildsOnReturn(engineStopped: true, sleptLong: false, endHeld: false))
+        #expect(SleepTimerPolicy.rebuildsOnReturn(engineStopped: false, sleptLong: true, endHeld: false))
+        #expect(!SleepTimerPolicy.rebuildsOnReturn(engineStopped: false, sleptLong: false, endHeld: false))
+        #expect(!SleepTimerPolicy.rebuildsOnReturn(engineStopped: true, sleptLong: false, endHeld: true))
+        #expect(!SleepTimerPolicy.rebuildsOnReturn(engineStopped: true, sleptLong: true, endHeld: true))
+    }
 }
