@@ -73,6 +73,8 @@ targets:
       # only so the test bundle can test it (`LocalNetworkAddress` comes from
       # CinemaxKit in the app, from its shared source file in the extensions).
       - path: Widgets/CinemaxWidget/ExtensionServerRoute.swift
+      # The extensions' reading of « À suivre », same reason.
+      - path: Widgets/CinemaxWidget/ExtensionNextUp.swift
     # Archive guard (recette 2.4.0, P0): archived with the iOS 27.0 SDK, the app
     # compiles every `#if !NO_HINGE_API` block to nothing — no iPhone Duo
     # detection, no table mode — and builds without a word (2.4.0, 2026-10-08).
@@ -249,6 +251,9 @@ targets:
       - path: Widgets/CinemaxWidget/ExtensionServerTrust.swift
       # Same for the extensions' LAN probe.
       - path: Widgets/CinemaxWidget/ExtensionServerRoute.swift
+      # Same for their reading of « À suivre », and for what the Top Shelf shows.
+      - path: Widgets/CinemaxWidget/ExtensionNextUp.swift
+      - path: TopShelf/CinemaxTopShelf/TopShelfCarousel.swift
       # Same exclusion as the iOS target (per-area CLAUDE.md agent rules).
       - path: Shared
         excludes:
@@ -406,8 +411,8 @@ targets:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) CINEMAX_EXTENSION
         SKIP_INSTALL: YES
 
-  # Apple TV Top Shelf ("Continue Watching" row above the dock icon). Same
-  # dependency-free pattern as the widget.
+  # Apple TV Top Shelf (full-screen carousel above the dock icon: in progress,
+  # next up, recently added). Same dependency-free pattern as the widget.
   CinemaxTopShelf:
     type: tv-app-extension
     platform: tvOS
@@ -419,6 +424,8 @@ targets:
       # by source (see the widget).
       - path: Widgets/CinemaxWidget/ExtensionServerRoute.swift
       - path: Packages/CinemaxKit/Sources/CinemaxKit/Models/LocalNetworkAddress.swift
+      # « À suivre » as the app reads it, shared with the widget.
+      - path: Widgets/CinemaxWidget/ExtensionNextUp.swift
       # The age-cap table, shared by source with CinemaxKit (see the widget).
       - path: Packages/CinemaxKit/Sources/CinemaxKit/Models/ContentRatingClassifier.swift
     entitlements:
@@ -437,7 +444,7 @@ targets:
         CFBundleDisplayName: JellyGlass
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        # Mirror the app's ATS posture — without it the shelf's resume fetch
+        # Mirror the app's ATS posture — without it the shelf's fetches
         # (and the system's poster loads) against a plain-HTTP LAN Jellyfin
         # server are silently blocked and the Top Shelf falls back to the
         # static image.

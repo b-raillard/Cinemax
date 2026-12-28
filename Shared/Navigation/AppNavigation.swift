@@ -1008,6 +1008,9 @@ struct AppNavigation: View {
         }
         if newPhase == .background {
             lastBackgroundedAt = Date()
+            // What the shelf shows (in progress, next up, recently added) has
+            // likely changed in this visit.
+            ExtensionSessionBridge.refreshTopShelf()
             // Drop the remote-control socket: a backgrounded app can't act
             // on a play command anyway, and holding a WebSocket open is a
             // standing battery / radio-wake cost. Re-established on `.active`.
