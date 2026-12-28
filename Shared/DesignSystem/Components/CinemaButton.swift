@@ -16,7 +16,7 @@ enum CinemaButtonStyle {
 
 extension EnvironmentValues {
     /// The buttons below stand on a dark image, in light mode too (the Apple
-    /// TV's Home hero sets it) — see `ThemeManager.modeColor`.
+    /// TV's Home hero and Pro page set it) — see `ThemeManager.modeColor`.
     @Entry var accentOnDarkImage = false
 }
 

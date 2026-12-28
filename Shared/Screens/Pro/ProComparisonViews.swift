@@ -94,11 +94,15 @@ struct ProPageMetrics {
 struct ProPageInk {
     let tier: ProTier
     let themeManager: ThemeManager
+    /// The Apple TV page, dark in both modes (`\.accentOnDarkImage`).
+    var onDarkImage = false
+
+    private var accent: Color { themeManager.accent(onDarkImage: onDarkImage) }
 
     /// Text and marks in the Pro column (founder gold reads on both modes).
-    var ink: Color { tier == .founder ? CinemaColor.founderGoldInk : themeManager.accent }
+    var ink: Color { tier == .founder ? CinemaColor.founderGoldInk : accent }
     /// The Pro column's tint.
-    var tint: Color { tier == .founder ? CinemaColor.founderGold : themeManager.accent }
+    var tint: Color { tier == .founder ? CinemaColor.founderGold : accent }
 }
 
 /// « Ce que Pro ajoute » + the line under it — the page's head on every
@@ -157,7 +161,9 @@ struct ProComparisonTable: View {
     @State private var moreBelow = true
     #endif
 
-    private var palette: ProPageInk { ProPageInk(tier: tier, themeManager: themeManager) }
+    @Environment(\.accentOnDarkImage) private var onDarkImage
+
+    private var palette: ProPageInk { ProPageInk(tier: tier, themeManager: themeManager, onDarkImage: onDarkImage) }
     private var features: [ProFeatureCatalogue.Feature] { ProFeatureCatalogue.features }
 
     /// One line of the table: the free rows, then the sold features.
@@ -286,7 +292,7 @@ struct ProComparisonTable: View {
     private var youPill: some View {
         let colors: (fill: Color, text: Color) = switch tier {
         case .free: (CinemaColor.onSurface, CinemaColor.surface)
-        case .pro: (themeManager.accentContainer, themeManager.onAccentContainer)
+        case .pro: (themeManager.accentContainer(onDarkImage: onDarkImage), themeManager.onAccentContainer(onDarkImage: onDarkImage))
         case .founder: (CinemaColor.founderGold, CinemaColor.onFounderGold)
         }
         return Text(loc.localized("pro.compare.you"))
@@ -375,7 +381,7 @@ struct ProComparisonTable: View {
             .brightness(isFocused ? CinemaTVFocus.rowBrightness : 0)
             .overlay {
                 RoundedRectangle(cornerRadius: metrics.radius)
-                    .strokeBorder(themeManager.accent.opacity(isFocused ? CinemaTVFocus.strokeOpacity : 0),
+                    .strokeBorder(themeManager.accent(onDarkImage: onDarkImage).opacity(isFocused ? CinemaTVFocus.strokeOpacity : 0),
                                   lineWidth: CinemaTVFocus.strokeWidth)
             }
             .focusable()
@@ -421,6 +427,7 @@ struct ProTierPanel: View {
     @Environment(LocalizationManager.self) private var loc
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.colorScheme) private var pageScheme
+    @Environment(\.accentOnDarkImage) private var onDarkImage
     @Environment(ProStore.self) private var proStore
 
     let tier: ProTier
@@ -428,7 +435,7 @@ struct ProTierPanel: View {
     let metrics: ProPageMetrics
     let onRestore: () -> Void
 
-    private var inks: ProTierInks { ProTierInks(tier: tier, accent: themeManager.accent) }
+    private var inks: ProTierInks { ProTierInks(tier: tier, accent: themeManager.accent(onDarkImage: onDarkImage)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.panelSpacing) {
@@ -472,7 +479,7 @@ struct ProTierPanel: View {
         }
         .padding(metrics.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ProTierMaterial(tier: tier, accent: themeManager.accent, glowRadius: 420))
+        .background(ProTierMaterial(tier: tier, accent: themeManager.accent(onDarkImage: onDarkImage), glowRadius: 420))
         .clipShape(RoundedRectangle(cornerRadius: metrics.panelRadius))
         .overlay {
             RoundedRectangle(cornerRadius: metrics.panelRadius)

@@ -159,6 +159,11 @@ struct PlaylistDetailScreen: View {
                 Button(loc.localized("action.cancel"), role: .cancel) {}
             }
             #endif
+            #if os(tvOS)
+            // Every state: without it the system's dark grey showed through,
+            // under the dark text of light mode (iOS draws its own in `loaded`).
+            .background(SeasonalBackdrop().ignoresSafeArea())
+            #endif
             // Only ever pushed (Home's playlists rail, or the Playlists tab's
             // folder browser) — see `tvPushedScreen`.
             .tvPushedScreen()

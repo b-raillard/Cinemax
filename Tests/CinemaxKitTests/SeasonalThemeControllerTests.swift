@@ -198,6 +198,8 @@ struct SeasonalThemeControllerTests {
             #expect(hex(tm.accentContainer(onDarkImage: true), style) == 0xCFE2F5)
             #expect(hex(tm.onAccentContainer(onDarkImage: true), style) == 0x0B1A2E)
             #expect(hex(tm.accent(onDarkImage: true), style) == 0xCFE2F5)
+            // The Pro page, dark in both modes.
+            #expect(hex(ProPageInk(tier: .free, themeManager: tm, onDarkImage: true).ink, style) == 0xCFE2F5)
         }
         #else
         // iOS follows the trait, which the hero sets itself.

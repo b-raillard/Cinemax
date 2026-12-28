@@ -185,7 +185,10 @@ struct ProScreen: View {
                 .focused($panelFocused)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Dark in both modes: a season's accent takes its dark-mode value too
+        // (Givre's night blue was lost on it in light mode).
         .environment(\.colorScheme, .dark)
+        .environment(\.accentOnDarkImage, true)
     }
     #endif
 }
