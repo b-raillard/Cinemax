@@ -41,6 +41,9 @@ enum TopShelfCarousel {
         let parentBackdropItemId: String?
         let parentBackdropImageTags: [String]?
         let parentThumbItemId: String?
+        let parentThumbImageTag: String?
+        let parentLogoItemId: String?
+        let parentLogoImageTag: String?
         let seriesPrimaryImageTag: String?
 
         enum CodingKeys: String, CodingKey {
@@ -51,7 +54,8 @@ enum TopShelfCarousel {
             case userData = "UserData", mediaSources = "MediaSources"
             case imageTags = "ImageTags", backdropImageTags = "BackdropImageTags"
             case parentBackdropItemId = "ParentBackdropItemId", parentBackdropImageTags = "ParentBackdropImageTags"
-            case parentThumbItemId = "ParentThumbItemId", seriesPrimaryImageTag = "SeriesPrimaryImageTag"
+            case parentThumbItemId = "ParentThumbItemId", parentThumbImageTag = "ParentThumbImageTag"
+            case parentLogoItemId = "ParentLogoItemId", parentLogoImageTag = "ParentLogoImageTag", seriesPrimaryImageTag = "SeriesPrimaryImageTag"
         }
 
         /// An episode and its series are one work: the shelf shows it once.
@@ -207,13 +211,14 @@ enum TopShelfCarousel {
     /// « S1:E2 · Deux hommes morts », or whichever half the server knows.
     static func episodeLine(_ item: Item) -> String? {
         guard nonEmpty(item.seriesName) != nil else { return nil }
-        let code: String? = if let season = item.parentIndexNumber, let episode = item.indexNumber {
-            "S\(season):E\(episode)"
-        } else {
-            nil
-        }
-        let parts = [code, nonEmpty(item.name)].compactMap { $0 }
+        let parts = [episodeCode(item), nonEmpty(item.name)].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static func episodeCode(_ item: Item) -> String? {
+        guard nonEmpty(item.seriesName) != nil,
+              let season = item.parentIndexNumber, let episode = item.indexNumber else { return nil }
+        return "S\(season):E\(episode)"
     }
 
     static func genre(_ item: Item) -> String? {

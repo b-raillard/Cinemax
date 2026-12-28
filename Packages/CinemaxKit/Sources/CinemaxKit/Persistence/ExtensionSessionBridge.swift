@@ -28,6 +28,9 @@ private let logger = Logger(subsystem: "com.cinemax", category: "ExtensionBridge
 public enum ExtensionSessionBridge {
     public static let appGroupId = "group.com.cinemax.shared"
     public static let sessionKey = "extension.session"
+    /// Where the Top Shelf keeps the pages it composes, in the App Group
+    /// container. Keep in sync with `ShelfPictureFolder.path`.
+    public static let shelfPicturesFolder = "Library/Caches/TopShelfPictures"
 
     public struct Session: Codable, Sendable, Equatable {
         public let serverURL: URL
@@ -150,6 +153,9 @@ public enum ExtensionSessionBridge {
             logger.debug("ExtensionBridge ▸ session unchanged, skipped")
             return
         }
+        // Another account, another cap or no session: what the shelf composed
+        // shows titles this one may not see.
+        removeShelfPictures()
         // Sole store: the shared, device-only Keychain group — the token is
         // never written in plaintext nor included in device backups.
         let written: Bool
@@ -183,6 +189,13 @@ public enum ExtensionSessionBridge {
         WidgetCenter.shared.reloadAllTimelines()
         #endif
         refreshTopShelf()
+    }
+
+    private static func removeShelfPictures() {
+        #if os(tvOS)
+        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else { return }
+        try? FileManager.default.removeItem(at: container.appending(path: shelfPicturesFolder))
+        #endif
     }
 
     /// Asks tvOS to load the Top Shelf again. Besides a session change, the app
