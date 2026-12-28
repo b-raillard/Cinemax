@@ -240,6 +240,23 @@ enum SettingsFocus: Hashable {
     /// The landing's « Votre niveau » chip.
     case tierChip
 }
+
+/// The row a closed Réglages page gives the focus back to: the one that opened
+/// it. tvOS picked the first focusable instead — « Apparence », or the « ‹ »
+/// row of the page above (recette 2026-12-28).
+enum SettingsReturnFocus {
+    /// `nil` for « Votre niveau »: the landing never comes back on its chip
+    /// (Settings RULE), tvOS picks the first pill.
+    static func row(closing category: SettingsCategory) -> SettingsFocus? {
+        category == .pro ? nil : .category(category.rawValue)
+    }
+
+    static func row(closing sub: InterfaceSubcategory) -> SettingsFocus {
+        .interfaceSub(sub.rawValue)
+    }
+
+    static let appIconRow = SettingsFocus.toggle("appIcon")
+}
 #endif
 
 // MARK: - Settings Screen

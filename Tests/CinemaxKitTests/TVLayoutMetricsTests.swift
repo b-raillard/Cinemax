@@ -58,6 +58,16 @@ struct TVLayoutMetricsTests {
         #expect(press.shows(isPressed: true))
     }
 
+    @Test("a closed Réglages page gives the focus back to the row that opened it")
+    func settingsReturnFocus() {
+        for category in SettingsCategory.allCases where category != .pro {
+            #expect(SettingsReturnFocus.row(closing: category) == .category(category.rawValue))
+        }
+        // RULE: the landing never comes back on the « Votre niveau » chip.
+        #expect(SettingsReturnFocus.row(closing: SettingsCategory.pro) == nil)
+        #expect(SettingsReturnFocus.row(closing: InterfaceSubcategory.library) == .interfaceSub(InterfaceSubcategory.library.rawValue))
+    }
+
     @Test("rows and chips accuse focus with one stroke, never a ghost")
     func rowFocusIsOpaque() {
         #expect(CinemaTVFocus.strokeOpacity == 1)
