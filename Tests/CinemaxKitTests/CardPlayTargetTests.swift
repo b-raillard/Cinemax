@@ -253,3 +253,21 @@ struct ResumeSourceTests {
         #expect(CardPlayTargetResolver.sourceToOpen(itemId: "sintel", explicitSourceId: nil, startTime: 0) == nil)
     }
 }
+
+@Suite("Lecture depuis une carte, bouton Lecture/Pause")
+struct CardRemoteStartTests {
+    private let start = CardRemoteStart(itemId: "a", playersEnded: 3, at: .now)
+
+    @Test("Un second appui sur la même carte est la même lecture, tant que rien ne s'est fermé")
+    func secondPressIsTheSameStart() {
+        #expect(start.covers(itemId: "a", playersEnded: 3, at: start.at))
+        #expect(start.covers(itemId: "a", playersEnded: 3, at: start.at + .seconds(9)))
+    }
+
+    @Test("Une autre carte, un lecteur fermé ou une attente trop longue repartent")
+    func aNewPressStartsOver() {
+        #expect(!start.covers(itemId: "b", playersEnded: 3, at: start.at))
+        #expect(!start.covers(itemId: "a", playersEnded: 4, at: start.at))
+        #expect(!start.covers(itemId: "a", playersEnded: 3, at: start.at + CardRemoteStart.patience))
+    }
+}

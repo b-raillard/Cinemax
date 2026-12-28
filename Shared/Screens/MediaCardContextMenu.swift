@@ -119,6 +119,9 @@ private struct CardMenuItem {
         backdropItemId = item.backdropItemID
         backdropImageTag = item.backdropImageTagValue
     }
+
+    /// A person, a folder, a playlist or a collection opens; it does not play.
+    var isPlayable: Bool { type == .movie || type == .series || type == .episode }
 }
 
 /// An optimistic toggle result, paired with the server value it was derived
@@ -189,9 +192,37 @@ private struct MediaCardContextMenu: ViewModifier {
         }
         #else
         // tvOS has no `preview:` overload, and no lift to correct.
-        content.contextMenu { forwardingEnvironment(menuContent) }
+        content
+            .contextMenu { forwardingEnvironment(menuContent) }
+            // The remote's Play/Pause on the focused card = the menu's
+            // « Lecture / Reprendre ». `nil` leaves the press alone.
+            .onPlayPauseCommand(perform: playback.isAvailable ? { playFromRemote() } : nil)
         #endif
     }
+
+    private var playback: CardPlayback {
+        #if os(tvOS)
+        CardPlayback(item: item, navigation: navigation, appState: appState, coordinator: coordinator)
+        #else
+        CardPlayback(item: item, navigation: navigation, appState: appState, cardActions: cardActions)
+        #endif
+    }
+
+    #if os(tvOS)
+    private func playFromRemote() {
+        guard let id = item.id, let coordinator else { return }
+        let playback = playback
+        let ticks = CardPlayback.effectiveTicks(of: item, playedOverride: playedOverride)
+        let start: @MainActor () async -> Void = { await playback.start(fromStart: false, positionTicks: ticks) }
+        guard let cardActions else {
+            Task { await start() }
+            return
+        }
+        cardActions.startFromRemote(
+            itemId: id, playersEnded: coordinator.playerDismissals &+ coordinator.playbackFailures, start: start
+        )
+    }
+    #endif
 
     /// Re-injects the objects the menu's own presentation context drops.
     private func forwardingEnvironment(_ view: some View) -> some View {
@@ -201,17 +232,132 @@ private struct MediaCardContextMenu: ViewModifier {
             .environment(toast)
             .environment(playlists)
             .environment(cardActions)
-        #if os(tvOS)
-            .environment(coordinator)
-        #endif
     }
 
     private var menuContent: CardMenuContent {
         CardMenuContent(
-            item: item, navigation: navigation,
+            item: item, playback: playback,
             onRemoveFromResume: onRemoveFromResume, onRemoveFromNextUp: onRemoveFromNextUp,
             onGoToSeries: onGoToSeries,
             playedOverride: $playedOverride, favoriteOverride: $favoriteOverride
+        )
+    }
+}
+
+/// What « Lecture / Reprendre » does for the item on a card — the menu entry
+/// and, on tvOS, the remote's Play/Pause (`MediaCardContextMenu`). One value,
+/// so the button can never open something else than the menu says.
+@MainActor
+private struct CardPlayback {
+    let item: CardMenuItem
+    let navigation: CardPlaybackNavigation?
+    let appState: AppState
+    #if os(tvOS)
+    let coordinator: VideoPlayerCoordinator?
+    #else
+    let cardActions: CardActionPresenter?
+    #endif
+
+    /// Same presence discipline as the "Play on…" entry: `start` calls
+    /// `coordinator?.play` on tvOS and `cardActions?.present` on iOS, so an
+    /// absent presenter hides the entry (and silences the button) rather than
+    /// leave a silent no-op — a dead button is not possible.
+    var isAvailable: Bool {
+        #if os(tvOS)
+        item.isPlayable && coordinator != nil
+        #else
+        item.isPlayable && cardActions != nil
+        #endif
+    }
+
+    /// The position the menu shows AND both play paths start from — see the
+    /// note in `CardMenuContent.body`.
+    static func effectiveTicks(of item: CardMenuItem, playedOverride: OptimisticFlag?) -> Int {
+        CardPlayTargetResolver.effectivePositionTicks(
+            item.positionTicks, isPlayed: item.isPlayed, playedOverride: playedOverride
+        )
+    }
+
+    /// Starts playback. tvOS goes through `VideoPlayerCoordinator` (already a
+    /// root presenter, exactly what `PlayLink` does); iOS goes through the
+    /// `fullScreenCover` hosted by `AppNavigation`, because a menu button
+    /// inside a lazy container can't push a `NavigationLink`.
+    func start(fromStart: Bool, positionTicks: Int) async {
+        guard let target = await target(positionTicks: positionTicks) else { return }
+        let startTime = fromStart ? nil : target.startSeconds
+        // The screen's own trio when it has one (Home's two rails), else
+        // resolve it here — without this, an episode played from Search or
+        // Watch History reached the player with no neighbours and no
+        // navigator, which costs the prev/next buttons AND silences both
+        // autoplay-next and the end-of-series card.
+        // Not `navigation ?? (await …)`: `??`'s right-hand side is a
+        // non-async autoclosure.
+        let nav: CardPlaybackNavigation?
+        if let navigation {
+            nav = navigation
+        } else {
+            nav = await resolvedEpisodeNavigation(for: target)
+        }
+
+        #if os(tvOS)
+        // Another card's Play/Pause took over while this one resolved.
+        guard !Task.isCancelled else { return }
+        coordinator?.play(
+            itemId: nav?.episodeId ?? target.itemId, title: target.title, startTime: startTime,
+            previousEpisode: nav?.previous, nextEpisode: nav?.next,
+            episodeNavigator: nav?.navigator,
+            using: appState
+        )
+        #else
+        cardActions?.present(playback: CardPlaybackRequest(
+            itemId: nav?.episodeId ?? target.itemId, title: target.title, startTime: startTime,
+            previousEpisode: nav?.previous, nextEpisode: nav?.next,
+            episodeNavigator: nav?.navigator
+        ))
+        #endif
+    }
+
+    /// The episode graph for what is about to play, for the surfaces that
+    /// cannot supply one themselves.
+    ///
+    /// Only an episode has neighbours. A **series** card qualifies too when
+    /// its next-up probe handed back an episode id (`target.itemId` then
+    /// differs from the card's own): the resolver learns the season from that
+    /// id. When the probe instead fell through to the series id (nothing next
+    /// up — a series watched to the end), the resolver picks the episode to
+    /// open on and hands it back as `episodeId`, so the replay chains.
+    private func resolvedEpisodeNavigation(for target: CardPlayTarget) async -> CardPlaybackNavigation? {
+        guard let userId = appState.currentUserId else { return nil }
+        let isEpisode = item.type == .episode
+        guard isEpisode || item.type == .series else { return nil }
+        return await CardEpisodeNavigationResolver.resolve(
+            episodeId: target.itemId,
+            seriesId: isEpisode ? item.seriesId : item.id,
+            seasonId: isEpisode ? item.seasonId : nil,
+            api: appState.apiClient,
+            userId: userId
+        )
+    }
+
+    /// Shared by `start` and the menu's `startRemotePlay`: resolves what either
+    /// "play locally" or "play on…" should open for the item on this card,
+    /// via the same resolver so both stay in lockstep with a series' next-up
+    /// episode / a movie's resume position. `nil` when there's no signed-in
+    /// user or the item carries no id — both callers no-op in that case.
+    ///
+    /// `positionTicks` is the menu's own effective position, computed when it
+    /// rendered (see `CardMenuContent.body`) — never re-derived here.
+    func target(positionTicks: Int) async -> CardPlayTarget? {
+        guard let userId = appState.currentUserId, let id = item.id else { return nil }
+
+        // `CardMenuItem` is already scalars-only, which is what lets this hand
+        // straight to a `nonisolated` resolver — the extraction that used to
+        // happen here (because `BaseItemDto` is not Sendable) now happens once
+        // per card at the modifier's entry point instead of once per call.
+        return await CardPlayTargetResolver.resolve(
+            itemId: id, type: item.type, title: item.name ?? "",
+            positionTicks: positionTicks,
+            api: appState.apiClient, userId: userId
         )
     }
 }
@@ -233,12 +379,9 @@ private struct CardMenuContent: View {
     @Environment(AddToPlaylistPresenter.self) private var playlists: AddToPlaylistPresenter?
     /// Same optionality rationale as `playlists` above.
     @Environment(CardActionPresenter.self) private var cardActions: CardActionPresenter?
-    #if os(tvOS)
-    @Environment(VideoPlayerCoordinator.self) private var coordinator: VideoPlayerCoordinator?
-    #endif
 
     let item: CardMenuItem
-    let navigation: CardPlaybackNavigation?
+    let playback: CardPlayback
     let onRemoveFromResume: (() -> Void)?
     /// « Retirer de À suivre » — only Home's next-up rail provides it.
     let onRemoveFromNextUp: (() -> Void)?
@@ -250,7 +393,6 @@ private struct CardMenuContent: View {
     var body: some View {
         let isPlayed = playedOverride?.resolved(against: item.isPlayed) ?? item.isPlayed
         let isFavorite = favoriteOverride?.resolved(against: item.isFavorite) ?? item.isFavorite
-        let isPlayable = item.type == .movie || item.type == .series || item.type == .episode
         // Only computed for the types whose card carries the useful userData —
         // a series card doesn't know its next-up episode's, so its label stays
         // "Play" and "Play from beginning" doesn't show.
@@ -262,30 +404,17 @@ private struct CardMenuContent: View {
         // as « Play » and an action re-reading the snapshot after expiry
         // started a film just marked unwatched at 1:16 (recette 2026-10-08,
         // M2-16). The actions are handed this value, never re-derive it.
-        let effectiveTicks = CardPlayTargetResolver.effectivePositionTicks(
-            item.positionTicks, isPlayed: item.isPlayed, playedOverride: playedOverride
-        )
+        let effectiveTicks = CardPlayback.effectiveTicks(of: item, playedOverride: playedOverride)
         let localResume: Bool = {
             guard item.type == .movie || item.type == .episode else { return false }
             return CardPlayTargetResolver.isResumable(positionTicks: effectiveTicks)
         }()
-        // Same presence discipline as the "Play on…" entry below, applied to
-        // the LOCAL play entries too: `startPlayback` calls `coordinator?.play`
-        // on tvOS and `cardActions?.present` on iOS (see the platform split
-        // there), so an absent presenter on either platform must hide the
-        // button rather than render a silent no-op — the file's own design
-        // promise is that a dead button is not possible.
-        #if os(tvOS)
-        let canPlayLocally = coordinator != nil
-        #else
-        let canPlayLocally = cardActions != nil
-        #endif
 
         Group {
-            if isPlayable {
-                if canPlayLocally {
+            if item.isPlayable {
+                if playback.isAvailable {
                     Button {
-                        Task { await startPlayback(fromStart: false, positionTicks: effectiveTicks) }
+                        Task { await playback.start(fromStart: false, positionTicks: effectiveTicks) }
                     } label: {
                         Label(
                             // `detail.*` rather than a card-scoped twin: these are
@@ -298,7 +427,7 @@ private struct CardMenuContent: View {
                     }
                     if localResume {
                         Button {
-                            Task { await startPlayback(fromStart: true, positionTicks: effectiveTicks) }
+                            Task { await playback.start(fromStart: true, positionTicks: effectiveTicks) }
                         } label: {
                             Label(loc.localized("detail.playFromBeginning"), systemImage: "gobackward")
                         }
@@ -380,71 +509,11 @@ private struct CardMenuContent: View {
         }
     }
 
-
-    /// Starts playback. tvOS goes through `VideoPlayerCoordinator` (already a
-    /// root presenter, exactly what `PlayLink` does); iOS goes through the
-    /// `fullScreenCover` hosted by `AppNavigation`, because a menu button
-    /// inside a lazy container can't push a `NavigationLink`.
-    private func startPlayback(fromStart: Bool, positionTicks: Int) async {
-        guard let target = await resolvedCardPlayTarget(positionTicks: positionTicks) else { return }
-        let startTime = fromStart ? nil : target.startSeconds
-        // The screen's own trio when it has one (Home's two rails), else
-        // resolve it here — without this, an episode played from Search or
-        // Watch History reached the player with no neighbours and no
-        // navigator, which costs the prev/next buttons AND silences both
-        // autoplay-next and the end-of-series card.
-        // Not `navigation ?? (await …)`: `??`'s right-hand side is a
-        // non-async autoclosure.
-        let nav: CardPlaybackNavigation?
-        if let navigation {
-            nav = navigation
-        } else {
-            nav = await resolvedEpisodeNavigation(for: target)
-        }
-
-        #if os(tvOS)
-        coordinator?.play(
-            itemId: nav?.episodeId ?? target.itemId, title: target.title, startTime: startTime,
-            previousEpisode: nav?.previous, nextEpisode: nav?.next,
-            episodeNavigator: nav?.navigator,
-            using: appState
-        )
-        #else
-        cardActions?.present(playback: CardPlaybackRequest(
-            itemId: nav?.episodeId ?? target.itemId, title: target.title, startTime: startTime,
-            previousEpisode: nav?.previous, nextEpisode: nav?.next,
-            episodeNavigator: nav?.navigator
-        ))
-        #endif
-    }
-
-    /// The episode graph for what is about to play, for the surfaces that
-    /// cannot supply one themselves.
-    ///
-    /// Only an episode has neighbours. A **series** card qualifies too when
-    /// its next-up probe handed back an episode id (`target.itemId` then
-    /// differs from the card's own): the resolver learns the season from that
-    /// id. When the probe instead fell through to the series id (nothing next
-    /// up — a series watched to the end), the resolver picks the episode to
-    /// open on and hands it back as `episodeId`, so the replay chains.
-    private func resolvedEpisodeNavigation(for target: CardPlayTarget) async -> CardPlaybackNavigation? {
-        guard let userId = appState.currentUserId else { return nil }
-        let isEpisode = item.type == .episode
-        guard isEpisode || item.type == .series else { return nil }
-        return await CardEpisodeNavigationResolver.resolve(
-            episodeId: target.itemId,
-            seriesId: isEpisode ? item.seriesId : item.id,
-            seasonId: isEpisode ? item.seasonId : nil,
-            api: appState.apiClient,
-            userId: userId
-        )
-    }
-
     /// Sends to another session what "Play" would have started here, going
     /// through the same resolver — so a series sends its next-up episode and a
     /// half-watched movie resumes where it left off.
     private func startRemotePlay(positionTicks: Int) async {
-        guard let target = await resolvedCardPlayTarget(positionTicks: positionTicks) else { return }
+        guard let target = await playback.target(positionTicks: positionTicks) else { return }
         cardActions?.present(remotePlay: RemotePlayIntent(
             itemId: target.itemId,
             title: target.title,
@@ -456,28 +525,6 @@ private struct CardMenuContent: View {
             // "Version" row's decision.
             mediaSourceId: nil
         ))
-    }
-
-    /// Shared by `startPlayback` and `startRemotePlay`: resolves what either
-    /// "play locally" or "play on…" should open for the item on this card,
-    /// via the same resolver so both stay in lockstep with a series' next-up
-    /// episode / a movie's resume position. `nil` when there's no signed-in
-    /// user or the item carries no id — both callers no-op in that case.
-    ///
-    /// `positionTicks` is the menu's own effective position, computed when it
-    /// rendered (see `body`) — never re-derived here.
-    private func resolvedCardPlayTarget(positionTicks: Int) async -> CardPlayTarget? {
-        guard let userId = appState.currentUserId, let id = item.id else { return nil }
-
-        // `CardMenuItem` is already scalars-only, which is what lets this hand
-        // straight to a `nonisolated` resolver — the extraction that used to
-        // happen here (because `BaseItemDto` is not Sendable) now happens once
-        // per card at the modifier's entry point instead of once per call.
-        return await CardPlayTargetResolver.resolve(
-            itemId: id, type: item.type, title: item.name ?? "",
-            positionTicks: positionTicks,
-            api: appState.apiClient, userId: userId
-        )
     }
 
     private func toggleWatched(isPlayed: Bool) async {
@@ -537,7 +584,7 @@ private struct CardArtworkPreview: View {
         case .poster:
             previewArtwork(
                 url: item.id.map {
-                    appState.imageBuilder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTag)
+                    appState.imageBuilder.posterURL(itemId: $0, tag: item.primaryImageTag)
                 },
                 width: Self.previewPosterWidth,
                 height: Self.previewPosterWidth * 3 / 2
