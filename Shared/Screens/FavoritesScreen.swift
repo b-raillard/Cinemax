@@ -317,7 +317,7 @@ struct FavoritesScreen: View {
         } label: {
             PosterCard(
                 title: item.name ?? "",
-                imageURL: item.id.map { appState.imageBuilder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) },
+                imageURL: item.id.map { appState.imageBuilder.posterURL(itemId: $0, tag: item.primaryImageTagValue) },
                 subtitle: subtitle,
                 status: status,
                 zoomSource: zoom
@@ -336,12 +336,12 @@ struct FavoritesScreen: View {
     }
 
     /// Warms Nuke for every card — URLs mirror the card's own request exactly
-    /// (primary, maxWidth 300, tag) so the prefetch and render hit the same
+    /// (`posterURL`) so the prefetch and render hit the same
     /// cache entry. See `PosterPrefetcher`.
     private func prefetchPosters() {
         let builder = appState.imageBuilder
         prefetcher.prefetch(viewModel.loader.items.map { item in
-            item.id.map { builder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) }
+            item.id.map { builder.posterURL(itemId: $0, tag: item.primaryImageTagValue) }
         })
     }
 

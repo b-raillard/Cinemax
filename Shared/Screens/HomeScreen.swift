@@ -453,14 +453,14 @@ struct HomeScreen: View {
         let builder = appState.imageBuilder
 
         // 2:3 posters — recently added, favorites, « Parce que vous avez vu »,
-        // genre rows (all drawn by `recentlyAddedCard`, maxWidth 300).
+        // genre rows (all drawn by `recentlyAddedCard`, `posterURL`).
         var posterItems = viewModel.latestItems + viewModel.favoriteItems
             + (viewModel.becauseYouWatched?.items ?? [])
         for row in viewModel.genreRows {
             if case .items(let items) = row.state { posterItems += items }
         }
         prefetcher.prefetch(posterItems.map { item in
-            item.id.map { builder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) }
+            item.id.map { builder.posterURL(itemId: $0, tag: item.primaryImageTagValue) }
         })
 
         // 16:9 backdrops — continue watching + next up (cards request maxWidth 600).
@@ -478,7 +478,7 @@ struct HomeScreen: View {
         // download images nothing draws.
         prefetcher.prefetch(
             (viewModel.collections + viewModel.upcomingItems).map { item in
-                item.id.map { builder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) }
+                item.id.map { builder.posterURL(itemId: $0, tag: item.primaryImageTagValue) }
             }
         )
     }
@@ -1865,14 +1865,14 @@ struct HomeScreen: View {
             }
         } label: {
             HStack(spacing: CinemaSpacing.spacing2) {
-                // 300 + tag: byte-identical to every poster card, so the
+                // `posterURL`: byte-identical to every poster card, so the
                 // seed's artwork comes out of Nuke's cache when the user has
                 // just seen it on Home.
                 Color.clear
                     .frame(width: CinemaScale.pt(32), height: CinemaScale.pt(48))
                     .overlay {
                         CinemaLazyImage(
-                            url: appState.imageBuilder.imageURL(itemId: seed.id, imageType: .primary, maxWidth: 300, tag: seed.imageTag),
+                            url: appState.imageBuilder.posterURL(itemId: seed.id, tag: seed.imageTag),
                             fallbackIcon: "film"
                         )
                     }
@@ -1980,10 +1980,7 @@ struct HomeScreen: View {
             PosterCard(
                 title: collection.name ?? "",
                 imageURL: collection.id.map {
-                    appState.imageBuilder.imageURL(
-                        itemId: $0, imageType: .primary,
-                        maxWidth: 300, tag: collection.primaryImageTagValue
-                    )
+                    appState.imageBuilder.posterURL(itemId: $0, tag: collection.primaryImageTagValue)
                 },
                 subtitle: collection.childCount.map { loc.collectionCount($0) },
                 zoomSource: zoom
@@ -2088,7 +2085,7 @@ struct HomeScreen: View {
         } label: {
             PosterCard(
                 title: item.name ?? "",
-                imageURL: item.id.map { appState.imageBuilder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) },
+                imageURL: item.id.map { appState.imageBuilder.posterURL(itemId: $0, tag: item.primaryImageTagValue) },
                 subtitle: subtitle,
                 status: status,
                 zoomSource: zoom

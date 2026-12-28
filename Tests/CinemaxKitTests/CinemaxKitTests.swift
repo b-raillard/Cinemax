@@ -27,6 +27,32 @@ struct CinemaxKitTests {
         #expect(url.absoluteString.contains("maxWidth=300"))
     }
 
+    @Test("Posters: 540 px on a 4K Apple TV, 300 everywhere else")
+    func posterWidthFollowsTheOutput() {
+        #expect(ImageURLBuilder.posterPixelWidth(isTV: true, screenScale: 2) == 540)
+        #expect(ImageURLBuilder.posterPixelWidth(isTV: true, screenScale: 1) == 300)
+        #expect(ImageURLBuilder.posterPixelWidth(isTV: false, screenScale: 2) == 300)
+        #expect(ImageURLBuilder.posterPixelWidth(isTV: false, screenScale: 3) == 300)
+    }
+
+    /// Nuke keys on the URL: a poster asked twice must be the same bytes twice.
+    @MainActor
+    @Test("posterURL is the primary image at the shared width, with its tag")
+    func posterURLIsTheSharedKey() {
+        let builder = ImageURLBuilder(serverURL: URL(string: "http://localhost:8096")!)
+        #expect(builder.posterURL(itemId: "i", tag: "t") == builder.imageURL(
+            itemId: "i", imageType: .primary, maxWidth: ImageURLBuilder.posterPixelWidth, tag: "t"
+        ))
+    }
+
+    /// 4K posters weigh three times as much once decoded: a long list is
+    /// decoded ahead for one page only, the rest waits on disk.
+    @Test("Decoded prefetch is bounded at the 4K width, unchanged at 300")
+    func decodedPrefetchIsBounded() {
+        #expect(PosterPrefetcher.decodedAhead(posterWidth: 300) == .max)
+        #expect(PosterPrefetcher.decodedAhead(posterWidth: 540) == 40)
+    }
+
     /// Locks the contract `VLCStreamPresenter` depends on:
     /// the chapter thumbnail URL must carry the server's per-chapter `imageTag`
     /// as a cache-buster, else regenerated chapter images stay masked behind
