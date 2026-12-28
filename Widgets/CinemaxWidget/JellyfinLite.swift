@@ -132,7 +132,7 @@ enum JellyfinLite {
         enum CodingKeys: String, CodingKey { case items = "Items" }
     }
 
-    private struct Item: ExtensionNextUpItem {
+    private struct Item: ExtensionCappedItem {
         let id: String
         let name: String?
         let type: String?
@@ -160,6 +160,14 @@ enum JellyfinLite {
     /// `ResumeItem` carries no rating.
     private static func passingCap(_ items: [Item], _ session: Session) -> [Item] {
         items.filter { ContentRatingClassifier.passes(rating: $0.officialRating, maxAge: session.maxContentAge ?? 0) }
+    }
+
+    /// The cap for a rail that can hold episodes: their series' rating counts
+    /// too, for one more request — only with a cap and an episode to check.
+    private static func clearingSeriesCap(_ items: [Item], _ session: Session) async -> [Item] {
+        await ExtensionAgeCap.passing([items], maxAge: session.maxContentAge ?? 0) {
+            await get($0, $1, session: session)
+        }.first?.flatMap { $0 } ?? []
     }
 
     /// nil = the request failed (offline / server unreachable / auth);
@@ -216,7 +224,7 @@ enum JellyfinLite {
             passingCap: { passingCap($0, session) },
             fetch: { await get($0, $1, session: session) }
         )
-        return rail.map(makeResumeItem)
+        return await clearingSeriesCap(rail, session).map(makeResumeItem)
     }
 
     private static func get(_ endpoint: String, _ query: [String: String], session: Session) async -> Data? {
@@ -290,7 +298,7 @@ enum JellyfinLite {
         guard let (data, resp) = try? await Self.send(request, session: session),
               (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
               let decoded = try? JSONDecoder().decode(ItemsResponse.self, from: data) else { return nil }
-        return passingCap(decoded.items, session).map(makeResumeItem)
+        return await clearingSeriesCap(decoded.items, session).map(makeResumeItem)
     }
 
     /// Maps a decoded Jellyfin item to a widget poster entry. Episodes show the

@@ -20,7 +20,7 @@ enum TopShelfCarousel {
     // MARK: - Server answers
 
     /// Everything but the id is optional: one odd title must not cost the shelf.
-    struct Item: Decodable, Sendable, ExtensionNextUpItem {
+    struct Item: Decodable, Sendable, ExtensionCappedItem {
         let id: String
         let name: String?
         let type: String?

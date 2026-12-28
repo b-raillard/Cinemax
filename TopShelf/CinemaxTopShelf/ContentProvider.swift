@@ -98,7 +98,13 @@ final class ContentProvider: TVTopShelfContentProvider {
         async let inProgressFetch = fetchInProgress(session: dialed)
         async let nextUpFetch = TopShelfCarousel.within(secondaryBudget) { await fetchNextUp(session: dialed) }
         async let recentlyAddedFetch = fetchRecentlyAdded(session: dialed)
-        let (inProgress, nextUp, recentlyAdded) = await (inProgressFetch, nextUpFetch, recentlyAddedFetch)
+        let answers = await [inProgressFetch, nextUpFetch, recentlyAddedFetch]
+        // The titles' own ratings are checked; now their series' (one request,
+        // only with a cap). Too slow counts as failed: the episodes are left out.
+        let shown = await ExtensionAgeCap.passing(answers, maxAge: dialed.maxContentAge ?? 0) { endpoint, query in
+            await TopShelfCarousel.within(secondaryBudget) { await get(endpoint, query, session: dialed) }
+        }
+        let (inProgress, nextUp, recentlyAdded) = (shown[0], shown[1], shown[2])
         logger.info("TopShelf ▸ in progress \(count(inProgress), privacy: .public), next up \(count(nextUp), privacy: .public), recently added \(count(recentlyAdded), privacy: .public)")
         deliver(
             TopShelfCarousel.outcome(inProgress: inProgress, nextUp: nextUp, recentlyAdded: recentlyAdded),
@@ -302,7 +308,8 @@ final class ContentProvider: TVTopShelfContentProvider {
     /// above the user's cap reached it with no interaction at all (#230). Every
     /// query goes through it, and every one asks for `OfficialRating`
     /// EXPLICITLY (`TopShelfCarousel.fields`): `/UserItems/Resume` returns it
-    /// unasked, `/Shows/NextUp` on no supported server.
+    /// unasked, `/Shows/NextUp` on no supported server. Only the title's OWN
+    /// rating: `run` then checks the series' of every episode.
     private static func passingCap(_ items: [Item], _ session: Session) -> [Item] {
         items.filter { ContentRatingClassifier.passes(rating: $0.officialRating, maxAge: session.maxContentAge ?? 0) }
     }
