@@ -434,7 +434,7 @@
 "settings.autoPlayNextEpisode" = "Enchaîner les épisodes";
 "settings.autoSkipIntro" = "Passer l'intro automatiquement";
 "settings.autoSkipCredits" = "Passer le générique automatiquement";
-"settings.autoSkipRecap" = "Passer automatiquement les résumés";
+"settings.autoSkipRecap" = "Passer le résumé automatiquement";
 "settings.systemSettings" = "Réglages système";
 "settings.version" = "Version %@";
 "settings.deviceName" = "Nom de l'appareil";
