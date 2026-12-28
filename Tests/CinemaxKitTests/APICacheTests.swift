@@ -90,6 +90,21 @@ struct APICacheTests {
         #expect(similar == ["other"])
     }
 
+    /// Back in the app: another device may have moved everything the user has
+    /// watched, so the rails and single items are swept too — not the catalogue.
+    @Test("invalidateUserDataCaches sweeps what carries a position, and nothing else")
+    func returnSweepsEveryUserDataPayload() {
+        let client = JellyfinAPIClient()
+        let swept = ["resume-user1-20", "item-item1-user1", "episodes-s1-user1", "seasons-s1-user1", "nextup-s1-user1"]
+        let kept = ["genres-user1-movie", "similar-item1-user1-12"]
+        for key in swept + kept { client.cache.set(key, value: key, ttl: 300) }
+
+        client.invalidateUserDataCaches()
+
+        for key in swept { #expect((client.cache.get(key) as String?) == nil) }
+        for key in kept { #expect((client.cache.get(key) as String?) == key) }
+    }
+
     @Test("clear() removes all entries")
     func clearRemovesAll() {
         let cache = APICache()

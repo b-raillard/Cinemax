@@ -588,6 +588,26 @@ struct ServerRouteControllerTests {
         #expect(controller.route == .local)
     }
 
+    /// Home asks its rails again in the turn the app comes back: it waits for
+    /// the route this return is about to choose, not the one it left.
+    @Test func foregroundEvaluationIsRecordedForWaiters() async {
+        let api = MockAPIClient()
+        let app = makeApp(api: api, entries: [entry()])
+        let latch = TestLatch()
+        let stub = ProbeStub(.answered(serverID: "S", connectedAddressIsLocal: true))
+        stub.set(latch: latch)
+        let controller = makeController(stub, app: app)
+
+        controller.scheduleForegroundEvaluation()
+        let waiter = Task { @MainActor in
+            await controller.awaitPendingProbe()
+            return api.dialURLs.last
+        }
+        latch.open()
+
+        #expect(await waiter.value == .some(lan))
+    }
+
     /// The login screen that follows a session's end dials the public URL.
     @Test func sessionEndPutsTheClientBackOnTheIdentity() async {
         let api = MockAPIClient()

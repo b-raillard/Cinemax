@@ -335,6 +335,17 @@ public protocol LibraryAPI: Sendable {
     /// keep compiling and transparently exercise the full-item fallback.
     func getItemUserData(itemId: String, userId: String) async throws -> UserItemDataDto?
 
+    /// Fresh userData of SEVERAL items by id, in one light request (per 100
+    /// ids), uncached — what puts a page of posters' watched marks right
+    /// without re-running the queries behind its rows. An id the server does
+    /// not answer for is absent.
+    func getUserData(itemIds: [String], userId: String) async throws -> [String: UserItemDataDto]
+
+    /// Drops every cached answer that carries userData (watched marks, resume
+    /// positions, next up). For a change made ELSEWHERE — another device while
+    /// this app was away: the mutators sweep their own.
+    func invalidateUserDataCaches()
+
     /// Filmography for a person (persons are items — fetch the person's own
     /// bio via `getItem` with the person id). `includeProviderIds`: each
     /// item's TMDb id, asked only while the actor page's Seerr section may
@@ -918,6 +929,13 @@ public extension LibraryAPI {
     /// inherits this and therefore exercises `fetchUserData`'s fallback, which
     /// is the branch that must keep working on every supported server.
     func getItemUserData(itemId: String, userId: String) async throws -> UserItemDataDto? { nil }
+
+    /// Default: nothing known (mocks stub what they need).
+    func getUserData(itemIds: [String], userId: String) async throws -> [String: UserItemDataDto] { [:] }
+
+    /// No-op default (mocks cache nothing). A requirement of the protocol, so
+    /// a call on an existential reaches the real client's witness.
+    func invalidateUserDataCaches() {}
 
     /// Fresh userData for `itemId`, whatever the server supports: the
     /// lightweight read when available, a full `getItem` otherwise.

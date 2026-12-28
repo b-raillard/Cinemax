@@ -165,6 +165,12 @@ public final class JellyfinAPIClient: Sendable {
     /// one means that payload is no longer cached (or no longer userData-bearing).
     internal static let userDataCachePrefixes: [String] = ["episodes-", "seasons-", "nextup-"]
 
+    /// Everything `invalidateUserDataCaches()` drops: the series caches above,
+    /// plus the two a mutator sweeps by name — the resume list, and every
+    /// item's short-TTL `getItem` entry (the mutator knows which item moved, a
+    /// return to the app does not).
+    internal static let allUserDataCachePrefixes: [String] = userDataCachePrefixes + ["resume-", "item-"]
+
     public init() {}
 
     internal func getClient() -> JellyfinClient? {

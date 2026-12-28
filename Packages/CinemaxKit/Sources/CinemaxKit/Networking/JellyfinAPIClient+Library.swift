@@ -794,6 +794,35 @@ extension JellyfinAPIClient {
 
     // MARK: - User Item Data
 
+    public func invalidateUserDataCaches() {
+        for prefix in Self.allUserDataCachePrefixes { cache.invalidate(prefix: prefix) }
+    }
+
+    /// Ids per `getUserData(itemIds:)` request: 100 × 33 characters keeps the
+    /// address well under the 8 KB request line Kestrel accepts.
+    private static let userDataBatch = 100
+
+    public func getUserData(itemIds: [String], userId: String) async throws -> [String: UserItemDataDto] {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        var result: [String: UserItemDataDto] = [:]
+        do {
+            for start in stride(from: 0, to: itemIds.count, by: Self.userDataBatch) {
+                var params = Paths.GetItemsParameters(userID: userId)
+                params.ids = Array(itemIds[start..<min(start + Self.userDataBatch, itemIds.count)])
+                params.enableUserData = true
+                params.enableImages = false
+                params.enableTotalRecordCount = false
+                for item in try await client.send(Paths.getItems(parameters: params)).value.items ?? [] {
+                    if let id = item.id, let data = item.userData { result[id] = data }
+                }
+            }
+        } catch {
+            notifyIfUnauthorized(error)
+            throw error
+        }
+        return result
+    }
+
     public func markItemUnplayed(itemId: String, userId: String) async throws {
         guard let client = getClient() else { throw JellyfinError.notConnected }
         _ = try await client.send(Paths.markUnplayedItem(itemID: itemId, userID: userId))

@@ -955,6 +955,16 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         return BaseItemDto()
     }
 
+    /// What `getUserData(itemIds:)` answers, by id — the ids asked for and
+    /// absent here are absent from the answer, as on a server.
+    var stubbedUserData: [String: UserItemDataDto] = [:]
+    private(set) var getUserDataRequests: [[String]] = []
+    func getUserData(itemIds: [String], userId: String) async throws -> [String: UserItemDataDto] {
+        recordLock.withLock { getUserDataRequests.append(itemIds) }
+        if shouldThrow { throw stubbedError }
+        return stubbedUserData.filter { itemIds.contains($0.key) }
+    }
+
     /// When set, `getItemUserData` returns it — simulating a server new enough
     /// to expose `GET /UserItems/{id}/UserData`. Left nil, this type inherits
     /// `LibraryAPI`'s default (`nil` = unsupported), so every pre-existing test
@@ -1188,10 +1198,12 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         return stubbedNextUp
     }
     var stubbedNextUpItems: [BaseItemDto] = []
+    /// Only the global « À suivre » fails, everything else answers.
+    var nextUpEpisodesShouldThrow = false
     private(set) var getNextUpEpisodesCallCount = 0
     func getNextUpEpisodes(userId: String, limit: Int) async throws -> [BaseItemDto] {
         recordLock.withLock { getNextUpEpisodesCallCount += 1 }
-        if shouldThrow { throw stubbedError }
+        if shouldThrow || nextUpEpisodesShouldThrow { throw stubbedError }
         return stubbedNextUpItems
     }
     /// (seriesId, episodeId) of every « Retirer de À suivre ».
