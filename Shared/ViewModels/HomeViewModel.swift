@@ -1559,11 +1559,12 @@ final class HomeViewModel {
                 activeWithinSeconds: 60, controllableByUserId: queryUserId
             ) else { return nil }
             let watching = all.filter { $0.nowPlayingItem != nil && ($0.userID ?? "") != userId }
-            // What they watch obeys the age cap like every other row.
-            let shown = Set(await client.titlesPassingAgeCap(
+            // What they watch obeys the age cap like every other row. Unread
+            // ratings are a failed refresh too: the row stays as it was.
+            guard let shown = try? await client.titlesPassingAgeCap(
                 watching.compactMap(\.nowPlayingItem), userId: userId
-            ).compactMap(\.id))
-            return watching.filter { $0.nowPlayingItem?.id.map(shown.contains) ?? false }
+            ) else { return nil }
+            return watching.filter { $0.nowPlayingItem.map(shown.contains) ?? false }
         }()
 
         async let groups: [SyncPlayGroup]? = {

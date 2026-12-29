@@ -285,6 +285,11 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         return recordLock.withLock { stubbedUsers }
     }
     var stubbedActiveSessions: [SessionInfoDto] = []
+    /// What the age cap leaves of « En direct »; everything by default.
+    var titlesPassingAgeCapHandler: (@Sendable ([BaseItemDto]) throws -> [BaseItemDto])?
+    func titlesPassingAgeCap(_ items: [BaseItemDto], userId: String) async throws -> [BaseItemDto] {
+        try titlesPassingAgeCapHandler?(items) ?? items
+    }
     /// Fails `/Sessions` alone, the rest of the mock answering normally.
     var activeSessionsError: (any Error)?
     /// Every `getActiveSessions` call's `controllableByUserId`, in order —

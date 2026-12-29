@@ -70,7 +70,7 @@ extension JellyfinAPIClient {
         // The server's list is cached, the cap applied on the way out: series
         // the server failed to answer for are asked again by the next read.
         if let cached: [BaseItemDto] = cache.get(cacheKey) {
-            return Array(await applyAgeCap(cached, userId: userId).prefix(limit))
+            return try await Array(applyAgeCap(cached, userId: userId).prefix(limit))
         }
 
         do {
@@ -87,7 +87,7 @@ extension JellyfinAPIClient {
             let response = try await client.send(Paths.getResumeItems(parameters: params))
             let items = response.value.items ?? []
             cache.set(cacheKey, value: items, ttl: 30, stamp: cacheStamp)
-            return Array(await applyAgeCap(items, userId: userId).prefix(limit))
+            return try await Array(applyAgeCap(items, userId: userId).prefix(limit))
         } catch {
             notifyIfUnauthorized(error)
             throw error
@@ -377,14 +377,14 @@ extension JellyfinAPIClient {
         let cacheKey = "similar-\(itemId)-\(userId)-\(limit)"
         let cacheStamp = cache.stamp()   // before the fetch: see APICache.stamp()
         if let cached: [BaseItemDto] = cache.get(cacheKey) {
-            return await applyAgeCap(cached, userId: userId)
+            return try await applyAgeCap(cached, userId: userId)
         }
         guard let client = getClient() else { throw JellyfinError.notConnected }
         let params = Paths.GetSimilarItemsParameters(userID: userId, limit: limit)
         let response = try await client.send(Paths.getSimilarItems(itemID: itemId, parameters: params))
         let items = response.value.items ?? []
         cache.set(cacheKey, value: items, ttl: 300, stamp: cacheStamp)
-        return await applyAgeCap(items, userId: userId)
+        return try await applyAgeCap(items, userId: userId)
     }
 
     /// One `/Items` search pass. `LibrarySearchRanker` fans several of these
@@ -615,7 +615,7 @@ extension JellyfinAPIClient {
             items = fetched
             cache.set(cacheKey, value: items, ttl: 10, stamp: cacheStamp)
         }
-        return await applyAgeCap(items, userId: userId).first
+        return try await applyAgeCap(items, userId: userId).first
     }
 
     public func getNextUpEpisodes(userId: String, limit: Int = 20) async throws -> [BaseItemDto] {
@@ -633,7 +633,7 @@ extension JellyfinAPIClient {
             // id, on no capped route: applied before it, a hidden series came
             // back at the head of the rail.
             let corrected = await correctedNextUpRail(response.value.items ?? [], userId: userId)
-            let rail = await applyAgeCap(corrected, userId: userId)
+            let rail = try await applyAgeCap(corrected, userId: userId)
             // « Retirer de À suivre » — read on every load, never cached: the
             // list is the account's, another device may have just changed it.
             // Unreadable preferences hide nothing.
@@ -765,7 +765,7 @@ extension JellyfinAPIClient {
                 enableUserData: true
             )
             let response = try await client.send(Paths.getUpcomingEpisodes(parameters: params))
-            return Array(await applyAgeCap(response.value.items ?? [], userId: userId).prefix(limit))
+            return try await Array(applyAgeCap(response.value.items ?? [], userId: userId).prefix(limit))
         } catch {
             notifyIfUnauthorized(error)
             throw error
