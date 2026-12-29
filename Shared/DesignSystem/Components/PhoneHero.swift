@@ -80,8 +80,9 @@ struct PhoneHeroPicture<Fallback: View>: View {
                     fallback
                 }
             }
-            // The picture scrolls slower than the page, as on the fiche.
-            .heroBackdropBleed(topExtension: topInset, parallax: motionEnabled, clearInLightMode: true)
+            // From the top of the screen the picture scrolls slower than the
+            // page, as on the fiche.
+            .heroBackdropBleed(topExtension: topInset, parallax: motionEnabled && topInset > 0, clearInLightMode: true)
             if topInset > 0 {
                 PhoneHeroStatusVeil()
                     .heroBackdropBleed(topExtension: topInset, shaded: false)

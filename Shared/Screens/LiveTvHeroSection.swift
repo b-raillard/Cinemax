@@ -6,7 +6,8 @@ import CinemaxKit
 /// image, else the first airing anything, else the first) and what airs on
 /// it now. Built like `LibraryHeroSection` — a `Color.clear`
 /// sizing driver with the image and the text as overlays, the same light-mode
-/// treatment (`heroBackdropBleed(clearInLightMode: true)` + `heroAdaptiveText`)
+/// treatment (`heroAdaptiveText`), on iOS the same picture layer
+/// (`PhoneHeroPicture`, from the top edge of the iPhone's screen)
 /// and the same button pair as Home's hero, so the tab reads as a neighbour of
 /// Accueil and the libraries.
 ///
@@ -43,6 +44,9 @@ struct LiveTvHeroSection: View {
     let onAllChannels: (() -> Void)?
     /// tvOS: the fourth, « Rechercher ». `nil` hides it (iOS: the toolbar).
     var onSearch: (() -> Void)?
+    /// What the bars take: the iPhone's picture runs up behind them. 0 on iPad
+    /// and Apple TV.
+    var topInset: CGFloat = 0
 
     /// The « EN DIRECT » pill's opacity — the missing-title card's
     /// (`liveBadgeReadsOverAnyHero` checks the accent on it over a black and a
@@ -80,20 +84,24 @@ struct LiveTvHeroSection: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
         }
         .background {
+            // Without an image the channel is drawn above the text instead
+            // (`channelPlate`): the film glyph said nothing.
+            #if os(iOS)
+            PhoneHeroPicture(url: imageURL, topInset: topInset) { BackdropFallbackView(showsGlyph: false) }
+            #else
             ZStack {
                 Group {
                     if let url = imageURL {
                         HeroBackdropImage(url: url)
                             .accessibilityHidden(true)
                     } else {
-                        // The channel is drawn above the text instead
-                        // (`channelPlate`): the film glyph said nothing.
                         BackdropFallbackView(showsGlyph: false)
                     }
                 }
                 .heroBackdropBleed(clearInLightMode: true)
                 SeasonalHeroFrost()
             }
+            #endif
         }
         .overlay(alignment: .bottomLeading) {
             if !backdrop.showsLogoTile {
@@ -115,7 +123,7 @@ struct LiveTvHeroSection: View {
         .padding(.horizontal, heroPadding)
         .padding(.bottom, heroPadding + CinemaSpacing.spacing6)
         .frame(maxWidth: .infinity, alignment: .bottomLeading)
-        .heroAdaptiveText(backdropURL: imageURL)
+        .heroAdaptiveText(backdropURL: imageURL, topExtension: topInset)
     }
 
     // MARK: - Text

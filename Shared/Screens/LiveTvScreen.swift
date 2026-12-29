@@ -161,6 +161,10 @@ struct LiveTvScreen: View {
     @Environment(LiveTvStore.self) private var store
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var tablet: TabletLayout?
+    /// What the bars take, and the hero's height (`HeroBarTitle`).
+    @State private var topInset: CGFloat = 0
+    @State private var phoneHeroHeight: CGFloat = 0
     #endif
 
     @State private var destination: LiveTvDestination?
@@ -191,6 +195,9 @@ struct LiveTvScreen: View {
     var body: some View {
         ZStack {
             SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
+            #if os(iOS)
+            TabletLayoutReader(layout: $tablet, topInset: $topInset)
+            #endif
             content
             // The season's frost, in FRONT of the hero (the backdrop's is off).
             SeasonalTopDecor().ignoresSafeArea()
@@ -327,9 +334,11 @@ struct LiveTvScreen: View {
                             provider: provider,
                             onSchedule: scheduleAction(for: hero.channel),
                             onAllChannels: allChannelsHeroAction,
-                            onSearch: searchHeroAction
+                            onSearch: searchHeroAction,
+                            topInset: heroTopInset
                         )
                         #if os(iOS)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { phoneHeroHeight = $0 }
                         // The hero's menu: iOS only (tvOS keeps its four
                         // buttons and its focus section as they are).
                         .liveChannelContextMenu(
@@ -382,6 +391,9 @@ struct LiveTvScreen: View {
             }
             #if os(iOS)
             .refreshable { await reloadAll() }
+            .modifier(HeroBarTitle(
+                title: loc.localized("tab.liveTV"),
+                heroHeight: tablet == nil && page.hero != nil ? phoneHeroHeight : nil))
             #endif
             #if os(tvOS)
             .scrollClipDisabled()
@@ -394,6 +406,15 @@ struct LiveTvScreen: View {
     }
 
     private var scrollTopID: String { "liveTv.top" }
+
+    /// The iPhone's hero stands behind the bars, the iPad's under them.
+    private var heroTopInset: CGFloat {
+        #if os(iOS)
+        tablet == nil ? topInset : 0
+        #else
+        0
+        #endif
+    }
 
     /// tvOS: « Rechercher » is a hero button; iOS: the toolbar magnifier.
     private var searchHeroAction: (() -> Void)? {
