@@ -33,6 +33,10 @@ struct HomeScreen: View {
     @State private var heroIndex = 0
     /// The iPad's layout, `nil` at every other size — see `TabletLayout`.
     @State private var tablet: TabletLayout?
+    /// What the bars take: the hero's picture runs up behind them.
+    @State private var topInset: CGFloat = 0
+    /// The iPhone hero's height, for the title in the bar (`HeroBarTitle`).
+    @State private var phoneHeroHeight: CGFloat = 0
     #endif
     #if os(tvOS)
     /// The hero's main button (« Lecture » / « Reprendre ici »). Down from the
@@ -130,7 +134,7 @@ struct HomeScreen: View {
         ZStack {
             SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
             #if os(iOS)
-            TabletLayoutReader(layout: $tablet)
+            TabletLayoutReader(layout: $tablet, topInset: $topInset)
             #endif
 
             if skeleton {
@@ -556,6 +560,10 @@ struct HomeScreen: View {
             fullScreenHero: fillsScreenWithHero,
             underBars: heroUnderBars
         )
+        #if os(iOS)
+        // As over the hero to come: the title does not flash before it.
+        .modifier(HeroBarTitle(title: loc.localized("tab.home"), heroHeight: tablet == nil ? 0 : nil))
+        #endif
     }
 
     private var seasonalRowTitleSize: CGFloat {
@@ -793,6 +801,9 @@ struct HomeScreen: View {
                 reloadSeasonRequests()
                 await viewModel.reload(using: appState)
             }
+            .modifier(HeroBarTitle(
+                title: loc.localized("tab.home"),
+                heroHeight: tablet == nil && !heroCandidates.isEmpty ? phoneHeroHeight : nil))
             #endif
             #if os(tvOS)
             .scrollClipDisabled()
@@ -1095,119 +1106,66 @@ struct HomeScreen: View {
         #if os(tvOS)
         tvHeroContent(item)
         #else
-        Group {
-            if let tablet {
-                tabletHero(item, layout: tablet)
-            } else {
-                heroSectionContent(item)
-            }
-        }
-        .layoutBoundDynamicType()
+        touchHero(item).layoutBoundDynamicType()
         #endif
     }
 
     #if os(iOS)
+    /// The hero, from the top edge of the screen: the iPad's (`TabletHero`) or
+    /// the iPhone's (`PhoneHero`), with the same pieces.
     @ViewBuilder
-    private func heroSectionContent(_ item: BaseItemDto) -> some View {
-        // `Color.clear` sizing driver pinned to `heroHeight`, with backdrop, gradient,
-        // and content layered as overlays. Overlays can't grow the parent frame — so
-        // the hero is guaranteed to be exactly `heroHeight` regardless of what the
-        // backdrop or content try to do. Prevents the iPad-landscape regression where
-        // ZStack sized from the CinemaLazyImage's natural dimensions and pushed the
-        // action buttons off-screen.
-        Color.clear
-            .frame(maxWidth: .infinity)
-            // iPad hardening: in a short window (Stage Manager, Split View
-            // landscape) a fixed 500pt hero can swallow the whole viewport.
-            // Clamp to ~60% of the scroll viewport's height; full-screen
-            // iPhone/iPad resolve to the regular `heroHeight` (the min wins).
-            .containerRelativeFrame(.vertical) { length, _ in
-                min(heroHeight, length * 0.62)
-            }
-            .overlay {
-                Group {
-                    if let url = heroBackdropURL(item) {
-                        HeroBackdropImage(url: url)
-                        .accessibilityHidden(true)
-                    } else {
-                        BackdropFallbackView()
-                    }
-                }
-                .heroBackdropBleed(clearInLightMode: true)
-            }
-            // The season's frost on the image's edges, under the text.
-            .overlay { SeasonalHeroFrost() }
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: heroPadding > 60 ? 16 : 10) {
-                    let elsewhere = elsewhereEntry(for: item)
-                    if let elsewhere {
-                        elsewherePill(elsewhere)
-                    }
-                    HStack(spacing: 8) {
-                        if let rating = item.officialRating {
-                            RatingBadge(rating: rating)
-                        }
-
-                        metadataText(for: item)
-                    }
-                    .heroMetaStyle()
-
-                    Text(item.heroTitle)
-
-                        .heroTitleStyle(size: heroTitleSize, uppercase: true)
-                        .foregroundStyle(CinemaColor.onSurface)
-                        .lineLimit(2)
-
-                    if let elsewhere {
-                        Text(elsewhereStateLine(elsewhere))
-                            .font(.system(size: heroButtonFontSize, weight: .semibold))
-                            .foregroundStyle(themeManager.accent)
-                            .lineLimit(1)
-                    }
-
-                    heroButtons(item, elsewhere: elsewhere)
-                }
-                .padding(.horizontal, heroPadding)
-                .padding(.bottom, heroPadding + CinemaSpacing.spacing6)
-                // Filled and clipped to the hero: the driver no longer clips —
-                // the backdrop clips itself, wider than it (`heroBackdropBleed`).
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                .clipped()
-                .heroAdaptiveText(backdropURL: heroBackdropURL(item))
-            }
-    }
-    #endif
-
-    #if os(iOS)
-    /// The iPad's hero, from the top edge of the screen — see `TabletHero`.
-    private func tabletHero(_ item: BaseItemDto, layout: TabletLayout) -> some View {
+    private func touchHero(_ item: BaseItemDto) -> some View {
         let elsewhere = elsewhereEntry(for: item)
-        return TabletHero(
-            title: item.heroTitle, logoURL: heroLogoURL(item), backdropURL: heroBackdropURL(item),
-            overview: item.overview, height: heroHeight, layout: layout
-        ) {
-            if let elsewhere {
-                elsewherePill(elsewhere, onHero: true)
-            }
-        } meta: {
-            HStack(spacing: 8) {
-                if let rating = item.officialRating {
-                    RatingBadge(rating: rating)
+        if let tablet {
+            TabletHero(
+                title: item.heroTitle, logoURL: heroLogoURL(item), backdropURL: heroBackdropURL(item),
+                overview: item.overview, height: heroHeight, layout: tablet
+            ) {
+                if let elsewhere {
+                    elsewherePill(elsewhere, onHero: true)
                 }
-                metadataText(for: item)
-            }
-        } stateLine: {
-            if let elsewhere {
-                Text(elsewhereStateLine(elsewhere))
-                    .font(.system(size: heroButtonFontSize, weight: .semibold))
-                    .foregroundStyle(themeManager.accent(onDarkImage: true))
-                    .lineLimit(1)
+            } meta: {
+                heroMeta(item)
+            } stateLine: {
+                heroStateLine(elsewhere, accent: themeManager.accent(onDarkImage: true))
                     .padding(.top, CinemaSpacing.spacing2)
+            } buttons: {
+                heroButtons(item, elsewhere: elsewhere)
             }
-        } buttons: {
-            heroButtons(item, elsewhere: elsewhere)
+            .gesture(TabletHeroSwipe { advanceHero(forward: $0, count: heroCandidates.count) })
+        } else {
+            PhoneHero(title: item.heroTitle, backdropURL: heroBackdropURL(item), topInset: topInset) {
+                if let elsewhere {
+                    elsewherePill(elsewhere)
+                }
+            } meta: {
+                heroMeta(item)
+            } stateLine: {
+                heroStateLine(elsewhere, accent: themeManager.accent)
+            } buttons: {
+                heroButtons(item, elsewhere: elsewhere)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { phoneHeroHeight = $0 }
         }
-        .gesture(TabletHeroSwipe { advanceHero(forward: $0, count: heroCandidates.count) })
+    }
+
+    private func heroMeta(_ item: BaseItemDto) -> some View {
+        HStack(spacing: 8) {
+            if let rating = item.officialRating {
+                RatingBadge(rating: rating)
+            }
+            metadataText(for: item)
+        }
+    }
+
+    @ViewBuilder
+    private func heroStateLine(_ elsewhere: ElsewherePlayback?, accent: Color) -> some View {
+        if let elsewhere {
+            Text(elsewhereStateLine(elsewhere))
+                .font(.system(size: heroButtonFontSize, weight: .semibold))
+                .foregroundStyle(accent)
+                .lineLimit(1)
+        }
     }
     #endif
 
@@ -1270,26 +1228,7 @@ struct HomeScreen: View {
                     onStart: elsewhere.map { entry in { @MainActor in startHandOff(entry) } },
                     startTimeAtOpen: elsewhere.map { entry in { @MainActor in entry.startSeconds(at: Date()) } }
                 ) {
-                    HStack(spacing: CinemaSpacing.spacing2) {
-                        Text(playTitle)
-                            .font(.system(size: heroButtonFontSize, weight: .bold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                        Image(systemName: "play.fill")
-                            .font(.system(size: heroButtonFontSize - 2, weight: .bold))
-                    }
-                    #if os(tvOS)
-                    .homeHeroMainButtonLabel()
-                    #else
-                    .foregroundStyle(themeManager.onAccentContainer)
-                    #endif
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, heroPadding > 60 ? CinemaSpacing.spacing4 : CinemaSpacing.spacing2)
-                    .padding(.horizontal, CinemaSpacing.spacing4)
-                    #if os(iOS)
-                    .background(themeManager.accentContainer)
-                    .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
-                    #endif
+                    HeroPlayLabel(title: playTitle, fontSize: heroButtonFontSize)
                 }
                 #if os(tvOS)
                 .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .accent))
@@ -1310,29 +1249,7 @@ struct HomeScreen: View {
                         MediaDetailScreen(itemId: id, itemType: item.type ?? .movie)
                     }
                 } label: {
-                    // « Plus d'infos », or the ⓘ alone when it does
-                    // not fit (« Reprendre ici » at 130 % text) —
-                    // a truncated « Plus… » said nothing (user,
-                    // 2026-10-27). The link keeps its label.
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: CinemaSpacing.spacing2) {
-                            Text(loc.localized("action.moreInfo"))
-                                .font(.system(size: heroButtonFontSize, weight: .bold))
-                                .lineLimit(1)
-                            Image(systemName: "info.circle")
-                                .font(.system(size: heroButtonFontSize - 2, weight: .bold))
-                        }
-                        Image(systemName: "info.circle")
-                            .font(.system(size: heroButtonFontSize, weight: .bold))
-                    }
-                    .foregroundStyle(CinemaColor.onSurface)
-                    .padding(.vertical, heroPadding > 60 ? CinemaSpacing.spacing4 : CinemaSpacing.spacing2)
-                    .padding(.horizontal, CinemaSpacing.spacing4)
-                    #if os(iOS)
-                    .heroSecondaryButtonBackground()
-                    #else
-                    .heroSecondaryButtonEdge()
-                    #endif
+                    HeroInfoLabel(fontSize: heroButtonFontSize)
                 }
                 #if os(tvOS)
                 .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
@@ -2200,7 +2117,7 @@ struct HomeScreen: View {
         #if os(tvOS)
         0
         #else
-        tablet?.topInset ?? 0
+        topInset
         #endif
     }
 
@@ -2230,7 +2147,6 @@ struct HomeScreen: View {
         tablet == nil ? CinemaSpacing.spacing6 : TabletLayout.heroGap(isLight: colorScheme == .light)
     }
 
-    private var heroTitleSize: CGFloat { CinemaScale.pt(20) }
     #endif
 
     private var heroPadding: CGFloat {
@@ -2238,13 +2154,12 @@ struct HomeScreen: View {
         CinemaTVLayout.pagePadding
         #else
         // The page column the rails and grids share, so the hero title lines up
-        // with the rail headers under it (it was 22 pt over 32 pt rails on
-        // iPhone). Under 60 — the "big-button" branch above 60 is tvOS only.
+        // with the rail headers under it.
         AdaptiveLayout.horizontalPadding(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
         #endif
     }
 
-    /// Mirrors `LibraryHeroSection.heroButtonFontSize` / `MediaDetailScreen.buttonFontSize`.
+    /// Mirrors `MediaDetailScreen.buttonFontSize`.
     /// tvOS 28 is the documented Play-label exception (bare literal inside a computed var).
     private var heroButtonFontSize: CGFloat {
         #if os(tvOS)

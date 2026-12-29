@@ -23,9 +23,11 @@ struct LibraryHeroSection: View {
     /// heroes and while the probe is still in flight; the hero then behaves
     /// exactly as before.
     var heroPlay: MediaLibraryViewModel.HeroPlay?
-    /// The iPad's hero, from the top edge of the screen (`TabletHero`), with
-    /// « Tout afficher » on its right.
+    /// The iPad's hero (`TabletHero`), with « Tout afficher » on its right;
+    /// `nil`: the iPhone's (`PhoneHero`).
     var tablet: TabletLayout?
+    /// See `PhoneHero.topInset`.
+    var topInset: CGFloat = 0
     var onShowAll: () -> Void = {}
 
     var body: some View {
@@ -34,7 +36,13 @@ struct LibraryHeroSection: View {
             if let tablet {
                 tabletHero(tablet)
             } else {
-                heroBody
+                PhoneHero(title: item.name ?? "", backdropURL: backdropURL, topInset: topInset) {
+                } meta: {
+                    heroMeta
+                } stateLine: {
+                } buttons: {
+                    actionButtons
+                }
             }
         }
         .layoutBoundDynamicType()
@@ -46,20 +54,11 @@ struct LibraryHeroSection: View {
             overview: item.overview, height: layout.libraryHeroHeight(textScale: themeManager.uiScale), layout: layout,
             logoHeight: 82, bottomPadding: 26
         ) {
-            EmptyView()
         } meta: {
-            HStack(spacing: 8) {
-                if let rating = item.officialRating {
-                    RatingBadge(rating: rating)
-                }
-                heroMetadataText
-            }
+            heroMeta
         } stateLine: {
-            EmptyView()
         } buttons: {
-            if let id = item.id {
-                heroActionButtons(id: id)
-            }
+            actionButtons
         }
         .overlay(alignment: .bottomTrailing) {
             LibraryShowAllButton(showsLabel: layout.labelsShowAll, action: onShowAll)
@@ -69,64 +68,14 @@ struct LibraryHeroSection: View {
         }
     }
 
-    @ViewBuilder
-    private var heroBody: some View {
-        // A `Color.clear` sizing driver pinned to `heroHeight`, with backdrop, gradient,
-        // and content all layered as overlays. Overlays CANNOT grow the parent, so the
-        // hero is guaranteed to be exactly `heroHeight` tall regardless of what the
-        // backdrop image or the content VStack try to do. `.clipped()` then bounds the
-        // overlays visually. Earlier ZStack-based attempts let the CinemaLazyImage's
-        // natural size leak through in iPad landscape, pushing the action buttons
-        // outside the visible hero bounds.
-        Color.clear
-            .frame(maxWidth: .infinity)
-            // iPad hardening: clamp to ~60% of the scroll viewport so short
-            // Stage Manager / Split View windows keep content below the hero
-            // reachable. Full-screen devices resolve to `heroHeight`.
-            .containerRelativeFrame(.vertical) { length, _ in
-                min(heroHeight, length * 0.62)
+    private var heroMeta: some View {
+        HStack(spacing: 8) {
+            if let rating = item.officialRating {
+                RatingBadge(rating: rating)
             }
-            .overlay {
-                Group {
-                    if let url = backdropURL {
-                        HeroBackdropImage(url: url)
-                        .accessibilityHidden(true)
-                    } else {
-                        BackdropFallbackView()
-                    }
-                }
-                .heroBackdropBleed(clearInLightMode: true)
-            }
-            // The season's frost on the image's edges, under the text.
-            .overlay { SeasonalHeroFrost() }
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: heroContentSpacing) {
-                    HStack(spacing: 8) {
-                        if let rating = item.officialRating {
-                            RatingBadge(rating: rating)
-                        }
-                        heroMetadataText
-                    }
-                    .heroMetaStyle()
-
-                    Text(item.name ?? "")
-
-                        .heroTitleStyle(size: heroTitleSize, uppercase: true)
-                        .foregroundStyle(CinemaColor.onSurface)
-                        .lineLimit(2)
-
-                    if let id = item.id {
-                        heroActionButtons(id: id)
-                    }
-                }
-                .padding(.horizontal, heroPadding)
-                .padding(.bottom, heroPadding + CinemaSpacing.spacing6)
-                // Filled and clipped to the hero: the driver no longer clips —
-                // the backdrop clips itself, wider than it (`heroBackdropBleed`).
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                .clipped()
-                .heroAdaptiveText(backdropURL: backdropURL)
-            }
+            Text(item.libraryHeroMetadata(itemType, loc))
+                .font(.system(size: CinemaScale.pt(13), weight: .medium))
+        }
     }
 
     /// The hero's backdrop, or nil for the fallback — the one URL both the
@@ -136,104 +85,44 @@ struct LibraryHeroSection: View {
     }
 
     @ViewBuilder
-    private func heroActionButtons(id: String) -> some View {
-        HStack(spacing: heroButtonSpacing) {
-            PlayLink(
-                // A series hero plays its resolved next-up EPISODE, so the
-                // navigator and the media describe the same thing. Falls back
-                // to the item itself (movies, or a probe that found nothing).
-                itemId: heroPlay?.itemId ?? id,
-                title: heroPlay?.title ?? item.name ?? "",
-                startTime: heroPlay?.startSeconds,
-                previousEpisode: heroPlay?.previous,
-                nextEpisode: heroPlay?.next,
-                episodeNavigator: heroPlay?.navigator
-            ) {
-                HStack(spacing: CinemaSpacing.spacing2) {
-                    Text(loc.localized("action.play"))
-                        .font(.system(size: heroButtonFontSize, weight: .bold))
-                    Image(systemName: "play.fill")
-                        .font(.system(size: heroButtonFontSize - 2, weight: .bold))
+    private var actionButtons: some View {
+        if let id = item.id {
+            HStack(spacing: 12) {
+                PlayLink(
+                    // A series hero plays its resolved next-up EPISODE, so the
+                    // navigator and the media describe the same thing. Falls back
+                    // to the item itself (movies, or a probe that found nothing).
+                    itemId: heroPlay?.itemId ?? id,
+                    title: heroPlay?.title ?? item.name ?? "",
+                    startTime: heroPlay?.startSeconds,
+                    previousEpisode: heroPlay?.previous,
+                    nextEpisode: heroPlay?.next,
+                    episodeNavigator: heroPlay?.navigator
+                ) {
+                    HeroPlayLabel(title: loc.localized("action.play"), fontSize: CinemaScale.pt(16))
                 }
-                .foregroundStyle(themeManager.onAccentContainer)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, heroButtonVerticalPadding)
-                .padding(.horizontal, CinemaSpacing.spacing4)
-                .background(themeManager.accentContainer)
-                .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
-            }
-            .buttonStyle(.plain)
-            .frame(width: heroButtonWidth)
-            .accessibilityLabel(String(format: loc.localized("accessibility.playItem"), item.name ?? ""))
+                .buttonStyle(.plain)
+                .frame(width: 160)
+                .accessibilityLabel(String(format: loc.localized("accessibility.playItem"), item.name ?? ""))
 
-            NavigationLink {
-                DeferredView {
-                    MediaDetailScreen(itemId: id, itemType: itemType)
+                NavigationLink {
+                    DeferredView {
+                        MediaDetailScreen(itemId: id, itemType: itemType)
+                    }
+                } label: {
+                    HeroInfoLabel(fontSize: CinemaScale.pt(16))
                 }
-            } label: {
-                HStack(spacing: CinemaSpacing.spacing2) {
-                    Text(loc.localized("action.moreInfo"))
-                        .font(.system(size: heroButtonFontSize, weight: .bold))
-                        .lineLimit(1)
-                    Image(systemName: "info.circle")
-                        .font(.system(size: heroButtonFontSize - 2, weight: .bold))
-                }
-                .foregroundStyle(CinemaColor.onSurface)
-                .padding(.vertical, heroButtonVerticalPadding)
-                .padding(.horizontal, CinemaSpacing.spacing4)
-                .heroSecondaryButtonBackground()
+                .buttonStyle(.plain)
+                // Intrinsic width, like Home's hero.
+                .fixedSize()
+                .accessibilityLabel(String(format: loc.localized("accessibility.moreInfoAbout"), item.name ?? ""))
             }
-            .buttonStyle(.plain)
-            // Intrinsic width, like Home's hero: the two heroes are neighbouring
-            // tabs and this one drew a 240 + 240 pair where Home draws 220 +
-            // natural.
-            .fixedSize()
-            .accessibilityLabel(String(format: loc.localized("accessibility.moreInfoAbout"), item.name ?? ""))
         }
-    }
-
-    private var heroMetadataText: some View {
-        Text(item.libraryHeroMetadata(itemType, loc))
-            .font(.system(size: metadataFontSize, weight: .medium))
-    }
-
-    // MARK: - Adaptive Sizing
-
-    private var heroHeight: CGFloat {
-        AdaptiveLayout.heroHeight(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
-    }
-
-    private var heroTitleSize: CGFloat {
-        CinemaScale.pt(20)
     }
 
     private var heroPadding: CGFloat {
         // The page column of the rails and grid below (`ContentRow`).
         AdaptiveLayout.horizontalPadding(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
-    }
-
-    private var heroContentSpacing: CGFloat {
-        10
-    }
-
-    private var heroButtonWidth: CGFloat {
-        160
-    }
-
-    private var heroButtonFontSize: CGFloat {
-        CinemaScale.pt(16)
-    }
-
-    private var heroButtonVerticalPadding: CGFloat {
-        CinemaSpacing.spacing2
-    }
-
-    private var heroButtonSpacing: CGFloat {
-        12
-    }
-
-    private var metadataFontSize: CGFloat {
-        CinemaScale.pt(13)
     }
 }
 #endif
@@ -307,11 +196,7 @@ struct LibraryTVHero<Controls: View>: View {
             nextEpisode: heroPlay?.next,
             episodeNavigator: heroPlay?.navigator
         ) {
-            label("action.play", icon: "play.fill")
-                .homeHeroMainButtonLabel()
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, CinemaSpacing.spacing4)
-                .padding(.horizontal, CinemaSpacing.spacing4)
+            HeroPlayLabel(title: loc.localized("action.play"), fontSize: CinemaTVLayout.ctaLabelFontSize)
         }
         .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .accent))
         .focused($playFocused)
@@ -325,25 +210,11 @@ struct LibraryTVHero<Controls: View>: View {
                 MediaDetailScreen(itemId: id, itemType: itemType)
             }
         } label: {
-            label("action.moreInfo", icon: "info.circle")
-                .foregroundStyle(CinemaColor.onSurface)
-                .padding(.vertical, CinemaSpacing.spacing4)
-                .padding(.horizontal, CinemaSpacing.spacing4)
-                .heroSecondaryButtonEdge()
+            HeroInfoLabel(fontSize: CinemaTVLayout.ctaLabelFontSize)
         }
         .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
         .fixedSize()
         .accessibilityLabel(String(format: loc.localized("accessibility.moreInfoAbout"), item.name ?? ""))
-    }
-
-    private func label(_ key: String, icon: String) -> some View {
-        HStack(spacing: CinemaSpacing.spacing2) {
-            Text(loc.localized(key))
-                .font(.system(size: CinemaTVLayout.ctaLabelFontSize, weight: .bold))
-                .lineLimit(1)
-            Image(systemName: icon)
-                .font(.system(size: CinemaTVLayout.ctaLabelFontSize - 2, weight: .bold))
-        }
     }
 }
 #endif

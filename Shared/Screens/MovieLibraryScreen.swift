@@ -25,6 +25,9 @@ struct MediaLibraryScreen: View {
     @State private var adminPushIntent: AdminMenuPushIntent?
     /// The iPad's layout, `nil` at every other size — see `TabletLayout`.
     @State private var tablet: TabletLayout?
+    /// What the bars take, and the iPhone hero's height (`HeroBarTitle`).
+    @State private var topInset: CGFloat = 0
+    @State private var phoneHeroHeight: CGFloat = 0
     @Environment(\.colorScheme) private var colorScheme
     #endif
     /// In-flight A–Z re-anchor. Both platforms: on iOS a finger sliding down
@@ -140,7 +143,7 @@ struct MediaLibraryScreen: View {
                 SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
             }
             #if os(iOS)
-            TabletLayoutReader(layout: $tablet)
+            TabletLayoutReader(layout: $tablet, topInset: $topInset)
             if tablet == nil, let kindSwitch, kindSwitch.kinds.count > 1 {
                 // On a layer that goes with it, as the hub's (`LibraryHubScreen`).
                 Color.clear.allowsHitTesting(false).accessibilityHidden(true)
@@ -387,8 +390,19 @@ struct MediaLibraryScreen: View {
             browseStack
         }
         .refreshable { await viewModel.reload(using: appState, loc: loc) }
+        .modifier(HeroBarTitle(
+            title: screenTitle, heroHeight: hidesBarTitle && viewModel.heroItem != nil ? phoneHeroHeight : nil))
         #endif
     }
+
+    #if os(iOS)
+    /// The iPhone's hero stands behind the bar. A genre's page keeps its title,
+    /// which carries a menu, and its hero under it.
+    private var phoneTopInset: CGFloat { kindSwitch == nil ? topInset : 0 }
+
+    /// In the hub the title is the rubriques' menu, on glass (`LibraryHubScreen`).
+    private var hidesBarTitle: Bool { tablet == nil && kindSwitch == nil && !inHub }
+    #endif
 
     #if os(tvOS)
     private func heroStage(_ page: some View, scroll: HomeHeroScroll? = nil) -> some View {
@@ -455,9 +469,10 @@ struct MediaLibraryScreen: View {
             }
             #else
             if let hero = viewModel.heroItem {
-                LibraryHeroSection(item: hero, itemType: displayKind, heroPlay: viewModel.heroPlay, tablet: tablet) {
+                LibraryHeroSection(item: hero, itemType: displayKind, heroPlay: viewModel.heroPlay, tablet: tablet, topInset: phoneTopInset) {
                     viewModel.showEveryTitle(genre: nil)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { phoneHeroHeight = $0 }
                 .padding(.bottom, heroGap)
                 .contentReveal(step: 0)
             }
@@ -972,6 +987,9 @@ struct MediaLibraryScreen: View {
                 fullScreenHero: skeletonFillsScreen,
                 underBars: heroUnderBars
             )
+            #if os(iOS)
+            .modifier(HeroBarTitle(title: screenTitle, heroHeight: hidesBarTitle ? 0 : nil))
+            #endif
         }
     }
 
@@ -1006,7 +1024,7 @@ struct MediaLibraryScreen: View {
         #if os(tvOS)
         0
         #else
-        tablet?.topInset ?? 0
+        tablet?.topInset ?? phoneTopInset
         #endif
     }
 

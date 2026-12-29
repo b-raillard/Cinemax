@@ -91,17 +91,16 @@ struct LibraryHubScreen: View {
                             .frame(maxWidth: .infinity)
                     }
                 }
-            if tablet == nil {
-                // « Films ⌄ »: the title is the open rubrique (each screen's
-                // inline title), its menu the rubriques offered, the open one
-                // checked. On a layer, not on the page: without its title the system
-                // folds the menu into « ••• », even empty.
-                Color.clear.allowsHitTesting(false).accessibilityHidden(true)
-                    .toolbarTitleMenu { LibraryRubriquePicker() }
-            }
             SeasonalTopDecor().ignoresSafeArea()
         }
-            .toolbar(removing: tablet == nil ? nil : .title)
+        .toolbar(removing: tablet == nil ? nil : .title)
+        // iPhone: the same menu in the bar, on its own glass — the picture of
+        // Films and Séries runs behind it.
+        .toolbar {
+            if tablet == nil {
+                ToolbarItem(placement: .principal) { LibraryRubriqueMenu(open: open) }
+            }
+        }
         #endif
     }
 
@@ -193,7 +192,7 @@ private struct LibraryRubriquePicker: View {
     }
 }
 
-/// The same menu under a glass title, in the system title's place: the iPad's.
+/// The rubriques' menu under a glass title, in the system title's place.
 private struct LibraryRubriqueMenu: View {
     let open: LibraryRubrique
 
