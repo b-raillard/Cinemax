@@ -27,6 +27,20 @@ struct MainTabView: View {
     @Environment(LiveTvStore.self) private var liveTv
     #if os(iOS)
     @Environment(ReviewPromptTracker.self) private var reviewPrompt
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The iPad sidebar's own entries (`SidebarPlacesFooter`).
+    @State private var sidebar = SidebarContent()
+    @State private var sidebarRefreshes = 0
+    /// The place opened from the sidebar in each tab, pushed on its stack.
+    @State private var openPlaces: [String: OpenPlace] = [:]
+    /// Identity of the « Bibliothèque » tab's stack: see `openHub(_:tabID:)`.
+    @State private var hubStack = 0
+
+    /// A fresh identity per opening, as `DeepLinkFallback`.
+    private struct OpenPlace: Identifiable, Hashable {
+        let place: SidebarPlace
+        let id = UUID()
+    }
     #endif
     /// An inbound link closed the launch « Qui regarde ? » (tvOS): the root ends it.
     let onLaunchPickerClosed: () -> Void
@@ -54,6 +68,10 @@ struct MainTabView: View {
         /// request for that item presented nothing (bench 27/11, tvOS native
         /// film + film). A new identity makes SwiftUI replace the cover.
         let id = UUID()
+        /// iPad at regular width: a full-size page, not the phone-sized sheet.
+        /// Read ONCE, when the request arrives: following the width live, a
+        /// window resized under the fiche would close and reopen it.
+        var fillsScreen = false
     }
 
     #if os(tvOS)
@@ -298,7 +316,11 @@ struct MainTabView: View {
                     appState.pendingIntentSearchQuery = nil
                     onLaunchPickerClosed()
                 }
+                #if os(iOS)
+                deepLinkFallback = DeepLinkFallback(itemId: newValue, fillsScreen: showsFloatingBar)
+                #else
                 deepLinkFallback = DeepLinkFallback(itemId: newValue)
+                #endif
             }
         }
         // "See all" widget tile → just land on the tab, no push. `initial`: on a
@@ -327,9 +349,10 @@ struct MainTabView: View {
                 break
             }
         }
-        // Fallback presentation for menus without a Home tab (see the
-        // deep-link `onChange` above). iOS: a sheet (swipe-to-dismiss);
-        // tvOS: a full-screen cover dismissed with the Menu button.
+        // The deep link's fiche (see the `onChange` above). iPhone and a
+        // narrow iPad window: a sheet (swipe-to-dismiss); iPad at regular
+        // width: a full-size page with a back button; tvOS: a full-screen
+        // cover dismissed with the Menu button.
         #if os(tvOS)
         .fullScreenCover(item: $deepLinkFallback) { target in
             // One fiche PER REQUEST (`.id`): reused across two requests of
@@ -339,7 +362,10 @@ struct MainTabView: View {
             deepLinkDetail(target).id(target.id)
         }
         #else
-        .sheet(item: $deepLinkFallback) { target in
+        .sheet(item: deepLinkBinding(fillsScreen: false)) { target in
+            deepLinkDetail(target).id(target.id)
+        }
+        .fullScreenCover(item: deepLinkBinding(fillsScreen: true)) { target in
             deepLinkDetail(target).id(target.id)
         }
         #endif
@@ -454,6 +480,23 @@ struct MainTabView: View {
 
     // MARK: - Deep-link fallback detail
 
+    #if os(iOS)
+    /// The request, for the container it was raised in. A container closing
+    /// clears only its own: a newer request may already be in the other one.
+    private func deepLinkBinding(fillsScreen: Bool) -> Binding<DeepLinkFallback?> {
+        Binding(
+            get: { deepLinkFallback?.fillsScreen == fillsScreen ? deepLinkFallback : nil },
+            set: { value in
+                if let value {
+                    deepLinkFallback = value
+                } else if deepLinkFallback?.fillsScreen == fillsScreen {
+                    deepLinkFallback = nil
+                }
+            }
+        )
+    }
+    #endif
+
     /// Modal detail shown when a `cinemax://item/{id}` deep link arrives but the
     /// active menu has no Home tab to route the push through. Wrapped in its own
     /// `NavigationStack` so cast / episode pushes work; the tvOS coordinator
@@ -489,7 +532,13 @@ struct MainTabView: View {
             #if os(iOS)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button(loc.localized("action.done")) { deepLinkFallback = nil }
+                        if target.fillsScreen {
+                            Button { deepLinkFallback = nil } label: {
+                                Label(loc.localized("action.back"), systemImage: "chevron.backward")
+                            }
+                        } else {
+                            Button(loc.localized("action.done")) { deepLinkFallback = nil }
+                        }
                     }
                 }
             #endif
@@ -659,6 +708,7 @@ struct MainTabView: View {
     /// snap to Search after a drag-reorder.
     @ViewBuilder
     private func iOSTabLayout(tabs: [ResolvedTab]) -> some View {
+        let pinned = showsFloatingBar ? FloatingBarPolicy.pinnedTabIDs(in: tabs.map(\.id)) : []
         TabView(selection: $selectedTabID) {
             ForEach(tabs) { tab in
                 if tab.destination == .libraryHub {
@@ -668,10 +718,10 @@ struct MainTabView: View {
                     // UIKit asserts « UIViewController cannot be shared
                     // between multiple UITab » when the tab set is rebuilt
                     // (Navigation RULE).
-                    standardTab(tab)
+                    standardTab(tab, isPinned: false)
                         .contextMenu { hubContextMenu(tabID: tab.id) }
                 } else {
-                    standardTab(tab)
+                    standardTab(tab, isPinned: pinned.contains(tab.id))
                 }
             }
         }
@@ -679,6 +729,24 @@ struct MainTabView: View {
                                     ink: UIColor(themeManager.onAccentContainer),
                                     label: settingsBadge))
         .tabViewStyle(.sidebarAdaptable)
+        .tabViewSidebarFooter {
+            if showsFloatingBar { sidebarFooter(tabs: tabs) }
+        }
+        .task(id: SidebarLoad(isShown: showsFloatingBar, accountKey: appState.activeAccountKey,
+                              userId: appState.currentUserId, refreshes: sidebarRefreshes)) {
+            guard showsFloatingBar else { return }
+            await sidebar.load(accountKey: appState.activeAccountKey, userId: appState.currentUserId,
+                               api: appState.apiClient)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .cinemaxShouldRefreshCatalogue)) { _ in
+            sidebarRefreshes &+= 1
+        }
+        // The first playlist, or the last one gone.
+        .onReceive(NotificationCenter.default.publisher(for: .cinemaxPlaylistsChanged)) { _ in
+            sidebarRefreshes &+= 1
+        }
+        // Another account: nothing it did not open stays open.
+        .onChange(of: appState.activeAccountKey) { openPlaces = [:] }
         .tint(themeManager.accentContainer)
         .sensoryFeedback(.selection, trigger: selectedTabID)
         // The selected tab left the bar (« TV » when Live TV goes away):
@@ -686,8 +754,76 @@ struct MainTabView: View {
         .onChange(of: tabs) { _, new in repairSelection(in: new) }
     }
 
+    private struct SidebarLoad: Equatable {
+        let isShown: Bool
+        let accountKey: String?
+        let userId: String?
+        let refreshes: Int
+    }
+
+    private func sidebarFooter(tabs: [ResolvedTab]) -> some View {
+        let isKnown = sidebar.accountKey == appState.activeAccountKey
+        return SidebarPlacesFooter(
+            library: SidebarPolicy.libraryPlaces(
+                tabs: tabs.map(\.destination), collectionTypes: isKnown ? sidebar.collectionTypes : nil),
+            genres: isKnown ? SidebarPolicy.genrePlaces(sidebar.genres) : [],
+            open: openPlace(in: tabs),
+            accent: themeManager.accent,
+            loc: loc
+        ) { open($0, in: tabs) }
+    }
+
+    /// What is on screen, as a sidebar entry: the place pushed in this tab, or
+    /// the « Bibliothèque » tab's open rubrique.
+    private func openPlace(in tabs: [ResolvedTab]) -> SidebarPlace? {
+        if let pushed = openPlaces[selectedTabID] { return pushed.place }
+        guard tabs.first(where: { $0.id == selectedTabID })?.destination == .libraryHub else { return nil }
+        return SidebarPlace(LibraryHubPolicy.opened(remembered: menuConfig.libraryHubRubrique))
+    }
+
+    /// A rubrique of the « Bibliothèque » tab opens there, as from the tab's
+    /// long-press menu; anything else is pushed in the current tab, so Back
+    /// returns where the person was.
+    private func open(_ place: SidebarPlace, in tabs: [ResolvedTab]) {
+        if let rubrique = place.rubrique, let hub = tabs.first(where: { $0.destination == .libraryHub }) {
+            openHub(rubrique, tabID: hub.id)
+        } else if openPlaces[selectedTabID] != nil {
+            // Swapped in place, the new one would arrive UNDER a fiche opened
+            // from the old one: back to the tab's root first.
+            let tabID = selectedTabID
+            withTransaction(\.disablesAnimations, true) { openPlaces[tabID] = nil }
+            Task { openPlaces[tabID] = OpenPlace(place: place) }
+        } else {
+            openPlaces[selectedTabID] = OpenPlace(place: place)
+        }
+    }
+
+    /// From the sidebar, a rubrique is chosen with a fiche possibly open in the
+    /// « Bibliothèque » tab: the rubrique changed under it and nothing showed.
+    /// A fresh stack brings the tab back to its root; the rubriques keep their
+    /// models (`LibraryHubCoordinator`), so nothing is loaded again.
+    private func openHub(_ rubrique: LibraryRubrique, tabID: String) {
+        libraryHub.select(rubrique, in: menuConfig)
+        openPlaces[tabID] = nil
+        hubStack &+= 1
+        selectedTabID = tabID
+    }
+
+    private func openPlaceBinding(_ tabID: String) -> Binding<OpenPlace?> {
+        Binding(get: { openPlaces[tabID] }, set: { openPlaces[tabID] = $0 })
+    }
+
+    /// The window shows the iPad's floating bar and its sidebar.
+    private var showsFloatingBar: Bool {
+        FloatingBarPolicy.isShown(isPad: UIDevice.current.userInterfaceIdiom == .pad,
+                                  isRegularWidth: sizeClass == .regular)
+    }
+
     /// One tab of the bar: its own `NavigationStack` around the destination.
-    private func standardTab(_ tab: ResolvedTab) -> some TabContent<String> {
+    /// `isPinned`: icon alone at the end of the iPad's floating bar
+    /// (`FloatingBarPolicy.pinnedTabIDs`); the sidebar and VoiceOver keep the
+    /// name.
+    private func standardTab(_ tab: ResolvedTab, isPinned: Bool) -> some TabContent<String> {
         Tab(value: tab.id) {
             NavigationStack {
                 destinationView(for: tab)
@@ -697,7 +833,11 @@ struct MainTabView: View {
                     // only — a pushed page's leading slot is its back
                     // button, and the player hides the bar anyway.
                     .toolbar { AccountAvatarToolbarItem() }
+                    .navigationDestination(item: openPlaceBinding(tab.id)) { opened in
+                        SidebarPlaceScreen(place: opened.place).id(opened.id)
+                    }
             }
+            .id(tab.destination == .libraryHub ? hubStack : 0)
         } label: {
             Label(tab.displayTitle(loc), systemImage: tab.icon)
                 // The tab bar sets no font of its own, so it is
@@ -705,6 +845,7 @@ struct MainTabView: View {
                 // largest sizes — see `CinemaDynamicType`.
                 .layoutBoundDynamicType()
         }
+        .tabPlacement(isPinned ? .pinned : .automatic)
         .badge(badge(for: tab))
     }
 
@@ -718,10 +859,7 @@ struct MainTabView: View {
         ForEach(LibraryRubrique.offered) { rubrique in
             Toggle(isOn: Binding(
                 get: { rubrique == open },
-                set: { _ in
-                    libraryHub.select(rubrique, in: menuConfig)
-                    selectedTabID = tabID
-                }
+                set: { _ in openHub(rubrique, tabID: tabID) }
             )) {
                 Label(loc.localized(rubrique.titleKey), systemImage: rubrique.icon)
             }
