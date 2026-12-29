@@ -78,6 +78,10 @@ struct ScrollMotionTests {
         // The backdrop moves down by 45 % of the upward scroll, never on overscroll.
         #expect(ScrollMotion.parallaxOffset(minY: -100) == 45)
         #expect(ScrollMotion.parallaxOffset(minY: 30) == 0)
+        // Pulled down, an iPhone hero's picture keeps its top at the screen's.
+        #expect(ScrollMotion.stretch(minY: 119, height: 476) == 1.25)
+        #expect(ScrollMotion.stretch(minY: -40, height: 476) == 1)
+        #expect(ScrollMotion.stretch(minY: 40, height: 0) == 1)
         // The hero text fades over the LAST 90 pt before the hero is gone, so
         // the bar title takes over without a stretch with no title at all.
         #expect(ScrollMotion.heroTitleOpacity(scrolled: 0, heroHeight: 400) == 1)

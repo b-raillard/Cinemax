@@ -83,6 +83,19 @@ struct HeroTextToneTests {
         #expect(HeroTextTone.metaStyle(over: .onDark) == .init(usesPrimaryText: true, sharpShadow: true))
     }
 
+    /// The iPhone's picture starts above the hero, behind the bars: the crop is
+    /// the taller box's, the text still over the hero's own lower 45 %.
+    @Test("a picture that runs up behind the bars is sampled where the text stands")
+    func extendedPictureSample() throws {
+        let image = CGSize(width: 1920, height: 1080), hero = CGSize(width: 402, height: 360)
+        let rect = try #require(HeroTextTone.sampleRect(imageSize: image, heroSize: hero, topExtension: 116))
+        let visible = (402.0 / 476.0) / (1920.0 / 1080.0)
+        #expect(abs(rect.minX - (1 - visible) / 2) < 0.001)
+        #expect(abs(rect.width - visible * 0.8) < 0.001)
+        #expect(abs(rect.height - 360 * 0.45 / 476) < 0.001)
+        #expect(abs(rect.maxY - 1) < 0.001)
+    }
+
     @Test("a degenerate size samples nothing")
     func degenerate() {
         #expect(HeroTextTone.sampleRect(imageSize: .zero, heroSize: CGSize(width: 400, height: 400)) == nil)
