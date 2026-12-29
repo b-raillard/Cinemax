@@ -110,7 +110,7 @@ struct SubtitleSearchSheet: View {
 
     private var presentTracks: String {
         let names = SubtitleSearchPolicy.present(target.tracks).map { entry in
-            let name = entry.key.flatMap { SubtitleSearchPolicy.name(ofLanguage: $0, locale: loc.locale) }
+            let name = entry.key.flatMap { LanguageKey.name(of: $0, locale: loc.locale) }
                 ?? loc.localized("subtitles.search.present.unknown")
             return entry.isForcedOnly ? loc.localized("subtitles.search.present.forced", name) : name
         }

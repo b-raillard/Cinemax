@@ -33,19 +33,10 @@ enum LibraryFilterChoices {
     nonisolated static func languages(codes: [String], locale: Locale, unspecifiedName: String) -> [Language] {
         let byKey = Dictionary(grouping: codes) { LanguageKey.of($0) ?? unspecified }
         let named = byKey.filter { $0.key != unspecified }.map { key, codes in
-            Language(id: key, name: name(of: key, locale: locale), codes: codes.sorted())
+            Language(id: key, name: LanguageKey.name(of: key, locale: locale) ?? key.uppercased(), codes: codes.sorted())
         }.sorted { $0.name.compare($1.name, options: .caseInsensitive, locale: locale) == .orderedAscending }
         guard !named.isEmpty else { return [] }
         guard let unnamed = byKey[unspecified] else { return named }
         return named + [Language(id: unspecified, name: unspecifiedName, codes: unnamed.sorted())]
-    }
-
-    /// « Français »: a chip starts with a capital. A code nobody can name is
-    /// shown as it is.
-    private nonisolated static func name(of key: String, locale: Locale) -> String {
-        guard let name = locale.localizedString(forLanguageCode: key), !name.isEmpty, name != key else {
-            return key.uppercased()
-        }
-        return name.prefix(1).uppercased(with: locale) + name.dropFirst()
     }
 }

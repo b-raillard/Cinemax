@@ -72,15 +72,9 @@ enum SubtitleSearchPolicy {
         return all.compactMap { code, threeLetters, fallback -> SubtitleSearchLanguage? in
             guard let key = LanguageKey.of(code), seen.insert(key).inserted else { return nil }
             return SubtitleSearchLanguage(
-                id: key, requestCode: threeLetters ?? key, name: name(ofLanguage: key, locale: locale) ?? fallback)
+                id: key, requestCode: threeLetters ?? key, name: LanguageKey.name(of: key, locale: locale) ?? fallback)
         }
         .sorted { $0.name.compare($1.name, options: [.caseInsensitive, .diacriticInsensitive], locale: locale) == .orderedAscending }
-    }
-
-    /// « Français », capitalised as in a list.
-    static func name(ofLanguage key: String, locale: Locale) -> String? {
-        guard let name = locale.localizedString(forLanguageCode: key), !name.isEmpty else { return nil }
-        return name.prefix(1).uppercased(with: locale) + name.dropFirst()
     }
 
     /// The languages a file already has, in its own order; `isForcedOnly` when
