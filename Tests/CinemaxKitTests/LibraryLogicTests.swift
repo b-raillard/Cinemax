@@ -414,6 +414,32 @@ struct MediaLibraryViewModelTests {
         #expect(api.getItemsQueries.count == 3)
     }
 
+    @Test("The filter removed while a refresh made under it is still out: the overview loads after it")
+    func genrePageOverviewFollowsAFilteredRefresh() async {
+        let (api, appState, vm) = genrePage()
+        await vm.loadInitial(using: appState, loc: LocalizationManager())
+        let gridPage = TestLatch()
+        let items = [makeItem(id: "m1")]
+        api.getItemsHandler = { startIndex in
+            if startIndex != nil { await gridPage.wait() }
+            return (items: items, totalCount: 42)
+        }
+        let refresh = Task { await vm.reload(using: appState, loc: LocalizationManager()) }
+        await eventually { api.getItemsQueries.count == 1 }
+
+        vm.showOverview()
+        let overview = Task { await vm.loadOverviewIfNeeded(using: appState, loc: LocalizationManager()) }
+        await Task.yield()
+        #expect(vm.heroItem == nil)
+        gridPage.open()
+        await refresh.value
+        await overview.value
+
+        #expect(vm.heroItem != nil)
+        #expect(!vm.isOverviewPending)
+        #expect(!vm.isLoading)
+    }
+
     @Test("A failed overview is asked for again, never latched")
     func genrePageOverviewFailureRetries() async {
         let (api, appState, vm) = genrePage()

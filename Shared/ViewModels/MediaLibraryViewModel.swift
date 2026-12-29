@@ -246,7 +246,13 @@ final class MediaLibraryViewModel {
     /// `isOverviewPending`), behind the skeleton. A no-op on every other page.
     func loadOverviewIfNeeded(using appState: AppState, loc: LocalizationManager) async {
         guard isOverviewPending, !sortFilter.isFiltered else { return }
-        // Joins a load already out, as `loadInitial` does.
+        // A load already out may have started under the filter, and so leave
+        // the overview out too: let it land, then look again. Once, not until
+        // it works — a load that fails leaves `isOverviewPending` up.
+        if let inFlight = loadTask {
+            await inFlight.value
+            guard isOverviewPending, !sortFilter.isFiltered else { return }
+        }
         if loadTask == nil {
             isLoading = true
             hasPresentedContent = false
