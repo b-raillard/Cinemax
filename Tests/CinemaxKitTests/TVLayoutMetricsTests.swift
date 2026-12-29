@@ -60,11 +60,9 @@ struct TVLayoutMetricsTests {
 
     @Test("a closed Réglages page gives the focus back to the row that opened it")
     func settingsReturnFocus() {
-        for category in SettingsCategory.allCases where category != .pro {
+        for category in SettingsCategory.allCases {
             #expect(SettingsReturnFocus.row(closing: category) == .category(category.rawValue))
         }
-        // RULE: the landing never comes back on the « Votre niveau » chip.
-        #expect(SettingsReturnFocus.row(closing: SettingsCategory.pro) == nil)
         #expect(SettingsReturnFocus.row(closing: InterfaceSubcategory.library) == .interfaceSub(InterfaceSubcategory.library.rawValue))
     }
 

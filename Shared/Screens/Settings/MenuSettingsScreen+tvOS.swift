@@ -9,7 +9,7 @@ extension MenuSettingsScreen {
         // a focusable row with three controls (toggle + up + down) and let
         // the user reorder via dedicated buttons. Matches the pattern used
         // for action rows elsewhere in Settings.
-        VStack(alignment: .leading, spacing: CinemaSpacing.spacing5) {
+        VStack(alignment: .leading, spacing: SettingsTVMetrics.rowSpacing) {
             hubRow
             modeRow
             if store.mode == .custom {
@@ -18,18 +18,21 @@ extension MenuSettingsScreen {
                     refreshRow
                 }
                 entriesList
+                    .padding(.top, CinemaSpacing.spacing3)
                 resetRow
             }
         }
+        // Opened from the Interface rows (never on a remount: the bar rebuilt
+        // by a change here keeps the row being edited): its first row.
+        .onAppear {
+            guard guide?.startsOnFirstRow == true else { return }
+            guide?.startsOnFirstRow = false
+            let first = store.libraryHubApplies ? "menu.libraryHub.toggle" : "menu.mode"
+            Task { @MainActor in focusedItem = .toggle(first) }
+        }
     }
 
-    // MARK: - Mode + kind toggles
-    //
-    // Single `CinemaToggleIndicator` row per section (mirrors the
-    // "Effets de mouvement" / Dark Mode rows in Settings → Apparence —
-    // see `SettingsScreen+tvOS.tvGlassToggle`). Two pills per section
-    // are collapsed to one toggle: ON encodes the secondary value
-    // (`.custom` for Mode, `.library` for Kind), OFF the default.
+    // MARK: - Hub, mode, kind
 
     /// The « Bibliothèque » hub switch (`MenuConfigStore.setLibraryHub`). It
     /// rebuilds the bar like Mode / Kind (`MainTabView` refreshes on
@@ -39,17 +42,13 @@ extension MenuSettingsScreen {
     private var hubRow: some View {
         let applies = store.libraryHubApplies
         let isOn = store.libraryHub
-        return VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
-            tvMenuToggleRow(
-                id: "menu.libraryHub.toggle",
-                icon: "books.vertical.fill",
-                label: loc.localized("menu.libraryHub"),
-                isOn: isOn,
-                onToggle: {
-                    store.setLibraryHub(!isOn)
-                    toasts.success(loc.localized("menu.refresh.confirm"))
-                }
-            )
+        return VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
+            SettingsTVToggleRow(icon: "books.vertical", label: loc.localized("menu.libraryHub"),
+                                help: SettingsHelp.text("menuHub", loc), isOn: isOn) {
+                store.setLibraryHub(!isOn)
+                toasts.success(loc.localized("menu.refresh.confirm"))
+            }
+            .focused($focusedItem, equals: .toggle("menu.libraryHub.toggle"))
             .disabled(!applies)
             .opacity(applies ? 1 : 0.5)
 
@@ -57,177 +56,70 @@ extension MenuSettingsScreen {
                 Text(loc.localized("menu.libraryHub.libraryMode"))
                     .font(.system(size: CinemaScale.pt(16), weight: .regular))
                     .foregroundStyle(CinemaColor.onSurfaceVariant)
-                    .padding(.horizontal, CinemaSpacing.spacing4)
+                    .padding(.horizontal, SettingsTVMetrics.rowPadding)
             }
         }
     }
 
+    // Both options always readable: as a switch whose label changed with its
+    // state it read « Par défaut », OFF, while the default was on. The toast is
+    // the one of a library refresh: both events rebuild the tab bar.
     private var modeRow: some View {
-        let isCustom = store.mode == .custom
-        return VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
-            Text(loc.localized("menu.mode").uppercased())
-                .font(.system(size: CinemaScale.pt(17), weight: .bold))
-                .foregroundStyle(CinemaColor.onSurfaceVariant)
-                .tracking(1.5)
-
-            // Icon + label flip with state — mirrors the Dark/Light Mode
-            // row in Apparence (moon/sun + "Mode sombre"/"Mode clair").
-            // The success toast on toggle is the same one shown after a
-            // library refresh — both events rebuild the tab bar, so the
-            // pill confirms why the page just re-laid out and the focus
-            // jumped.
-            tvMenuToggleRow(
-                id: "menu.mode.toggle",
-                icon: isCustom ? "slider.horizontal.3" : "rectangle.stack.fill",
-                label: loc.localized(isCustom ? "menu.mode.custom" : "menu.mode.default"),
-                isOn: isCustom,
-                onToggle: {
-                    store.setMode(isCustom ? .default : .custom)
-                    toasts.success(loc.localized("menu.refresh.confirm"))
-                }
-            )
+        SettingsTVChoiceRow(
+            icon: "slider.horizontal.3", label: loc.localized("menu.mode"), help: SettingsHelp.text("menuMode", loc),
+            options: [
+                .init(id: .default, label: loc.localized("menu.mode.default")),
+                .init(id: .custom, label: loc.localized("menu.mode.custom"))
+            ],
+            selected: store.mode
+        ) { mode in
+            store.setMode(mode)
+            toasts.success(loc.localized("menu.refresh.confirm"))
         }
+        .focused($focusedItem, equals: .toggle("menu.mode"))
     }
 
     private var kindRow: some View {
-        let isLibrary = store.customKind == .library
-        return VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
-            Text(loc.localized("menu.kind").uppercased())
-                .font(.system(size: CinemaScale.pt(17), weight: .bold))
-                .foregroundStyle(CinemaColor.onSurfaceVariant)
-                .tracking(1.5)
-
-            tvMenuToggleRow(
-                id: "menu.kind.toggle",
-                icon: isLibrary ? "books.vertical.fill" : "film.stack",
-                label: loc.localized(isLibrary ? "menu.kind.library" : "menu.kind.contentType"),
-                isOn: isLibrary,
-                onToggle: {
-                    store.setCustomKind(isLibrary ? .contentType : .library)
-                    toasts.success(loc.localized("menu.refresh.confirm"))
-                }
-            )
+        SettingsTVChoiceRow(
+            icon: "film.stack", label: loc.localized("menu.kind"), help: SettingsHelp.text("menuKind", loc),
+            options: [
+                .init(id: .contentType, label: loc.localized("menu.kind.contentType")),
+                .init(id: .library, label: loc.localized("menu.kind.library"))
+            ],
+            selected: store.customKind
+        ) { kind in
+            store.setCustomKind(kind)
+            toasts.success(loc.localized("menu.refresh.confirm"))
         }
-    }
-
-    /// Local equivalent of `SettingsScreen.tvGlassToggle` — the latter is an
-    /// extension on `SettingsScreen` and reads its `@FocusState`, so it can't
-    /// be invoked from another view. Same visual contract: focusable row with
-    /// icon + label + `CinemaToggleIndicator` + `tvSettingsFocusable` styling.
-    /// Uses a `(value, action)` pair rather than a `Binding` so the action
-    /// routes through `store.setMode` / `store.setCustomKind`, which carry
-    /// the persistence + `ensureLibraryEntriesPopulated` side effects that a
-    /// raw `Bindable` projection would skip.
-    @ViewBuilder
-    private func tvMenuToggleRow(
-        id: String,
-        icon: String,
-        label: String,
-        isOn: Bool,
-        onToggle: @escaping () -> Void
-    ) -> some View {
-        let isFocused = focusedItem == .toggle(id)
-        Button(action: onToggle) {
-            HStack(spacing: CinemaSpacing.spacing3) {
-                Image(systemName: icon)
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(themeManager.accent)
-                    .frame(width: 24)
-
-                Text(label)
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(CinemaColor.onSurface)
-
-                Spacer()
-
-                CinemaToggleIndicator(isOn: isOn, accent: themeManager.accent, animated: motionEffects)
-            }
-            .padding(.horizontal, CinemaSpacing.spacing4)
-            .frame(maxWidth: .infinity, minHeight: 80)
-            .tvSettingsFocusable(isFocused: isFocused, accent: themeManager.accent, colorScheme: themeManager.darkModeEnabled ? .dark : .light)
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
-        .focused($focusedItem, equals: .toggle(id))
+        .focused($focusedItem, equals: .toggle("menu.kind"))
     }
 
     // MARK: - Refresh
 
     private var refreshRow: some View {
         // No toast on success here — the user explicitly triggered the
-        // refresh, the row's loading spinner + subtitle already convey
+        // refresh, the row's loading symbol already conveys
         // status, and a confirmation pill on every tap would be noisy.
-        // Errors still surface in the row's subtitle via `lastFetchError` —
+        // Errors still surface in the row via `lastFetchError` —
         // mapped through `userFacingMessage`, never rendered verbatim
         // (CLAUDE.md localization RULE).
-        tvMenuActionRow(
-            id: "menu.refreshViews",
-            icon: store.isLoadingViews ? "arrow.triangle.2.circlepath" : "arrow.clockwise",
-            label: loc.localized("menu.refreshViews"),
-            subtitle: store.lastFetchError.map { loc.userFacingMessage(for: $0) },
-            action: { Task { await store.refreshAvailableViews() } }
-        )
-        .disabled(store.isLoadingViews)
-    }
-
-    /// Local equivalent of `SettingsScreen.tvActionRow` — the latter is an
-    /// extension on `SettingsScreen` and reads its `@FocusState`, so it can't
-    /// be invoked from another view. Same visual contract: focusable row with
-    /// icon + label + optional subtitle + tvSettingsFocusable styling.
-    @ViewBuilder
-    private func tvMenuActionRow(
-        id: String,
-        icon: String,
-        label: String,
-        subtitle: String? = nil,
-        tint: Color? = nil,
-        action: @escaping () -> Void
-    ) -> some View {
-        let isFocused = focusedItem == .toggle(id)
-        let iconColor = tint ?? themeManager.accent
-        let labelColor = tint ?? CinemaColor.onSurface
-        Button(action: action) {
-            HStack(spacing: CinemaSpacing.spacing3) {
-                Image(systemName: icon)
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(iconColor)
-                    .frame(width: 24)
-                if let subtitle {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(label)
-                            .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                            .foregroundStyle(labelColor)
-                        Text(subtitle)
-                            .font(.system(size: CinemaScale.pt(16), weight: .regular))
-                            .foregroundStyle(CinemaColor.onSurfaceVariant)
-                    }
-                } else {
-                    Text(label)
-                        .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                        .foregroundStyle(labelColor)
-                }
-                Spacer()
+        Button { Task { await store.refreshAvailableViews() } } label: {
+            SettingsTVRow(icon: store.isLoadingViews ? "arrow.triangle.2.circlepath" : "arrow.clockwise",
+                          label: loc.localized("menu.refreshViews"), help: SettingsHelp.text("menuRefresh", loc)) {
+                if let error = store.lastFetchError { SettingsTVValueText(loc.userFacingMessage(for: error)) }
             }
-            .padding(.horizontal, CinemaSpacing.spacing4)
-            .frame(maxWidth: .infinity, minHeight: 80)
-            .tvSettingsFocusable(isFocused: isFocused, accent: themeManager.accent, colorScheme: themeManager.darkModeEnabled ? .dark : .light)
         }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
-        .focused($focusedItem, equals: .toggle(id))
+        .settingsTVRowButton()
+        .focused($focusedItem, equals: .toggle("menu.refreshViews"))
+        .disabled(store.isLoadingViews)
     }
 
     // MARK: - Entries list
 
     @ViewBuilder
     private var entriesList: some View {
-        VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
-            Text(loc.localized("menu.entries.title").uppercased())
-                .font(.system(size: CinemaScale.pt(17), weight: .bold))
-                .foregroundStyle(CinemaColor.onSurfaceVariant)
-                .tracking(1.5)
+        VStack(alignment: .leading, spacing: SettingsTVMetrics.rowSpacing) {
+            SettingsTVSectionLabel(title: loc.localized("menu.entries.title"))
 
             if store.customKind == .library && store.availableViews.isEmpty && !store.isLoadingViews {
                 tvEmptyCollectionRow
@@ -273,7 +165,6 @@ extension MenuSettingsScreen {
                     .foregroundStyle(CinemaColor.onSurfaceVariant)
                     .padding(.trailing, CinemaSpacing.spacing3)
             } else {
-                let isFocused = focusedItem == .toggle(toggleKey)
                 Button {
                     let neighbour = neighbourFocus(of: entry)
                     let result = store.toggle(entry.id)
@@ -290,43 +181,25 @@ extension MenuSettingsScreen {
                 } label: {
                     CinemaToggleIndicator(isOn: entry.enabled, accent: themeManager.accent, animated: motionEffects)
                         .padding(.horizontal, CinemaSpacing.spacing3)
-                        .padding(.vertical, CinemaSpacing.spacing2)
-                        .background(
-                            RoundedRectangle(cornerRadius: CinemaRadius.medium)
-                                .strokeBorder(themeManager.accent.opacity(isFocused ? CinemaTVFocus.strokeOpacity : 0), lineWidth: CinemaTVFocus.strokeWidth)
-                        )
-                        .brightness(isFocused ? CinemaTVFocus.rowBrightness : 0)
-                        .animation(motionEffects ? .easeOut(duration: CinemaTVFocus.rowDuration) : nil, value: isFocused)
+                        .frame(height: 56)
+                        .modifier(SettingsTVControlSurface())
+                        .settingsTVNote(note(entry, "menuEntry"))
                 }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .hoverEffectDisabled()
+                .settingsTVRowButton()
                 .focused($focusedItem, equals: .toggle(toggleKey))
             }
 
             // Move up
-            tvMoveButton(
-                key: upKey,
-                systemImage: "arrow.up",
-                accessibility: loc.localized("menu.entry.reorder.up"),
-                enabled: index > 0,
-                action: { store.moveBy(entry.id, delta: -1) }
-            )
+            tvMoveButton(entry, key: upKey, up: true, enabled: index > 0)
 
             // Move down
-            tvMoveButton(
-                key: downKey,
-                systemImage: "arrow.down",
-                accessibility: loc.localized("menu.entry.reorder.down"),
-                enabled: index < total - 1,
-                action: { store.moveBy(entry.id, delta: 1) }
-            )
+            tvMoveButton(entry, key: downKey, up: false, enabled: index < total - 1)
         }
-        .padding(.horizontal, CinemaSpacing.spacing4)
-        .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
+        .padding(.horizontal, SettingsTVMetrics.rowPadding)
+        .frame(maxWidth: .infinity, minHeight: SettingsTVMetrics.rowHeight, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: CinemaRadius.large)
-                .fill(CinemaColor.surfaceContainerHigh)
+            RoundedRectangle(cornerRadius: SettingsTVMetrics.rowRadius)
+                .fill(CinemaColor.surfaceContainerHigh.opacity(0.85))
         )
         .accessibilityLabel(entryLabel(entry))
         .accessibilityIdentifier(key)
@@ -347,27 +220,24 @@ extension MenuSettingsScreen {
         return .toggle(newIndex > 0 ? "menu.up.\(neighbour.id)" : "menu.down.\(neighbour.id)")
     }
 
-    @ViewBuilder
-    private func tvMoveButton(key: String, systemImage: String, accessibility: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        let isFocused = focusedItem == .toggle(key)
-        Button(action: action) {
-            Image(systemName: systemImage)
+    /// The left half names the TAB the focused control acts on.
+    private func note(_ entry: MenuEntry, _ help: String) -> SettingsTVNote {
+        SettingsTVNote(icon: entryIcon(entry), title: entryLabel(entry), text: SettingsHelp.text(help, loc))
+    }
+
+    private func tvMoveButton(_ entry: MenuEntry, key: String, up: Bool, enabled: Bool) -> some View {
+        Button { store.moveBy(entry.id, delta: up ? -1 : 1) } label: {
+            Image(systemName: up ? "arrow.up" : "arrow.down")
                 .font(.system(size: CinemaScale.pt(18), weight: .semibold))
-                .foregroundStyle(enabled ? themeManager.accent : CinemaColor.onSurfaceVariant.opacity(0.4))
-                .frame(width: 44, height: 44)
-                .background(
-                    RoundedRectangle(cornerRadius: CinemaRadius.medium)
-                        .strokeBorder(themeManager.accent.opacity(isFocused ? CinemaTVFocus.strokeOpacity : 0), lineWidth: CinemaTVFocus.strokeWidth)
-                )
-                .brightness(isFocused ? CinemaTVFocus.rowBrightness : 0)
-                .animation(motionEffects ? .easeOut(duration: CinemaTVFocus.rowDuration) : nil, value: isFocused)
+                .foregroundStyle(CinemaColor.onSurface.opacity(enabled ? 1 : 0.3))
+                .frame(width: 56, height: 56)
+                .modifier(SettingsTVControlSurface())
+                .settingsTVNote(note(entry, up ? "menuUp" : "menuDown"))
         }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
+        .settingsTVRowButton()
         .focused($focusedItem, equals: .toggle(key))
         .disabled(!enabled)
-        .accessibilityLabel(accessibility)
+        .accessibilityLabel(loc.localized(up ? "menu.entry.reorder.up" : "menu.entry.reorder.down"))
     }
 
     @ViewBuilder
@@ -380,27 +250,26 @@ extension MenuSettingsScreen {
                 .font(.system(size: CinemaScale.pt(16), weight: .regular))
                 .foregroundStyle(CinemaColor.onSurfaceVariant)
         }
-        .padding(.horizontal, CinemaSpacing.spacing4)
-        .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
+        .padding(.horizontal, SettingsTVMetrics.rowPadding)
+        .frame(maxWidth: .infinity, minHeight: SettingsTVMetrics.rowHeight, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: CinemaRadius.large)
-                .fill(CinemaColor.surfaceContainerHigh)
+            RoundedRectangle(cornerRadius: SettingsTVMetrics.rowRadius)
+                .fill(CinemaColor.surfaceContainerHigh.opacity(0.85))
         )
     }
 
     // MARK: - Overflow banner + reset
 
     private var resetRow: some View {
-        tvMenuActionRow(
-            id: "menu.reset",
-            icon: "arrow.counterclockwise",
-            label: loc.localized("menu.reset"),
-            tint: CinemaColor.error,
-            action: {
-                store.reset()
-                toasts.success(loc.localized("menu.reset.confirm"))
-            }
-        )
+        Button {
+            store.reset()
+            toasts.success(loc.localized("menu.reset.confirm"))
+        } label: {
+            SettingsTVRow(icon: "arrow.counterclockwise", label: loc.localized("menu.reset"),
+                          help: SettingsHelp.text("menuReset", loc), tint: CinemaColor.error) { EmptyView() }
+        }
+        .settingsTVRowButton()
+        .focused($focusedItem, equals: .toggle("menu.reset"))
     }
 }
 
