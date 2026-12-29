@@ -73,6 +73,8 @@ struct LibraryFolderBrowseScreen: View {
     var body: some View {
         titled(content)
             #if os(iOS)
+            // The hub draws it once behind its four rubriques.
+            .background { if !inHub { SeasonalBackdrop().ignoresSafeArea() } }
             // Inline in the hub: the rubrique menu hangs from the title
             // (`LibraryHubScreen`'s `toolbarTitleMenu`), the same bar as Films.
             .navigationBarTitleDisplayMode(inHub ? .inline : .large)

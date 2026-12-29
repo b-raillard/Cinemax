@@ -2126,8 +2126,10 @@ struct MediaDetailScreen: View {
     }
 
     private func actionGlyph(_ systemImage: String, active: Bool) -> some View {
+        // 24 at most: past it the widest glyph, `tv.badge.wifi` (41 × 31 pt
+        // there), sticks out of the 44 pt disc.
         Image(systemName: systemImage)
-            .font(.system(size: CinemaScale.pt(22), weight: .semibold))
+            .font(.system(size: min(CinemaScale.pt(22), 24), weight: .semibold))
             .foregroundStyle(active ? themeManager.accent : CinemaColor.onSurface)
     }
 
@@ -2718,7 +2720,7 @@ struct MediaDetailScreen: View {
     }
 
     #if os(iOS)
-    private var episodeTitleFontSize: CGFloat { 15 }
+    private var episodeTitleFontSize: CGFloat { CinemaScale.pt(15) }
     #endif
 
     private var seasonTabFontSize: CGFloat {

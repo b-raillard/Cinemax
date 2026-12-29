@@ -40,6 +40,9 @@ struct LibraryGenreScreen: View {
                 LoadingStateView()
                     .navigationTitle(genre)
                     .navigationBarTitleDisplayMode(.inline)
+                    // The library writes it on the page. Removed here too:
+                    // over Search, the bar kept this one beside the other.
+                    .toolbar(removing: .title)
             }
         }
         .task {

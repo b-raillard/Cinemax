@@ -38,10 +38,19 @@ struct TabletLayout: Equatable, Sendable {
 
     // MARK: Cards
 
-    var wideCardWidth: CGFloat { isLandscape || width < 700 ? 300 : 320 }
+    /// 300 where 320 would hide the next card: a 13-inch iPad in portrait
+    /// showed three whole ones and a blank strip, no sign that the row goes on.
+    var wideCardWidth: CGFloat { isLandscape || width < 700 || !hintsNextCard(320) ? 300 : 320 }
     nonisolated static let posterCardWidth: CGFloat = 160
     /// Six posters beside the genre column on an 11-inch iPad, five without it.
     nonisolated static let gridPosterMinimumWidth: CGFloat = 130
+
+    /// A row of `card`-wide cards shows the edge of one it cuts.
+    private func hintsNextCard(_ card: CGFloat) -> Bool {
+        let pitch = card + CinemaSpacing.spacing3
+        let cut = (width - CinemaSpacing.spacing6).truncatingRemainder(dividingBy: pitch)
+        return (24...card - 24).contains(cut)
+    }
 
     // MARK: Heroes
 
