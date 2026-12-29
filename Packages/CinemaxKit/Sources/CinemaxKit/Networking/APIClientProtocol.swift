@@ -826,10 +826,16 @@ public protocol PlaylistAPI: Sendable {
     /// ids — an item can appear twice and each occurrence is addressed
     /// separately. Only `getPlaylistItems` populates them.
     func removeFromPlaylist(playlistId: String, entryIds: [String]) async throws
-    /// Moves an entry to `newIndex` (0-based). Entry id, as above.
+    /// Moves an entry to `newIndex` (0-based), its final place among ALL the
+    /// playlist's entries — those the age cap hides included, see
+    /// `getPlaylistEntryOrder`. Entry id, as above.
     func movePlaylistItem(playlistId: String, entryId: String, newIndex: Int) async throws
     /// A playlist's contents in playlist order, each carrying its entry id.
     func getPlaylistItems(playlistId: String, userId: String) async throws -> [BaseItemDto]
+    /// Every entry id in playlist order, those the age cap hides included: what
+    /// a move is counted in. `nil` without a cap — `getPlaylistItems` hides
+    /// nothing then, and nothing is asked.
+    func getPlaylistEntryOrder(playlistId: String, userId: String) async throws -> [String]?
     /// The first `limit` entries of a playlist and how many it holds in all —
     /// what a playlist card needs for its cover and its count, without reading
     /// the whole playlist.
@@ -862,6 +868,7 @@ public extension PlaylistAPI {
     func removeFromPlaylist(playlistId: String, entryIds: [String]) async throws {}
     func movePlaylistItem(playlistId: String, entryId: String, newIndex: Int) async throws {}
     func getPlaylistItems(playlistId: String, userId: String) async throws -> [BaseItemDto] { [] }
+    func getPlaylistEntryOrder(playlistId: String, userId: String) async throws -> [String]? { nil }
     func getPlaylistPreview(playlistId: String, userId: String, limit: Int) async throws -> PlaylistPreviewPage {
         PlaylistPreviewPage(items: [], totalCount: 0)
     }

@@ -134,6 +134,15 @@ struct AppAgeCapTests {
         #expect(server.ratingRequests.count == 1, "three lists, one lookup")
     }
 
+    @Test("The order of a playlist holds the entries the cap hides, and costs nothing without a cap")
+    func playlistEntryOrder() async throws {
+        let server = try await StubServer(series: ["adult": "18"])
+        server.lists["/Playlists/p/Items"] = [.episode("a1", of: "adult"), .init(id: "film")]
+        #expect(try await server.client(cap: 12).getPlaylistEntryOrder(playlistId: "p", userId: "u") == ["entry-a1", "entry-film"])
+        #expect(try await server.client(cap: 0).getPlaylistEntryOrder(playlistId: "p", userId: "u") == nil)
+        #expect(server.count(of: "/Playlists/p/Items") == 1)
+    }
+
     @Test("What other people watch obeys the cap")
     func peopleWatching() async throws {
         let server = try await StubServer(series: ["adult": "18", "kids": "TV-Y"])
@@ -185,7 +194,10 @@ private final class StubServer: @unchecked Sendable {
         }
 
         func json(playedAt: String? = nil) -> [String: Any] {
-            var fields: [String: Any] = ["Id": id, "Name": id, "Type": seriesId == nil ? "Movie" : "Episode", "ParentIndexNumber": 1]
+            var fields: [String: Any] = [
+                "Id": id, "Name": id, "Type": seriesId == nil ? "Movie" : "Episode", "ParentIndexNumber": 1,
+                "PlaylistItemId": "entry-\(id)"
+            ]
             fields["SeriesId"] = seriesId
             fields["OfficialRating"] = rating
             if let playedAt { fields["UserData"] = ["Key": id, "ItemId": id, "Played": true, "LastPlayedDate": playedAt] }
@@ -201,6 +213,7 @@ private final class StubServer: @unchecked Sendable {
     }
 
     private let series: [String: String?]
+    private let unknown: Set<String>
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
     private let listener: NWListener
     private let queue = DispatchQueue(label: "stub-jellyfin")
@@ -213,7 +226,6 @@ private final class StubServer: @unchecked Sendable {
         get { state.withLockUnchecked { $0.plays } }
         set { state.withLockUnchecked { $0.plays = newValue } }
     }
-    private let unknown: Set<String>
     var answersRatings: Bool {
         get { state.withLockUnchecked { $0.answersRatings } }
         set { state.withLockUnchecked { $0.answersRatings = newValue } }
@@ -223,6 +235,7 @@ private final class StubServer: @unchecked Sendable {
     /// leaves out of its answer.
     init(series: [String: String?], unknown: Set<String> = []) async throws {
         self.series = series
+        self.unknown = unknown
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -235,7 +248,6 @@ private final class StubServer: @unchecked Sendable {
                     ready.resume()
                 default: break
                 }
-        self.unknown = unknown
             }
             listener.start(queue: queue)
         }
@@ -259,6 +271,8 @@ private final class StubServer: @unchecked Sendable {
             .compactMap(\.value).flatMap { $0.split(separator: ",").map(String.init) }
     }
 
+    private func isSeries(_ id: String) -> Bool { series.keys.contains(id) || unknown.contains(id) }
+
     /// The ids of each lookup of series.
     var ratingRequests: [[String]] {
         requests.filter { $0.path == "/Items" }.map { Self.query($0, "ids").sorted() }
@@ -271,8 +285,6 @@ private final class StubServer: @unchecked Sendable {
     // MARK: Answering
 
     private func serve(_ connection: NWConnection) {
-    private func isSeries(_ id: String) -> Bool { series.keys.contains(id) || unknown.contains(id) }
-
         connection.start(queue: queue)
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, _, _ in
             let line = data.flatMap { String(data: $0, encoding: .utf8) }?.split(separator: "\r\n").first ?? ""

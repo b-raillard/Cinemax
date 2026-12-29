@@ -1027,6 +1027,9 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         if shouldThrow { throw stubbedError }
         return stubbedPlaylistItems
     }
+    /// Every entry id, those an age cap hides included. `nil` = no cap.
+    var stubbedPlaylistEntryOrder: [String]?
+    func getPlaylistEntryOrder(playlistId: String, userId: String) async throws -> [String]? { stubbedPlaylistEntryOrder }
     func movePlaylistItem(playlistId: String, entryId: String, newIndex: Int) async throws {
         recordLock.withLock { moveCalls.append((entryId: entryId, newIndex: newIndex)) }
         if shouldFailPlaylistMove { throw stubbedError }

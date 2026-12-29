@@ -16,6 +16,19 @@ enum PlaylistReorder {
     static func destinationIndex(from source: Int, to destination: Int) -> Int {
         destination > source ? destination - 1 : destination
     }
+
+    /// The index to send for `entry`, which the page now shows at its place in
+    /// `shown`. The server counts among ALL its entries (`order`), those the
+    /// age cap hides included: the entry goes right after the one shown above
+    /// it, or right before the next one when it is now the first.
+    static func serverIndex(of entry: String, shown: [String], order: [String]) -> Int {
+        let others = order.filter { $0 != entry }
+        guard let place = shown.firstIndex(of: entry) else { return others.count }
+        if let above = shown[..<place].last(where: others.contains), let index = others.firstIndex(of: above) {
+            return index + 1
+        }
+        return shown[(place + 1)...].lazy.compactMap { others.firstIndex(of: $0) }.first ?? 0
+    }
 }
 
 /// One playlist, in playlist order: what is in it, what has been watched, and
@@ -1203,11 +1216,9 @@ final class PlaylistDetailViewModel {
             if let position = fresh.lastIndex(where: { $0.id == itemId }),
                let entryId = fresh[position].playlistItemID,
                index < position {
-                try await appState.apiClient.movePlaylistItem(
-                    playlistId: playlistId, entryId: entryId, newIndex: index
-                )
                 let entry = fresh.remove(at: position)
                 fresh.insert(entry, at: index)
+                try await send(entryId, at: index, in: fresh, playlistId: playlistId, using: appState)
             }
             items = fresh
             state = fresh.isEmpty ? .empty : .loaded
@@ -1242,14 +1253,27 @@ final class PlaylistDetailViewModel {
             return JellyfinError.malformedRecord
         }
         do {
-            try await appState.apiClient.movePlaylistItem(
-                playlistId: playlistId, entryId: entryId, newIndex: target
-            )
+            try await send(entryId, at: target, in: items, playlistId: playlistId, using: appState)
             return nil
         } catch {
             logger.error("Playlist move failed: \(error.localizedDescription, privacy: .public)")
             items = snapshot
             return error
         }
+    }
+
+    /// Tells the server the place `entryId` now has in `shown` — with an age
+    /// cap, counted among the entries it hides too (`PlaylistReorder.serverIndex`).
+    private func send(
+        _ entryId: String, at index: Int, in shown: [BaseItemDto], playlistId: String, using appState: AppState
+    ) async throws {
+        guard let userId = appState.currentUserId else { throw JellyfinError.notConnected }
+        let order = try await appState.apiClient.getPlaylistEntryOrder(playlistId: playlistId, userId: userId)
+        try await appState.apiClient.movePlaylistItem(
+            playlistId: playlistId, entryId: entryId,
+            newIndex: order.map {
+                PlaylistReorder.serverIndex(of: entryId, shown: shown.compactMap(\.playlistItemID), order: $0)
+            } ?? index
+        )
     }
 }

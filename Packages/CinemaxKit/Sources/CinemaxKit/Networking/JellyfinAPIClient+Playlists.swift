@@ -139,6 +139,22 @@ extension JellyfinAPIClient: PlaylistAPI {
         }
     }
 
+    /// Read at each move, never kept: another device may have just moved one.
+    public func getPlaylistEntryOrder(playlistId: String, userId: String) async throws -> [String]? {
+        guard getMaxContentAge() > 0 else { return nil }
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        var params = Paths.GetPlaylistItemsParameters(userID: userId)
+        params.enableUserData = false
+        params.enableImages = false
+        do {
+            let response = try await client.send(Paths.getPlaylistItems(playlistID: playlistId, parameters: params))
+            return (response.value.items ?? []).compactMap(\.playlistItemID)
+        } catch {
+            notifyIfUnauthorized(error)
+            throw error
+        }
+    }
+
     /// The first `limit` entries and the playlist's total, for a card's cover
     /// and count. As light as the route allows: no userData, the primary image
     /// tag only. An episode's `seriesID` / `seriesPrimaryImageTag` come back

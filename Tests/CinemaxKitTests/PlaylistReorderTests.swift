@@ -84,6 +84,55 @@ struct PlaylistMoveTests {
         #expect(vm.items.map(\.playlistItemID) == ["e3", "e1", "e2"])
     }
 
+    // MARK: Avec une limite d'âge
+
+    @Test("Le serveur compte les entrées masquées : l'index envoyé aussi", arguments: [
+        // entrée, ce que la page montre après le geste, index attendu
+        ("a", ["b", "a", "c"], 2), ("a", ["b", "c", "a"], 4),
+        ("c", ["c", "a", "b"], 1), ("c", ["a", "c", "b"], 2),
+        // Seule entrée connue : rien à côté de quoi la poser.
+        ("a", ["a"], 0)
+    ])
+    func serverIndex(entry: String, shown: [String], expected: Int) {
+        // « x » et « y » sont masquées.
+        let order = ["x", "a", "b", "y", "c"]
+        let index = PlaylistReorder.serverIndex(of: entry, shown: shown, order: order)
+        #expect(index == expected)
+        var after = order.filter { $0 != entry }
+        after.insert(entry, at: index)
+        #expect(after.filter(shown.contains) == shown, "la page relue montre ce qu'elle montrait")
+    }
+
+    @Test("Sans entrée masquée, l'index du serveur est celui de la page")
+    func serverIndexWithoutHiddenEntries() {
+        let order = ["a", "b", "c", "d"]
+        for source in order.indices {
+            for target in order.indices {
+                var shown = order
+                shown.insert(shown.remove(at: source), at: target)
+                #expect(PlaylistReorder.serverIndex(of: order[source], shown: shown, order: order) == target)
+            }
+        }
+    }
+
+    @Test("Un déplacement et une annulation envoient l'index du serveur")
+    func moveAndUndoCountTheHiddenEntries() async {
+        let api = makeAPI()
+        api.stubbedPlaylistEntryOrder = ["hidden1", "e1", "hidden2", "e2", "e3"]
+        let appState = AppState.forTesting(api: api)
+        let vm = PlaylistDetailViewModel()
+        await vm.load(playlistId: "p1", using: appState)
+
+        #expect(await vm.move(from: 0, to: 1, playlistId: "p1", using: appState) == nil)
+        #expect(api.moveCalls.last?.newIndex == 3)
+
+        // « Annuler » : ré-ajoutée en dernier sous « e3 », elle revient en tête.
+        #expect(await vm.restore(entry(itemId: "m1", entryId: "old", name: "Pilote"), at: 0, playlistId: "p1", using: appState) == nil)
+        #expect(api.moveCalls.last?.entryId == "e3")
+        #expect(api.moveCalls.last?.newIndex == 1)
+        #expect(vm.items.map(\.playlistItemID) == ["e3", "e1", "e2"])
+    }
+
     /// Le geste est optimiste : si le serveur refuse, la ligne ne doit pas
     /// rester là où le doigt l'a lâchée — l'écran mentirait sur l'état réel.
     @Test("Un refus du serveur remet la liste en place")
