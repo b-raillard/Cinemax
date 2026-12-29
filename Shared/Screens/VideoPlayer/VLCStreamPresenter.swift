@@ -2601,14 +2601,26 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             message: loc.localized("sleep.prompt.subtitle"),
             preferredStyle: .alert
         )
-        alert.addAction(UIAlertAction(title: loc.localized("sleep.prompt.keepWatching"), style: .default) { [weak self] _ in
+        let keepWatching = UIAlertAction(title: loc.localized("sleep.prompt.keepWatching"), style: .default) { [weak self] _ in
             // Armed first: the play may act on a held end, which stops the
             // timer when nothing follows.
             self?.startSleepTimerIfNeeded()
             self?.enginePlay()
-        })
-        alert.addAction(UIAlertAction(title: loc.localized("sleep.prompt.stop"), style: .destructive) { [weak self] _ in
-            self?.closePlayer(.user)
+        }
+        alert.addAction(keepWatching)
+        // `.cancel` on tvOS: the action the Menu key runs. Without one Menu did
+        // nothing at all behind this alert (the presenter stands down).
+        #if os(tvOS)
+        let stopStyle = UIAlertAction.Style.cancel
+        alert.preferredAction = keepWatching // where the focus starts
+        #else
+        let stopStyle = UIAlertAction.Style.destructive
+        #endif
+        alert.addAction(UIAlertAction(title: loc.localized("sleep.prompt.stop"), style: stopStyle) { [weak self] _ in
+            guard let self else { return }
+            // The Menu press that answered must not also reach the peel.
+            self.lastMenuHandledAt = Date()
+            self.closePlayer(.user)
         })
         present(alert, animated: true)
     }
