@@ -259,6 +259,9 @@ targets:
       - path: TopShelf/CinemaxTopShelf/TopShelfCarousel.swift
       - path: TopShelf/CinemaxTopShelf/ShelfPicture.swift
       - path: TopShelf/CinemaxTopShelf/ShelfPictureRenderer.swift
+      - path: TopShelf/CinemaxTopShelf/ShelfTrace.swift
+      # The app composes the shelf's pages on its way out (`ShelfPreparation`).
+      - path: TopShelf/CinemaxTopShelf/ShelfLoader.swift
       # Same exclusion as the iOS target (per-area CLAUDE.md agent rules).
       - path: Shared
         excludes:

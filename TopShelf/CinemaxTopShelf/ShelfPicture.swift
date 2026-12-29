@@ -1,17 +1,14 @@
 import CryptoKit
 import Foundation
 
-/// The shelf page with the title written into it: tvOS draws no title over the
-/// `.details` carousel (27.2). What goes on each page, what its file is called
-/// and what may be composed at all is decided here, `ShelfPictureRenderer`
-/// draws, `ContentProvider` downloads.
+/// The shelf page with all its text written into it: over the `.actions`
+/// carousel tvOS draws its two buttons and nothing else (27.2). What goes on
+/// each page, what its file is called and what may be composed at all is
+/// decided here, `ShelfPictureRenderer` draws, `ShelfLoader` downloads.
 struct ShelfPicture: Equatable, Sendable {
-    /// Off = every page is the server's own picture, the summary alone naming
-    /// the title.
-    static let isEnabled = true
     /// Bumped whenever the drawing changes: older files are not reused, and
     /// tvOS, which keeps a picture by its URL (seen), does not show the old one.
-    static let layoutVersion = 2
+    static let layoutVersion = 3
 
     struct Source: Equatable, Sendable {
         let itemId: String
@@ -19,27 +16,33 @@ struct ShelfPicture: Equatable, Sendable {
         let tag: String
     }
 
-    let backdrop: Source
+    /// `nil` = a title with no artwork at all: a plain ground.
+    let backdrop: Source?
     /// The film's own, or the series' for an episode. `nil` = the name.
     let logo: Source?
     let title: String
-    let context: String
+    /// Why it is here, what is left, which episode: the same line, the fullest
+    /// first. The first one that fits is written.
+    let contexts: [String]
+    let synopsis: String?
     /// In twentieths, so a file outlives a few minutes' difference.
     let progressStep: Int?
 
     static let progressSteps = 20
 
-    /// `nil` = keep the server's picture: no wide artwork to draw on, or no
-    /// name to write.
+    /// `nil` = no name to write.
     init?(_ entry: TopShelfCarousel.Entry, _ language: TopShelfCarousel.Language) {
         let item = entry.item
-        guard let artwork = TopShelfCarousel.artwork(for: item), artwork.type != "Primary" else { return nil }
         title = TopShelfCarousel.title(item)
         guard !title.isEmpty else { return nil }
-        backdrop = Source(itemId: artwork.itemId, type: artwork.type, tag: Self.tag(of: artwork, item))
+        backdrop = TopShelfCarousel.artwork(for: item).map {
+            Source(itemId: $0.itemId, type: $0.type, tag: Self.tag(of: $0, item))
+        }
         logo = Self.logo(item)
-        context = [TopShelfCarousel.contextTitle(entry, language), TopShelfCarousel.episodeCode(item)]
-            .compactMap { $0 }.joined(separator: " · ")
+        let why = TopShelfCarousel.contextTitle(entry, language)
+        contexts = [TopShelfCarousel.episodeLine(item), TopShelfCarousel.episodeCode(item)]
+            .compactMap { $0 }.map { "\(why) · \($0)" } + [why]
+        synopsis = TopShelfCarousel.synopsis(item)
         progressStep = entry.source == .inProgress ? Self.progressStep(item) : nil
     }
 
@@ -65,19 +68,22 @@ struct ShelfPicture: Equatable, Sendable {
         let own = artwork.itemId == item.id
         return switch artwork.type {
         case "Backdrop": (own ? item.backdropImageTags : item.parentBackdropImageTags)?.first ?? ""
+        case "Primary": (own ? item.imageTags?["Primary"] : item.seriesPrimaryImageTag) ?? ""
         default: (own ? item.imageTags?["Thumb"] : item.parentThumbImageTag) ?? ""
         }
     }
 
     /// One name per drawing: anything that changes the page changes it, the
     /// account included. A digest, so the folder says neither what is watched
-    /// nor by whom.
-    func fileName(serverURL: URL, userId: String) -> String {
+    /// nor by whom. `isPlain` = the page as it is until its picture is had: a
+    /// name of its own, since tvOS keeps a picture by its URL.
+    func fileName(serverURL: URL, userId: String, isPlain: Bool = false) -> String {
         let parts = [
             String(Self.layoutVersion), serverURL.absoluteString, userId,
-            backdrop.itemId, backdrop.type, backdrop.tag,
+            backdrop?.itemId ?? "", backdrop?.type ?? "", backdrop?.tag ?? "",
             logo?.itemId ?? "", logo?.tag ?? "",
-            title, context, progressStep.map(String.init) ?? ""
+            title, contexts.joined(separator: "\n"), synopsis ?? "", progressStep.map(String.init) ?? "",
+            isPlain ? "plain" : ""
         ]
         let digest = SHA256.hash(data: Data(parts.joined(separator: "\u{1F}").utf8))
         return digest.prefix(16).map { String(format: "%02x", $0) }.joined() + ".jpg"
@@ -85,14 +91,40 @@ struct ShelfPicture: Equatable, Sendable {
 
     // MARK: - Memory
 
-    /// What one page may add to the extension (24 MB measured in the tvOS
-    /// simulator, most of it the backdrop's decoding), with as much to spare.
-    static let neededMemory = 48 * 1_048_576
+    /// The picture asked of the server, in pixels across, the best first.
+    static let backdropWidths = [1920, 1280]
+
+    /// What composing one page may add to the process, by the picture's width
+    /// (`nil` = the plain page): measured on this very code (4, 9 and 19 MB for
+    /// the most expensive files, progressive ones with a large logo), then half
+    /// as much again.
+    static func neededMemory(width: Int?) -> Int {
+        let megabytes = switch width {
+        case nil: 6
+        case .some(...1280): 14
+        default: 28
+        }
+        return megabytes * 1_048_576
+    }
+
+    /// What one page is made from: the widest picture there is memory for, no
+    /// picture, or nothing at all.
+    enum Means: Equatable, Sendable {
+        case picture(width: Int)
+        case plain
+        case none
+    }
 
     /// `available` is `os_proc_available_memory()`: 0 where the system sets no
-    /// limit (the simulator) AND past the limit, hence `isLimited`.
-    static func allowsComposing(available: Int, isLimited: Bool) -> Bool {
-        !isLimited || available >= neededMemory
+    /// limit (the simulator) AND past the limit, hence `isLimited`. Each
+    /// interruption of this build (`ShelfPictureFolder`) takes one step down.
+    static func means(available: Int, isLimited: Bool, interruptions: Int) -> Means {
+        let steps: [Means] = backdropWidths.map { .picture(width: $0) } + [.plain]
+        return steps.dropFirst(interruptions).first {
+            guard isLimited else { return true }
+            let width: Int? = if case .picture(let width) = $0 { width } else { nil }
+            return available >= neededMemory(width: width)
+        } ?? .none
     }
 }
 
@@ -101,8 +133,6 @@ struct ShelfPicture: Equatable, Sendable {
 struct ShelfPictureFolder: Sendable {
     /// Keep in sync with `ExtensionSessionBridge.shelfPicturesFolder`.
     static let path = "Library/Caches/TopShelfPictures"
-    /// Interrupted runs after which a build stops composing.
-    static let allowedInterruptions = 2
 
     let directory: URL
 
@@ -122,36 +152,67 @@ struct ShelfPictureFolder: Sendable {
 
     func contains(_ name: String) -> Bool { FileManager.default.fileExists(atPath: url(name).path) }
 
-    /// Everything the shelf now shown does not name, half-written files
-    /// included; only the interruption counter stays.
-    func keepOnly(_ names: Set<String>) {
+    /// Whether that page is there, dated from now: `keepOnly` spares it.
+    func use(_ name: String) -> Bool {
+        (try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: url(name).path)) != nil
+    }
+
+    /// Everything the shelf just handed over does not name, half-written files
+    /// included; the interruption counter and the traces stay. Called AFTER the
+    /// hand-over — until then the previous pages are the ones on screen — and
+    /// never on a page used since `date`: another load, or the app, needs it.
+    func keepOnly(_ names: Set<String>, usedBefore date: Date) {
+        remove { name in
+            guard !names.contains(name), !name.hasPrefix(Self.tracePrefix) else { return false }
+            let used = try? FileManager.default.attributesOfItem(atPath: url(name).path)[.modificationDate] as? Date
+            return (used ?? .distantPast) < date
+        }
+    }
+
+    /// With the session: only the interruption counter, which says nothing of
+    /// anyone, stays.
+    func removeAll() { remove { _ in true } }
+
+    private func remove(where isUnwanted: (String) -> Bool) {
         for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        where !names.contains(name) && !name.hasPrefix(Self.counterPrefix) {
+        where !name.hasPrefix(Self.counterPrefix) && isUnwanted(name) {
             try? FileManager.default.removeItem(at: url(name))
         }
     }
 
-    func removeAll() { keepOnly([]) }
+    // MARK: Trace
+
+    private static let tracePrefix = "trace-"
+
+    /// The last run of each composer, rewritten as it goes: the only word of a
+    /// real device that can be read from outside (its log cannot).
+    func write(_ trace: ShelfTrace) {
+        try? Data(trace.text.utf8).write(to: url(Self.tracePrefix + trace.composer + ".txt"), options: .atomic)
+    }
 
     // MARK: Interruptions
 
     /// An extension killed for its memory answers NOTHING: the whole shelf goes,
-    /// not one page. Each run counts itself before drawing and clears the count
-    /// after; a build found interrupted twice in a row keeps to the server's
-    /// pictures.
+    /// not one page. Each page counts itself before it is drawn and takes itself
+    /// off after; what is left is how often this build was stopped while
+    /// drawing. It then composes from less for good (`ShelfPicture.means`): a
+    /// count cleared by the next success would have it killed at every load.
     private static let counterPrefix = "interrupted-"
 
-    func mayCompose(build: String) -> Bool { interruptions(build) < Self.allowedInterruptions }
+    func willDraw(build: String) { set(interruptions(build: build) + 1, build: build) }
 
-    func willCompose(build: String) {
-        try? Data(String(interruptions(build) + 1).utf8).write(to: url(Self.counterPrefix + build))
+    func didDraw(build: String) { set(interruptions(build: build) - 1, build: build) }
+
+    private func set(_ count: Int, build: String) {
+        let counter = url(Self.counterPrefix + build)
+        if count > 0 {
+            try? Data(String(count).utf8).write(to: counter)
+        } else {
+            try? FileManager.default.removeItem(at: counter)
+        }
     }
 
-    func didCompose(build: String) {
-        try? FileManager.default.removeItem(at: url(Self.counterPrefix + build))
-    }
-
-    private func interruptions(_ build: String) -> Int {
+    func interruptions(build: String) -> Int {
         (try? String(contentsOf: url(Self.counterPrefix + build), encoding: .utf8)).flatMap(Int.init) ?? 0
     }
 }
