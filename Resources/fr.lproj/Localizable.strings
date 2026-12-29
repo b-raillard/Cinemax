@@ -2150,3 +2150,6 @@
 "player.episodes.loading" = "Chargement des épisodes…";
 "player.episodes.empty" = "Aucun épisode à lire dans cette saison";
 "player.episodes.failed" = "Impossible de charger les épisodes";
+
+/* iPad sidebar: the section of genres under the tabs */
+"sidebar.genres" = "Genres";
