@@ -46,6 +46,7 @@ extension SettingsScreen {
                 .padding(.horizontal, CinemaSpacing.spacing3)
                 .settingsReadableWidth()
         }
+        .modifier(SettingsWindowControlsReader())
     }
 
     // MARK: Two columns
@@ -114,14 +115,7 @@ extension SettingsScreen {
     /// profile card (« Compte »), the categories, then the app itself.
     private func iOSList(inSidebar: Bool) -> some View {
         VStack(alignment: .leading, spacing: inSidebar ? CinemaSpacing.spacing3 : 18) {
-            Text(loc.localized("tab.settings"))
-                .font(CinemaFont.dynamicSystem(inSidebar ? 28 : 34, weight: .bold, relativeTo: .largeTitle))
-                .foregroundStyle(CinemaColor.onSurface)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, CinemaSpacing.spacing1)
-                .padding(.top, CinemaSpacing.spacing2)
+            SettingsRootTitle(font: CinemaFont.dynamicSystem(inSidebar ? 28 : 34, weight: .bold, relativeTo: .largeTitle))
 
             iOSSet(inSidebar: inSidebar) {
                 iOSProfileRow(inSidebar: inSidebar)
@@ -280,6 +274,44 @@ extension SettingsScreen {
         }
         .buttonStyle(.plain)
     }
+}
+
+/// « Réglages », the page's own title (the bar is hidden).
+private struct SettingsRootTitle: View {
+    @Environment(LocalizationManager.self) private var loc
+    @Environment(\.settingsWindowControlsWidth) private var windowControlsWidth
+    /// Handed over resolved: a text size changed live redraws the page, not
+    /// a view whose inputs did not move.
+    let font: Font
+
+    var body: some View {
+        Text(loc.localized("tab.settings"))
+            .font(font)
+            .foregroundStyle(CinemaColor.onSurface)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.horizontal, CinemaSpacing.spacing1)
+            .padding(.top, CinemaSpacing.spacing2)
+            .padding(.leading, max(0, windowControlsWidth - CinemaSpacing.spacing3))
+    }
+}
+
+/// An iPad window's three buttons sit in the top-leading corner, over the
+/// title once the tab bar is at the bottom. Measured on the page:
+/// `containerCornerOffset` on the title does nothing inside a scroll view.
+private struct SettingsWindowControlsReader: ViewModifier {
+    @State private var width: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.containerCornerInsets.topLeading.width } action: { width = $0 }
+            .environment(\.settingsWindowControlsWidth, width)
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var settingsWindowControlsWidth: CGFloat = 0
 }
 
 /// The left column's current row: a neutral fill, not the accent.

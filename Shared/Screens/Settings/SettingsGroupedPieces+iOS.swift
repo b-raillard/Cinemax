@@ -123,10 +123,10 @@ struct SettingsChoicePills<Value: Hashable>: View {
 
 // MARK: - A row of the list
 
-/// Icon, name, state, chevron on one ~54 pt line. The name holds ONE line that
-/// shrinks: at the largest text sizes a long word (« Administration ») broke
-/// in the middle. At the accessibility sizes the icon steps aside and the
-/// state goes under the name: beside it, it was down to « … ».
+/// Icon, name, state, chevron on one ~54 pt line. Too narrow for it (the left
+/// column, a long device name), the state goes under the name at full size. At
+/// the accessibility sizes always, the icon stepping aside, and the name keeps
+/// ONE line that shrinks: a long word (« Administration ») broke in the middle.
 struct SettingsListRow<Trailing: View>: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -140,15 +140,16 @@ struct SettingsListRow<Trailing: View>: View {
             iOSRowIcon(systemName: icon, color: themeManager.accent)
                 .accessibilityHidden(true)
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
-                    name
-                    trailing
-                }
-                Spacer(minLength: CinemaSpacing.spacing2)
+                stacked(lines: 1, minScale: 0.4)
             } else {
-                name.layoutPriority(1)
-                Spacer(minLength: CinemaSpacing.spacing2)
-                trailing
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 0) {
+                        name.fixedSize()
+                        Spacer(minLength: CinemaSpacing.spacing2)
+                        trailing.fixedSize()
+                    }
+                    stacked(lines: 2, minScale: 0.8)
+                }
             }
             if let chevron {
                 Image(systemName: chevron)
@@ -164,12 +165,19 @@ struct SettingsListRow<Trailing: View>: View {
         .contentShape(Rectangle())
     }
 
+    private func stacked(lines: Int, minScale: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            name.lineLimit(lines).minimumScaleFactor(minScale)
+            trailing
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var name: some View {
         Text(title)
             .font(CinemaFont.dynamicLabel(.large))
             .foregroundStyle(CinemaColor.onSurface)
-            .lineLimit(1)
-            .minimumScaleFactor(0.4)
     }
 }
 
@@ -290,24 +298,67 @@ struct SettingsProfileLabel: View {
 /// (`SettingsLayoutPolicy`). Set on the list and on the two levels both
 /// layouts can draw (a category, an Interface sub-page) — never on a deeper
 /// page: over one, nothing is reported and the layout waits for its close.
+///
+/// Its close means the END of the pop (`viewDidAppear`), not `onAppear`, which
+/// fires as it starts: going to one column there set `pushedCategory` in the
+/// middle of the pop, SwiftUI dropped the push but kept the item, and every
+/// row of the list was dead (iPad window narrowed over « Choisir les genres »,
+/// 2026-12-29).
 private struct SettingsWidthReporter: ViewModifier {
     @Environment(SettingsNavCoordinator.self) private var settingsNav
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var width: CGFloat = 0
-    @State private var isInFront = false
+    @State private var isCovered = false
 
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0; report() }
-            .onAppear { isInFront = true; report() }
-            .onDisappear { isInFront = false }
+            .background(SettingsDidAppear { isCovered = false; report() })
+            .onDisappear { isCovered = true }
             .onChange(of: horizontalSizeClass) { _, _ in report() }
     }
 
     private func report() {
-        guard isInFront, width > 0 else { return }
+        guard !isCovered, width > 0 else { return }
         settingsNav.setTwoColumns(SettingsLayoutPolicy.usesTwoColumns(
             width: width, isRegular: horizontalSizeClass == .regular))
+    }
+}
+
+/// `viewDidAppear`, which SwiftUI does not give: the transition is over.
+private struct SettingsDidAppear: UIViewControllerRepresentable {
+    let action: () -> Void
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) { controller.action = action }
+
+    final class Controller: UIViewController {
+        var action: () -> Void = {}
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.isUserInteractionEnabled = false
+            view.backgroundColor = .clear
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            refreshTopInset()
+            action()
+        }
+
+        /// A window widened while a deeper page was open moves the tab bar to
+        /// the top, and UIKit hands its height to that page's navigation bar.
+        /// This page hides the bar, and nothing gives the height back: the
+        /// content slid under the tab bar. A change of the tab controller's
+        /// insets is what makes it count again (a layout pass does not).
+        private func refreshTopInset() {
+            guard let tabs = tabBarController, tabs.traitCollection.horizontalSizeClass == .regular else { return }
+            tabs.additionalSafeAreaInsets.top += 1
+            tabs.view.layoutIfNeeded()
+            tabs.additionalSafeAreaInsets.top -= 1
+        }
     }
 }
 
