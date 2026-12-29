@@ -36,6 +36,10 @@ struct MainTabView: View {
     /// Identity of the « Bibliothèque » tab's stack: see `openHub(_:tabID:)`.
     @State private var hubStack = 0
 
+    /// What a genre's page moved on to by its own genre list: the sidebar's
+    /// open row says that, the pushed page stays the same one.
+    @State private var shownPlaces: [UUID: SidebarPlace] = [:]
+
     /// A fresh identity per opening, as `DeepLinkFallback`.
     private struct OpenPlace: Identifiable, Hashable {
         let place: SidebarPlace
@@ -776,7 +780,7 @@ struct MainTabView: View {
     /// What is on screen, as a sidebar entry: the place pushed in this tab, or
     /// the « Bibliothèque » tab's open rubrique.
     private func openPlace(in tabs: [ResolvedTab]) -> SidebarPlace? {
-        if let pushed = openPlaces[selectedTabID] { return pushed.place }
+        if let pushed = openPlaces[selectedTabID] { return shownPlaces[pushed.id] ?? pushed.place }
         guard tabs.first(where: { $0.id == selectedTabID })?.destination == .libraryHub else { return nil }
         return SidebarPlace(LibraryHubPolicy.opened(remembered: menuConfig.libraryHubRubrique))
     }
@@ -834,7 +838,8 @@ struct MainTabView: View {
                     // button, and the player hides the bar anyway.
                     .toolbar { AccountAvatarToolbarItem() }
                     .navigationDestination(item: openPlaceBinding(tab.id)) { opened in
-                        SidebarPlaceScreen(place: opened.place).id(opened.id)
+                        SidebarPlaceScreen(place: opened.place) { shownPlaces[opened.id] = $0 }
+                            .id(opened.id)
                     }
             }
             .id(tab.destination == .libraryHub ? hubStack : 0)

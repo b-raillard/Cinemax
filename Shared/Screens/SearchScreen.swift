@@ -529,14 +529,20 @@ struct SearchScreen: View {
         genreTiles?.isEmpty != true
     }
 
-    /// The library page a genre opens: the one its « Tout voir » leads to, on
-    /// the type holding most of the genre's titles. Marked as pushed HERE: the
-    /// same page is a tab's root (`tvPushedScreen`).
+    /// The genre's page, on the type holding most of its titles. iOS: the one
+    /// the iPad sidebar opens, films and series behind its title. Apple TV: the
+    /// library page, marked as pushed HERE: it is also a tab's root
+    /// (`tvPushedScreen`).
     private func genreScreen(_ destination: GenreDestination) -> some View {
-        let model = MediaLibraryViewModel(itemType: destination.opensSeries ? .series : .movie)
+        let kind: BaseItemKind = destination.opensSeries ? .series : .movie
+        #if os(iOS)
+        return LibraryGenreScreen(genre: destination.genre, kind: kind)
+        #else
+        let model = MediaLibraryViewModel(itemType: kind)
         model.sortFilter.selectedGenres = [destination.genre]
         return MediaLibraryScreen(viewModel: model, overrideTitle: destination.genre)
             .tvPushedScreen()
+        #endif
     }
 
     // MARK: - Seerr (« Pas encore dans ta bibliothèque »)

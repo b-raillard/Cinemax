@@ -71,6 +71,9 @@ struct MediaLibraryScreen: View {
     /// iOS: no difference (the hub hangs its title menu on this screen's
     /// inline title).
     let inHub: Bool
+    /// A genre's page (`LibraryGenreScreen`, iOS): Films ⇄ Séries hangs from
+    /// its title, and there is no hero page to go to — the back button leaves.
+    let kindSwitch: LibraryKindSwitch?
     #if os(tvOS)
     /// The hub's pinned pill row, between the tab bar and this page.
     @Environment(\.heroTopInset) private var heroTopInset
@@ -94,11 +97,15 @@ struct MediaLibraryScreen: View {
     /// a remount (`.id`) gets the kept one back: `loadInitial` stays latched —
     /// no reload, no skeleton — and a refresh noted on it while away runs on
     /// appear.
-    init(viewModel: MediaLibraryViewModel, overrideTitle: String? = nil, inHub: Bool = false) {
+    init(
+        viewModel: MediaLibraryViewModel, overrideTitle: String? = nil, inHub: Bool = false,
+        kindSwitch: LibraryKindSwitch? = nil
+    ) {
         self.itemType = viewModel.itemType
         self.parentId = viewModel.parentId
         self.overrideTitle = overrideTitle
         self.inHub = inHub
+        self.kindSwitch = kindSwitch
         _viewModel = State(initialValue: viewModel)
     }
 
@@ -134,6 +141,11 @@ struct MediaLibraryScreen: View {
             }
             #if os(iOS)
             TabletLayoutReader(layout: $tablet)
+            if tablet == nil, let kindSwitch, kindSwitch.kinds.count > 1 {
+                // On a layer that goes with it, as the hub's (`LibraryHubScreen`).
+                Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+                    .toolbarTitleMenu { LibraryKindPicker(kindSwitch: kindSwitch, open: displayKind) }
+            }
             #endif
 
             if skeleton {
@@ -563,7 +575,7 @@ struct MediaLibraryScreen: View {
         if sizeClass == .regular {
             HStack(spacing: 0) {
                 if hasSideColumn {
-                    LibraryGenreColumn(viewModel: viewModel, title: gridTitle)
+                    LibraryGenreColumn(viewModel: viewModel, title: gridTitle, kindSwitch: kindSwitch)
                         .frame(width: TabletLayout.sideColumnWidth)
                         .padding(.leading, gridPadding - 14)
                         .padding(.trailing, 10)
@@ -593,7 +605,8 @@ struct MediaLibraryScreen: View {
                 .padding(.horizontal, gridPadding)
         } else {
             LibraryGridHeader(
-                viewModel: viewModel, title: gridTitle, count: filteredCountLabel, hasSideColumn: hasSideColumn
+                viewModel: viewModel, title: gridTitle, count: filteredCountLabel, hasSideColumn: hasSideColumn,
+                kindSwitch: kindSwitch
             )
             .padding(.leading, gridLeadingPadding)
             .padding(.trailing, gridPadding)

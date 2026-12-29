@@ -95,9 +95,11 @@ struct LibraryPageModeTests {
         model.sortFilter.showUnwatchedOnly = true
         model.showEveryTitle(genre: "Action")
         #expect(model.sortFilter.selectedGenres == ["Action"])
+        #expect(model.shownGenre == "Action")
         #expect(model.sortFilter.showUnwatchedOnly)
         model.showEveryTitle(genre: nil)
         #expect(model.sortFilter.selectedGenres.isEmpty)
+        #expect(model.shownGenre == nil)
         #expect(model.showsEveryTitle == true)
         model.showOverview()
         #expect(model.showsEveryTitle == false)

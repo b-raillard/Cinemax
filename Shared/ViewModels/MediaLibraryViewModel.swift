@@ -59,6 +59,13 @@ enum LibraryPageMode {
     }
 }
 
+/// Films or Séries, on a page that holds one of them at a time.
+struct LibraryKindSwitch {
+    /// The kinds that have something to show; one alone needs no menu.
+    let kinds: [BaseItemKind]
+    let select: (BaseItemKind) -> Void
+}
+
 // MARK: - Deferred refresh
 
 /// The two refresh tiers a library page answers (Settings RULE « two-tier
@@ -173,6 +180,11 @@ final class MediaLibraryViewModel {
     func showEveryTitle(genre: String?) {
         showsEveryTitle = true
         sortFilter.selectedGenres = genre.map { [$0] } ?? []
+    }
+
+    /// The one genre the page is on, `nil` for several or none.
+    var shownGenre: String? {
+        sortFilter.selectedGenres.count == 1 ? sortFilter.selectedGenres.first : nil
     }
 
     /// The hero page: nothing on it can show a filter or a sort, so both go.

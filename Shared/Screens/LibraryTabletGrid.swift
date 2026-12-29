@@ -10,32 +10,47 @@ struct LibraryGenreColumn: View {
     let viewModel: MediaLibraryViewModel
     /// `nil` in the « Bibliothèque » hub: its title menu names the page.
     let title: String?
+    /// A genre's own page: no way to the hero page, Films ⇄ Séries in the title.
+    let kindSwitch: LibraryKindSwitch?
 
     @Environment(LocalizationManager.self) private var loc
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
+        VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
+            // Over the list, not in it: a genre far down keeps its title.
+            if kindSwitch == nil {
                 LibraryOverviewButton(viewModel: viewModel)
                     .padding(.horizontal, 14)
-                if let title {
-                    LibraryPageTitle(title: title)
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, CinemaSpacing.spacing2)
-                }
-                row(loc.localized("library.genres.all"), isSelected: viewModel.sortFilter.selectedGenres.isEmpty) {
-                    viewModel.showEveryTitle(genre: nil)
-                }
-                ForEach(viewModel.genres, id: \.self) { genre in
-                    row(genre, isSelected: viewModel.sortFilter.selectedGenres.contains(genre)) {
-                        viewModel.showEveryTitle(genre: genre)
-                    }
-                }
             }
-            .padding(.top, CinemaSpacing.spacing3)
-            .padding(.bottom, CinemaSpacing.spacing6)
+            if let title {
+                LibraryPageTitle(title: title, kind: viewModel.itemType, kindSwitch: kindSwitch)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, CinemaSpacing.spacing2)
+            }
+            ScrollViewReader { proxy in
+                ScrollView { list.padding(.bottom, CinemaSpacing.spacing6) }
+                    .scrollIndicators(.hidden)
+                    // Opened on a genre, maybe below the fold.
+                    .onAppear {
+                        if let genre = viewModel.shownGenre { proxy.scrollTo(genre) }
+                    }
+            }
         }
-        .scrollIndicators(.hidden)
+        .padding(.top, CinemaSpacing.spacing3)
+    }
+
+    private var list: some View {
+        VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
+            row(loc.localized("library.genres.all"), isSelected: viewModel.sortFilter.selectedGenres.isEmpty) {
+                viewModel.showEveryTitle(genre: nil)
+            }
+            ForEach(viewModel.genres, id: \.self) { genre in
+                row(genre, isSelected: viewModel.sortFilter.selectedGenres.contains(genre)) {
+                    viewModel.showEveryTitle(genre: genre)
+                }
+                .id(genre)
+            }
+        }
     }
 
     private func row(_ name: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
@@ -113,15 +128,16 @@ struct LibraryGridHeader: View {
     let title: String?
     let count: String
     let hasSideColumn: Bool
+    let kindSwitch: LibraryKindSwitch?
 
     var body: some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
-            if !hasSideColumn {
+            if !hasSideColumn, kindSwitch == nil {
                 LibraryOverviewButton(viewModel: viewModel)
             }
             HStack(alignment: .firstTextBaseline, spacing: CinemaSpacing.spacing3) {
                 if !hasSideColumn, let title {
-                    LibraryPageTitle(title: title)
+                    LibraryPageTitle(title: title, kind: viewModel.itemType, kindSwitch: kindSwitch)
                 }
                 Text(count)
                     .font(CinemaFont.label(.large))
@@ -137,14 +153,55 @@ struct LibraryGridHeader: View {
 
 private struct LibraryPageTitle: View {
     let title: String
+    let kind: BaseItemKind?
+    let kindSwitch: LibraryKindSwitch?
 
     var body: some View {
+        if let kindSwitch, let kind, kindSwitch.kinds.count > 1 {
+            Menu {
+                LibraryKindPicker(kindSwitch: kindSwitch, open: kind)
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    text
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: CinemaScale.pt(18), weight: .semibold))
+                        .foregroundStyle(CinemaColor.onSurfaceVariant)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .accessibilityAddTraits(.isHeader)
+        } else {
+            text.accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var text: some View {
         Text(title)
             .font(.system(size: CinemaScale.pt(34), weight: .bold))
             .foregroundStyle(CinemaColor.onSurface)
+            .multilineTextAlignment(.leading)
             .lineLimit(2)
             .minimumScaleFactor(0.7)
-            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct LibraryKindPicker: View {
+    let kindSwitch: LibraryKindSwitch
+    let open: BaseItemKind
+
+    @Environment(LocalizationManager.self) private var loc
+
+    var body: some View {
+        Picker(selection: Binding(get: { open }, set: { kindSwitch.select($0) })) {
+            ForEach(kindSwitch.kinds, id: \.self) { kind in
+                Label(loc.localized(kind == .series ? "tab.tvShows" : "tab.movies"),
+                      systemImage: kind == .series ? "tv.fill" : "film").tag(kind)
+            }
+        } label: {
+            Text(loc.localized("library.hub.menu"))
+        }
+        .pickerStyle(.inline)
     }
 }
 
