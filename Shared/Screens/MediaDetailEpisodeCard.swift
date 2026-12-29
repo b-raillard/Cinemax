@@ -70,18 +70,12 @@ struct MediaDetailEpisodeCard: View, Equatable {
                 if isPlayed { parts.append(loc.localized("accessibility.episode.watched")) }
                 return parts.joined(separator: ", ")
             }()
-            let epProgress: Double? = {
-                guard let ticks = episode.userData?.playbackPositionTicks,
-                      let total = episode.runTimeTicks,
-                      CardPlayTargetResolver.isResumable(positionTicks: ticks), total > 0
-                else { return nil }
-                return min(1.0, Double(ticks) / Double(total))
-            }()
+            let resume = MediaDetailEpisodeResume(episode)
 
             VStack(alignment: .leading, spacing: 8) {
                 // Image + overlays
                 PlayLink(
-                    itemId: id, title: episode.name ?? "",
+                    itemId: id, title: episode.name ?? "", startTime: resume.startSeconds,
                     previousEpisode: epPrev, nextEpisode: epNext,
                     episodeNavigator: epNavigator
                 ) {
@@ -95,7 +89,7 @@ struct MediaDetailEpisodeCard: View, Equatable {
                             )
                         }
                         .overlay(alignment: .bottom) {
-                            if let p = epProgress {
+                            if let p = resume.progress {
                                 ProgressBarView(progress: p, height: 3, trackColor: CinemaColor.onSurface.opacity(0.25))
                                     .padding(.horizontal, 6).padding(.bottom, 6)
                             }

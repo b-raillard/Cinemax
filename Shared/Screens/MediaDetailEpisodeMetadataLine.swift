@@ -2,6 +2,26 @@ import SwiftUI
 import CinemaxKit
 import JellyfinAPI
 
+// MARK: - Shared episode resume point
+
+/// Where an episode card says the episode was left — its progress bar — and
+/// where a press on it opens: one reading, so the two cannot disagree.
+struct MediaDetailEpisodeResume: Equatable {
+    /// `nil` = from the beginning.
+    let startSeconds: Double?
+    let progress: Double?
+
+    init(_ episode: BaseItemDto) {
+        let ticks = episode.userData?.playbackPositionTicks ?? 0
+        startSeconds = CardPlayTargetResolver.resumeSeconds(positionTicks: ticks)
+        if startSeconds != nil, let total = episode.runTimeTicks, total > 0 {
+            progress = min(1, Double(ticks) / Double(total))
+        } else {
+            progress = nil
+        }
+    }
+}
+
 // MARK: - Shared Episode Metadata Line
 
 /// Small secondary-text line under an episode title combining "X min remaining"

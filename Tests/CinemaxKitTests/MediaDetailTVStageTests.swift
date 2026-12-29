@@ -1,4 +1,6 @@
 import Foundation
+import JellyfinAPI
+import SwiftUI
 import Testing
 @testable import Cinemax
 
@@ -100,3 +102,53 @@ struct MediaDetailTVStageTests {
     }
 }
 #endif
+
+/// Both platforms: a card opens where its bar says the episode was left.
+@MainActor
+@Suite("Fiche episode cards")
+struct MediaDetailEpisodeCardTests {
+    private func episode(position: Int?) -> BaseItemDto {
+        var episode = BaseItemDto()
+        episode.id = "e1"
+        episode.runTimeTicks = 600 * 10_000_000
+        episode.userData = position.map { UserItemDataDto(itemID: "e1", key: "e1", playbackPositionTicks: $0 * 10_000_000) }
+        return episode
+    }
+
+    @Test("the start is the position the bar draws")
+    func resumes() {
+        let resume = MediaDetailEpisodeResume(episode(position: 240))
+        #expect(resume.startSeconds == 240)
+        #expect(resume.progress == 0.4)
+    }
+
+    @Test("never started, or put back to 0: from the beginning, no bar")
+    func startsOver() {
+        for position in [nil, 0] {
+            let resume = MediaDetailEpisodeResume(episode(position: position))
+            #expect(resume.startSeconds == nil)
+            #expect(resume.progress == nil)
+        }
+    }
+
+    @Test("a position moved by a playback redraws the card, so the next press starts from it")
+    func refreshes() {
+        #expect(card(position: 240) == card(position: 240))
+        #expect(card(position: 240) != card(position: 300))
+        #expect(card(position: 240) != card(position: 0))
+    }
+
+    #if os(tvOS)
+    private func card(position: Int) -> MediaDetailEpisodeTVCard {
+        MediaDetailEpisodeTVCard(
+            episode: episode(position: position), epPrev: nil, epNext: nil, epNavigator: nil, navigationRevision: 0,
+            onSelectOverview: { _ in }, focus: FocusState<String?>().projectedValue)
+    }
+    #else
+    private func card(position: Int) -> MediaDetailEpisodeCard {
+        MediaDetailEpisodeCard(
+            episode: episode(position: position), epPrev: nil, epNext: nil, epNavigator: nil, navigationRevision: 0,
+            episodeTitleFontSize: 15, onSelectOverview: { _ in }, onToggleWatched: { _ in })
+    }
+    #endif
+}

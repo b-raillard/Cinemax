@@ -208,8 +208,8 @@ private struct MediaDetailTVSeasonPills: View {
 
 /// An episode: its still, « 3. Titre » and its duration, and under them — past
 /// the first screen — its synopsis, a control of its own opening the full text.
-/// Select plays the episode; so does the remote's Play/Pause, from where it was
-/// left. Equatable so unrelated parent re-renders skip the card.
+/// Select plays the episode from where it was left; so does the remote's
+/// Play/Pause. Equatable so unrelated parent re-renders skip the card.
 struct MediaDetailEpisodeTVCard: View, Equatable {
     let episode: BaseItemDto
     let epPrev: EpisodeRef?
@@ -259,22 +259,18 @@ struct MediaDetailEpisodeTVCard: View, Equatable {
 
     private var isPlayed: Bool { episode.userData?.isPlayed ?? false }
 
-    private var progress: Double? {
-        guard let ticks = episode.userData?.playbackPositionTicks, let total = episode.runTimeTicks,
-              CardPlayTargetResolver.isResumable(positionTicks: ticks), total > 0 else { return nil }
-        return min(1, Double(ticks) / Double(total))
-    }
+    private var resume: MediaDetailEpisodeResume { MediaDetailEpisodeResume(episode) }
 
     private func playZone(_ id: String) -> some View {
         PlayLink(
-            itemId: id, title: episode.name ?? "",
+            itemId: id, title: episode.name ?? "", startTime: resume.startSeconds,
             previousEpisode: epPrev, nextEpisode: epNext, episodeNavigator: epNavigator
         ) {
             WideCard(
                 title: Self.title(number: episode.indexNumber, name: episode.name),
                 imageURL: appState.imageBuilder.imageURL(
                     itemId: id, imageType: .primary, maxWidth: 800, tag: episode.primaryImageTagValue),
-                progress: progress,
+                progress: resume.progress,
                 subtitle: MediaDetailEpisodeMetadataLine.summary(of: episode, loc: loc),
                 fallbackIcon: "play.circle",
                 // Its blank last line also keeps the synopsis below the first screen.
@@ -305,9 +301,7 @@ struct MediaDetailEpisodeTVCard: View, Equatable {
     private func playFromRemote(_ id: String) {
         let start: @MainActor () async -> Void = {
             coordinator.play(
-                itemId: id, title: episode.name ?? "",
-                startTime: CardPlayTargetResolver.resumeSeconds(
-                    positionTicks: episode.userData?.playbackPositionTicks ?? 0),
+                itemId: id, title: episode.name ?? "", startTime: resume.startSeconds,
                 previousEpisode: epPrev, nextEpisode: epNext, episodeNavigator: epNavigator,
                 using: appState)
         }
