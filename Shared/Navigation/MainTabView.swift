@@ -83,6 +83,8 @@ struct MainTabView: View {
     /// `.onExitCommand` below intercepts EVERY Menu press in the tab layout,
     /// `NavigationStack`'s own pop included.
     @State private var tvBack = TVBackCoordinator()
+    /// Bumped by a spoken search: Search's stack is rebuilt (`openSearch`).
+    @State private var searchStack = 0
 
     /// Focus is in the top tab bar (or on the avatar beside it) — see
     /// `TVTopBarFocus`. Starts false: a tvOS app opens with focus in a page.
@@ -290,12 +292,19 @@ struct MainTabView: View {
                 deepLinkFallback = DeepLinkFallback(itemId: newValue)
             }
         }
-        // "See all" widget tile → just land on the tab, no push.
-        .onChange(of: appState.pendingDeepLinkTabId) { _, newValue in
+        // "See all" widget tile → just land on the tab, no push. `initial`: on a
+        // cold launch the request is there before this view (as above).
+        .onChange(of: appState.pendingDeepLinkTabId, initial: true) { _, newValue in
             guard let newValue else { return }
             appState.pendingDeepLinkTabId = nil
             switch MenuTabPolicy.deepLinkTab(newValue, in: menuConfig.resolvedTabs.map(\.id)) {
             case .select(let id):
+                #if os(tvOS)
+                if id == MenuEntry.searchID, let query = appState.pendingIntentSearchQuery {
+                    openSearch(query)
+                    return
+                }
+                #endif
                 selectedTabID = id
             case .searchUnavailable:
                 // A Siri / Shortcuts search with Search out of the menu: said
@@ -396,6 +405,41 @@ struct MainTabView: View {
         #endif
     }
 
+    #if os(tvOS)
+    /// A search said to the Apple TV: whatever covers the tabs goes (a player
+    /// included, as for an item), and Search starts from a fresh stack — a
+    /// fiche pushed on it would have hidden the results. The query is armed
+    /// only then, for the new screen's `.task`.
+    private func openSearch(_ query: String) {
+        // « Qui regarde ? » is up: it stays, and re-raises the request
+        // (`reraiseHeldIntentSearch`).
+        guard !AppNavigation.arrivalGate.isHeld else { return }
+        appState.pendingIntentSearchQuery = nil
+        deepLinkRequest &+= 1
+        let request = deepLinkRequest
+        PlayerPresentation.dismissPresentations {
+            guard request == deepLinkRequest else { return }
+            // Dismissed through UIKit, which SwiftUI never hears of.
+            deepLinkFallback = nil
+            showWhoIsWatching = false
+            // Search on screen: one turn on another tab first. Its stack
+            // rebuilt in place just after a player closed over a pushed fiche
+            // left the system's bar ~50 pt too low, on every tab, until
+            // relaunch (Apple TV simulator, 2026-12-29).
+            let detour = selectedTabID == MenuEntry.searchID
+                ? displayedTabs.first { $0.id != MenuEntry.searchID } : nil
+            if let detour { selectedTabID = detour.id }
+            Task { @MainActor in
+                if detour != nil { await Task.yield() }
+                guard request == deepLinkRequest else { return }
+                appState.pendingIntentSearchQuery = query
+                searchStack &+= 1
+                selectedTabID = MenuEntry.searchID
+            }
+        }
+    }
+    #endif
+
     // MARK: - Deep-link fallback detail
 
     /// Modal detail shown when a `cinemax://item/{id}` deep link arrives but the
@@ -488,6 +532,7 @@ struct MainTabView: View {
                         destinationView(for: tab)
                             .tvTabRoot(tab.id)
                     }
+                    .id(tab.id == MenuEntry.searchID ? searchStack : 0)
                     // On the STACK, not the root screen, so pushed
                     // destinations inherit it and can register against the
                     // right tab.

@@ -14,6 +14,21 @@ import CinemaxKit
 @Suite("Intent session provider")
 struct IntentSessionProviderTests {
 
+    /// tvOS: a search said while the launch « Qui regarde ? » is up waits for
+    /// the profile — the picker's closing asks for the Search tab again.
+    @Test("a search held behind the profile picker asks for its tab again; nothing held, nothing asked")
+    @MainActor
+    func heldSearchIsReraised() {
+        let app = AppState(apiClient: MockAPIClient(), keychain: MockKeychain())
+        app.reraiseHeldIntentSearch()
+        #expect(app.pendingDeepLinkTabId == nil)
+
+        app.pendingIntentSearchQuery = "sintel"
+        app.reraiseHeldIntentSearch()
+        #expect(app.pendingDeepLinkTabId == MenuEntry.searchID)
+        #expect(app.pendingIntentSearchQuery == "sintel")
+    }
+
     private func makeKeychain(
         entries: [ServerEntry],
         activeId: String?

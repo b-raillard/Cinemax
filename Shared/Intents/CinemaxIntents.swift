@@ -1,4 +1,3 @@
-#if os(iOS)
 import AppIntents
 import Foundation
 import CinemaxKit
@@ -96,6 +95,40 @@ private enum IntentRouter {
     }
 }
 
+// MARK: - Search from the remote's Siri button (tvOS)
+
+#if os(tvOS)
+/// The app's search as the Apple TV itself offers it: a short press on the
+/// remote's Siri button while the app is open brings up the system's search
+/// field, and what is said or typed there comes here.
+///
+/// The system finds it by its type (`ShowInAppSearchResultsIntent`): no phrase,
+/// no entitlement, no `Info.plist` key — see « tvOS » in this folder's CLAUDE.md.
+struct SearchInAppIntent: ShowInAppSearchResultsIntent {
+    static let title: LocalizedStringResource = "intent.search.title"
+    static let description = IntentDescription("intent.search.description")
+    static let searchScopes: [StringSearchScope] = [.general, .movies, .tv]
+
+    @Parameter(title: "intent.param.query")
+    var criteria: StringSearchCriteria
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        try IntentProGate.admit()
+        // Signed out, nothing is armed: the query would run after a sign-in
+        // nobody related to it.
+        guard IntentSessionProvider.resolveContext(keychain: KeychainService()) != nil else {
+            throw CinemaxIntentError.notSignedIn
+        }
+        let cleaned = LibrarySearchRanker.sanitize(criteria.term)
+        guard !cleaned.isEmpty else { throw CinemaxIntentError.itemUnavailable }
+        IntentRouter.search(query: cleaned)
+        return .result()
+    }
+}
+#endif
+
+#if os(iOS)
 /// Resolves an entity to an item id on the **active** server.
 ///
 /// The cross-server guard, applied a second time at perform time: a shortcut

@@ -136,9 +136,12 @@ struct SearchScreen: View {
             }
             consumeIntentSearchRequest()
         }
+        #if os(iOS)
+        // tvOS: `MainTabView.openSearch` rebuilds this screen instead.
         .onChange(of: appState.pendingIntentSearchQuery) { _, _ in
             consumeIntentSearchRequest()
         }
+        #endif
         // History is per-server: load the active server's list on appear —
         // which also re-reads it after a wipe from Privacy & Security — and
         // swap it on a server switch.

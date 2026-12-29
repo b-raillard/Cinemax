@@ -416,7 +416,7 @@ struct AppNavigation: View {
     /// Held from the start of the process until the launch knows who is
     /// watching (`SeerrArrivalGate`). A process singleton: released once, it
     /// stays released whatever happens to this struct.
-    private static let arrivalGate = SeerrArrivalGate()
+    static let arrivalGate = SeerrArrivalGate()
 
     private static var isTVOS: Bool {
         #if os(tvOS)
@@ -790,6 +790,7 @@ struct AppNavigation: View {
             releaseArrivals()
             // …and the reel, for the account chosen (M4).
             decidePendingWhatsNew()
+            appState.reraiseHeldIntentSearch()
         }
             .environment(appState)
             .environment(themeManager)
