@@ -58,7 +58,8 @@ struct TabletHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: 
                 if let backdropURL {
                     HeroBackdropImage(url: backdropURL).accessibilityHidden(true)
                 } else {
-                    BackdropFallbackView().environment(\.colorScheme, .dark)
+                    // The glyph clear of the tab bar and of the text.
+                    BackdropFallbackView(glyphCenter: UnitPoint(x: 0.76, y: 0.52)).environment(\.colorScheme, .dark)
                 }
             }
             .heroBackdropBleed(topExtension: layout.topInset, shaded: false)
@@ -81,39 +82,38 @@ struct TabletHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: 
 
     private var text: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // The buttons stay out of `ViewThatFits`: they keep their identity
-            // when the synopsis comes or goes.
-            ViewThatFits(in: .vertical) {
-                words(showsOverview: true)
-                words(showsOverview: false)
+            VStack(alignment: .leading, spacing: 0) {
+                accessory
+                    .padding(.bottom, CinemaSpacing.spacing2)
+                titleView
+                meta
+                    .heroMetaStyle()
+                    .padding(.top, 14)
+                stateLine
+            }
+            .layoutPriority(1)
+            // Only the synopsis is in `ViewThatFits`: it takes what is left,
+            // or goes, and the title and the buttons keep their identity.
+            if let overview, !overview.isEmpty {
+                ViewThatFits(in: .vertical) {
+                    Text(overview)
+                        .font(CinemaFont.body)
+                        .foregroundStyle(CinemaColor.onSurface)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 12)
+                    Color.clear.frame(height: 0)
+                }
             }
             buttons
                 .padding(.top, 18)
+                .layoutPriority(1)
         }
         .frame(maxWidth: 600, alignment: .leading)
         .padding(.horizontal, CinemaSpacing.spacing6)
         .padding(.bottom, bottomPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .clipped()
-    }
-
-    private func words(showsOverview: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            accessory
-                .padding(.bottom, CinemaSpacing.spacing2)
-            titleView
-            meta
-                .heroMetaStyle()
-                .padding(.top, 14)
-            stateLine
-            if showsOverview, let overview, !overview.isEmpty {
-                Text(overview)
-                    .font(CinemaFont.body)
-                    .foregroundStyle(CinemaColor.onSurface)
-                    .lineLimit(2)
-                    .padding(.top, 12)
-            }
-        }
     }
 
     @ViewBuilder
@@ -153,11 +153,25 @@ enum TabletHeroShade {
     /// Under the bars, then towards the page: its own colour in dark mode, a
     /// darker picture up to the sharp edge in light mode.
     static func vertical(isLight: Bool) -> some View {
-        ZStack {
-            LinearGradient(
-                stops: [.init(color: .black.opacity(0.42), location: 0), .init(color: .clear, location: 0.22)],
-                startPoint: .top, endPoint: .bottom
-            )
+        ZStack(alignment: .top) {
+            if isLight {
+                // The status bar's text stays dark in light mode (the root's
+                // `.preferredColorScheme` decides it): a light veil, that high.
+                LinearGradient(
+                    stops: [
+                        .init(color: .white.opacity(0.72), location: 0),
+                        .init(color: .white.opacity(0.6), location: 0.4),
+                        .init(color: .white.opacity(0), location: 1)
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: 60)
+            } else {
+                LinearGradient(
+                    stops: [.init(color: .black.opacity(0.42), location: 0), .init(color: .clear, location: 0.22)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            }
             LinearGradient(
                 stops: [
                     .init(color: isLight ? .clear : CinemaColor.surface.opacity(0), location: 0.42),

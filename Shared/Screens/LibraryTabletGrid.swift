@@ -191,8 +191,8 @@ private struct LibrarySortMenu: View {
                 }
             }
             Picker(loc.localized("sort.order"), selection: $viewModel.sortFilter.sortAscending) {
-                Label(loc.localized("sort.ascending"), systemImage: "arrow.up").tag(true)
-                Label(loc.localized("sort.descending"), systemImage: "arrow.down").tag(false)
+                Text(loc.localized("sort.ascending")).tag(true)
+                Text(loc.localized("sort.descending")).tag(false)
             }
         } label: {
             HStack(spacing: 8) {
@@ -213,7 +213,7 @@ private struct LibrarySortMenu: View {
     }
 }
 
-/// « Tout afficher », on the hero's right: into the grid.
+/// « Tout afficher », on the hero's right, beside its two buttons: into the grid.
 struct LibraryShowAllButton: View {
     let showsLabel: Bool
     let action: () -> Void
@@ -235,8 +235,8 @@ struct LibraryShowAllButton: View {
             .foregroundStyle(CinemaColor.onSurface)
             .padding(.horizontal, showsLabel ? 18 : 0)
             .frame(minWidth: 44, minHeight: 44)
-            .background(.ultraThinMaterial, in: Capsule())
-            .contentShape(Capsule())
+            .heroSecondaryButtonBackground()
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .fixedSize()
