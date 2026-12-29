@@ -518,6 +518,16 @@ struct MediaDetailScreen: View {
                 }
             }
             .scrollClipDisabled()
+            // Its tab selected again in the bar, the fiche hides that bar with
+            // the focus in it: nothing on screen had it any more. A return
+            // from a pushed page finds the focus in no bar, and keeps it.
+            .onAppear {
+                guard TVTopBarFocus.barHoldsFocus else { return }
+                Task { @MainActor in
+                    proxy.scrollTo(Self.tvStageID, anchor: .top)
+                    lectureFocused = true
+                }
+            }
             // A collection's « Tout lire » waits for its films, and the focus
             // had landed on the next button. It takes it back, unless the
             // viewer has moved meanwhile.

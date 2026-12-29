@@ -433,6 +433,15 @@ enum TVTopBarFocus {
         return avatarBox.contains(CGPoint(x: frame.midX, y: frame.midY))
     }
 
+    /// The bar itself holds the focus, right now.
+    static var barHoldsFocus: Bool {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        guard let window,
+              let view = UIFocusSystem.focusSystem(for: window)?.focusedItem as? UIView else { return false }
+        return isInsideTabBar(view)
+    }
+
     /// The avatar's place, with room for its focus growth.
     private static var avatarBox: CGRect {
         CGRect(x: CinemaTVLayout.pagePadding, y: CinemaTVLayout.accountAvatarTop,
