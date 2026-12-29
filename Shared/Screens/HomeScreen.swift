@@ -2282,7 +2282,7 @@ struct HomeScreen: View {
         #if os(tvOS)
         CinemaScale.pt(20)
         #else
-        13
+        CinemaScale.pt(13)
         #endif
     }
 }
