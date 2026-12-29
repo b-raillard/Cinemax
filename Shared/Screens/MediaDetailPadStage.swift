@@ -67,8 +67,6 @@ enum MediaDetailPadLogo {
         let logoURL: URL?
         let backdropURL: URL?
         let isLight: Bool
-        /// The picture's box, bars included.
-        let box: CGSize
     }
 
     /// The part of the source image a logo of that width covers. The image fills
@@ -186,7 +184,8 @@ struct MediaDetailPadStage<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.motionEffectsEnabled) private var motionEnabled
     @State private var logo = TitleLogoState()
-    /// The first verdict on a logo stands: logo and title never swap on screen.
+    /// The first verdict on a logo stands, at any size: turning the iPad must not
+    /// swap logo and title.
     @State private var keepsLogo: [MediaDetailPadLogo.Key: Bool] = [:]
 
     var body: some View {
@@ -194,8 +193,7 @@ struct MediaDetailPadStage<Content: View>: View {
         let onDark = MediaDetailPadLayout.isTextOnDark(isLight: isLight, hasBackdrop: backdropURL != nil)
         let pictureHeight = MediaDetailPadLayout.pictureHeight(viewport: viewport, isSeries: isSeries)
         let key = MediaDetailPadLogo.Key(
-            logoURL: logoURL, backdropURL: backdropURL, isLight: isLight,
-            box: CGSize(width: viewport.width, height: pictureHeight))
+            logoURL: logoURL, backdropURL: backdropURL, isLight: isLight)
         VStack(alignment: .leading, spacing: 0) {
             content(logo.phase(for: logoURL).judged(keepsLogo: keepsLogo[key]))
         }
@@ -212,12 +210,15 @@ struct MediaDetailPadStage<Content: View>: View {
         .environment(\.heroTextTone, onDark ? .onDark : .standard)
         .background { MediaDetailPadBackdrop(url: backdropURL, topExtension: topInset) }
         .loadsTitleLogo(logoURL, into: $logo)
-        .task(id: key) { await judgeLogo(key, onDark: onDark) }
+        .task(id: key) {
+            await judgeLogo(key, box: CGSize(width: viewport.width, height: pictureHeight), onDark: onDark)
+        }
     }
 
     /// Whether the logo stays on this picture. A picture that is late is not
     /// waited for beyond 2 s.
-    private func judgeLogo(_ key: MediaDetailPadLogo.Key, onDark: Bool) async {
+    /// `box`: the picture's, bars included.
+    private func judgeLogo(_ key: MediaDetailPadLogo.Key, box: CGSize, onDark: Bool) async {
         guard let logoURL = key.logoURL, keepsLogo[key] == nil else { return }
         let measure = await TitleLogoMeasure.load(logoURL, in: CGSize(
             width: MediaDetailPadLayout.logoMaxWidth, height: MediaDetailPadLayout.logoHeight))
@@ -237,7 +238,7 @@ struct MediaDetailPadStage<Content: View>: View {
             if !Task.isCancelled { settle(nil) }
         }
         let underLogo = await HeroTextTone.average(url: backdropURL) {
-            MediaDetailPadLogo.sampleRect(imageSize: $0, box: key.box, width: width)
+            MediaDetailPadLogo.sampleRect(imageSize: $0, box: box, width: width)
         }
         patience.cancel()
         if !Task.isCancelled { settle(underLogo) }

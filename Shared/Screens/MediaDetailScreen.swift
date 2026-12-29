@@ -892,8 +892,14 @@ struct MediaDetailScreen: View {
             castSection(item)
             studioLine(item)
                 .padding(.horizontal, contentPadding)
-            similarSection
-            collectionSections
+            // A collection's fiche exists for what it contains.
+            if viewModel.resolvedType == .boxSet {
+                collectionSections
+                similarSection
+            } else {
+                similarSection
+                collectionSections
+            }
             endSagaSection
             Spacer(minLength: 80)
         }
@@ -1852,6 +1858,7 @@ struct MediaDetailScreen: View {
             // nil otherwise and playback falls back to the ranked pick.
             mediaSourceId: selectedSource(item)?.id,
             playLabel: playLabel(target, inline: inline != nil),
+            spokenPlayLabel: inline == nil ? nil : spokenPlayLabel(target),
             playFromBeginningLabel: loc.localized(playFromBeginningKey),
             playFromBeginningAccessibilityLabel: loc.localized("detail.playFromBeginning"),
             buttonFontSize: inline == nil ? buttonFontSize : inlineButtonFontSize,
@@ -1861,6 +1868,15 @@ struct MediaDetailScreen: View {
             lectureFocus: lectureFocusBinding
         )
         .equatable()
+    }
+
+    /// « Reprendre S2:E2 » in words; `nil` when the button carries no code.
+    private func spokenPlayLabel(_ target: ResolvedPlayTarget) -> String? {
+        guard viewModel.resolvedType != .boxSet,
+              let season = target.nextEpisode?.parentIndexNumber,
+              let episode = target.nextEpisode?.indexNumber else { return nil }
+        return loc.localized("detail.play.a11y.episode",
+                             loc.localized(target.showResume ? "card.resume" : "detail.play"), season, episode)
     }
 
     private func playLabel(_ target: ResolvedPlayTarget, inline: Bool) -> String {
@@ -2755,6 +2771,8 @@ private struct PlayActionButtonsSection: View, Equatable {
     let mediaSourceId: String?
 
     let playLabel: String
+    /// What VoiceOver says instead, where the label carries an episode code.
+    let spokenPlayLabel: String?
     let playFromBeginningLabel: String
     let playFromBeginningAccessibilityLabel: String
 
@@ -2787,6 +2805,7 @@ private struct PlayActionButtonsSection: View, Equatable {
             && lhs.navigationRevision == rhs.navigationRevision
             && lhs.mediaSourceId == rhs.mediaSourceId
             && lhs.playLabel == rhs.playLabel
+            && lhs.spokenPlayLabel == rhs.spokenPlayLabel
             && lhs.playFromBeginningLabel == rhs.playFromBeginningLabel
             && lhs.playFromBeginningAccessibilityLabel == rhs.playFromBeginningAccessibilityLabel
             && lhs.buttonFontSize == rhs.buttonFontSize
@@ -2928,6 +2947,7 @@ private struct PlayActionButtonsSection: View, Equatable {
         #else
         .buttonStyle(.plain)
         #endif
+        .accessibilityLabel(Text(spokenPlayLabel ?? ""), isEnabled: spokenPlayLabel != nil)
     }
 
     /// Secondary "Lire depuis le début" button — shown only in the resume case.
