@@ -610,6 +610,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// Between the strip and the control bar, full width: Down from any card
     /// reaches the centred bar, Up from the bar reaches the strip.
     private let channelStripGuide = UIFocusGuide()
+    /// The empty end of the chapter row, when the chapters do not fill it:
+    /// Down from a button with no chapter under it reaches the last one.
+    private let chapterGuide = UIFocusGuide()
     #endif
 
     /// Series name resolved by `fetchChapters`' `getItem` at playback start.
@@ -729,6 +732,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         lessThanOrEqualTo: durationLabel.leadingAnchor, constant: -12)
     private lazy var skipClearOfStats = skipButton.bottomAnchor.constraint(
         lessThanOrEqualTo: statsPanel.topAnchor, constant: -12)
+    #else
+    /// Above the HUD's bar while it is up (`placeCornerPrompts`): the skip
+    /// button, and the next-up card (which goes with its card).
+    private lazy var skipLift = skipButton.bottomAnchor.constraint(
+        equalTo: durationLabel.topAnchor, constant: -Self.cornerPromptGap)
+    private var nextUpCardLift: NSLayoutConstraint?
+    private static let cornerPromptGap: CGFloat = 20
     #endif
 
     // P3: sleep timer
@@ -2325,7 +2335,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         skipButton.translatesAutoresizingMaskIntoConstraints = false
         setSkipButtonVisible(false, change: .setup)
         skipButton.addTarget(self, action: #selector(skipSegmentTapped), for: .primaryActionTriggered)
+        #if os(iOS)
         view.addSubview(skipButton)
+        #else
+        view.insertSubview(skipButton, belowSubview: scrubPreview)
+        #endif
         let skipBottom = skipButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -64)
         let skipTrailing = skipButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -32)
         // Under a label's compression resistance (`.defaultHigh`): the button
@@ -2340,8 +2354,32 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         ])
         #if os(iOS)
         clearSkipButton(over: 0)
+        #else
+        placeCornerPrompts(over: 0)
         #endif
     }
+
+    #if os(tvOS)
+    /// The skip button and the next-up card stand above the times and the bar
+    /// while the HUD is up, and back in the corner with it: there they covered
+    /// the end of the bar, the remaining time, the last buttons and the
+    /// chapters. Tied to the time label, so an expanding chapter row takes
+    /// them along.
+    private func placeCornerPrompts(over duration: TimeInterval) {
+        let lifts = [skipLift, nextUpCardLift].compactMap { $0 }
+        guard lifts.contains(where: { $0.isActive != controlsVisible }) else { return }
+        let onScreen = !skipButton.isHidden || nextUpCard?.isHidden == false
+        let slides = CornerPromptPolicy.slides(
+            hudFades: duration > 0, promptOnScreen: onScreen, motionEnabled: MotionEffects.isEnabledNow)
+        if slides { view.layoutIfNeeded() }
+        lifts.forEach { $0.isActive = controlsVisible }
+        if slides {
+            UIView.animate(withDuration: duration) { self.view.layoutIfNeeded() }
+        } else if onScreen {
+            UIView.performWithoutAnimation { view.layoutIfNeeded() }
+        }
+    }
+    #endif
 
     #if os(iOS)
     /// Keeps « Passer » off what shares its corner. HUD up: it slides left of
@@ -2459,9 +2497,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 skipButton.configuration?.title = loc.localized(SkipSegmentPresentation.buttonKey(for: segment.type))
                 setSkipButtonVisible(true, change: .segmentEntered)
                 #if os(tvOS)
-                // Over bare video only: with the HUD up, asking again would
-                // take the viewer off the control they stand on.
-                if controlsContainer.alpha == 0 { setNeedsFocusUpdate() }
+                if CornerPromptPolicy.takesFocus(justAppeared: true, hudHidden: controlsContainer.alpha == 0) {
+                    setNeedsFocusUpdate()
+                }
                 #endif
             }
         }
@@ -2549,9 +2587,15 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 self.updateFocusIfNeeded()
                 #endif
             }
+            #if os(iOS)
             view.addSubview(card)
+            #else
+            view.insertSubview(card, belowSubview: scrubPreview)
+            #endif
             let cardBottom = card.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -64)
-            cardBottom.priority = .defaultHigh
+            // Same as the skip button's: at the label's own compression
+            // resistance, the lifted card flattened the remaining time.
+            cardBottom.priority = .defaultHigh - 1
             NSLayoutConstraint.activate([
                 card.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -32),
                 cardBottom,
@@ -2559,11 +2603,16 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 card.bottomAnchor.constraint(lessThanOrEqualTo: videoArea.bottomAnchor, constant: -24)
             ])
             nextUpCard = card
+            #if os(tvOS)
+            nextUpCardLift = card.bottomAnchor.constraint(
+                equalTo: durationLabel.topAnchor, constant: -Self.cornerPromptGap)
+            placeCornerPrompts(over: 0)
+            #endif
         }
         let wasHidden = nextUpCard?.isHidden ?? true
         nextUpCard?.show()
         #if os(tvOS)
-        if wasHidden {
+        if CornerPromptPolicy.takesFocus(justAppeared: wasHidden, hudHidden: controlsContainer.alpha == 0) {
             setNeedsFocusUpdate()
             updateFocusIfNeeded()
         }
@@ -2573,6 +2622,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private func tearDownNextUpCard() {
         nextUpCard?.removeFromSuperview()
         nextUpCard = nil
+        #if os(tvOS)
+        nextUpCardLift = nil
+        #endif
         nextUpCancelledForThisItem = false
     }
 
@@ -3019,7 +3071,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         scrubPreview.layer.borderColor = UIColor.white.withAlphaComponent(0.85).cgColor
         scrubPreview.backgroundColor = UIColor.black.withAlphaComponent(0.6)
         scrubPreview.isHidden = true
+        #if os(iOS)
         controlsContainer.addSubview(scrubPreview)
+        #else
+        // Beside the HUD, over the corner prompts: they stand where it passes.
+        view.addSubview(scrubPreview)
+        #endif
         trickplay.onTileLoaded = { [weak self] in self?.refreshScrubPreviewImage() }
 
         // Stats overlay — anchored under the title, outside the HUD container
@@ -3509,6 +3566,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         }
     }
 
+    /// On only while there are chapters to reach.
+    private func refreshChapterGuide() {
+        chapterGuide.isEnabled = !chapterScroll.isHidden && !episodePanelOpen
+        chapterGuide.preferredFocusEnvironments = [chapterStack.arrangedSubviews.last].compactMap { $0 }
+    }
+
     private let chapterPeekHeight: CGFloat = 40
     private let chapterFullHeight: CGFloat = 178 // 150 chip + 8 top inset + lift headroom
 
@@ -3679,6 +3742,19 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let ch = chapterScroll.heightAnchor.constraint(equalToConstant: 0)
         ch.isActive = true
         chapterHeightConstraint = ch
+
+        controlsContainer.addLayoutGuide(chapterGuide)
+        chapterGuide.isEnabled = false
+        // Chapters wider than the row leave it no width.
+        let guideLeading = chapterGuide.leadingAnchor.constraint(equalTo: chapterStack.trailingAnchor)
+        guideLeading.priority = .defaultLow
+        NSLayoutConstraint.activate([
+            guideLeading,
+            chapterGuide.leadingAnchor.constraint(lessThanOrEqualTo: chapterScroll.trailingAnchor),
+            chapterGuide.trailingAnchor.constraint(equalTo: chapterScroll.trailingAnchor),
+            chapterGuide.topAnchor.constraint(equalTo: chapterScroll.topAnchor),
+            chapterGuide.bottomAnchor.constraint(equalTo: chapterScroll.bottomAnchor)
+        ])
 
         // « Chaînes » (a channel only, `showLiveChannels`): the first row above
         // the control bar, over the programme row (`tvScrub`'s, unfocusable on
@@ -3918,6 +3994,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         contextLabelGap?.constant = 0
         #endif
         chapterScroll.isHidden = true
+        #if os(tvOS)
+        refreshChapterGuide()
+        #endif
         chapterHeightConstraint?.constant = 0
         trickplay.reset()
         scrubPreview.isHidden = true
@@ -3969,6 +4048,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.chapterScroll.isHidden = false
             #if os(tvOS)
             self.refreshChapterMarks()
+            self.refreshChapterGuide()
             #endif
             self.view.layoutIfNeeded()
             // The strip itself is already on screen with icon placeholders; the
@@ -4735,7 +4815,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     /// Positions + populates the trickplay bubble during a touch-surface scrub.
     private func updateTVScrubPreview(progress: Float, targetMs: Int32) {
-        guard trickplay.isAvailable else { return }
+        guard trickplay.isAvailable, controlsVisible else { return }
         lastPreviewMs = targetMs
         let trackWidth = tvScrub.bounds.width
         guard trackWidth > 0 else { return }
@@ -4758,7 +4838,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         if let opener = optionPanelOpener, opener.window != nil, !opener.isHidden { return [opener] }
         if infoPanelVisible { return [infoPanelStack] }
         if let card = nextUpCard, !card.isHidden, card.alpha > 0, controlsContainer.alpha == 0 {
-            return [card.playButton]
+            // The HUD going away leaves the viewer on the button they hold.
+            return [card.cancelButton.isFocused ? card.cancelButton : card.playButton]
         }
         // The card outranks the transport: while it is up, the HUD is hidden
         // and its Done button is the only thing to reach. Tested on `window`
@@ -6642,6 +6723,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let transport: [UIView] = [tvTransportScrim, tvScrub, timeLabel, durationLabel, controlBar, chapterScroll]
         scrubPreview.isHidden = true
         for view in [tvScrub, controlBar, chapterScroll] { view.isUserInteractionEnabled = !shown }
+        refreshChapterGuide()
         panel.isUserInteractionEnabled = shown
         panel.isHidden = false
         let offstage = MotionEffects.isEnabledNow
@@ -8836,6 +8918,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         UIView.animate(withDuration: 0.25) { self.controlsContainer.alpha = 0 }
         #if os(iOS)
         clearSkipButton(over: 0.25)
+        #else
+        placeCornerPrompts(over: 0.25)
+        scrubPreview.isHidden = true
         #endif
         controlsContainer.isUserInteractionEnabled = false
         refreshOpeningLoaderYield()
@@ -8862,6 +8947,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         UIView.animate(withDuration: 0.2) { self.controlsContainer.alpha = 1 }
         #if os(iOS)
         clearSkipButton(over: 0.2)
+        #else
+        placeCornerPrompts(over: 0.2)
         #endif
         controlsContainer.isUserInteractionEnabled = true
         refreshOpeningLoaderYield()

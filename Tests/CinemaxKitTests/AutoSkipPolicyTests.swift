@@ -373,3 +373,22 @@ struct SkipButtonPresentationTests {
         }
     }
 }
+
+/// The two prompts of the bottom-right corner while the HUD is up (Apple TV).
+@Suite("Coin du lecteur : carte « Épisode suivant » et bouton « Passer »")
+struct CornerPromptPolicyTests {
+    @Test("slides with the HUD's fade, only on screen and with motion on")
+    func slides() {
+        #expect(CornerPromptPolicy.slides(hudFades: true, promptOnScreen: true, motionEnabled: true))
+        #expect(!CornerPromptPolicy.slides(hudFades: true, promptOnScreen: true, motionEnabled: false))
+        #expect(!CornerPromptPolicy.slides(hudFades: true, promptOnScreen: false, motionEnabled: true))
+        #expect(!CornerPromptPolicy.slides(hudFades: false, promptOnScreen: true, motionEnabled: true))
+    }
+
+    @Test("appearing takes the focus over bare video only, once")
+    func focus() {
+        #expect(CornerPromptPolicy.takesFocus(justAppeared: true, hudHidden: true))
+        #expect(!CornerPromptPolicy.takesFocus(justAppeared: true, hudHidden: false))
+        #expect(!CornerPromptPolicy.takesFocus(justAppeared: false, hudHidden: true))
+    }
+}
