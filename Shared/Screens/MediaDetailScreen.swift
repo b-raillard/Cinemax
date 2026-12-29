@@ -388,13 +388,13 @@ struct MediaDetailScreen: View {
             onIntentPlaybackFinished?()
         }
         #endif
-        // tvOS: this screen is only ever pushed, so the Menu button must pop
-        // it — including when focus has escaped up into the tab bar, where the
-        // system default is to quit the app.
+        // tvOS: this screen is only ever pushed, so the Menu button must pop it.
         .tvPushedScreen()
-        // The page now opens at its top, where tvOS shows the tab bar: it stood
+        #if os(tvOS)
+        // The page opens at its top, where tvOS shows the tab bar: it stood
         // over the picture and took 157 pt from the text.
         .toolbar(.hidden, for: .tabBar)
+        #endif
     }
 
     #if os(iOS)
