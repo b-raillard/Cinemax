@@ -180,7 +180,9 @@ struct TabletHeroSwipe: UIGestureRecognizerRepresentable {
     }
 }
 
-/// The hero's shades. Pure figures: the logo is judged over them.
+/// The hero's shades. Pure figures: the logo is judged over them. The fiche
+/// takes `side` and `darkTop`; its light veil and its dark foot are its own
+/// (`MediaDetailPadShade`).
 enum TabletHeroShade {
     nonisolated static let sideOpacity = 0.62
     nonisolated static let sideStops: [(opacity: Double, location: Double)] = [(sideOpacity, 0), (0.18, 0.55), (0, 0.78)]
@@ -189,6 +191,14 @@ enum TabletHeroShade {
         LinearGradient(
             stops: sideStops.map { .init(color: .black.opacity($0.opacity), location: $0.location) },
             startPoint: .leading, endPoint: .trailing
+        )
+    }
+
+    /// Under the bars, in dark mode.
+    static var darkTop: LinearGradient {
+        LinearGradient(
+            stops: [.init(color: .black.opacity(0.42), location: 0), .init(color: .clear, location: 0.22)],
+            startPoint: .top, endPoint: .bottom
         )
     }
 
@@ -209,10 +219,7 @@ enum TabletHeroShade {
                 )
                 .frame(height: 60)
             } else {
-                LinearGradient(
-                    stops: [.init(color: .black.opacity(0.42), location: 0), .init(color: .clear, location: 0.22)],
-                    startPoint: .top, endPoint: .bottom
-                )
+                darkTop
             }
             LinearGradient(
                 stops: [

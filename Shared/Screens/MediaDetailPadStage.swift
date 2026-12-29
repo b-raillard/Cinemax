@@ -109,21 +109,18 @@ struct MediaDetailPadShade: View {
     var body: some View {
         let isLight = colorScheme == .light
         ZStack {
-            LinearGradient(stops: [
-                .init(color: .black.opacity(0.62), location: 0),
-                .init(color: .black.opacity(0.18), location: 0.55),
-                .init(color: .clear, location: 0.78)
-            ], startPoint: .leading, endPoint: .trailing)
+            TabletHeroShade.side
             // Under the status bar, whose text follows the app's mode, not the
             // picture: dark in light mode.
-            LinearGradient(stops: isLight ? [
-                .init(color: CinemaColor.surface.opacity(0.6), location: 0),
-                .init(color: CinemaColor.surface.opacity(0.5), location: 0.04),
-                .init(color: CinemaColor.surface.opacity(0), location: 0.13)
-            ] : [
-                .init(color: .black.opacity(0.42), location: 0),
-                .init(color: .clear, location: 0.22)
-            ], startPoint: .top, endPoint: .bottom)
+            if isLight {
+                LinearGradient(stops: [
+                    .init(color: CinemaColor.surface.opacity(0.6), location: 0),
+                    .init(color: CinemaColor.surface.opacity(0.5), location: 0.04),
+                    .init(color: CinemaColor.surface.opacity(0), location: 0.13)
+                ], startPoint: .top, endPoint: .bottom)
+            } else {
+                TabletHeroShade.darkTop
+            }
             LinearGradient(stops: isLight ? [
                 .init(color: .clear, location: 0.42),
                 .init(color: .black.opacity(0.62), location: 1)
