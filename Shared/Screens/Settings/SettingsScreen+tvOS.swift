@@ -233,7 +233,8 @@ extension SettingsScreen {
             }
             .frame(width: SettingsTVMetrics.listWidth)
             .padding(.top, CinemaSpacing.spacing3)
-            .padding(.bottom, CinemaSpacing.spacing8)
+            // Nine rows fit under the bar without scrolling.
+            .padding(.bottom, CinemaSpacing.spacing1)
         }
         .padding(.horizontal, SettingsTVMetrics.pageInset)
         // Deliberately NOT a `.focusSection()`: nothing on the left takes focus.
@@ -504,7 +505,7 @@ extension SettingsScreen {
         }
         .settingsTVRowButton()
         .focused($focusedItem, equals: .back)
-        .environment(\.colorScheme, category == .pro || themeManager.darkModeEnabled ? .dark : .light)
+        .environment(\.colorScheme, category == .pro || themeManager.colorScheme != .light ? .dark : .light)
     }
 
     // MARK: Apparence
@@ -512,14 +513,14 @@ extension SettingsScreen {
     @ViewBuilder
     private var tvAppearanceRows: some View {
         SettingsTVChoiceRow(
-            icon: themeManager.darkModeEnabled ? "moon" : "sun.max",
+            icon: themeManager.colorScheme == .dark ? "moon" : "sun.max",
             label: loc.localized("settings.theme"),
             help: SettingsHelp.text("theme", loc),
             options: [
                 .init(id: true, label: loc.localized("settings.darkMode.short")),
                 .init(id: false, label: loc.localized("settings.lightMode.short"))
             ],
-            selected: themeManager.darkModeEnabled
+            selected: themeManager.colorScheme == .dark
         ) { themeManager.darkModeEnabled = $0 }
             .focused($focusedItem, equals: .toggle("theme"))
 
@@ -925,7 +926,7 @@ struct TVHomeGenrePickerView: View {
     /// Select-all / deselect-all toggle. Selecting all persists the full list;
     /// deselecting persists an explicit empty choice (zero genre rows).
     private var selectAllChip: some View {
-        let scheme: ColorScheme = themeManager.darkModeEnabled ? .dark : .light
+        let scheme: ColorScheme = themeManager.colorScheme != .light ? .dark : .light
         return Button {
             HomeGenrePreferences.setSelectedGenres(allSelected ? [] : availableGenres)
         } label: {
@@ -963,7 +964,7 @@ struct TVHomeGenrePickerView: View {
         // on a near-white capsule in dark mode). Re-inject the real scheme on
         // the label content AND the background fill — same mechanism as
         // `tvSettingsFocusable`. See CLAUDE.md trait caveat.
-        let scheme: ColorScheme = themeManager.darkModeEnabled ? .dark : .light
+        let scheme: ColorScheme = themeManager.colorScheme != .light ? .dark : .light
         Button {
             toggle(genre)
         } label: {

@@ -145,7 +145,8 @@ struct SettingsTVExplanation: View {
                 .foregroundStyle(CinemaColor.onSurfaceVariant)
                 .lineLimit(7)
                 .minimumScaleFactor(0.7)
-                .frame(maxWidth: 620, alignment: .leading)
+                // Three lines' room: the tile stays put from one row to the next.
+                .frame(maxWidth: 620, minHeight: CinemaScale.pt(80), alignment: .topLeading)
         }
         .frame(width: SettingsTVMetrics.explanationWidth, alignment: .leading)
         // Centred on the SCREEN and held there while the rows scroll.
@@ -167,8 +168,10 @@ struct SettingsTVRowSurface: ViewModifier {
     @Environment(\.motionEffectsEnabled) private var motionEffects
 
     func body(content: Content) -> some View {
-        let scheme: ColorScheme = themeManager.darkModeEnabled ? .dark : .light
-        let inverted: ColorScheme = themeManager.darkModeEnabled ? .light : .dark
+        // `colorScheme`, not `darkModeEnabled`: only the first is observed, and
+        // the rows kept the old theme until each took focus.
+        let scheme = themeManager.colorScheme ?? .dark
+        let inverted: ColorScheme = scheme == .dark ? .light : .dark
         let shape = RoundedRectangle(cornerRadius: SettingsTVMetrics.rowRadius)
         content
             // Injected in BOTH states: a focused button flips its label's
@@ -192,8 +195,10 @@ struct SettingsTVControlSurface: ViewModifier {
     @Environment(\.motionEffectsEnabled) private var motionEffects
 
     func body(content: Content) -> some View {
-        let scheme: ColorScheme = themeManager.darkModeEnabled ? .dark : .light
-        let inverted: ColorScheme = themeManager.darkModeEnabled ? .light : .dark
+        // `colorScheme`, not `darkModeEnabled`: only the first is observed, and
+        // the rows kept the old theme until each took focus.
+        let scheme = themeManager.colorScheme ?? .dark
+        let inverted: ColorScheme = scheme == .dark ? .light : .dark
         content
             .environment(\.colorScheme, isFocused ? inverted : scheme)
             .background {
@@ -321,6 +326,7 @@ struct SettingsTVChips<ID: Hashable>: View {
     }
 
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.isFocused) private var isFocused
     let options: [Option]
     let selected: ID
 
@@ -337,21 +343,42 @@ struct SettingsTVChips<ID: Hashable>: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 }
-                .foregroundStyle(isSelected ? themeManager.onAccent : CinemaColor.onSurfaceVariant)
+                .foregroundStyle(isSelected ? (isFocused ? CinemaColor.surface : themeManager.onAccent)
+                                 : CinemaColor.onSurfaceVariant)
                 .padding(.horizontal, CinemaSpacing.spacing3)
                 .padding(.vertical, 9)
                 .background {
-                    if isSelected { RoundedRectangle(cornerRadius: 12).fill(themeManager.accent) }
+                    // On the focused row the page's ink, like the row itself:
+                    // a pale accent vanished there.
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 12).fill(isFocused ? CinemaColor.onSurface : themeManager.accent)
+                    }
                 }
             }
         }
     }
 }
 
+/// The switch drawing of the frame. A season's accent follows the APP's mode
+/// (`ThemeManager.modeColor`), so on the inverted focused row « Givre » drew a
+/// frost track on a frost row: there it takes the row's own ink or its dark value.
+struct SettingsTVSwitch: View {
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.isFocused) private var isFocused
+    @Environment(\.seasonID) private var seasonID
+    let isOn: Bool
+
+    private var tint: Color {
+        guard isFocused, seasonID != nil else { return themeManager.accent }
+        return themeManager.colorScheme == .dark ? CinemaColor.onSurface : themeManager.accent(onDarkImage: true)
+    }
+
+    var body: some View { CinemaToggleIndicator(isOn: isOn, accent: tint) }
+}
+
 /// A switch: the whole row is the button. One VoiceOver element, its name, on /
 /// off and what it does.
 struct SettingsTVToggleRow: View {
-    @Environment(ThemeManager.self) private var themeManager
     @Environment(LocalizationManager.self) private var loc
     let icon: String
     let label: String
@@ -362,7 +389,7 @@ struct SettingsTVToggleRow: View {
     var body: some View {
         Button(action: onToggle) {
             SettingsTVRow(icon: icon, label: label, help: help) {
-                CinemaToggleIndicator(isOn: isOn, accent: themeManager.accent)
+                SettingsTVSwitch(isOn: isOn)
             }
         }
         .settingsTVRowButton()

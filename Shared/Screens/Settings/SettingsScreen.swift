@@ -107,7 +107,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     @MainActor func shortSubtitle(_ loc: LocalizationManager, themeManager: ThemeManager) -> String? {
         switch self {
         case .appearance:
-            loc.localized(themeManager.darkModeEnabled ? "settings.darkMode.short" : "settings.lightMode.short")
+            loc.localized(themeManager.colorScheme == .dark ? "settings.darkMode.short" : "settings.lightMode.short")
         default:
             nil
         }

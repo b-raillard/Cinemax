@@ -179,7 +179,7 @@ extension MenuSettingsScreen {
                         focusedItem = neighbour
                     }
                 } label: {
-                    CinemaToggleIndicator(isOn: entry.enabled, accent: themeManager.accent, animated: motionEffects)
+                    SettingsTVSwitch(isOn: entry.enabled)
                         .padding(.horizontal, CinemaSpacing.spacing3)
                         .frame(height: 56)
                         .modifier(SettingsTVControlSurface())

@@ -40,7 +40,7 @@ struct IOSAppearanceDetailView: View {
                 iOSSettingsRow {
                     SettingsRowAdaptiveLayout {
                         HStack(spacing: 0) {
-                            iOSRowIcon(systemName: themeManager.darkModeEnabled ? "moon.fill" : "sun.max.fill", color: themeManager.accent)
+                            iOSRowIcon(systemName: themeManager.colorScheme == .dark ? "moon.fill" : "sun.max.fill", color: themeManager.accent)
                             Text(loc.localized("settings.theme"))
                                 .font(CinemaFont.dynamicLabel(.large))
                                 .foregroundStyle(CinemaColor.onSurface)
@@ -51,7 +51,7 @@ struct IOSAppearanceDetailView: View {
                                 .init(value: true, label: loc.localized("settings.darkMode.short")),
                                 .init(value: false, label: loc.localized("settings.lightMode.short"))
                             ],
-                            selection: themeManager.darkModeEnabled
+                            selection: themeManager.colorScheme == .dark
                         ) { themeManager.darkModeEnabled = $0 }
                     }
                 }
