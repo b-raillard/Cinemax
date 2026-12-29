@@ -106,3 +106,45 @@ struct LibrarySearchRankerPersonTests {
         #expect(people.isEmpty)
     }
 }
+
+/// Titles of one score come out of a dictionary: without a total order the
+/// same search listed them differently each time (seen on « serie »).
+@Suite("LibrarySearchRanker — stable order")
+struct LibrarySearchRankerOrderTests {
+
+    private func title(_ id: String, _ name: String, year: Int? = nil) -> BaseItemDto {
+        var dto = BaseItemDto()
+        dto.id = id
+        dto.name = name
+        dto.productionYear = year
+        dto.type = .series
+        return dto
+    }
+
+    @Test("equal scores are ordered by name, year, id — whatever the order received")
+    func equalScoresAreStable() async throws {
+        let titles = (1...9).map { title("n\($0)", "Série \($0)") }
+            + [title("b", "Série 5", year: 2020), title("a", "Série 5", year: 2020)]
+        let expected = ["n1", "n2", "n3", "n4", "n5", "a", "b", "n6", "n7", "n8", "n9"]
+        for order in [titles, titles.reversed(), Array(titles[5...] + titles[..<5])] {
+            let mock = MockAPIClient()
+            mock.stubbedSearchResults = order
+            let result = await LibrarySearchRanker.rank(
+                query: "serie", userId: "u1", includeItemTypes: [.series], api: mock
+            )
+            #expect(result.items.map(\.id) == expected)
+        }
+    }
+
+    @Test("numbers in a name sort as numbers, and a better score still wins")
+    func numericOrderAfterScore() async throws {
+        let mock = MockAPIClient()
+        mock.stubbedSearchResults = [
+            title("10", "Film 10"), title("2b", "Film 02"), title("long", "Un film plus long"), title("exact", "Film"),
+        ]
+        let result = await LibrarySearchRanker.rank(
+            query: "film", userId: "u1", includeItemTypes: [.movie], api: mock
+        )
+        #expect(result.items.map(\.id) == ["exact", "2b", "10", "long"])
+    }
+}
