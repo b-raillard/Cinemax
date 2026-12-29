@@ -28,6 +28,8 @@ struct MainTabView: View {
     #if os(iOS)
     @Environment(ReviewPromptTracker.self) private var reviewPrompt
     #endif
+    /// An inbound link closed the launch « Qui regarde ? » (tvOS): the root ends it.
+    let onLaunchPickerClosed: () -> Void
     @State private var selectedTabID: String = "home"
     /// Deep-link item to present modally from the tab root when the user's
     /// custom menu has no Home tab to route through (see the deep-link
@@ -288,6 +290,13 @@ struct MainTabView: View {
                 if intent.wanted {
                     appState.pendingIntentPlaybackItemId = newValue
                     appState.pendingIntentPlaybackStartTicks = intent.ticks
+                }
+                // The launch « Qui regarde ? » went with the rest: ended as its
+                // Menu ends it, the profile kept. A search it was holding is
+                // older than this link.
+                if AppNavigation.arrivalGate.isHeld {
+                    appState.pendingIntentSearchQuery = nil
+                    onLaunchPickerClosed()
                 }
                 deepLinkFallback = DeepLinkFallback(itemId: newValue)
             }
