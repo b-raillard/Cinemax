@@ -128,6 +128,23 @@ struct HomeViewModelTests {
         #expect(vm.activeSessions.map(\.id) == ["s-lea"])
     }
 
+    @Test("Ratings that cannot be read keep the row too; without a cap a title with no id stays")
+    func liveRowAndTheAgeCap() async {
+        let (api, appState) = makeLiveRowFixture()
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        api.stubbedActiveSessions[0].nowPlayingItem?.id = nil
+        await vm.refreshLiveRow(using: appState)
+        #expect(vm.activeSessions.map(\.id) == ["s-lea"])
+
+        api.titlesPassingAgeCapHandler = { _ in throw URLError(.timedOut) }
+        await vm.refreshLiveRow(using: appState)
+        #expect(vm.activeSessions.map(\.id) == ["s-lea"])
+
+        api.titlesPassingAgeCapHandler = { _ in [] }
+        await vm.refreshLiveRow(using: appState)
+        #expect(vm.activeSessions.isEmpty)
+    }
+
     @Test("Before the account is known, « En direct » asks nothing and writes nothing")
     func liveRowUnknownAccountWritesNothing() async {
         let (api, appState) = makeLiveRowFixture()
@@ -1256,6 +1273,24 @@ struct HomeSnapshotTests {
         #expect(vm.resumeItems.isEmpty)
         #expect(vm.heroItem == nil)
         #expect(vm.loadFailure != nil, "an unreachable server shows the error, not yesterday's Home")
+    }
+
+    @Test("One rail that failed: the snapshot on disk stays, never replaced by a short one")
+    func partialFailureKeepsTheSavedSnapshot() async {
+        let store = makeStore()
+        let saved = HomeSnapshot(resumeItems: [makeSnapshotItem("old")], nextUpItems: [makeSnapshotItem("next-old")])
+        store.save(saved, serverId: "srv", userId: "user1", maxContentAge: 0)
+        let api = MockAPIClient()
+        api.stubbedResumeItems = [makeSnapshotItem("new")]
+        api.nextUpEpisodesShouldThrow = true
+        let vm = HomeViewModel(defaults: .isolatedForTesting(), snapshotStore: store)
+
+        await vm.load(using: makeAppState(api: api))
+
+        #expect(vm.resumeItems.map(\.id) == ["new"])
+        // Waits for any save already queued.
+        store.clear(serverId: "another")
+        #expect(store.load(serverId: "srv", userId: "user1", maxContentAge: 0) == saved)
     }
 
     @Test("No active server, no snapshot: the test-host path never touches the disk")

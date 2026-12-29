@@ -132,7 +132,23 @@ extension JellyfinAPIClient: PlaylistAPI {
         params.imageTypeLimit = 1
         do {
             let response = try await client.send(Paths.getPlaylistItems(playlistID: playlistId, parameters: params))
-            return await applyAgeCap(response.value.items ?? [], userId: userId)
+            return try await applyAgeCap(response.value.items ?? [], userId: userId)
+        } catch {
+            notifyIfUnauthorized(error)
+            throw error
+        }
+    }
+
+    /// Read at each move, never kept: another device may have just moved one.
+    public func getPlaylistEntryOrder(playlistId: String, userId: String) async throws -> [String]? {
+        guard getMaxContentAge() > 0 else { return nil }
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        var params = Paths.GetPlaylistItemsParameters(userID: userId)
+        params.enableUserData = false
+        params.enableImages = false
+        do {
+            let response = try await client.send(Paths.getPlaylistItems(playlistID: playlistId, parameters: params))
+            return (response.value.items ?? []).compactMap(\.playlistItemID)
         } catch {
             notifyIfUnauthorized(error)
             throw error
@@ -158,7 +174,7 @@ extension JellyfinAPIClient: PlaylistAPI {
         params.imageTypeLimit = 1
         do {
             let response = try await client.send(Paths.getPlaylistItems(playlistID: playlistId, parameters: params))
-            let items = Array(await applyAgeCap(response.value.items ?? [], userId: userId).prefix(limit))
+            let items = try await Array(applyAgeCap(response.value.items ?? [], userId: userId).prefix(limit))
             return PlaylistPreviewPage(items: items, totalCount: response.value.totalRecordCount ?? items.count)
         } catch {
             notifyIfUnauthorized(error)

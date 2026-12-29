@@ -443,6 +443,9 @@ struct MainTabView: View {
                 guard request == deepLinkRequest else { return }
                 appState.pendingIntentSearchQuery = query
                 searchStack &+= 1
+                // The new page starts at its top and says nothing of it: left
+                // set by the old one, the account avatar stayed hidden.
+                tvBack.searchPageIsScrolled = false
                 selectedTabID = MenuEntry.searchID
             }
         }

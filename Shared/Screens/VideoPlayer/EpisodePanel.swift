@@ -130,7 +130,8 @@ enum EpisodePanelPick {
 
 /// The seasons and episodes behind the panel. Nothing is asked before the
 /// first `open`: the film's own opening never pays for it. What it holds is
-/// shown at once at the next opening, refreshed behind (10 s client cache).
+/// shown at once at the next opening on the same episode, refreshed behind
+/// (10 s client cache); another episode on screen keeps the seasons alone.
 @MainActor
 final class EpisodePanelLoader {
     private let api: any LibraryAPI
@@ -157,8 +158,10 @@ final class EpisodePanelLoader {
         if target.seriesId != self.target?.seriesId {
             seasons = []
             seriesRefs = []
-            episodes = [:]
         }
+        // Another episode on screen: the one just left has moved, and its held
+        // card would open it where it stood before.
+        if target != self.target { episodes = [:] }
         self.target = target
         selectedSeasonId = target.seasonId ?? season(numbered: target.seasonNumber)
         loadSeason()

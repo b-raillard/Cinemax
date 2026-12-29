@@ -311,8 +311,9 @@ public protocol LibraryAPI: Sendable {
     func getUpcomingEpisodes(userId: String, limit: Int) async throws -> [BaseItemDto]
     /// `items` without what the age cap hides, an episode judged on its series'
     /// rating too — for a list that is not one of these queries (« En direct »:
-    /// what other people watch). The default hides nothing: test mocks have no cap.
-    func titlesPassingAgeCap(_ items: [BaseItemDto], userId: String) async -> [BaseItemDto]
+    /// what other people watch). Throws when a series' rating could not be read. The
+    /// default hides nothing: test mocks have no cap.
+    func titlesPassingAgeCap(_ items: [BaseItemDto], userId: String) async throws -> [BaseItemDto]
     /// Server-held trailers for an item. Same default-no-op reasoning.
     func getLocalTrailers(itemId: String, userId: String) async throws -> [BaseItemDto]
 
@@ -825,10 +826,16 @@ public protocol PlaylistAPI: Sendable {
     /// ids — an item can appear twice and each occurrence is addressed
     /// separately. Only `getPlaylistItems` populates them.
     func removeFromPlaylist(playlistId: String, entryIds: [String]) async throws
-    /// Moves an entry to `newIndex` (0-based). Entry id, as above.
+    /// Moves an entry to `newIndex` (0-based), its final place among ALL the
+    /// playlist's entries — those the age cap hides included, see
+    /// `getPlaylistEntryOrder`. Entry id, as above.
     func movePlaylistItem(playlistId: String, entryId: String, newIndex: Int) async throws
     /// A playlist's contents in playlist order, each carrying its entry id.
     func getPlaylistItems(playlistId: String, userId: String) async throws -> [BaseItemDto]
+    /// Every entry id in playlist order, those the age cap hides included: what
+    /// a move is counted in. `nil` without a cap — `getPlaylistItems` hides
+    /// nothing then, and nothing is asked.
+    func getPlaylistEntryOrder(playlistId: String, userId: String) async throws -> [String]?
     /// The first `limit` entries of a playlist and how many it holds in all —
     /// what a playlist card needs for its cover and its count, without reading
     /// the whole playlist.
@@ -861,6 +868,7 @@ public extension PlaylistAPI {
     func removeFromPlaylist(playlistId: String, entryIds: [String]) async throws {}
     func movePlaylistItem(playlistId: String, entryId: String, newIndex: Int) async throws {}
     func getPlaylistItems(playlistId: String, userId: String) async throws -> [BaseItemDto] { [] }
+    func getPlaylistEntryOrder(playlistId: String, userId: String) async throws -> [String]? { nil }
     func getPlaylistPreview(playlistId: String, userId: String, limit: Int) async throws -> PlaylistPreviewPage {
         PlaylistPreviewPage(items: [], totalCount: 0)
     }
@@ -999,7 +1007,7 @@ public extension LibraryAPI {
     }
     func getUpcomingEpisodes(userId: String, limit: Int) async throws -> [BaseItemDto] { [] }
     func getLocalTrailers(itemId: String, userId: String) async throws -> [BaseItemDto] { [] }
-    func titlesPassingAgeCap(_ items: [BaseItemDto], userId: String) async -> [BaseItemDto] { items }
+    func titlesPassingAgeCap(_ items: [BaseItemDto], userId: String) async throws -> [BaseItemDto] { items }
 
     func getNextUpEpisodes(userId: String, limit: Int = 20) async throws -> [BaseItemDto] {
         try await getNextUpEpisodes(userId: userId, limit: limit)

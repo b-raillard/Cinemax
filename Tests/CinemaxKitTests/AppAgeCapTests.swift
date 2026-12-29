@@ -57,17 +57,32 @@ struct AppAgeCapTests {
         #expect(try await server.client(cap: 12).getResumeItems(userId: "u", limit: 1).compactMap(\.id) == ["k1"])
     }
 
-    @Test("A series the server does not answer for hides its episodes; the next read asks again")
+    @Test("A lookup that fails fails the list, never returned without its episodes; the next read asks again")
     func failsClosed() async throws {
         let server = try await StubServer(series: ["kids": "TV-Y"])
         server.lists["/UserItems/Resume"] = [.episode("k1", of: "kids"), .init(id: "film")]
         let api = server.client(cap: 12)
 
         server.answersRatings = false
-        #expect(try await api.getResumeItems(userId: "u", limit: 20).compactMap(\.id) == ["film"])
+        server.lists["/Shows/NextUp"] = [.episode("k1", of: "kids")]
+        await #expect(throws: (any Error).self) { try await api.getResumeItems(userId: "u", limit: 20) }
+        await #expect(throws: (any Error).self) { try await api.getNextUpEpisodes(userId: "u", limit: 20) }
         server.answersRatings = true
         #expect(try await api.getResumeItems(userId: "u", limit: 20).compactMap(\.id) == ["k1", "film"])
         #expect(server.count(of: "/UserItems/Resume") == 1, "the list itself was cached: only the ratings are asked again")
+    }
+
+    @Test("A series the server does not know hides its episodes, and is not asked for again")
+    func absentSeries() async throws {
+        let server = try await StubServer(series: ["kids": "TV-Y"], unknown: ["gone"])
+        let items = [
+            BaseItemDto(id: "g1", seriesID: "gone", type: .episode), BaseItemDto(id: "k1", seriesID: "kids", type: .episode)
+        ]
+        let api = server.client(cap: 12)
+        for _ in 0..<3 {
+            #expect(try await api.titlesPassingAgeCap(items, userId: "u").compactMap(\.id) == ["k1"])
+        }
+        #expect(server.ratingRequests == [["gone", "kids"]])
     }
 
     // MARK: - « À suivre »
@@ -119,6 +134,15 @@ struct AppAgeCapTests {
         #expect(server.ratingRequests.count == 1, "three lists, one lookup")
     }
 
+    @Test("The order of a playlist holds the entries the cap hides, and costs nothing without a cap")
+    func playlistEntryOrder() async throws {
+        let server = try await StubServer(series: ["adult": "18"])
+        server.lists["/Playlists/p/Items"] = [.episode("a1", of: "adult"), .init(id: "film")]
+        #expect(try await server.client(cap: 12).getPlaylistEntryOrder(playlistId: "p", userId: "u") == ["entry-a1", "entry-film"])
+        #expect(try await server.client(cap: 0).getPlaylistEntryOrder(playlistId: "p", userId: "u") == nil)
+        #expect(server.count(of: "/Playlists/p/Items") == 1)
+    }
+
     @Test("What other people watch obeys the cap")
     func peopleWatching() async throws {
         let server = try await StubServer(series: ["adult": "18", "kids": "TV-Y"])
@@ -126,8 +150,8 @@ struct AppAgeCapTests {
             BaseItemDto(id: "a1", seriesID: "adult", type: .episode), BaseItemDto(id: "k1", seriesID: "kids", type: .episode),
             BaseItemDto(id: "adultFilm", officialRating: "R", type: .movie)
         ]
-        #expect(await server.client(cap: 12).titlesPassingAgeCap(watched, userId: "u").compactMap(\.id) == ["k1"])
-        #expect(await server.client(cap: 0).titlesPassingAgeCap(watched, userId: "u").count == 3)
+        #expect(try await server.client(cap: 12).titlesPassingAgeCap(watched, userId: "u").compactMap(\.id) == ["k1"])
+        #expect(try await server.client(cap: 0).titlesPassingAgeCap(watched, userId: "u").count == 3)
     }
 
     @Test("A series already in the answer is not asked for")
@@ -136,7 +160,7 @@ struct AppAgeCapTests {
         let items = [
             BaseItemDto(id: "adult", officialRating: "18", type: .series), BaseItemDto(id: "a1", seriesID: "adult", type: .episode)
         ]
-        #expect(await server.client(cap: 12).titlesPassingAgeCap(items, userId: "u").isEmpty)
+        #expect(try await server.client(cap: 12).titlesPassingAgeCap(items, userId: "u").isEmpty)
         #expect(server.ratingRequests.isEmpty)
     }
 
@@ -170,7 +194,10 @@ private final class StubServer: @unchecked Sendable {
         }
 
         func json(playedAt: String? = nil) -> [String: Any] {
-            var fields: [String: Any] = ["Id": id, "Name": id, "Type": seriesId == nil ? "Movie" : "Episode", "ParentIndexNumber": 1]
+            var fields: [String: Any] = [
+                "Id": id, "Name": id, "Type": seriesId == nil ? "Movie" : "Episode", "ParentIndexNumber": 1,
+                "PlaylistItemId": "entry-\(id)"
+            ]
             fields["SeriesId"] = seriesId
             fields["OfficialRating"] = rating
             if let playedAt { fields["UserData"] = ["Key": id, "ItemId": id, "Played": true, "LastPlayedDate": playedAt] }
@@ -186,6 +213,7 @@ private final class StubServer: @unchecked Sendable {
     }
 
     private let series: [String: String?]
+    private let unknown: Set<String>
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
     private let listener: NWListener
     private let queue = DispatchQueue(label: "stub-jellyfin")
@@ -203,9 +231,11 @@ private final class StubServer: @unchecked Sendable {
         set { state.withLockUnchecked { $0.answersRatings = newValue } }
     }
 
-    /// `series`: the rating of each one the server knows.
-    init(series: [String: String?]) async throws {
+    /// `series`: the rating of each one the server knows; `unknown`: those it
+    /// leaves out of its answer.
+    init(series: [String: String?], unknown: Set<String> = []) async throws {
         self.series = series
+        self.unknown = unknown
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -241,10 +271,12 @@ private final class StubServer: @unchecked Sendable {
             .compactMap(\.value).flatMap { $0.split(separator: ",").map(String.init) }
     }
 
+    private func isSeries(_ id: String) -> Bool { series.keys.contains(id) || unknown.contains(id) }
+
     /// The ids of each lookup of series.
     var ratingRequests: [[String]] {
         requests.filter { $0.path == "/Items" }.map { Self.query($0, "ids").sorted() }
-            .filter { !$0.isEmpty && $0.allSatisfy { series.keys.contains($0) } }
+            .filter { !$0.isEmpty && $0.allSatisfy(isSeries) }
     }
 
     func count(of path: String) -> Int { requests.count { $0.path == path } }
@@ -273,9 +305,9 @@ private final class StubServer: @unchecked Sendable {
         var items: [[String: Any]]
         let ids = Self.query(request, "ids")
         if request.path == "/Items", !ids.isEmpty {
-            if ids.allSatisfy({ series.keys.contains($0) }) {
+            if ids.allSatisfy(isSeries) {
                 guard state.answersRatings else { return nil }
-                items = ids.map { id -> [String: Any] in
+                items = ids.filter(series.keys.contains).map { id -> [String: Any] in
                     var fields: [String: Any] = ["Id": id, "Name": id, "Type": "Series"]
                     fields["OfficialRating"] = series[id] ?? nil
                     return fields

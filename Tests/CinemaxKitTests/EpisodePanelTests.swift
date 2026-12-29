@@ -209,6 +209,27 @@ struct EpisodePanelTests {
         #expect(loader.phase == .list)
     }
 
+    /// The episode left has moved since: its old card would open it where it
+    /// stood before.
+    @Test func anotherEpisodeOnScreenForgetsTheHeldCards() async throws {
+        let api = api()
+        let loader = EpisodePanelLoader(api: api, userId: "u")
+        loader.open(try target("e1"))
+        await loader.seasonTask?.value
+        await loader.seriesTask?.value
+        // The same episode: what is held shows at once.
+        loader.open(try target("e1"))
+        #expect(loader.phase == .list)
+
+        api.getEpisodesHandler = { _ in [self.episode("e1", minutes: 20, resumeAt: 5), self.episode("e2", number: 2)] }
+        loader.open(try target("e2"))
+        #expect(loader.phase == .loading)
+        #expect(loader.rows(playhead: nil).isEmpty)
+        #expect(loader.seasons.count == 2, "the seasons do not move")
+        await loader.seasonTask?.value
+        #expect(loader.rows(playhead: nil).first?.resumeSeconds == 300)
+    }
+
     @Test func aSeasonWithNothingToPlayIsEmpty() async throws {
         let api = api()
         api.getEpisodesHandler = { _ in [self.episode("x", location: .virtual)] }
