@@ -125,6 +125,8 @@ struct MediaDetailScreen: View {
     /// « Lecture »: where the fiche opens (`defaultFocus` on the whole column).
     @FocusState private var lectureFocused: Bool
     private var lectureFocusBinding: FocusState<Bool>.Binding? { $lectureFocused }
+    /// The focus is anywhere in the action row.
+    @FocusState private var actionsFocused: Bool
     /// « Masquer » of the missing episodes: « Afficher » hands it the focus
     /// once the block is back (`refocusHideOnShow`), else the vanished line
     /// left the fiche jumping up to « Lecture » (recette 2026-11-12).
@@ -515,15 +517,16 @@ struct MediaDetailScreen: View {
             }
             .scrollClipDisabled()
             // Back up from a lower row, the engine scrolls just enough to show
-            // the button: the title stayed off screen. Only for an Up: a focus
+            // the button: the title stayed off screen. The whole row counts: an
+            // empty collection has no « Lecture ». Only for an Up: a focus
             // that merely passes by « Lecture » (« Masquer » removing itself
             // before « Afficher » takes over) must not take the page away.
             .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { note in
                 let context = note.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey] as? UIFocusUpdateContext
                 guard context?.focusHeading == .up else { return }
-                // Next turn: `lectureFocused` has not settled for this update yet.
+                // Next turn: `actionsFocused` has not settled for this update yet.
                 Task { @MainActor in
-                    guard lectureFocused else { return }
+                    guard actionsFocused else { return }
                     withAnimation(CinemaMotion.gated(.smooth(duration: 0.35), enabled: motionEnabled)) {
                         proxy.scrollTo(Self.tvStageID, anchor: .top)
                     }
@@ -573,6 +576,7 @@ struct MediaDetailScreen: View {
             tvTagLine(item)
         } actions: {
             actionButtons(item)
+                .focused($actionsFocused)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .defaultFocus($lectureFocused, true, priority: .userInitiated)
                 .focusSection()
