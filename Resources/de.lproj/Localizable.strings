@@ -2292,3 +2292,7 @@
 "subtitles.search.failed" = "Untertitel nicht hinzugefügt";
 "subtitles.search.failed.message" = "Die Datei ist nicht auf dem Server angekommen. Der Untertiteldienst hat sie vielleicht abgelehnt oder sein Tageslimit erreicht. Versuch ein anderes Ergebnis oder versuch es später.";
 "subtitles.search.forbidden" = "Dieses Konto darf auf diesem Server keine Untertitel verwalten.";
+
+/* The season question's buttons: its title already says « la saison ». */
+"detail.season.confirmWatched" = "Als gesehen markieren";
+"detail.season.confirmUnwatched" = "Als ungesehen markieren";

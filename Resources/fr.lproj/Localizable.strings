@@ -2294,3 +2294,7 @@
 "subtitles.search.failed" = "Sous-titres non ajoutés";
 "subtitles.search.failed.message" = "Le fichier n'est pas arrivé sur le serveur. Le service de sous-titres a pu le refuser, ou atteindre sa limite du jour. Essayez un autre résultat, ou plus tard.";
 "subtitles.search.forbidden" = "Ce compte n'a pas le droit de gérer les sous-titres sur ce serveur.";
+
+/* The season question's buttons: its title already says « la saison ». */
+"detail.season.confirmWatched" = "Marquer comme vue";
+"detail.season.confirmUnwatched" = "Marquer comme non vue";

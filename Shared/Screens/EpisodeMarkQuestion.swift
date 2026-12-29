@@ -35,10 +35,10 @@ struct EpisodeMarkQuestionHost: ViewModifier {
             switch question {
             case .season(let id, let choices):
                 if choices != .unwatched {
-                    Button(loc.localized("detail.season.markWatched")) { onAnswer(.season(id: id, played: true)) }
+                    Button(loc.localized("detail.season.confirmWatched")) { onAnswer(.season(id: id, played: true)) }
                 }
                 if choices != .watched {
-                    Button(loc.localized("detail.season.markUnwatched")) { onAnswer(.season(id: id, played: false)) }
+                    Button(loc.localized("detail.season.confirmUnwatched")) { onAnswer(.season(id: id, played: false)) }
                 }
             case .upTo(let plan):
                 Button(loc.localized("detail.markUpTo.confirm")) { onAnswer(.upTo(plan)) }

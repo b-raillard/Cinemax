@@ -2292,3 +2292,7 @@
 "subtitles.search.failed" = "Subtitles not added";
 "subtitles.search.failed.message" = "The file did not reach the server. The subtitle service may have refused it, or reached its daily limit. Try another result, or try later.";
 "subtitles.search.forbidden" = "This account is not allowed to manage subtitles on this server.";
+
+/* The season question's buttons: its title already says « la saison ». */
+"detail.season.confirmWatched" = "Mark as watched";
+"detail.season.confirmUnwatched" = "Mark as unwatched";
