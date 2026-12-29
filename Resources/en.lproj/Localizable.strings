@@ -2136,3 +2136,6 @@
 "playlist.picker.empty" = "No matching title";
 "playlist.picker.more" = "Use the search to find other titles.";
 "playlist.picker.a11y.number" = "Number %d";
+
+// Apple TV: the fiche's episodes row
+"detail.episodes" = "Episodes";

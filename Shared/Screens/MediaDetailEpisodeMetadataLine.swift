@@ -6,14 +6,16 @@ import JellyfinAPI
 
 /// Small secondary-text line under an episode title combining "X min remaining"
 /// (or runtime) with the air date. Renders nothing when no field is available.
-/// Shared by the iOS episode card and the tvOS episode row so both surfaces
-/// have identical secondary metadata copy.
+/// iOS draws it under its episode card; the tvOS card prints `summary(of:)`, so
+/// both surfaces carry the same copy.
 struct MediaDetailEpisodeMetadataLine: View {
     let episode: BaseItemDto
     @Environment(LocalizationManager.self) private var loc
     @AppStorage(SettingsKey.detailShowQualityBadges) private var showQualityBadges: Bool = SettingsKey.Default.detailShowQualityBadges
 
-    var body: some View {
+    /// « 6 min restantes • 8 mai 2011 », or the runtime when it is not in progress.
+    @MainActor
+    static func summary(of episode: BaseItemDto, loc: LocalizationManager) -> String? {
         let runtimeText: String? = {
             // Prefer "X remaining" while in-progress (a rewatch included — see
             // `CardPlayTargetResolver.isResumable`), otherwise total runtime.
@@ -35,8 +37,12 @@ struct MediaDetailEpisodeMetadataLine: View {
         }
 
         let parts: [String] = [runtimeText, dateText].compactMap { $0 }
-        if !parts.isEmpty {
-            Text(parts.joined(separator: " • "))
+        return parts.isEmpty ? nil : parts.joined(separator: " • ")
+    }
+
+    var body: some View {
+        if let summary = Self.summary(of: episode, loc: loc) {
+            Text(summary)
                 .font(CinemaFont.label(.medium))
                 .foregroundStyle(CinemaColor.onSurfaceVariant)
                 .rollingNumber(episode.userData?.playbackPositionTicks)

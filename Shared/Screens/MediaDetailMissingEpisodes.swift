@@ -141,62 +141,6 @@ struct MediaDetailMissingEpisodeCard: View {
 }
 #endif
 
-#if os(tvOS)
-/// A missing episode in the Apple TV list, the height of the owned rows.
-/// FOCUSABLE even with nothing to do: seven unfocusable rows in a row left the
-/// focus engine no way back up from « Titres similaires » to the episodes
-/// (measured on the tvOS simulator 2026-11-11, an account without the report
-/// right). Selecting it opens the report when the account may report.
-struct MediaDetailMissingEpisodeRow: View {
-    let episode: SeerrMissingEpisode
-    let stillURL: URL?
-    let episodeThumbnailWidth: CGFloat
-    let episodeTitleFontSize: CGFloat
-    let onReport: (() -> Void)?
-
-    @Environment(ThemeManager.self) private var themeManager
-    @Environment(LocalizationManager.self) private var loc
-
-    var body: some View {
-        Button { onReport?() } label: { content }
-            .buttonStyle(TVEpisodeZoneButtonStyle(accent: themeManager.accent))
-            .accessibilityLabel(loc.localized(
-                "seerr.missing.a11y", MediaDetailMissingEpisodesBlock.title(episode), subtitle))
-    }
-
-    private var content: some View {
-        HStack(spacing: 12) {
-            MissingEpisodeLook.still(stillURL)
-                .frame(width: episodeThumbnailWidth, height: episodeThumbnailWidth * 9 / 16)
-                .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.medium))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(loc.localized("detail.episode", episode.episodeNumber))
-                    .font(CinemaFont.label(.medium))
-                    .foregroundStyle(CinemaColor.onSurfaceMuted)
-                Text(episode.name)
-                    .font(.system(size: episodeTitleFontSize, weight: .semibold))
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
-                    .lineLimit(2)
-                Text(subtitle)
-                    .font(CinemaFont.label(.medium))
-                    .foregroundStyle(CinemaColor.onSurfaceMuted)
-            }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay { MissingEpisodeLook.outline(cornerRadius: CinemaRadius.large) }
-    }
-
-    /// « Pas sur le serveur • 8 mai 2011 ».
-    private var subtitle: String {
-        let missing = loc.localized("seerr.episodes.missing.row")
-        guard let date = MissingEpisodeLook.airDate(episode.airDate, locale: loc.locale) else { return missing }
-        return missing + " • " + date
-    }
-}
-#endif
-
 /// In place of the missing episodes once the user hid them for this series
 /// (owner 2026-11-11, option A): one quiet line, « Afficher » brings them back.
 struct MediaDetailHiddenMissingEpisodesLine: View {

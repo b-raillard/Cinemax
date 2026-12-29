@@ -2138,3 +2138,6 @@
 "playlist.picker.empty" = "Aucun titre ne correspond";
 "playlist.picker.more" = "Utilise la recherche pour trouver d'autres titres.";
 "playlist.picker.a11y.number" = "Numéro %d";
+
+// Apple TV: the fiche's episodes row
+"detail.episodes" = "Épisodes";
