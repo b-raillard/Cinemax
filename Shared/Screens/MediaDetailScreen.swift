@@ -182,6 +182,8 @@ struct MediaDetailScreen: View {
     /// closing, a failed negotiation. A channel fiche opened WITHOUT such a
     /// request (Home « En direct ») never sets it and renders as it always did.
     @State private var channelPlaybackPending = false
+    /// Brings the error page back by itself — see `ServerErrorView`.
+    @State private var reconnector = ServerReconnector()
     /// Card → fiche zoom (iOS) for the carousels below, one surface per
     /// section since a title can sit in two of them — see `CardZoom`.
     @Namespace private var zoomNamespace
@@ -211,8 +213,8 @@ struct MediaDetailScreen: View {
 
             if viewModel.isLoading {
                 loadingView
-            } else if let error = viewModel.errorMessage {
-                errorView(error)
+            } else if let failure = viewModel.loadFailure {
+                errorView(failure)
             } else if viewModel.isAgeRestricted {
                 ageRestrictedView
             } else if channelPlaybackPending {
@@ -2598,9 +2600,10 @@ struct MediaDetailScreen: View {
 
     // MARK: - Error
 
-    private func errorView(_ message: String) -> some View {
-        ErrorStateView(message: message, retryTitle: loc.localized("action.retry")) {
-            Task { await viewModel.load(using: appState, loc: loc, cardActions: cardActions) }
+    private func errorView(_ failure: any Error) -> some View {
+        ServerErrorView(failure: failure, reconnector: reconnector) {
+            await viewModel.load(using: appState, loc: loc, cardActions: cardActions)
+            return viewModel.loadFailure == nil
         }
     }
 

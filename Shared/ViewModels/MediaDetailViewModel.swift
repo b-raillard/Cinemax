@@ -92,6 +92,9 @@ final class MediaDetailViewModel {
     var nextUpNavigationMap: [String: (previous: EpisodeRef?, next: EpisodeRef?, navigator: EpisodeNavigator?)] = [:]
     var isLoading = true
     var errorMessage: String?
+    /// The error behind `errorMessage`: the error page tries again by itself
+    /// when the server was not there (`ServerErrorView`).
+    private(set) var loadFailure: (any Error)?
 
     // The resolved type after loading (episode/season → series)
     var resolvedType: BaseItemKind = .movie
@@ -520,6 +523,7 @@ final class MediaDetailViewModel {
         // body still took the `errorMessage` branch (and `hasLoaded` stayed
         // false, so every reappearance re-loaded behind it).
         errorMessage = nil
+        loadFailure = nil
         // The missing seasons belong to the pass that loads them: a reload
         // (Retry, an identify's tier-1) never shows the previous answer. The
         // body is the spinner meanwhile, so nothing visibly empties.
@@ -589,6 +593,7 @@ final class MediaDetailViewModel {
             guard loadGeneration == generation else { return }
             logger.error("MediaDetail load failed: \(error.localizedDescription, privacy: .public)")
             errorMessage = loc.userFacingMessage(for: error)
+            loadFailure = error
         }
 
         guard loadGeneration == generation else { return }

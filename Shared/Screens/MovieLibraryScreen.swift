@@ -50,6 +50,8 @@ struct MediaLibraryScreen: View {
     /// on next appear — there, not here, so the « Bibliothèque » hub can note
     /// one on a rubrique that is not even mounted.
     @State private var isVisible = false
+    /// Brings the error page back by itself — see `ServerErrorView`.
+    @State private var reconnector = ServerReconnector()
     /// Card → fiche zoom (iOS). Owned here, handed to the cards through
     /// `cardZoomScope` with one surface per row — a film filed under two
     /// genres is two cards on this screen, see `CardZoom`.
@@ -155,8 +157,8 @@ struct MediaLibraryScreen: View {
             if skeleton {
                 loadingView
                     .transition(.opacity)
-            } else if let error = viewModel.errorMessage {
-                errorView(error)
+            } else if let failure = viewModel.loadFailure {
+                errorView(failure)
             } else {
                 mainContent
                     .environment(\.contentRevealClock, revealClock)
@@ -1054,12 +1056,13 @@ struct MediaLibraryScreen: View {
         #endif
     }
 
-    private func errorView(_ message: String) -> some View {
-        ErrorStateView(message: message, retryTitle: loc.localized("action.retry")) {
+    private func errorView(_ failure: any Error) -> some View {
+        ServerErrorView(failure: failure, reconnector: reconnector) {
             // `reload` (not `loadInitial`) — `loadInitial` latches `hasLoaded`
             // on success and is a no-op once attempted, so Retry must go through
             // the reload path that always re-fetches.
-            Task { await viewModel.reload(using: appState, loc: loc) }
+            await viewModel.reload(using: appState, loc: loc)
+            return viewModel.loadFailure == nil
         }
     }
 

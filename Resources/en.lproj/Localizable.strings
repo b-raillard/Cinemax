@@ -2233,3 +2233,7 @@
 "settings.help.about" = "The version, this device and the licenses.";
 "settings.help.licenses" = "The open source software JellyGlass uses.";
 "settings.help.debugTool" = "A test tool, not in the App Store version.";
+
+/* Automatic reconnection */
+"error.serverStopped" = "The server is stopped or still starting.";
+"error.keepsTrying" = "JellyGlass keeps trying. The page will come back by itself.";

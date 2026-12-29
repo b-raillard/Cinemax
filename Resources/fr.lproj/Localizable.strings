@@ -2235,3 +2235,7 @@
 "settings.help.about" = "La version, cet appareil et les licences.";
 "settings.help.licenses" = "Les logiciels libres utilisés par JellyGlass.";
 "settings.help.debugTool" = "Outil de test, absent de la version App Store.";
+
+/* Reconnexion automatique */
+"error.serverStopped" = "Le serveur est arrêté ou en cours de démarrage.";
+"error.keepsTrying" = "JellyGlass continue d'essayer. La page reviendra toute seule.";

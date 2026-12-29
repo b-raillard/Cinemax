@@ -89,6 +89,8 @@ struct HomeScreen: View {
     /// `onDisappear` doesn't fire in some container, `isVisible` stays true and
     /// behavior falls back to today's immediate reload.
     @State private var isVisible = false
+    /// Brings the error page back by itself — see `ServerErrorView`.
+    @State private var reconnector = ServerReconnector()
     /// Non-nil while a join round-trip is in flight, so a second press on the
     /// same card can't open two sessions.
     @State private var joiningGroupId: String?
@@ -605,14 +607,9 @@ struct HomeScreen: View {
 
     private func homeErrorState(_ failure: any Error) -> some View {
         ScrollView {
-            ErrorStateView(
-                message: loc.userFacingMessage(for: failure),
-                retryTitle: loc.localized("action.retry"),
-                // The cloud claims a cause; draw it only when the message
-                // itself says the server could not be reached.
-                illustration: loc.userFacingMessage(for: failure) == loc.localized("error.network") ? .offline : nil
-            ) {
-                Task { await viewModel.reload(using: appState) }
+            ServerErrorView(failure: failure, reconnector: reconnector) {
+                await viewModel.reload(using: appState)
+                return viewModel.loadFailure == nil
             }
             .padding(.top, CinemaSpacing.spacing20)
         }
