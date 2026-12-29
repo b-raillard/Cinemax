@@ -11,6 +11,7 @@ struct SubtitleSearchSheet: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(LocalizationManager.self) private var loc
     @Environment(ToastCenter.self) private var toast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var model: SubtitleSearchModel
     #if os(tvOS)
@@ -120,16 +121,26 @@ struct SubtitleSearchSheet: View {
 
     // MARK: - Language and search
 
+    /// Side by side, or one under the other at the accessibility text sizes,
+    /// where a sliver of width would break the words.
+    private var rowLayout: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: CinemaSpacing.spacing3))
+            : AnyLayout(HStackLayout(spacing: CinemaSpacing.spacing3))
+    }
+
     private var languageRow: some View {
-        HStack(spacing: CinemaSpacing.spacing3) {
+        rowLayout {
             Text(loc.localized("subtitles.search.language"))
                 .foregroundStyle(CinemaColor.onSurface)
-            Spacer(minLength: CinemaSpacing.spacing2)
-            Text(model.language?.name ?? "")
-                .foregroundStyle(CinemaColor.onSurfaceVariant)
-            Image(systemName: "chevron.up.chevron.down")
-                .foregroundStyle(themeManager.accent)
-                .accessibilityHidden(true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: CinemaSpacing.spacing3) {
+                Text(model.language?.name ?? "")
+                    .foregroundStyle(CinemaColor.onSurfaceVariant)
+                Image(systemName: "chevron.up.chevron.down")
+                    .foregroundStyle(themeManager.accent)
+                    .accessibilityHidden(true)
+            }
         }
         .font(CinemaFont.dynamicLabel(.large))
         .padding(.horizontal, CinemaSpacing.spacing4)
@@ -246,12 +257,12 @@ struct SubtitleSearchSheet: View {
     private func resultLabel(_ result: RemoteSubtitleInfo) -> some View {
         let name = result.name ?? ""
         let phase = downloads.phases[target.id].flatMap { $0.subtitleId == result.id ? $0 : nil }
-        return HStack(spacing: CinemaSpacing.spacing3) {
+        return rowLayout {
             VStack(alignment: .leading, spacing: 4) {
                 Text(name.isEmpty ? loc.localized("subtitles.search.untitled") : name)
                     .font(CinemaFont.dynamicBody)
                     .foregroundStyle(CinemaColor.onSurface)
-                    .lineLimit(3)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
                 if result.isHashMatch == true {
                     Label(loc.localized("subtitles.search.exact"), systemImage: "checkmark.seal.fill")
                         .foregroundStyle(themeManager.accent)
@@ -263,7 +274,7 @@ struct SubtitleSearchSheet: View {
             }
             .font(CinemaFont.dynamicLabel(.medium))
             .multilineTextAlignment(.leading)
-            Spacer(minLength: CinemaSpacing.spacing2)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if case .working = phase {
                 ProgressView().tint(themeManager.accent)
             } else {
