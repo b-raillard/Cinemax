@@ -65,8 +65,17 @@ enum MediaDetailPadLayout {
 enum MediaDetailPadLogo {
     struct Key: Hashable, Sendable {
         let logoURL: URL?
-        let backdropURL: URL?
+        /// The picture, not the size asked for: that follows the screen's width
+        /// (`ImageURLBuilder.backdropPixelWidth`), and turning the iPad would
+        /// judge the logo again.
+        let backdropPath: String?
         let isLight: Bool
+
+        init(logoURL: URL?, backdropURL: URL?, isLight: Bool) {
+            self.logoURL = logoURL
+            backdropPath = backdropURL?.path
+            self.isLight = isLight
+        }
     }
 
     /// The part of the source image a logo of that width covers. The image fills
@@ -229,7 +238,7 @@ struct MediaDetailPadStage<Content: View>: View {
                 } ?? true
             }
         }
-        guard let backdropURL = key.backdropURL, let width = measure?.width else { return settle(nil) }
+        guard let backdropURL, let width = measure?.width else { return settle(nil) }
         let patience = Task {
             try? await Task.sleep(for: .seconds(2))
             if !Task.isCancelled { settle(nil) }

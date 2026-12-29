@@ -138,6 +138,9 @@ struct AdminItemMenu: View {
                 confirmLabel: loc.localized("admin.metadata.delete.confirm"),
                 onConfirm: { await deleteItem() }
             )
+            // The menu can stand on a picture, in the dark look whatever the
+            // app's (the iPad's fiche), and its sheet inherited that.
+            .environment(\.colorScheme, themeManager.colorScheme ?? .dark)
         }
     }
 

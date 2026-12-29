@@ -215,6 +215,18 @@ struct MediaDetailPadStageTests {
         #expect(MediaDetailPadLogo.sampleRect(imageSize: image, box: .zero, width: 400) == nil)
     }
 
+    @Test("turning the iPad asks for the picture at another size: same verdict")
+    func logoVerdictSurvivesRotation() {
+        func key(_ item: String, width: Int, isLight: Bool = false) -> MediaDetailPadLogo.Key {
+            .init(logoURL: URL(string: "http://host/Items/\(item)/Images/Logo"),
+                  backdropURL: URL(string: "http://host/Items/\(item)/Images/Backdrop?maxWidth=\(width)"),
+                  isLight: isLight)
+        }
+        #expect(key("a", width: 1668) == key("a", width: 1920))
+        #expect(key("a", width: 1920) != key("b", width: 1920))
+        #expect(key("a", width: 1920) != key("a", width: 1920, isLight: true))
+    }
+
     @Test("a logo stays where it reads, else the title is written")
     func logoLegibility() {
         func keeps(_ luminance: Double, under: Double?, onDark: Bool = true) -> Bool {
