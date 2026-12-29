@@ -166,9 +166,9 @@ public final class JellyfinAPIClient: Sendable {
     internal static let userDataCachePrefixes: [String] = ["episodes-", "seasons-", "nextup-"]
 
     /// Everything `invalidateUserDataCaches()` drops: the series caches above,
-    /// plus the two a mutator sweeps by name — the resume list, and every
-    /// item's short-TTL `getItem` entry (the mutator knows which item moved, a
-    /// return to the app does not).
+    /// plus the resume list and every item's short-TTL `getItem` entry — for a
+    /// return to the app, and for a watched mark: one on a season or an episode
+    /// moves its SERIES too, whose entry the mutator cannot name.
     internal static let allUserDataCachePrefixes: [String] = userDataCachePrefixes + ["resume-", "item-"]
 
     public init() {}

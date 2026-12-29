@@ -887,31 +887,14 @@ extension JellyfinAPIClient {
     public func markItemUnplayed(itemId: String, userId: String) async throws {
         guard let client = getClient() else { throw JellyfinError.notConnected }
         _ = try await client.send(Paths.markUnplayedItem(itemID: itemId, userID: userId))
-        // Only the resume list depends on play state — leave genres / latest /
-        // serverInfo caches intact so the next navigation doesn't refetch them.
-        // Also drop this item's short-TTL getItem entry so the detail screen
-        // reflects the new play state immediately rather than after 10s, and every
-        // userData-bearing series cache (a series-level toggle cascades to every
-        // episode's watched mark, and clearing one moves the series' next-up
-        // pointer; the mutator only knows the item id, so drop the lot).
-        cache.invalidate(prefix: "resume-")
-        cache.invalidate(prefix: "item-\(itemId)-")
-        for prefix in Self.userDataCachePrefixes { cache.invalidate(prefix: prefix) }
+        invalidateUserDataCaches()
     }
 
     public func markItemPlayed(itemId: String, userId: String, datePlayed: Date?) async throws {
         do {
             guard let client = getClient() else { throw JellyfinError.notConnected }
             _ = try await client.send(Paths.markPlayedItem(itemID: itemId, userID: userId, datePlayed: datePlayed))
-            // Marking watched pulls the item out of Continue Watching — drop the
-            // resume list so the row catches up, plus this item's short-TTL
-            // getItem entry and every userData-bearing series cache (a
-            // series-level toggle cascades to every episode's watched mark, and
-            // marking one played advances the series' next-up pointer). Other
-            // caches stay intact.
-            cache.invalidate(prefix: "resume-")
-            cache.invalidate(prefix: "item-\(itemId)-")
-            for prefix in Self.userDataCachePrefixes { cache.invalidate(prefix: prefix) }
+            invalidateUserDataCaches()
         } catch {
             notifyIfUnauthorized(error)
             throw error

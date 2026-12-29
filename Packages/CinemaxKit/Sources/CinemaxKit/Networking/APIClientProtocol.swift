@@ -364,7 +364,7 @@ public protocol LibraryAPI: Sendable {
 
     /// Drops every cached answer that carries userData (watched marks, resume
     /// positions, next up). For a change made ELSEWHERE — another device while
-    /// this app was away: the mutators sweep their own.
+    /// this app was away — and what a watched mark drops.
     func invalidateUserDataCaches()
 
     /// Filmography for a person (persons are items — fetch the person's own
