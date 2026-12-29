@@ -150,7 +150,13 @@ struct PrivacySecurityScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .tvCoverColorScheme()
-        .onExitCommand { dismiss() }
+        // Back from the code pad: not on the top row, an age limit.
+        .onChange(of: isEnrollingLock) { _, isOpen in
+            if !isOpen { Task { @MainActor in focusedRow = .lockEnable } }
+        }
+        // On the stack's ROOT content: a pushed page pops by itself. The code
+        // pad is this page's own sub-level, not a pushed one.
+        .onExitCommand { if isEnrollingLock { isEnrollingLock = false } else { dismiss() } }
     }
 
     private var tvHeader: some View {

@@ -36,8 +36,8 @@ struct ConnectedDevicesList: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
                 #if os(tvOS)
-                // `.navigationTitle` renders no chrome on a tvOS push — paint
-                // the title ourselves (same treatment as the parent screen).
+                // The page's own title, like the parent screen's: the system's
+                // (`.navigationTitle`, iOS only below) is a grey line above it.
                 Text(loc.localized("privacy.activeSessions"))
                     .font(CinemaFont.headline(.large))
                     .foregroundStyle(CinemaColor.onSurface)
@@ -91,8 +91,8 @@ struct ConnectedDevicesList: View {
         #else
         .background(CinemaColor.surface.ignoresSafeArea())
         #endif
-        .navigationTitle(loc.localized("privacy.activeSessions"))
         #if os(iOS)
+        .navigationTitle(loc.localized("privacy.activeSessions"))
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task { await load() }
