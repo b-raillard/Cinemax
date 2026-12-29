@@ -2173,7 +2173,7 @@
 "settings.help.interface.menu" = "Die Tabs im Menü und ihre Reihenfolge.";
 "settings.help.interface.homePage" = "Die auf der Startseite angezeigten Reihen.";
 "settings.help.interface.library" = "Nach Genre oder alle Titel auf einmal.";
-"settings.help.interface.detailPage" = "Qualitätsabzeichen und Trailer.";
+"settings.help.interface.detailPage" = "Qualitätsabzeichen, Trailer und Spoiler.";
 "settings.help.theme" = "Dunkel oder hell, in der ganzen App.";
 "settings.help.accentColor" = "Die Farbe von Tasten und Auswahl. Mit links und rechts ändern.";
 "settings.help.appIcon" = "Das JellyGlass-Symbol auf dem Home-Bildschirm.";
@@ -2233,3 +2233,21 @@
 "settings.help.about" = "Version, dieses Gerät und Lizenzen.";
 "settings.help.licenses" = "Die von JellyGlass verwendete Open-Source-Software.";
 "settings.help.debugTool" = "Testwerkzeug, nicht in der App-Store-Version enthalten.";
+
+/* Episode menu, season marks, hidden spoilers */
+"detail.markUpTo" = "Bis hierhin alles gesehen";
+"detail.markUpTo.message" = "%d Folgen werden als gesehen markiert. Ihre Wiedergabepositionen werden gelöscht.";
+"detail.markUpTo.message.one" = "%d Folge wird als gesehen markiert. Ihre Wiedergabeposition wird gelöscht.";
+"detail.markUpTo.confirm" = "Als gesehen markieren";
+"detail.markUpTo.done" = "%d Folgen als gesehen markiert";
+"detail.markUpTo.done.one" = "%d Folge als gesehen markiert";
+"detail.markUpTo.partial" = "Einige Folgen konnten nicht markiert werden. Die Seite zeigt, welche es sind.";
+"detail.season.mark" = "Staffel markieren";
+"detail.season.mark.message" = "Alle Folgen dieser Staffel werden markiert. Ihre Wiedergabepositionen werden gelöscht.";
+"detail.season.markUnwatched" = "Staffel als ungesehen markieren";
+"detail.season.markUnwatched.message" = "Alle Folgen dieser Staffel werden als ungesehen markiert.";
+"detail.season.markedUnwatched" = "Staffel als ungesehen markiert";
+"detail.synopsis.hidden" = "Inhalt ausgeblendet";
+"detail.synopsis.show" = "Anzeigen";
+"settings.detailPage.hideSpoilers" = "Spoiler ausblenden";
+"settings.help.detailHideSpoilers" = "Solange eine Folge nicht gesehen ist, bleiben Bild und Inhaltsangabe verborgen.";

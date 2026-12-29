@@ -138,17 +138,28 @@ struct MediaDetailEpisodeCardTests {
         #expect(card(position: 240) != card(position: 0))
     }
 
+    @Test("« Masquer les spoilers », and a synopsis revealed, redraw the card")
+    func spoilersRefresh() {
+        let hidden = EpisodeSpoilers(hidesPhoto: true, hidesSynopsis: true)
+        #expect(card(position: 0) != card(position: 0, spoilers: hidden))
+        #expect(card(position: 0, spoilers: hidden) != card(position: 0, spoilers: EpisodeSpoilers(hidesPhoto: true, hidesSynopsis: false)))
+    }
+
+    private let marks = CardEpisodeMarks(setWatched: { _ in }, markUpToHere: nil)
+
     #if os(tvOS)
-    private func card(position: Int) -> MediaDetailEpisodeTVCard {
+    private func card(position: Int, spoilers: EpisodeSpoilers = .none) -> MediaDetailEpisodeTVCard {
         MediaDetailEpisodeTVCard(
             episode: episode(position: position), epPrev: nil, epNext: nil, epNavigator: nil, navigationRevision: 0,
-            onSelectOverview: { _ in }, focus: FocusState<String?>().projectedValue)
+            spoilers: spoilers, marks: marks, onSelectOverview: { _ in }, onRevealSynopsis: { _ in },
+            focus: FocusState<String?>().projectedValue)
     }
     #else
-    private func card(position: Int) -> MediaDetailEpisodeCard {
+    private func card(position: Int, spoilers: EpisodeSpoilers = .none) -> MediaDetailEpisodeCard {
         MediaDetailEpisodeCard(
             episode: episode(position: position), epPrev: nil, epNext: nil, epNavigator: nil, navigationRevision: 0,
-            episodeTitleFontSize: 15, onSelectOverview: { _ in }, onToggleWatched: { _ in })
+            episodeTitleFontSize: 15, spoilers: spoilers, marks: marks,
+            onSelectOverview: { _ in }, onRevealSynopsis: { _ in }, onToggleWatched: { _ in })
     }
     #endif
 }

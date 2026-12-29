@@ -6778,6 +6778,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         guard episodePanelOpen, !isTearingDown, let panel = episodePanel else { return }
         let rows = episodePanelRows
         let raw = UserDefaults.standard.string(forKey: SettingsKey.accentColor) ?? SettingsKey.Default.accentColor
+        // Off by default, so an absent key reads right.
+        let hidesSpoilers = UserDefaults.standard.bool(forKey: SettingsKey.detailHideSpoilers)
         let palette = (AccentOption(rawValue: raw) ?? .green).palette
         let onFill = AccentLabelContrast.prefersDarkLabel(hex: palette.containerDark) ? AccentLabelContrast.darkLabel : 0xFFFFFF
         panel.render(EpisodePanelContent(
@@ -6799,7 +6801,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 }
             },
             images: Dictionary(rows.compactMap { row in
-                row.imageTag.map { (row.id, imageBuilder.imageURL(itemId: row.id, imageType: .primary, maxWidth: 640, tag: $0)) }
+                row.imageURL(imageBuilder, hidesSpoilers: hidesSpoilers).map { (row.id, $0) }
             }, uniquingKeysWith: { first, _ in first }),
             imageToken: info.authToken
         ))

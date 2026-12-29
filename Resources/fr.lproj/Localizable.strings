@@ -2175,7 +2175,7 @@
 "settings.help.interface.menu" = "Les onglets du menu et leur ordre.";
 "settings.help.interface.homePage" = "Les rangées affichées sur l'accueil.";
 "settings.help.interface.library" = "Par genre, ou tous les titres d'un coup.";
-"settings.help.interface.detailPage" = "Les badges de qualité et la bande-annonce.";
+"settings.help.interface.detailPage" = "Les badges de qualité, la bande-annonce et les spoilers.";
 "settings.help.theme" = "Sombre ou clair, dans toute l'app.";
 "settings.help.accentColor" = "La couleur des boutons et de la sélection. Gauche et droite pour en changer.";
 "settings.help.appIcon" = "L'icône de JellyGlass sur l'écran d'accueil.";
@@ -2235,3 +2235,21 @@
 "settings.help.about" = "La version, cet appareil et les licences.";
 "settings.help.licenses" = "Les logiciels libres utilisés par JellyGlass.";
 "settings.help.debugTool" = "Outil de test, absent de la version App Store.";
+
+/* Episode menu, season marks, hidden spoilers */
+"detail.markUpTo" = "J'ai tout vu jusqu'ici";
+"detail.markUpTo.message" = "%d épisodes seront marqués comme vus. Leurs positions de lecture seront effacées.";
+"detail.markUpTo.message.one" = "%d épisode sera marqué comme vu. Sa position de lecture sera effacée.";
+"detail.markUpTo.confirm" = "Marquer comme vus";
+"detail.markUpTo.done" = "%d épisodes marqués comme vus";
+"detail.markUpTo.done.one" = "%d épisode marqué comme vu";
+"detail.markUpTo.partial" = "Certains épisodes n'ont pas pu être marqués. La page montre ceux qui le sont.";
+"detail.season.mark" = "Marquer la saison";
+"detail.season.mark.message" = "Tous les épisodes de cette saison seront marqués. Leurs positions de lecture seront effacées.";
+"detail.season.markUnwatched" = "Marquer la saison comme non vue";
+"detail.season.markUnwatched.message" = "Tous les épisodes de cette saison seront marqués comme non vus.";
+"detail.season.markedUnwatched" = "Saison marquée comme non vue";
+"detail.synopsis.hidden" = "Résumé masqué";
+"detail.synopsis.show" = "Afficher";
+"settings.detailPage.hideSpoilers" = "Masquer les spoilers";
+"settings.help.detailHideSpoilers" = "Tant qu'un épisode n'est pas vu, sa photo et son résumé restent cachés.";
