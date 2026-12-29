@@ -263,7 +263,11 @@ struct SearchScreen: View {
         if viewModel.hasSearched, !hasNoMatches || viewModel.scope != .all || seerrFollowsResults {
             HStack(spacing: CinemaSpacing.spacing2) {
                 ForEach(SearchScope.allCases) { scope in
-                    filterChip(scope)
+                    SearchScopeChip(scope: scope, isSelected: viewModel.scope == scope) {
+                        guard viewModel.scope != scope else { return }
+                        viewModel.scope = scope
+                        viewModel.search(using: appState)
+                    }
                 }
                 Spacer(minLength: 0)
                 #if os(iOS)
@@ -296,29 +300,6 @@ struct SearchScreen: View {
         }
     }
 
-    private func filterChip(_ scope: SearchScope) -> some View {
-        let isSelected = viewModel.scope == scope
-        return Button {
-            guard viewModel.scope != scope else { return }
-            viewModel.scope = scope
-            viewModel.search(using: appState)
-        } label: {
-            Text(loc.localized(scope.localizationKey))
-                .font(CinemaFont.label(.medium))
-                .foregroundStyle(isSelected ? themeManager.onAccentContainer : CinemaColor.onSurfaceVariant)
-                .lineLimit(1)
-                .padding(.horizontal, CinemaSpacing.spacing3)
-                .padding(.vertical, CinemaSpacing.spacing2)
-                .background(
-                    isSelected ? themeManager.accentContainer : CinemaColor.surfaceContainerHigh,
-                    in: Capsule()
-                )
-        }
-        .searchChipStyle(accent: themeManager.accent, isFilled: isSelected)
-        .accessibilityLabel(loc.localized(scope.localizationKey))
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-    }
-
     // MARK: - Content
 
     private var phase: SearchPhase {
@@ -329,7 +310,7 @@ struct SearchScreen: View {
 
     /// What the chips and the count show, for the results' `==`.
     private var chipsKey: String {
-        "\(viewModel.scope)-\(viewModel.results.count)-\(viewModel.hasSearched)-\(viewModel.isSearching)-\(seerrFollowsResults)"
+        "\(loc.languageCode)-\(viewModel.scope)-\(viewModel.results.count)-\(viewModel.hasSearched)-\(viewModel.isSearching)-\(seerrFollowsResults)"
     }
 
     /// Everything under the search field, in the page's one ScrollView.
@@ -422,6 +403,10 @@ struct SearchScreen: View {
             if showsRecentSearches {
                 HStack(spacing: CinemaSpacing.spacing4) {
                     recentsRow
+                    // A recent search picked: the page stays until its answer.
+                    if viewModel.isSearching {
+                        ProgressView()
+                    }
                     surpriseButtons
                         .padding(.trailing, gridPadding)
                 }

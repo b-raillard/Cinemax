@@ -375,3 +375,33 @@ extension View {
         #endif
     }
 }
+
+/// One scope chip (All / Movies / Series). A view of its own, reading the theme
+/// itself: the results' `==` leaves the chips' content out, and the selected one
+/// kept the old accent after a change in Settings.
+struct SearchScopeChip: View {
+    let scope: SearchScope
+    let isSelected: Bool
+    let onSelect: () -> Void
+
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(LocalizationManager.self) private var loc
+
+    var body: some View {
+        Button(action: onSelect) {
+            Text(loc.localized(scope.localizationKey))
+                .font(CinemaFont.label(.medium))
+                .foregroundStyle(isSelected ? themeManager.onAccentContainer : CinemaColor.onSurfaceVariant)
+                .lineLimit(1)
+                .padding(.horizontal, CinemaSpacing.spacing3)
+                .padding(.vertical, CinemaSpacing.spacing2)
+                .background(
+                    isSelected ? themeManager.accentContainer : CinemaColor.surfaceContainerHigh,
+                    in: Capsule()
+                )
+        }
+        .searchChipStyle(accent: themeManager.accent, isFilled: isSelected)
+        .accessibilityLabel(loc.localized(scope.localizationKey))
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+}
