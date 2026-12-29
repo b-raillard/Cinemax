@@ -165,6 +165,9 @@ struct MediaLibraryScreen: View {
         }
         .navigationTitle(screenTitle)
         .navigationBarTitleDisplayMode(.inline)
+        // Beside an open sidebar the bar writes the title too: dark on the
+        // hero, twice over the grid. In the hub, `LibraryHubScreen` decides.
+        .toolbar(removing: tablet == nil || inHub ? nil : .title)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 filterButton

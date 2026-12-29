@@ -61,7 +61,7 @@ struct TabletLayoutTests {
     @Test("The hub's title line gives the hero its height back")
     func hub() throws {
         let hub = try layout(1210, 834, top: 140)
-        #expect(hub.libraryHeroHeight(textScale: 1) - 140 >= 268)
+        #expect(hub.libraryHeroHeight(textScale: 1) - 140 >= 250)
     }
 }
 

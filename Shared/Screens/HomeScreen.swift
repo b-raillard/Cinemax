@@ -154,6 +154,8 @@ struct HomeScreen: View {
         #if os(iOS)
         .navigationTitle(loc.localized("tab.home"))
         .navigationBarTitleDisplayMode(.inline)
+        // Beside an open sidebar the bar writes the title, dark on the hero.
+        .toolbar(removing: tablet == nil ? nil : .title)
         #endif
         .task {
             viewModel.allowsElsewhere = { [proAccess] in proAccess.allows(.resumeHere) }

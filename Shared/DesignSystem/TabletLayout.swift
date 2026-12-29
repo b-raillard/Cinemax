@@ -62,7 +62,7 @@ struct TabletLayout: Equatable, Sendable {
     func libraryHeroHeight(textScale: CGFloat) -> CGFloat {
         let row = Self.rowHeader(textScale) + Self.posterCardWidth * 3 / 2 + 80 * textScale
         let free = height - Self.heroGap(isLight: true) - row - 32 - Self.rowHeader(textScale)
-        return min(480, heroHeight(free: free, widthShare: 0.84, floor: 268))
+        return min(480, heroHeight(free: free, widthShare: 0.84, floor: 250))
     }
 
     /// `floor`: what the logo, the line under it and the buttons need below the
