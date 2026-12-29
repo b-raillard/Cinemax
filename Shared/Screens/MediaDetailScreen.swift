@@ -198,7 +198,13 @@ struct MediaDetailScreen: View {
         itemType: BaseItemKind = .movie,
         onIntentPlaybackFinished: (() -> Void)? = nil
     ) {
-        _viewModel = State(initialValue: MediaDetailViewModel(itemId: itemId, itemType: itemType))
+        #if os(tvOS)
+        let opensOnNextUpSeason = true
+        #else
+        let opensOnNextUpSeason = false
+        #endif
+        _viewModel = State(initialValue: MediaDetailViewModel(
+            itemId: itemId, itemType: itemType, opensOnNextUpSeason: opensOnNextUpSeason))
         self.onIntentPlaybackFinished = onIntentPlaybackFinished
     }
 

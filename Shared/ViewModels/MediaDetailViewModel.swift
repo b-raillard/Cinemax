@@ -481,9 +481,14 @@ final class MediaDetailViewModel {
     let itemId: String
     let itemType: BaseItemKind
 
-    init(itemId: String, itemType: BaseItemKind) {
+    /// A series opened as itself opens on the season of its next episode, not
+    /// on the first — the Apple TV, whose row stands right under « Lecture ».
+    private let opensOnNextUpSeason: Bool
+
+    init(itemId: String, itemType: BaseItemKind, opensOnNextUpSeason: Bool = false) {
         self.itemId = itemId
         self.itemType = itemType
+        self.opensOnNextUpSeason = opensOnNextUpSeason
     }
 
     /// Whether a clean load has already populated this screen. Same latch as
@@ -550,7 +555,8 @@ final class MediaDetailViewModel {
             if itemType == .series {
                 async let itemFetch = appState.apiClient.getItem(userId: userId, itemId: itemId)
                 async let seriesDetailFetch: Void = loadSeriesDetail(
-                    seriesId: itemId, apiClient: appState.apiClient, userId: userId, generation: generation
+                    seriesId: itemId, apiClient: appState.apiClient, userId: userId, generation: generation,
+                    opensOnNextUpSeason: opensOnNextUpSeason
                 )
                 loadedItem = try await itemFetch
                 try await seriesDetailFetch
@@ -581,7 +587,10 @@ final class MediaDetailViewModel {
                 requestedEpisode = nil
 
                 if effectiveType == .series, !seriesDetailLoaded {
-                    try await loadSeriesDetail(seriesId: itemId, apiClient: appState.apiClient, userId: userId, generation: generation)
+                    try await loadSeriesDetail(
+                        seriesId: itemId, apiClient: appState.apiClient, userId: userId, generation: generation,
+                        opensOnNextUpSeason: opensOnNextUpSeason
+                    )
                     guard loadGeneration == generation else { return }
                 }
             }
@@ -1079,13 +1088,17 @@ final class MediaDetailViewModel {
     /// the next-up season's episodes together when they differ.
     ///
     /// `preferredSeasonId` is the season to open on (see `initialSeasonId`) —
-    /// `nil` for a series opened as itself, which lands on its first season.
+    /// `nil` for a series opened as itself, which lands on its first season, or
+    /// with `opensOnNextUpSeason` on its next episode's. That one costs no
+    /// request and no wait: next-up is answered before any episode list is
+    /// asked for, and its season's list is then the only one.
     private func loadSeriesDetail(
         seriesId: String,
         apiClient: any APIClientProtocol,
         userId: String,
         generation: Int,
-        preferredSeasonId: String? = nil
+        preferredSeasonId: String? = nil,
+        opensOnNextUpSeason: Bool = false
     ) async throws {
         async let seasonsTask = apiClient.getSeasons(seriesId: seriesId, userId: userId)
         async let nextUpTask = apiClient.getNextUp(seriesId: seriesId, userId: userId)
@@ -1108,7 +1121,8 @@ final class MediaDetailViewModel {
         // Not `loadedSeasons.first` blindly: a fiche reached by an episode's id
         // (`cinemax://item/…` from the widget / Top Shelf, a search result, a
         // favorite) opened on season 1 whatever season the episode was in.
-        guard let seasonId = Self.initialSeasonId(in: loadedSeasons, preferring: preferredSeasonId) else {
+        let preferred = preferredSeasonId ?? (opensOnNextUpSeason ? loadedNextUp?.seasonID : nil)
+        guard let seasonId = Self.initialSeasonId(in: loadedSeasons, preferring: preferred) else {
             rebuildNavigationMaps()
             return
         }
