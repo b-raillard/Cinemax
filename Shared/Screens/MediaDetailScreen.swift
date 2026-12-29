@@ -189,10 +189,9 @@ struct MediaDetailScreen: View {
     /// screen (the hero, inside the scroll view, reports none): the backdrop
     /// runs up under them instead of leaving a dark band above the image.
     @State private var topBarInset: CGFloat = 0
-    /// iOS: the hero's height and whether it has scrolled away — the item's
-    /// name then takes over in the navigation bar (`ScrollMotion`).
+    /// iOS: the hero's height — once it has scrolled away, the item's name
+    /// takes over in the navigation bar (`HeroBarTitle`).
     @State private var heroHeight: CGFloat = 0
-    @State private var showsBarTitle = false
     @Environment(\.motionEffectsEnabled) private var motionEnabled
     /// The window, bars included, for `usesPadStage` — zero until measured.
     @State private var viewport: CGSize = .zero
@@ -711,23 +710,8 @@ struct MediaDetailScreen: View {
                 }
             }
         }
-        // Once the hero has scrolled away, the item's name shows in the bar.
-        .onScrollGeometryChange(for: Bool.self) { [heroHeight] geo in
-            ScrollMotion.showsBarTitle(scrolled: geo.contentOffset.y + geo.contentInsets.top, heroHeight: heroHeight)
-        } action: { _, shows in
-            showsBarTitle = shows
-        }
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text(item.name ?? "")
-                    .font(CinemaFont.label(.large))
-                    .foregroundStyle(CinemaColor.onSurface)
-                    .lineLimit(1)
-                    .opacity(showsBarTitle ? 1 : 0)
-                    .animation(CinemaMotion.gated(CinemaMotion.barTitleFade, enabled: motionEnabled), value: showsBarTitle)
-                    .accessibilityHidden(!showsBarTitle)
-            }
-        }
+        .modifier(HeroBarTitle(
+            title: item.name ?? "", heroHeight: heroHeight, font: CinemaFont.label(.large), isNavigationTitle: false))
     }
 
     // MARK: iPad, full screen
