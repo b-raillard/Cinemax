@@ -24,11 +24,11 @@ struct SearchScreen: View {
     @State private var pageSize: CGSize = .zero
     #else
     @Environment(TVBackCoordinator.self) private var tvBack: TVBackCoordinator?
-    /// The focus is in the page, not on the keyboard — see `isFirstFocusReserved`.
-    @State private var holdsIdleFocus = false
     @State private var focusRelock: Task<Void, Never>?
     #endif
     @FocusState private var idleFocus: SearchIdleFocus?
+    /// tvOS (always false on iOS): the focus is in the page, not on the keyboard — see `isFirstFocusReserved`.
+    @State private var holdsIdleFocus = false
     @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var viewModel = SearchViewModel()
     @AppStorage(SettingsKey.searchSaveHistory) private var saveSearchHistory: Bool = SettingsKey.Default.searchSaveHistory
