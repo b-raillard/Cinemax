@@ -685,7 +685,9 @@ struct MediaLibraryScreen: View {
                         filteredLoadingState
                     } else if viewModel.filteredLoader.items.isEmpty, let failure = viewModel.filteredFailure {
                         serverError(failure)
+                            .frame(maxWidth: .infinity)
                             #if os(tvOS)
+                            // As the empty state below.
                             .focusSection()
                             #endif
                     } else if viewModel.filteredLoader.items.isEmpty {
@@ -1093,6 +1095,8 @@ struct MediaLibraryScreen: View {
     /// that starts in the middle reads as a deliberate jump rather than as
     /// missing titles.
     private var filteredCountLabel: String {
+        // Unanswered: « 0 film » would be a guess.
+        guard viewModel.filteredFailure == nil else { return "" }
         // A Mixed / Other library has no `itemType`, and calling its contents
         // "films" would simply be wrong — those tabs get the neutral wording.
         let total = viewModel.displayedTotalCount
@@ -1258,6 +1262,8 @@ private struct LibraryTVItemCount: View {
             .font(CinemaFont.label(.large))
             .foregroundStyle(CinemaColor.onSurfaceVariant)
             .rollingNumber(count)
+            // Unanswered: « 0 titre » would be a guess.
+            .opacity(isGridCount && viewModel.filteredFailure != nil ? 0 : 1)
     }
 }
 
