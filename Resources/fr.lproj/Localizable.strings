@@ -2235,3 +2235,14 @@
 "settings.help.about" = "La version, cet appareil et les licences.";
 "settings.help.licenses" = "Les logiciels libres utilisés par JellyGlass.";
 "settings.help.debugTool" = "Outil de test, absent de la version App Store.";
+
+// Trier et filtrer: 4K, minimum rating, languages
+"filter.resolution" = "Image";
+"filter.4K" = "4K uniquement";
+"filter.4K.series" = "Au moins un épisode en 4K";
+"filter.minRating" = "Note minimale";
+"filter.rating" = "%d et plus";
+"filter.audioLanguage" = "Langue audio";
+"filter.subtitles" = "Sous-titres";
+"filter.language.unspecified" = "Non précisée";
+"filter.language.seriesNote" = "Au moins un épisode dans cette langue.";

@@ -190,7 +190,6 @@ struct MetadataLibraryItemsScreen: View {
                 sortBy: [.sortName],
                 sortOrder: nil,
                 genres: nil,
-                years: nil,
                 isFavorite: nil,
                 filters: nil,
                 limit: 500,

@@ -587,6 +587,7 @@
 		8CEDBFDF0D342D653C8FA840 /* CinemaToggleIndicator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38AC0B18ACCE5C2EBA766E08 /* CinemaToggleIndicator.swift */; };
 		8D24463B5C884F60485FD40C /* LoginScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDE7C8046FBDB91EFDDC0805 /* LoginScreen.swift */; };
 		8D28277D587C95DC1B24AF8D /* SeasonRequestsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5083D7D8608E5E757C8F6AA /* SeasonRequestsScreen.swift */; };
+		8E2DE708165B36D1B18C292C /* LibraryFilterChoices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09FA10DF73E46790AF6439ED /* LibraryFilterChoices.swift */; };
 		8E5CEC5B238BCD6A80E82AD0 /* SkeletonViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92DA34832DA62A5B0A010C5 /* SkeletonViews.swift */; };
 		8E85DE19A0AC363A1A138788 /* GlassModifiers.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9A353B49C5117D5F686F07B /* GlassModifiers.swift */; };
 		8EA6683BCA87AA552B36C4CA /* LicensesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21750E7690B40CFD3168FACA /* LicensesView.swift */; };
@@ -693,6 +694,7 @@
 		A56744E93BEFDC3F5F1E28A2 /* MediaDetailRemotePlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 655E740F16DBC1E3870F546C /* MediaDetailRemotePlay.swift */; };
 		A59E601D1EA5DF77E3739D76 /* DiagnosticsUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2476F64981986D065EC567DD /* DiagnosticsUploader.swift */; };
 		A5BDB9B097C212892B4AEB36 /* BaseItemDto+Metadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58BDB8AB3BF62513D67C2E16 /* BaseItemDto+Metadata.swift */; };
+		A5C762B3FFEE87C35A3E576E /* LibraryFilterChoices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09FA10DF73E46790AF6439ED /* LibraryFilterChoices.swift */; };
 		A65121DE3A93947D016F8E4A /* SyncPlayQueueParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96DF6EED4756FEC6BE0B6AE1 /* SyncPlayQueueParsingTests.swift */; };
 		A6EBA0A8E058ACA90A55ADD3 /* AppStoreSignature.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD1B6C33BB5A8FD519606B8A /* AppStoreSignature.swift */; };
 		A723DFB8E6932A36313A3480 /* SeasonalSettingsText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6354229D6092EEBD6DAD919C /* SeasonalSettingsText.swift */; };
@@ -1127,6 +1129,7 @@
 		086F2BCEE4A1ACF27D6D1AA5 /* ServerCertificateTrustTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerCertificateTrustTests.swift; sourceTree = "<group>"; };
 		092CE2CFFF206F31C93A5A1A /* EntitlementDebugRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntitlementDebugRows.swift; sourceTree = "<group>"; };
 		09B000BF38B945DD465445ED /* PrivacySecurityScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacySecurityScreen.swift; sourceTree = "<group>"; };
+		09FA10DF73E46790AF6439ED /* LibraryFilterChoices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryFilterChoices.swift; sourceTree = "<group>"; };
 		0A3C0E2349C0A385FDB490F0 /* AppIconPickerScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIconPickerScreen.swift; sourceTree = "<group>"; };
 		0A8AE7CBB42DA80E66B9C71B /* LiveTvSettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTvSettingsScreen.swift; sourceTree = "<group>"; };
 		0AFE2DD59FECF7A81F91132C /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
@@ -2252,6 +2255,7 @@
 				B0C21D7C91F182C22D9040E2 /* CardPlayTarget.swift */,
 				C346F0B7AFF504DA6593370E /* HomeViewModel.swift */,
 				FAE341711C920F2F12128C51 /* LibraryCollectionsScope.swift */,
+				09FA10DF73E46790AF6439ED /* LibraryFilterChoices.swift */,
 				56E5F1E76FACB749BF2BBC8D /* LibrarySearchRanker.swift */,
 				4D2A9F35E1D6BEA91DE6A5B4 /* LiveSessionsRow.swift */,
 				C57D5FAC8419EF82A321A492 /* LiveTvStore.swift */,
@@ -3147,6 +3151,7 @@
 				B2D9E7A7BA6B21C38DAA68E4 /* IntentSessionProvider.swift in Sources */,
 				60C2801DD0D8FBA398874F7A /* LateSubtitles.swift in Sources */,
 				2964BFC251FD8E8BF4D76B6C /* LibraryCollectionsScope.swift in Sources */,
+				8E2DE708165B36D1B18C292C /* LibraryFilterChoices.swift in Sources */,
 				ACD8797639561A3D0B499B49 /* LibraryFolderBrowseScreen.swift in Sources */,
 				BB270B300542EB24C5BA62ED /* LibraryGenreRow.swift in Sources */,
 				D56C57F47892F42DB662263A /* LibraryGenreScreen.swift in Sources */,
@@ -3680,6 +3685,7 @@
 				3E59ADE4094AB3EA9CB628F4 /* IntentSessionProvider.swift in Sources */,
 				B80ACE8603E29EDE8606D6F5 /* LateSubtitles.swift in Sources */,
 				CCCE1A3ACA2559DEC3E41554 /* LibraryCollectionsScope.swift in Sources */,
+				A5C762B3FFEE87C35A3E576E /* LibraryFilterChoices.swift in Sources */,
 				FEA72EE95DC7839133E4A784 /* LibraryFolderBrowseScreen.swift in Sources */,
 				FEA5E19407460B575C736E75 /* LibraryGenreRow.swift in Sources */,
 				01D97266CA3166D484EC89B3 /* LibraryGenreScreen.swift in Sources */,

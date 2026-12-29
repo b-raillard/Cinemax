@@ -161,7 +161,7 @@ extension JellyfinAPIClient {
         sortBy: [ItemSortBy]? = nil,
         sortOrder: [JellyfinAPI.SortOrder]? = nil,
         genres: [String]? = nil,
-        years: [Int]? = nil,
+        mediaFilter: ItemMediaFilter = ItemMediaFilter(),
         isFavorite: Bool? = nil,
         filters: [ItemFilter]? = nil,
         nameStartsWithOrGreater: String? = nil,
@@ -172,7 +172,7 @@ extension JellyfinAPIClient {
     ) async throws -> (items: [BaseItemDto], totalCount: Int) {
         try await queryItems(
             userId: userId, parentId: parentId, includeItemTypes: includeItemTypes,
-            sortBy: sortBy, sortOrder: sortOrder, genres: genres, years: years,
+            sortBy: sortBy, sortOrder: sortOrder, genres: genres, mediaFilter: mediaFilter,
             isFavorite: isFavorite, filters: filters,
             nameStartsWithOrGreater: nameStartsWithOrGreater,
             limit: limit, startIndex: startIndex,
@@ -189,7 +189,7 @@ extension JellyfinAPIClient {
         sortOrder: [JellyfinAPI.SortOrder]? = nil,
         genres: [String]? = nil,
         tags: [String]? = nil,
-        years: [Int]? = nil,
+        mediaFilter: ItemMediaFilter = ItemMediaFilter(),
         isFavorite: Bool? = nil,
         filters: [ItemFilter]? = nil,
         /// Anchors the page at the first title sorting at or after this string.
@@ -236,11 +236,16 @@ extension JellyfinAPIClient {
                 filters: filters,
                 sortBy: sortBy,
                 genres: genres,
-                years: years
+                years: mediaFilter.years
             )
             params.isFavorite = isFavorite
             params.tags = tags
             params.nameStartsWithOrGreater = nameStartsWithOrGreater
+            // Never `false`: it asks for the titles that are NOT in 4K.
+            params.isIs4K = mediaFilter.is4K ? true : nil
+            params.minCommunityRating = mediaFilter.minCommunityRating
+            params.audioLanguages = mediaFilter.audioLanguages
+            params.subtitleLanguages = mediaFilter.subtitleLanguages
             switch fieldSet {
             case .detail: params.fields = [.overview, .genres, .childCount]
             case .card: params.fields = [.childCount]
@@ -316,6 +321,32 @@ extension JellyfinAPIClient {
 
         cache.set(cacheKey, value: result, ttl: 300, stamp: cacheStamp)
         return result
+    }
+
+    public func getMediaLanguages(
+        userId: String, parentId: String?, includeItemTypes: [BaseItemKind]
+    ) async throws -> MediaLanguageCodes {
+        guard serverSupports(.mediaLanguageFilters) else { return MediaLanguageCodes() }
+        let itemTypes = includeItemTypes.map(\.rawValue).sorted().joined(separator: ",")
+        let cacheKey = "languages-\(userId)-\(parentId ?? "all")-\(itemTypes)"
+        let cacheStamp = cache.stamp()   // before the fetch: see APICache.stamp()
+        if let cached: MediaLanguageCodes = cache.get(cacheKey) { return cached }
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        let params = Paths.GetQueryFiltersParameters(
+            userID: userId, parentID: parentId, includeItemTypes: includeItemTypes, isRecursive: true
+        )
+        do {
+            let filters = try await client.send(Paths.getQueryFilters(parameters: params)).value
+            let result = MediaLanguageCodes(
+                audio: (filters.audioLanguages ?? []).compactMap(\.value),
+                subtitles: (filters.subtitleLanguages ?? []).compactMap(\.value)
+            )
+            cache.set(cacheKey, value: result, ttl: 600, stamp: cacheStamp)
+            return result
+        } catch {
+            notifyIfUnauthorized(error)
+            throw error
+        }
     }
 
     public func getUserViews(userId: String) async throws -> [BaseItemDto] {

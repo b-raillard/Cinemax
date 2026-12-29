@@ -917,7 +917,7 @@ struct MediaLibraryScreen: View {
     /// active filters are the button's value (the badge number is hidden).
     @ViewBuilder
     private var filterButton: some View {
-        let filterCount = filterBadgeCount
+        let filterCount = viewModel.sortFilter.activeFilterCount
         let button = Button {
             viewModel.isSortFilterPresented = true
         } label: {
@@ -949,12 +949,6 @@ struct MediaLibraryScreen: View {
         }
     }
 
-    /// The filter badge's count (genres, decades, « non vus »).
-    private var filterBadgeCount: Int {
-        viewModel.sortFilter.selectedGenres.count
-            + viewModel.sortFilter.selectedDecades.count
-            + (viewModel.sortFilter.showUnwatchedOnly ? 1 : 0)
-    }
     #endif
 
     // MARK: - Loading & Error
@@ -1176,12 +1170,12 @@ struct MediaLibraryScreen: View {
 
     private func makeSortFilterSheet() -> LibrarySortFilterSheet {
         LibrarySortFilterSheet(
-            sortFilter: Binding(
-                get: { viewModel.sortFilter },
-                set: { viewModel.sortFilter = $0 }
+            viewModel: viewModel,
+            offers4K: LibraryFilterChoices.offers4K(
+                itemType: viewModel.itemType, version: appState.apiClient.knownServerVersion()
             ),
-            onApply: { Task { await viewModel.applyFilter(using: appState) } },
-            availableGenres: viewModel.genres
+            onOpen: { viewModel.loadLanguageCodes(using: appState) },
+            onApply: { Task { await viewModel.applyFilter(using: appState) } }
         )
     }
 
@@ -1357,7 +1351,7 @@ struct LibraryTVSortFilterControls: View {
                 Text(loc.localized("library.filter.button"))
                     .font(.system(size: CinemaScale.pt(18), weight: .semibold))
                 if isActive {
-                    Text("\(activeFilterCount)")
+                    Text("\(viewModel.sortFilter.activeFilterCount)")
                         .font(.system(size: CinemaScale.pt(14), weight: .bold))
                         .foregroundStyle(themeManager.onAccentContainer)
                         .frame(minWidth: 22, minHeight: 22)
@@ -1379,13 +1373,6 @@ struct LibraryTVSortFilterControls: View {
     private var currentSortLabel: String {
         let field = LibrarySortOption.labelKey(for: viewModel.sortFilter.sortBy) ?? "sort.dateAdded"
         return "\(loc.localized(field)) \(viewModel.sortFilter.sortAscending ? "↑" : "↓")"
-    }
-
-    /// Count of active filters shown as a numeric badge on the filters button.
-    private var activeFilterCount: Int {
-        viewModel.sortFilter.selectedGenres.count
-            + viewModel.sortFilter.selectedDecades.count
-            + (viewModel.sortFilter.showUnwatchedOnly ? 1 : 0)
     }
 }
 #endif

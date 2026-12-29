@@ -250,7 +250,8 @@ public protocol LibraryAPI: Sendable {
         sortBy: [ItemSortBy]?,
         sortOrder: [JellyfinAPI.SortOrder]?,
         genres: [String]?,
-        years: [Int]?,
+        /// Years, 4K, minimum rating, languages — see `ItemMediaFilter`.
+        mediaFilter: ItemMediaFilter,
         isFavorite: Bool?,
         filters: [ItemFilter]?,
         nameStartsWithOrGreater: String?,
@@ -275,6 +276,13 @@ public protocol LibraryAPI: Sendable {
         userId: String, tags: [String], includeItemTypes: [BaseItemKind], limit: Int, fieldSet: ItemFieldSet
     ) async throws -> [BaseItemDto]
     func getGenres(userId: String, parentId: String?, includeItemTypes: [BaseItemKind]?) async throws -> [String]
+    /// The audio and subtitle languages present in a library (a series' are its
+    /// episodes'), for « Trier et filtrer ». Asked ONLY of a server known to be
+    /// 12.0+ (`ServerVersion.mediaLanguageFilters`): below it, and while the
+    /// version is unknown, the answer is empty without a request. It reads every
+    /// track of the library: never on the path of a page or of the sheet.
+    /// Cached 10 min per user, library and kind. The default lists none.
+    func getMediaLanguages(userId: String, parentId: String?, includeItemTypes: [BaseItemKind]) async throws -> MediaLanguageCodes
     func getUserViews(userId: String) async throws -> [BaseItemDto]
     func getItem(userId: String, itemId: String) async throws -> BaseItemDto
     func getSimilarItems(itemId: String, userId: String, limit: Int) async throws -> [BaseItemDto]
@@ -946,6 +954,10 @@ public extension LibraryAPI {
     /// is the branch that must keep working on every supported server.
     func getItemUserData(itemId: String, userId: String) async throws -> UserItemDataDto? { nil }
 
+    func getMediaLanguages(
+        userId: String, parentId: String?, includeItemTypes: [BaseItemKind]
+    ) async throws -> MediaLanguageCodes { MediaLanguageCodes() }
+
     /// Default: nothing known (mocks stub what they need).
     func getUserData(itemIds: [String], userId: String) async throws -> [String: UserItemDataDto] { [:] }
 
@@ -980,7 +992,7 @@ public extension LibraryAPI {
         sortBy: [ItemSortBy]? = nil,
         sortOrder: [JellyfinAPI.SortOrder]? = nil,
         genres: [String]? = nil,
-        years: [Int]? = nil,
+        mediaFilter: ItemMediaFilter = ItemMediaFilter(),
         isFavorite: Bool? = nil,
         filters: [ItemFilter]? = nil,
         nameStartsWithOrGreater: String? = nil,
@@ -991,7 +1003,7 @@ public extension LibraryAPI {
     ) async throws -> (items: [BaseItemDto], totalCount: Int) {
         try await getItems(
             userId: userId, parentId: parentId, includeItemTypes: includeItemTypes,
-            sortBy: sortBy, sortOrder: sortOrder, genres: genres, years: years,
+            sortBy: sortBy, sortOrder: sortOrder, genres: genres, mediaFilter: mediaFilter,
             isFavorite: isFavorite, filters: filters,
             nameStartsWithOrGreater: nameStartsWithOrGreater,
             limit: limit, startIndex: startIndex,

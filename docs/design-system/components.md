@@ -339,7 +339,7 @@ These four cover every "not the happy path" surface. Use them — don't build ad
   ```swift
   FlowLayout(spacing: CGFloat = 8) { /* children */ }
   ```
-- **Purpose**: Custom `Layout` that wraps children left-to-right, breaking to a new row when the next child would exceed the container width.
+- **Purpose**: Custom `Layout` that wraps children left-to-right, breaking to a new row when the next child would exceed the container width. A child wider than the whole line takes the line and wraps its own text.
 - **Platform**: both.
 - **Usage**: genre chip rows, decade chip rows, tag pills — any multi-line capsule cluster.
 - **Notes**: Pure `Layout` conformance — no cache, trivial memory footprint. Default `spacing: 8` is tighter than `CinemaSpacing.spacing3`; pass `spacing: CinemaSpacing.spacing3` for "roomy" variants.
