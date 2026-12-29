@@ -384,10 +384,11 @@ struct MediaDetailTVTag: View {
     }
 }
 
-/// The version « Lecture » will open, as a chip on the tag line; pressing it
-/// opens the choice.
+/// A control on the tag line: the version « Lecture » will open, whose press
+/// opens the choice, and « Chercher des sous-titres ».
 struct MediaDetailTVVersionChip: View {
     let value: String
+    var icon = "chevron.up.chevron.down"
     let action: () -> Void
 
     @Environment(ThemeManager.self) private var themeManager
@@ -401,7 +402,7 @@ struct MediaDetailTVVersionChip: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .foregroundStyle(CinemaColor.onSurface)
-                Image(systemName: "chevron.up.chevron.down")
+                Image(systemName: icon)
                     .foregroundStyle(accent)
             }
             .font(.system(size: CinemaScale.pt(14), weight: .semibold))

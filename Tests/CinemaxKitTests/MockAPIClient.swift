@@ -1275,6 +1275,30 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         return libraryIds.isEmpty ? [] : stubbedLibraryCollections
     }
 
+    // MARK: - Subtitle search
+
+    var searchSubtitlesHandler: (@Sendable (_ itemId: String, _ language: String) async throws -> [RemoteSubtitleInfo])?
+    func searchRemoteSubtitles(itemId: String, language: String) async throws -> [RemoteSubtitleInfo] {
+        recordLock.withLock { searchSubtitlesCalls.append((itemId, language)) }
+        return try await searchSubtitlesHandler?(itemId, language) ?? []
+    }
+    private(set) var searchSubtitlesCalls: [(itemId: String, language: String)] = []
+
+    var downloadSubtitleHandler: (@Sendable () async throws -> Void)?
+    private(set) var downloadSubtitleCalls: [(itemId: String, subtitleId: String)] = []
+    func downloadRemoteSubtitle(itemId: String, subtitleId: String) async throws {
+        recordLock.withLock { downloadSubtitleCalls.append((itemId, subtitleId)) }
+        try await downloadSubtitleHandler?()
+    }
+
+    /// Gets the number of this read, from 1.
+    var mediaSourcesHandler: (@Sendable (_ read: Int) async throws -> [MediaSourceInfo])?
+    private(set) var mediaSourcesReadCount = 0
+    func getMediaSources(itemId: String, userId: String) async throws -> [MediaSourceInfo] {
+        let read = recordLock.withLock { mediaSourcesReadCount += 1; return mediaSourcesReadCount }
+        return try await mediaSourcesHandler?(read) ?? []
+    }
+
     // MARK: - Media Segments
 
     func getMediaSegments(itemId: String, includeSegmentTypes: [MediaSegmentType]?) async throws -> [MediaSegmentDto] { [] }

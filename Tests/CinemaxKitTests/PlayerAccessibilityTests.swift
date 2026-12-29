@@ -427,7 +427,9 @@ struct PluralRuleTests {
                     // Live TV — « Toutes les chaînes ».
                     "liveTv.channelCount",
                     // Live TV setup assistant — « N chaînes trouvées ».
-                    "admin.liveTv.setup.found"]
+                    "admin.liveTv.setup.found",
+                    // Subtitle search — a result's download count.
+                    "subtitles.search.downloads"]
         for language in AppLanguage.supported {
             let bundle = Bundle.localizedBundle(for: language)
             for key in keys {
