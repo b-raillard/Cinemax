@@ -558,6 +558,18 @@ struct MediaLibraryViewModelTests {
         await vm.loadOverviewIfNeeded(using: appState, loc: LocalizationManager())
         await vm.reloadGenreItems(using: appState)
         #expect(api.getItemsQueries.count == 3)
+
+        // A filter chosen, then lifted: never one query per genre for it.
+        vm.sortFilter.minRating = 7
+        await vm.reloadGenreItems(using: appState)
+        vm.sortFilter.minRating = nil
+        await vm.reloadGenreItems(using: appState)
+        #expect(api.getItemsQueries.count == 3)
+
+        // The sort does change the rows.
+        vm.sortFilter.sortAscending.toggle()
+        await vm.reloadGenreItems(using: appState)
+        #expect(api.getItemsQueries.count == 5)
     }
 
     @Test("The filter removed while a refresh made under it is still out: the overview loads after it")

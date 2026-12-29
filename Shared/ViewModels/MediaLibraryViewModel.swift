@@ -617,7 +617,9 @@ final class MediaLibraryViewModel {
     func reloadGenreItems(using appState: AppState) async {
         // The overview, when it loads, brings the rows with it.
         guard !isOverviewPending, !genres.isEmpty, let userId = appState.currentUserId else { return }
-        guard appliedGenreSortFilter != sortFilter else { return }
+        // Rows only exist unfiltered: a first filter chosen is about to replace
+        // them with the grid, and one query per genre left for nothing.
+        guard !sortFilter.isFiltered, appliedGenreSortFilter != sortFilter else { return }
         try? await fetchGenreItems(using: appState, userId: userId, genres: genres)
     }
 

@@ -2238,7 +2238,7 @@
 "filter.resolution" = "Bild";
 "filter.4K" = "Nur 4K";
 "filter.4K.series" = "Mindestens eine Folge in 4K";
-"filter.minRating" = "Mindestbewertung";
+"filter.minRating" = "Bewertung";
 "filter.rating" = "Ab %d";
 "filter.audioLanguage" = "Audiosprache";
 "filter.subtitles" = "Untertitel";
