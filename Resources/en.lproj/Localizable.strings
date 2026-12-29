@@ -2266,3 +2266,29 @@
 /* Automatic reconnection */
 "error.serverStopped" = "The server is stopped or still starting.";
 "error.keepsTrying" = "JellyGlass keeps trying. The page will come back by itself.";
+
+/* Subtitle search (page of a film or an episode) */
+"subtitles.search.action" = "Find subtitles";
+"subtitles.search.present" = "Already available: %@";
+"subtitles.search.present.none" = "This video has no subtitles yet.";
+"subtitles.search.present.forced" = "%@ (forced)";
+"subtitles.search.present.unknown" = "Unknown language";
+"subtitles.search.language" = "Language";
+"subtitles.search.run" = "Search";
+"subtitles.search.shared" = "The file you choose is added on the server, for every account.";
+"subtitles.search.empty.title" = "No results";
+"subtitles.search.empty.subtitle" = "There may be nothing in this language for this title. The server may also have no subtitle service installed (a Jellyfin plugin, such as OpenSubtitles), or the service did not answer.";
+"subtitles.search.exact" = "Exact match for your file";
+"subtitles.search.hearingImpaired" = "For the deaf and hard of hearing";
+"subtitles.search.machine" = "Machine translated";
+"subtitles.search.forcedOnly" = "Foreign-language passages only";
+"subtitles.search.downloads" = "%@ downloads";
+"subtitles.search.downloads.one" = "%@ download";
+"subtitles.search.untitled" = "Unnamed subtitles";
+"subtitles.search.pick.hint" = "Adds these subtitles on the server";
+"subtitles.search.working" = "The server is fetching the file. You can close this page: a message will let you know.";
+"subtitles.search.added" = "Subtitles added";
+"subtitles.search.added.message" = "Choose them in the subtitle menu during playback.";
+"subtitles.search.failed" = "Subtitles not added";
+"subtitles.search.failed.message" = "The file did not reach the server. The subtitle service may have refused it, or reached its daily limit. Try another result, or try later.";
+"subtitles.search.forbidden" = "This account is not allowed to manage subtitles on this server.";

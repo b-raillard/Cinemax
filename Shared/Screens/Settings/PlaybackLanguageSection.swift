@@ -248,11 +248,12 @@ private struct LanguageTVPickerRow: View {
     }
 }
 
-/// The option list behind `LanguageTVPickerRow`: the standard cover chrome
-/// (title + accent Cancel, `onExitCommand`), one focusable row per option, a
-/// check and `.isSelected` on the current one, and focus + scroll starting
-/// THERE rather than at the top of 190 languages.
-private struct LanguageTVOptionList: View {
+/// The option list behind `LanguageTVPickerRow` and the subtitle search's
+/// language: the standard cover chrome (title + accent Cancel,
+/// `onExitCommand`), one focusable row per option, a check and `.isSelected`
+/// on the current one, and focus + scroll starting THERE rather than at the
+/// top of 190 languages.
+struct LanguageTVOptionList: View {
     let title: String
     let options: [(String, String)]
     let selectedCode: String

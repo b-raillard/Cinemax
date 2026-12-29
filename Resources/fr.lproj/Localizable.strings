@@ -2268,3 +2268,29 @@
 /* Reconnexion automatique */
 "error.serverStopped" = "Le serveur est arrêté ou en cours de démarrage.";
 "error.keepsTrying" = "JellyGlass continue d'essayer. La page reviendra toute seule.";
+
+/* Subtitle search (page of a film or an episode) */
+"subtitles.search.action" = "Chercher des sous-titres";
+"subtitles.search.present" = "Déjà disponibles : %@";
+"subtitles.search.present.none" = "Cette vidéo n'a pas encore de sous-titres.";
+"subtitles.search.present.forced" = "%@ (forcés)";
+"subtitles.search.present.unknown" = "Langue inconnue";
+"subtitles.search.language" = "Langue";
+"subtitles.search.run" = "Chercher";
+"subtitles.search.shared" = "Le fichier choisi est ajouté sur le serveur, pour tous les comptes.";
+"subtitles.search.empty.title" = "Aucun résultat";
+"subtitles.search.empty.subtitle" = "Il n'existe peut-être rien dans cette langue pour ce titre. Il se peut aussi qu'aucun service de sous-titres ne soit installé sur le serveur (une extension de Jellyfin, comme OpenSubtitles), ou qu'il n'ait pas répondu.";
+"subtitles.search.exact" = "Correspond exactement à votre fichier";
+"subtitles.search.hearingImpaired" = "Pour sourds et malentendants";
+"subtitles.search.machine" = "Traduit par une machine";
+"subtitles.search.forcedOnly" = "Passages en langue étrangère seulement";
+"subtitles.search.downloads" = "%@ téléchargements";
+"subtitles.search.downloads.one" = "%@ téléchargement";
+"subtitles.search.untitled" = "Sous-titres sans nom";
+"subtitles.search.pick.hint" = "Ajoute ces sous-titres sur le serveur";
+"subtitles.search.working" = "Le serveur récupère le fichier. Vous pouvez fermer cette page : un message vous préviendra.";
+"subtitles.search.added" = "Sous-titres ajoutés";
+"subtitles.search.added.message" = "Choisissez-les dans le menu des sous-titres, pendant la lecture.";
+"subtitles.search.failed" = "Sous-titres non ajoutés";
+"subtitles.search.failed.message" = "Le fichier n'est pas arrivé sur le serveur. Le service de sous-titres a pu le refuser, ou atteindre sa limite du jour. Essayez un autre résultat, ou plus tard.";
+"subtitles.search.forbidden" = "Ce compte n'a pas le droit de gérer les sous-titres sur ce serveur.";

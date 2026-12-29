@@ -53,6 +53,7 @@ struct MediaDetailScreen: View {
     #endif
     @State var viewModel: MediaDetailViewModel
     @State private var episodeOverview: EpisodeOverviewItem?
+    @State private var subtitleSearch: SubtitleSearchTarget?
     @State private var episodeReport: SeerrEpisodeReportDraft?
     /// The question before a mark on several episodes (`EpisodeMarkQuestion`).
     @State private var markQuestion: EpisodeMarkQuestion?
@@ -310,6 +311,12 @@ struct MediaDetailScreen: View {
                 .environment(loc)
         }
         #endif
+        .modifier(SubtitleSearchPresentation(
+            target: $subtitleSearch, appState: appState, themeManager: themeManager, loc: loc, toast: toast))
+        .onReceive(NotificationCenter.default.publisher(for: .cinemaxSubtitlesAdded)) { note in
+            guard let id = note.object as? String else { return }
+            Task { await viewModel.refreshTracks(of: id, using: appState) }
+        }
         .modifier(WatchTogetherPresentation(
             sheet: $watchTogetherSheet,
             appState: appState,
@@ -652,10 +659,16 @@ struct MediaDetailScreen: View {
         let sources = versionSources(item)
         let labels = showQualityBadges
             ? MediaQualityBadges.badgeLabels(for: versionTarget(item), source: selectedSource(item)) : []
-        if !labels.isEmpty || !sources.isEmpty {
+        let searchSubtitles = subtitleSearchAction(for: versionTarget(item))
+        if !labels.isEmpty || !sources.isEmpty || searchSubtitles != nil {
             HStack(spacing: CinemaSpacing.spacing2) {
                 if let selected = selectedSource(item) {
                     tvVersionChip(item, sources: sources, selected: selected)
+                }
+                if let searchSubtitles {
+                    MediaDetailTVVersionChip(
+                        value: loc.localized("subtitles.search.action"), icon: "captions.bubble", action: searchSubtitles)
+                        .accessibilityLabel(subtitleSearchLabel(item))
                 }
                 ForEach(labels, id: \.self) { MediaDetailTVTag(label: $0) }
             }
@@ -763,8 +776,13 @@ struct MediaDetailScreen: View {
                 .padding(.top, 12)
             }
             padPlayLine(item)
-            versionMenu(item) { selected, index in padVersionChip(item, selected: selected, index: index) }
+            if !versionSources(item).isEmpty || subtitleSearchAction(for: versionTarget(item)) != nil {
+                chipLine {
+                    versionMenu(item) { selected, index in padVersionChip(item, selected: selected, index: index) }
+                    subtitleSearchChip(item, minHeight: 36)
+                }
                 .padding(.top, 14)
+            }
             padActionRow(item)
                 .padding(.top, 18)
         }
@@ -927,9 +945,12 @@ struct MediaDetailScreen: View {
         // Action buttons
         actionButtons(item)
 
-        if showsAdminMenu {
-            adminMenuPill(for: item, verticalPadding: 2)
-                .padding(.horizontal, contentPadding)
+        if showsAdminMenu || subtitleSearchAction(for: versionTarget(item)) != nil {
+            chipLine {
+                if showsAdminMenu { adminMenuPill(for: item, verticalPadding: 2) }
+                subtitleSearchChip(item, minHeight: 44)
+            }
+            .padding(.horizontal, contentPadding)
         }
 
         // Version picker — only for multi-source items (see `versionSources`).
@@ -1455,6 +1476,68 @@ struct MediaDetailScreen: View {
                 }
             } label: {
                 label(selected, selectedIndex)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+    #endif
+
+    // MARK: - Subtitle search
+
+    /// Opens the subtitle search on a film or an episode — on the version
+    /// picked for it, else the one that plays by default. `nil` where it is not
+    /// offered: an account without the right, offline, a series, a title with
+    /// no file of its own. An episode's menu can take it as it is.
+    func subtitleSearchAction(for item: BaseItemDto) -> (() -> Void)? {
+        let sources = MediaSourceQuality.ranked(item.mediaSources ?? [], maxBitrate: playbackBitrateCeiling)
+        guard network.isOnline,
+              SubtitleSearchPolicy.isAllowed(
+                isAdministrator: appState.isAdministrator, policy: appState.currentUser?.policy),
+              let source = MediaSourceQuality.resolve(
+                sources, preferredID: item.id.flatMap(viewModel.selectedMediaSourceId(for:)),
+                maxBitrate: playbackBitrateCeiling),
+              let target = SubtitleSearchTarget(
+                item: item, source: source,
+                versionName: sources.count > 1
+                    ? versionLabel(source, index: sources.firstIndex { $0.id == source.id } ?? 0) : nil)
+        else { return nil }
+        return { subtitleSearch = target }
+    }
+
+    /// « Chercher des sous-titres · S01:E01 » on a series' page.
+    private func subtitleSearchLabel(_ item: BaseItemDto) -> String {
+        [loc.localized("subtitles.search.action"), episodeCode(item)].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    #if os(iOS)
+    /// Side by side, or one under the other where they do not fit (large text).
+    private func chipLine(@ViewBuilder _ chips: () -> some View) -> some View {
+        let chips = chips()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { chips }
+            VStack(alignment: .leading, spacing: 10) { chips }
+        }
+    }
+
+    /// Beside « Admin » on the stacked page, beside the version on the iPad's
+    /// picture: both describe the file « Lecture » opens, and the iPhone's icon
+    /// row has no room for a seventh chip.
+    @ViewBuilder
+    private func subtitleSearchChip(_ item: BaseItemDto, minHeight: CGFloat) -> some View {
+        if let search = subtitleSearchAction(for: versionTarget(item)) {
+            Button(action: search) {
+                HStack(spacing: CinemaSpacing.spacing2) {
+                    Image(systemName: "captions.bubble")
+                        .foregroundStyle(themeManager.accent)
+                        .accessibilityHidden(true)
+                    Text(subtitleSearchLabel(item))
+                        .foregroundStyle(CinemaColor.onSurface)
+                }
+                .font(CinemaFont.dynamicLabel(.small))
+                .padding(.horizontal, CinemaSpacing.spacing3)
+                .frame(minHeight: minHeight)
+                .background(.ultraThinMaterial, in: Capsule())
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
         }

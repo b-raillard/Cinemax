@@ -942,13 +942,41 @@ public extension LiveTvAPI {
     func getChannelPrograms(channelId: String, userId: String, until: Date) async throws -> [LiveProgramme] { [] }
 }
 
+// MARK: - Subtitle search
+
+/// Finding a missing subtitle through the server's own providers. Open to an
+/// administrator or an account with `EnableSubtitleManagement`; anyone else is
+/// answered 403 (`JellyfinError.forbidden`). Implemented in
+/// `JellyfinAPIClient+Subtitles.swift`.
+public protocol SubtitleSearchAPI: Sendable {
+    /// What the server's providers hold for one file, in the server's order.
+    /// `itemId` names the FILE: a version is a video of its own on the server,
+    /// whose id is its media source id. `language` is a three-letter code.
+    /// An empty list says nothing of why: nothing found, no provider installed
+    /// and a provider in error all answer it.
+    func searchRemoteSubtitles(itemId: String, language: String) async throws -> [RemoteSubtitleInfo]
+    /// Asks the server to fetch one result and put it beside the file. Success
+    /// means « request received » only: the server answers it even when the
+    /// provider refused, so the caller reads `getMediaSources` for the track.
+    func downloadRemoteSubtitle(itemId: String, subtitleId: String) async throws
+    /// An item's versions with their tracks as the server holds them NOW: never
+    /// cached, unlike `getItem`.
+    func getMediaSources(itemId: String, userId: String) async throws -> [MediaSourceInfo]
+}
+
+public extension SubtitleSearchAPI {
+    func searchRemoteSubtitles(itemId: String, language: String) async throws -> [RemoteSubtitleInfo] { [] }
+    func downloadRemoteSubtitle(itemId: String, subtitleId: String) async throws {}
+    func getMediaSources(itemId: String, userId: String) async throws -> [MediaSourceInfo] { [] }
+}
+
 // MARK: - Aggregate
 
 /// Umbrella protocol kept as the default dependency type — view models and
 /// screens that touch multiple domains (e.g. `HomeViewModel`,
 /// `MediaDetailViewModel`) depend on this. Leaf components should prefer the
 /// narrower sub-protocol they actually need.
-public typealias APIClientProtocol = ServerAPI & AuthAPI & LibraryAPI & PlaybackAPI & AdminAPI & SyncPlayAPI & RemoteControlAPI & PlaylistAPI & UserPreferencesAPI & LiveTvAPI
+public typealias APIClientProtocol = ServerAPI & AuthAPI & LibraryAPI & PlaybackAPI & AdminAPI & SyncPlayAPI & RemoteControlAPI & PlaylistAPI & UserPreferencesAPI & LiveTvAPI & SubtitleSearchAPI
 
 // MARK: - Default arguments
 

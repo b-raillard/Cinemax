@@ -12,12 +12,15 @@ public struct ServerCulture: Sendable, Hashable, Identifiable {
     public let code: String
     /// What the server calls it, in its own locale.
     public let displayName: String
+    /// The three-letter code the server's subtitle providers are asked with.
+    public let threeLetterCode: String?
 
     public var id: String { code }
 
-    public init(code: String, displayName: String) {
+    public init(code: String, displayName: String, threeLetterCode: String? = nil) {
         self.code = code
         self.displayName = displayName
+        self.threeLetterCode = threeLetterCode
     }
 }
 

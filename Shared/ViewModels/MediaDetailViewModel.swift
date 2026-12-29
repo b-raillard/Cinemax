@@ -759,6 +759,22 @@ final class MediaDetailViewModel {
         isLoading = false
     }
 
+    /// A subtitle file was added to `itemId`: its tracks are read again if this
+    /// page holds it — the film itself, or an episode on it.
+    func refreshTracks(of itemId: String, using appState: AppState) async {
+        guard let userId = appState.currentUserId else { return }
+        if resolvedType == .series {
+            guard nextUpEpisode?.id == itemId || (episodes + nextUpEpisodes).contains(where: { $0.id == itemId })
+            else { return }
+            await refreshAfterPlayback(using: appState)
+        } else if item?.id == itemId,
+                  let fresh = try? await appState.apiClient.getItem(userId: userId, itemId: itemId),
+                  item?.id == itemId {
+            item?.mediaSources = fresh.mediaSources
+            item?.mediaStreams = fresh.mediaStreams
+        }
+    }
+
     /// Optimistic heart toggle — reverted if the server call fails.
     func toggleFavorite(using appState: AppState) async {
         guard let userId = appState.currentUserId, let id = item?.id else { return }
