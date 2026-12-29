@@ -315,9 +315,11 @@ final class HomeHeroLookModel {
         return Self.known[key]
     }
 
-    /// The previous tone stays until the new image is measured.
+    /// The previous tone stays until the new image is measured; with nothing to
+    /// measure, the text stands on the light fallback.
     func tone(for key: Key) -> HeroTextTone {
-        look(for: key)?.tone ?? shown?.look.tone ?? .standard
+        guard key.url != nil || key.logoURL != nil else { return .standard }
+        return look(for: key)?.tone ?? shown?.look.tone ?? .standard
     }
 
     /// `picture` gives the backdrop's colours under a logo of that width.

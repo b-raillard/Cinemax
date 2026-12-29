@@ -241,9 +241,14 @@ struct HomeHeroLookTests {
         }
     }
 
-    @Test("dark mode: white and two-tone logos stay over a light picture too")
+    @Test("dark mode, light picture: white and two-tone logos stay, the others by the grey the shade makes of it")
     func darkModeLightPicture() throws {
         for width in [CGFloat(200), 700] {
+            // Dark marks: only a wide one reaches the picture's lighter part.
+            for fill in [DrawnLogo.navy, .black] {
+                #expect(look(try DrawnLogo.mark(fill), isLight: false, picture: 1, width: width).keepsLogo == (width == 700))
+            }
+            #expect(!look(try DrawnLogo.mark(DrawnLogo.gold), isLight: false, picture: 1, width: width).keepsLogo)
             #expect(look(try DrawnLogo.mark(.white), isLight: false, picture: 1, width: width).keepsLogo)
             #expect(look(try DrawnLogo.mark(.white, outline: .black), isLight: false, picture: 1, width: width).keepsLogo)
             #expect(look(try DrawnLogo.mark(.black, outline: .white), isLight: false, picture: 1, width: width).keepsLogo)
@@ -354,6 +359,17 @@ struct HomeHeroLookTests {
         await work.value
         #expect(model.look(for: gone) == nil)
         #expect(model.look(for: next)?.keepsLogo == true)
+    }
+
+    @Test("the tone of a dark picture does not outlive it on a title with neither picture nor logo")
+    func toneWithoutAnything() async throws {
+        let dark = try key(isLight: true), model = HomeHeroLookModel()
+        await model.measure(dark, animation: nil, logo: { nil }, picture: { _ in Self.plain(0.1) }, patience: {})
+        #expect(model.tone(for: dark) == .onDark)
+        // Another picture on its way keeps it meanwhile.
+        #expect(model.tone(for: try key(isLight: true)) == .onDark)
+        let bare = HomeHeroLookModel.Key(url: nil, logoURL: nil, isLight: true, heroHeight: 476, topInset: 0, surface: 0x0E0E0E)
+        #expect(model.tone(for: bare) == .standard)
     }
 
     @Test("a backdrop that fails is not remembered")
