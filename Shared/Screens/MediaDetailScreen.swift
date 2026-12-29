@@ -392,6 +392,9 @@ struct MediaDetailScreen: View {
         // it — including when focus has escaped up into the tab bar, where the
         // system default is to quit the app.
         .tvPushedScreen()
+        // The page now opens at its top, where tvOS shows the tab bar: it stood
+        // over the picture and took 157 pt from the text.
+        .toolbar(.hidden, for: .tabBar)
     }
 
     #if os(iOS)
@@ -488,21 +491,39 @@ struct MediaDetailScreen: View {
     /// lazy, and a lazy stack never holds another (`docs/rules/media-library.md`).
     private func detailContent(_ item: BaseItemDto) -> some View {
         let backdrop = tvBackdropURL(item)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                tvStage(item, hasBackdrop: backdrop != nil)
-                tvRows(item)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    tvStage(item, hasBackdrop: backdrop != nil)
+                        .id(Self.tvStageID)
+                    tvRows(item)
+                }
+                // Entering the fiche lands on « Lecture ». Opened right after a
+                // press (Réglages → Seerr → Signalements → « Voir la fiche »), the
+                // engine treats the first pick as user-initiated, and the rows' own
+                // default won it (recette 2026-11-11). This outer one answers first.
+                .defaultFocus($lectureFocused, true, priority: .userInitiated)
+                .background(alignment: .top) {
+                    MediaDetailTVBackdrop(url: backdrop, topInset: topBarInset)
+                }
             }
-            // Entering the fiche lands on « Lecture ». Opened right after a
-            // press (Réglages → Seerr → Signalements → « Voir la fiche »), the
-            // engine treats the first pick as user-initiated, and the rows' own
-            // default won it (recette 2026-11-11). This outer one answers first.
-            .defaultFocus($lectureFocused, true, priority: .userInitiated)
-            .background(alignment: .top) {
-                MediaDetailTVBackdrop(url: backdrop, topInset: topBarInset)
+            .scrollClipDisabled()
+            // Back up from a lower row, the engine scrolls just enough to show
+            // the button: the title stayed off screen. Only for an Up: a focus
+            // that merely passes by « Lecture » (« Masquer » removing itself
+            // before « Afficher » takes over) must not take the page away.
+            .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { note in
+                let context = note.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey] as? UIFocusUpdateContext
+                guard context?.focusHeading == .up else { return }
+                // Next turn: `lectureFocused` has not settled for this update yet.
+                Task { @MainActor in
+                    guard lectureFocused else { return }
+                    withAnimation(CinemaMotion.gated(.smooth(duration: 0.35), enabled: motionEnabled)) {
+                        proxy.scrollTo(Self.tvStageID, anchor: .top)
+                    }
+                }
             }
         }
-        .scrollClipDisabled()
         // « Afficher » pressed: the line goes once the block is drawn, and
         // its « Masquer » takes the focus — next turn, once it exists.
         .onChange(of: viewModel.missingEpisodesHidden) { _, hidden in
@@ -511,6 +532,8 @@ struct MediaDetailScreen: View {
             Task { @MainActor in missingHideFocused = true }
         }
     }
+
+    private static let tvStageID = "detail.stage"
 
     private func tvBackdropURL(_ item: BaseItemDto) -> URL? {
         guard item.hasBackdropImage, let id = item.backdropItemID else { return nil }
@@ -528,7 +551,7 @@ struct MediaDetailScreen: View {
                 tvMetaLine(item)
                 titleBlock(item, scale: fit.titleScale, lineLimit: fit.titleLineLimit)
                     .frame(maxWidth: CinemaTVLayout.homeHeroTextMaxWidth, alignment: .leading)
-                    .padding(.top, CinemaSpacing.spacing1)
+                    .padding(.top, CinemaSpacing.spacing2)
                 if let overview = item.overview, !overview.isEmpty {
                     MediaDetailTVSynopsis(overview: overview, lines: fit.overviewLines) {
                         episodeOverview = EpisodeOverviewItem(
@@ -537,9 +560,10 @@ struct MediaDetailScreen: View {
                     .padding(.top, CinemaSpacing.spacing3)
                 }
             }
-        } controls: {
+        } tags: {
             tvPlayLine(item)
             tvTagLine(item)
+        } actions: {
             actionButtons(item)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .defaultFocus($lectureFocused, true, priority: .userInitiated)

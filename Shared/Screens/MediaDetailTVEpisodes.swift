@@ -77,10 +77,16 @@ struct MediaDetailTVEpisodes: View {
                             card(slot).frame(width: CinemaTVLayout.wideCardWidth)
                         }
                     }
-                    .listSwapSlide(trigger: seasonSwapCount)
                     .padding(.horizontal, CinemaTVLayout.pagePadding)
                 }
                 .scrollClipDisabled()
+                // On the scroll view, not on its cards: `reveal` runs as the
+                // slide starts and would aim at the shifted ones.
+                .listSwapSlide(trigger: seasonSwapCount)
+                // From the pills, Down enters on the same card as from the
+                // actions — not on whichever stands under the pill.
+                .defaultFocus($focusedEpisodeId, entryEpisodeId, priority: .userInitiated)
+                .focusSection()
             }
             .onAppear { reveal(proxy) }
             .onChange(of: seasonSwapCount) { _, _ in
@@ -271,6 +277,7 @@ struct MediaDetailEpisodeTVCard: View, Equatable {
                 progress: progress,
                 subtitle: MediaDetailEpisodeMetadataLine.summary(of: episode, loc: loc),
                 fallbackIcon: "play.circle",
+                // Its blank last line also keeps the synopsis below the first screen.
                 reservesTextLines: true
             )
             .overlay(alignment: .topTrailing) {

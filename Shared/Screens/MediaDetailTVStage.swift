@@ -74,7 +74,8 @@ struct MediaDetailStageFit: Hashable, Sendable {
         Self(titleScale: 0.8, overviewLines: 2, titleLineLimit: nil),
         Self(titleScale: 0.64, overviewLines: 2, titleLineLimit: nil),
         Self(titleScale: 0.64, overviewLines: 1, titleLineLimit: nil),
-        Self(titleScale: 0.5, overviewLines: 1, titleLineLimit: 2)
+        Self(titleScale: 0.5, overviewLines: 1, titleLineLimit: nil),
+        Self(titleScale: 0.5, overviewLines: 1, titleLineLimit: 3)
     ]
 }
 
@@ -130,15 +131,20 @@ struct MediaDetailTVBackdrop: View {
 }
 
 /// The text and the controls on the picture. `text` is laid out against the
-/// foot of what `controls` leaves it.
-struct MediaDetailTVStage<StageText: View, Controls: View>: View {
+/// foot of what `tags` and `actions` leave it.
+struct MediaDetailTVStage<StageText: View, Tags: View, Actions: View>: View {
     let topInset: CGFloat
     let hasBackdrop: Bool
     @ViewBuilder let text: (MediaDetailStageFit) -> StageText
-    @ViewBuilder let controls: Controls
+    @ViewBuilder let tags: Tags
+    @ViewBuilder let actions: Actions
 
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.colorScheme) private var colorScheme
+    /// The focus has arrived. Until then the synopsis and the version chip are
+    /// no candidates: standing above the actions, they won the first focus over
+    /// every `defaultFocus` (measured 2026-12-29, pushed fiche and deep link).
+    @State private var focusHasLanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -148,7 +154,10 @@ struct MediaDetailTVStage<StageText: View, Controls: View>: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            controls
+            .disabled(!focusHasLanded)
+            tags
+                .disabled(!focusHasLanded)
+            actions
         }
         .padding(.horizontal, CinemaTVLayout.pagePadding)
         .padding(.top, max(0, MediaDetailStageGeometry.topMargin - topInset))
@@ -157,6 +166,10 @@ struct MediaDetailTVStage<StageText: View, Controls: View>: View {
         .homeHeroTone()
         .environment(\.heroTextTone, MediaDetailStageGeometry.tone(
             isLight: colorScheme == .light, hasBackdrop: hasBackdrop))
+        .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { note in
+            let context = note.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey] as? UIFocusUpdateContext
+            if !focusHasLanded, context?.nextFocusedItem != nil { focusHasLanded = true }
+        }
     }
 }
 
