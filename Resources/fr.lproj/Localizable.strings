@@ -2153,3 +2153,5 @@
 
 /* iPad sidebar: the section of genres under the tabs */
 "sidebar.genres" = "Genres";
+/* iPad fiche */
+"detail.play.a11y.episode" = "%1$@, saison %2$d, épisode %3$d";

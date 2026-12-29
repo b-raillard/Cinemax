@@ -2,6 +2,23 @@ import SwiftUI
 import CinemaxKit
 import JellyfinAPI
 
+/// Whether the synopsis is cut on the picture — only then is it a control
+/// (« Voir plus »), on the Apple TV and the iPad. Measured on the text itself,
+/// before anything is drawn: a measure of the laid-out view would turn it into
+/// a button after the fact.
+enum MediaDetailSynopsisFit {
+    @MainActor
+    static func overflows(_ text: String, fontSize: CGFloat, width: CGFloat, lines: Int) -> Bool {
+        let font = UIFont.systemFont(ofSize: fontSize)
+        // A hair narrower than the column: a line on the edge counts as cut
+        // rather than being cut with no way to the rest.
+        let box = (text as NSString).boundingRect(
+            with: CGSize(width: width - 4, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font], context: nil)
+        return (box.height / font.lineHeight).rounded() > CGFloat(lines)
+    }
+}
+
 #if os(tvOS)
 
 // The Apple TV's fiche (owner's choice « A », 2026-12-28): the picture fills the
@@ -77,22 +94,6 @@ struct MediaDetailStageFit: Hashable, Sendable {
         Self(titleScale: 0.5, overviewLines: 1, titleLineLimit: nil),
         Self(titleScale: 0.5, overviewLines: 1, titleLineLimit: 3)
     ]
-}
-
-/// Whether the synopsis is cut on the picture — only then is it a control
-/// (« Voir plus »). Measured on the text itself, before anything is drawn: a
-/// measure of the laid-out view would turn it into a button after the fact.
-enum MediaDetailSynopsisFit {
-    @MainActor
-    static func overflows(_ text: String, fontSize: CGFloat, width: CGFloat, lines: Int) -> Bool {
-        let font = UIFont.systemFont(ofSize: fontSize)
-        // A hair narrower than the column: a line on the edge counts as cut
-        // rather than being cut with no way to the rest.
-        let box = (text as NSString).boundingRect(
-            with: CGSize(width: width - 4, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font], context: nil)
-        return (box.height / font.lineHeight).rounded() > CGFloat(lines)
-    }
 }
 
 // MARK: - Stage

@@ -48,7 +48,10 @@ struct PersonDetailScreen: View {
     #else
     @Environment(\.horizontalSizeClass) private var sizeClass
     private let portraitSize: CGFloat = 132
-    private let cardWidth: CGFloat = 130
+    /// The iPad takes the posters' usual width; the iPhone keeps its own.
+    private var cardWidth: CGFloat {
+        sizeClass == .regular ? AdaptiveLayout.posterCardWidth(for: .regular) : 130
+    }
     /// The page column `ContentRow` draws its filmography rails at — 16 pt on
     /// iPhone, 32 on iPad. A fixed 28 pt left the header and biography on
     /// another left edge than the rails under them (recette 2026-10-08, M3-01).
