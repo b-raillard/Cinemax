@@ -49,6 +49,8 @@ struct EpisodePanelRow: Equatable, Identifiable, Sendable {
     let number: Int?
     let lastNumber: Int?
     let detail: Detail?
+    /// Where a pick opens the episode; nil: from the beginning.
+    let resumeSeconds: Double?
     /// 0…1; nil: no bar.
     let progress: Double?
     let isWatched: Bool
@@ -69,6 +71,7 @@ struct EpisodePanelRow: Equatable, Identifiable, Sendable {
         imageTag = episode.primaryImageTagValue
         let total = episode.runTimeTicks ?? 0
         let position = episode.userData?.playbackPositionTicks ?? 0
+        resumeSeconds = CardPlayTargetResolver.resumeSeconds(positionTicks: position)
         if id == currentId {
             detail = .current
             progress = playhead.map { min(1, max(0, $0)) }
@@ -97,13 +100,13 @@ enum EpisodePanelPhase: Equatable, Sendable {
 }
 
 /// What a card does: the episode on screen only closes the panel; another one
-/// opens, with the navigation around ITS place.
+/// opens at its resume point, with the navigation around ITS place.
 enum EpisodePanelPick {
     case closeOnly
-    case play(EpisodeRef, EpisodeNavigator)
+    case play(EpisodeRef, EpisodeNavigator, startSeconds: Double?)
 
     /// The navigator the player holds is kept while it knows the episode (a
-    /// playlist keeps its own order). Else — another chain (the specials), a
+    /// collection keeps its own order). Else — another chain (the specials), a
     /// season-only list, no navigation at all — the series' chain around the
     /// pick, or the season on screen when that list never came: a navigator
     /// that does not know the episode would leave it with neither previous
@@ -114,10 +117,12 @@ enum EpisodePanelPick {
     ) -> Self {
         if row.isCurrent { return .closeOnly }
         let ref = EpisodeRef(id: row.id, title: row.title)
-        if let navigator, navigator(row.id) != nil { return .play(ref, navigator) }
+        if let navigator, navigator(row.id) != nil {
+            return .play(ref, navigator, startSeconds: row.resumeSeconds)
+        }
         let chain = seriesEpisodeChain(containing: row.id, in: series)
         let rebuilt = buildEpisodeNavigation(for: row.id, in: chain.isEmpty ? season : chain).navigator
-        return .play(ref, rebuilt ?? { _ in (nil, nil) })
+        return .play(ref, rebuilt ?? { _ in (nil, nil) }, startSeconds: row.resumeSeconds)
     }
 }
 

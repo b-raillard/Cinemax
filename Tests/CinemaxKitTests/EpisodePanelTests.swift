@@ -111,7 +111,7 @@ struct EpisodePanelTests {
 
     @Test func thePlayersNavigatorStaysWhileItKnowsTheEpisode() throws {
         let own: EpisodeNavigator = { $0 == "e2" ? (EpisodeRef(id: "playlist", title: ""), nil) : nil }
-        guard case .play(let ref, let navigator) = EpisodePanelPick.decide(
+        guard case .play(let ref, let navigator, _) = EpisodePanelPick.decide(
             try row("e2"), current: own, series: series, season: []) else { Issue.record("expected play"); return }
         #expect(ref.id == "e2")
         #expect(navigator("e2")?.0?.id == "playlist")
@@ -119,7 +119,7 @@ struct EpisodePanelTests {
 
     @Test func anotherSeasonGetsTheSeriesChainAroundIt() throws {
         let own: EpisodeNavigator = { _ in nil }
-        guard case .play(_, let navigator) = EpisodePanelPick.decide(
+        guard case .play(_, let navigator, _) = EpisodePanelPick.decide(
             try row("f1"), current: own, series: series, season: []) else { Issue.record("expected play"); return }
         #expect(navigator("f1")?.0?.id == "e2")
         #expect(navigator("f1")?.1 == nil)
@@ -127,7 +127,7 @@ struct EpisodePanelTests {
     }
 
     @Test func aSpecialGetsTheSpecials() throws {
-        guard case .play(_, let navigator) = EpisodePanelPick.decide(
+        guard case .play(_, let navigator, _) = EpisodePanelPick.decide(
             try row("sp"), current: { _ in nil }, series: series, season: []) else { Issue.record("expected play"); return }
         #expect(navigator("sp")?.1?.id == "sp2")
         #expect(navigator("e1") == nil)
@@ -135,12 +135,27 @@ struct EpisodePanelTests {
 
     @Test func withoutTheSeriesTheSeasonOnScreenIsTheChain() throws {
         let season = [EpisodeReference(id: "f1", name: "a"), EpisodeReference(id: "f2", name: "b")]
-        guard case .play(_, let navigator) = EpisodePanelPick.decide(
+        guard case .play(_, let navigator, _) = EpisodePanelPick.decide(
             try row("f1"), current: { _ in nil }, series: [], season: season) else { Issue.record("expected play"); return }
         #expect(navigator("f1")?.1?.id == "f2")
-        guard case .play(_, let alone) = EpisodePanelPick.decide(
+        guard case .play(_, let alone, _) = EpisodePanelPick.decide(
             try row("f1"), current: nil, series: [], season: []) else { Issue.record("expected play"); return }
         #expect(alone("f1") != nil) // still navigable, with nothing around
+    }
+
+    /// What the card says is what a pick does: « 15 min restantes » opens at 5:00.
+    @Test func aPickResumesWhereItsCardSays() throws {
+        func start(_ dto: BaseItemDto) throws -> Double? {
+            let row = try #require(EpisodePanelRow(episode: dto, currentId: "e1", playhead: nil))
+            guard case .play(_, _, let startSeconds) = EpisodePanelPick.decide(
+                row, current: nil, series: series, season: []) else { Issue.record("expected play"); return nil }
+            return startSeconds
+        }
+        #expect(try start(episode("e2", minutes: 20, resumeAt: 5)) == 300)
+        #expect(try start(episode("e2")) == nil)
+        #expect(try start(episode("e2", played: true)) == nil)
+        // `CardPlayTargetResolver.isResumable`: a rewatch stopped part-way.
+        #expect(try start(episode("e2", minutes: 20, resumeAt: 5, played: true)) == 300)
     }
 
     // MARK: Loading

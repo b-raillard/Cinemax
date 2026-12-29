@@ -2636,14 +2636,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self?.enginePlay()
         }
         alert.addAction(keepWatching)
-        // `.cancel` on tvOS: the action the Menu key runs. Without one Menu did
-        // nothing at all behind this alert (the presenter stands down).
-        #if os(tvOS)
-        let stopStyle = UIAlertAction.Style.cancel
-        #else
-        let stopStyle = UIAlertAction.Style.destructive
-        #endif
-        alert.addAction(UIAlertAction(title: loc.localized("sleep.prompt.stop"), style: stopStyle) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: loc.localized("sleep.prompt.stop"), style: .runByMenu(iOS: .destructive)) { [weak self] _ in
             guard let self else { return }
             // The Menu press that answered must not also reach the peel.
             self.lastMenuHandledAt = Date()
@@ -6261,7 +6254,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// `around`: the previous / next to follow from there on when the player's
     /// own does not know the episode (`EpisodePanelPick`). Taken up with the
     /// episode, so an opening that fails leaves the navigation as it was.
-    private func navigateToEpisode(_ ref: EpisodeRef, isAutoplay: Bool = false, around newNavigator: EpisodeNavigator? = nil) {
+    ///
+    /// `startSeconds`: a pick's resume point. Every other caller opens at 0.
+    private func navigateToEpisode(
+        _ ref: EpisodeRef, isAutoplay: Bool = false,
+        around newNavigator: EpisodeNavigator? = nil, startSeconds: Double? = nil
+    ) {
         // Only navigable when the episode-nav graph is present.
         guard let navigator = newNavigator ?? episodeNavigator else { return }
         // No zap behind « La chaîne ne répond plus » (an inbound next /
@@ -6338,7 +6336,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             let vlcInfo: PlaybackInfo
             do {
                 vlcInfo = try await self.apiClient.getPlaybackInfo(
-                    itemId: ref.id, userId: self.userId, maxBitrate: self.maxBitrate
+                    itemId: ref.id, userId: self.userId, maxBitrate: self.maxBitrate,
+                    mediaSourceId: CardPlayTargetResolver.sourceToOpen(
+                        itemId: ref.id, explicitSourceId: nil, startTime: startSeconds
+                    )
                 )
             } catch {
                 logger.error("VLC episode nav: failed to negotiate \(ref.id, privacy: .public)")
@@ -6370,9 +6371,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.liveZapTarget = nil
             self.info = vlcInfo
             self.mediaToken += 1
-            self.startTime = nil
+            self.startTime = startSeconds
             self.givenUpResumeSeconds = nil // the outgoing episode's
-            self.didSeekToStart = true // new episode starts at 0
+            self.didSeekToStart = (startSeconds == nil)
             self.pauseIntended = false // a paused episode does not open the next one paused
             self.hasValidTime = false
             self.lastKnownPositionMs = 0 // don't resume a retry at the old episode's position
@@ -6453,7 +6454,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.scheduleOpenWatchdog()
             self.refreshTimeUISoon()
             self.reporter?.resetTicking()
-            self.reporter?.reportStart(startTime: nil)
+            self.reporter?.reportStart(startTime: startSeconds)
             self.startProgressTimer()
             self.fetchSegments()
             // A zap, and an episode that starts by itself, are not a new
@@ -6545,7 +6546,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 message: loc.localized(restricted ? "detail.restricted.subtitle" : "player.episodeNav.failed.message"),
                 preferredStyle: .alert
             )
-            alert.addAction(UIAlertAction(title: loc.localized("playback.error.close"), style: .default) { [weak self] _ in
+            alert.addAction(UIAlertAction(title: loc.localized("playback.error.close"), style: .runByMenu(iOS: .default)) { [weak self] _ in
                 self?.closePlayer(.system)
             })
             present(alert, animated: true)
@@ -6713,7 +6714,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             season: rows.map { EpisodeReference(id: $0.id, name: $0.title) }
         )
         closeEpisodePanel()
-        if case .play(let ref, let navigator) = pick { navigateToEpisode(ref, around: navigator) }
+        guard case .play(let ref, let navigator, let startSeconds) = pick else { return }
+        // A Watch Together group has its own position: a pick follows previous
+        // / next there, from 0.
+        navigateToEpisode(ref, around: navigator, startSeconds: syncPlay.isInGroup ? nil : startSeconds)
     }
     #endif
 
@@ -9332,7 +9336,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 message: loc.localized("playback.error.generic"),
                 preferredStyle: .alert
             )
-            alert.addAction(UIAlertAction(title: loc.localized("playback.error.close"), style: .default) { [weak self] _ in
+            alert.addAction(UIAlertAction(title: loc.localized("playback.error.close"), style: .runByMenu(iOS: .default)) { [weak self] _ in
                 self?.closePlayer(.system)
             })
         case .damagedFile(let positionMs, let resumeFromMs):

@@ -494,3 +494,16 @@ enum PlayerReplacementTeardown: Equatable, Sendable {
         return hasReporter ? .stopReported : .releaseUnreported
     }
 }
+
+extension UIAlertAction.Style {
+    /// The action that closes one of the player's alerts. On Apple TV it is
+    /// `.cancel`, the only one the Menu key runs: without it Menu does nothing
+    /// at all behind the alert (the presenter stands down). iOS keeps its own.
+    static func runByMenu(iOS style: Self) -> Self {
+        #if os(tvOS)
+        .cancel
+        #else
+        style
+        #endif
+    }
+}
