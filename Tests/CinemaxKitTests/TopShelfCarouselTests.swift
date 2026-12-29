@@ -130,6 +130,12 @@ struct TopShelfCarouselTests {
         #expect(Shelf.duration(film) == 7_020)
     }
 
+    @Test("The buttons at once, unless a page does not say its own title")
+    func style() {
+        #expect(Shelf.style(pages: 8, entries: 8) == .buttonsAtOnce)
+        #expect(Shelf.style(pages: 7, entries: 8) == .detailsOnPress)
+    }
+
     /// tvOS draws neither the title nor the line above it: the summary has both.
     @Test("The summary says the title, why it is here, which episode, then the synopsis")
     func summary() throws {

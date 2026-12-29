@@ -155,6 +155,22 @@ enum TopShelfCarousel {
         }
     }
 
+    // MARK: - How it is shown
+
+    enum Style: Equatable, Sendable {
+        /// The buttons from the first instant, and no text at all.
+        case buttonsAtOnce
+        /// Nothing at first; a press brings the buttons and the summary.
+        case detailsOnPress
+    }
+
+    /// One style for the whole shelf. The buttons at once, as long as every page
+    /// says its own title: over a bare picture that style never would, not even
+    /// after a press.
+    static func style(pages: Int, entries: Int) -> Style {
+        pages == entries ? .buttonsAtOnce : .detailsOnPress
+    }
+
     // MARK: - What each title says
 
     /// The line above the title. The remaining time reads as on Home
@@ -199,14 +215,17 @@ enum TopShelfCarousel {
         nonEmpty(item.seriesName) ?? nonEmpty(item.name) ?? ""
     }
 
-    /// The only text tvOS draws (27.2: neither `title` nor `contextTitle` is),
-    /// about four lines: the title, why it is here and which episode, then what
-    /// is left for the synopsis — on one run, a line break would cost a line.
-    /// A page with all that written on it (`isOnPicture`) only gets what the
-    /// picture does not say: the episode's own name, and the synopsis.
+    static func synopsis(_ item: Item) -> String? {
+        nonEmpty(item.overview?.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+    }
+
+    /// Drawn in the `.details` style only (`style(pages:entries:)`), after a
+    /// press, about four lines: the title, why it is here and which episode,
+    /// then what is left for the synopsis — on one run, a line break would cost
+    /// a line. A page with all that written on it (`isOnPicture`) says nothing
+    /// twice: the episode's own name, and the synopsis.
     static func summary(_ entry: Entry, _ language: Language, isOnPicture: Bool) -> String? {
         let item = entry.item
-        let synopsis = nonEmpty(item.overview?.split(whereSeparator: \.isWhitespace).joined(separator: " "))
         let head: [String?] = if isOnPicture {
             [nonEmpty(item.seriesName) == nil ? nil : nonEmpty(item.name)]
         } else {
@@ -215,7 +234,7 @@ enum TopShelfCarousel {
                 [contextTitle(entry, language), episodeLine(item)].compactMap { $0 }.joined(separator: " · ")
             ]
         }
-        return nonEmpty((head + [synopsis]).compactMap { $0 }.joined(separator: "\n"))
+        return nonEmpty((head + [synopsis(item)]).compactMap { $0 }.joined(separator: "\n"))
     }
 
     /// « S1:E2 · Deux hommes morts », or whichever half the server knows.

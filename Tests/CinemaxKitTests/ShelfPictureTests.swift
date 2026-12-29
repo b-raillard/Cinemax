@@ -7,15 +7,15 @@ import Testing
 import UniformTypeIdentifiers
 @testable import Cinemax
 
-/// The shelf page with its title written on it: what goes on it, what its file
-/// is called, and when the server's own picture is kept instead.
+/// The shelf page with all its text written on it: what goes on it, what its
+/// file is called, what it may cost, and what becomes of it when that is too much.
 @Suite("Top Shelf composed pages")
 struct ShelfPictureTests {
     private typealias Shelf = TopShelfCarousel
 
     private static let film = """
     {"Id":"f","Name":"Alien","BackdropImageTags":["b1","b2"],"ImageTags":{"Logo":"l1","Primary":"p"},
-     "RunTimeTicks":72000000000,"UserData":{"PlaybackPositionTicks":36000000000}}
+     "Overview":"Un  cargo.\\nUn passager.","RunTimeTicks":72000000000,"UserData":{"PlaybackPositionTicks":36000000000}}
     """
     private static let episode = """
     {"Id":"e","Name":"Pilote","SeriesName":"Dexter","SeriesId":"s","ParentIndexNumber":1,"IndexNumber":2,
@@ -36,7 +36,8 @@ struct ShelfPictureTests {
         #expect(page.backdrop == .init(itemId: "f", type: "Backdrop", tag: "b1"))
         #expect(page.logo == .init(itemId: "f", type: "Logo", tag: "l1"))
         #expect(page.title == "Alien")
-        #expect(page.context == "Reprendre · 1 h 0 min restantes")
+        #expect(page.contexts == ["Reprendre · 1 h 0 min restantes"])
+        #expect(page.synopsis == "Un cargo. Un passager.")
         #expect(page.progress == 0.5)
         #expect(try picture(Self.film, .recentlyAdded)?.progress == nil)
     }
@@ -47,18 +48,19 @@ struct ShelfPictureTests {
         #expect(page.backdrop == .init(itemId: "s", type: "Backdrop", tag: "sb"))
         #expect(page.logo == .init(itemId: "s", type: "Logo", tag: "sl"))
         #expect(page.title == "Dexter")
-        #expect(page.context == "Als Nächstes · S1:E2")
+        #expect(page.contexts == ["Als Nächstes · S1:E2 · Pilote", "Als Nächstes · S1:E2", "Als Nächstes"])
+        #expect(page.synopsis == nil)
         #expect(page.progress == nil)
     }
 
-    @Test("No logo: the name. No wide picture, or no name: the server's page")
-    func fallbacks() throws {
+    @Test("Every title with a name gets a page, whatever its artwork")
+    func artwork() throws {
         #expect(try picture(#"{"Id":"f","Name":"Alien","BackdropImageTags":["b"]}"#)?.logo == nil)
         #expect(try picture(#"{"Id":"f","Name":"Alien","ImageTags":{"Thumb":"t"}}"#)?.backdrop == .init(itemId: "f", type: "Thumb", tag: "t"))
         #expect(try picture(#"{"Id":"f","Name":"Alien","ParentThumbItemId":"s","ParentThumbImageTag":"t"}"#)?.backdrop
             == .init(itemId: "s", type: "Thumb", tag: "t"))
-        #expect(try picture(#"{"Id":"f","Name":"Alien","ImageTags":{"Primary":"p","Logo":"l"}}"#) == nil)
-        #expect(try picture(#"{"Id":"f","Name":"Alien"}"#) == nil)
+        #expect(try picture(#"{"Id":"f","Name":"Alien","ImageTags":{"Primary":"p"}}"#)?.backdrop == .init(itemId: "f", type: "Primary", tag: "p"))
+        #expect(try #require(try picture(#"{"Id":"f","Name":"Alien"}"#)).backdrop == nil)
         #expect(try picture(#"{"Id":"f","BackdropImageTags":["b"]}"#) == nil)
     }
 
@@ -90,6 +92,8 @@ struct ShelfPictureTests {
             try name(Self.film.replacingOccurrences(of: "b1", with: "b9")),
             try name(Self.film.replacingOccurrences(of: "l1", with: "l9")),
             try name(Self.film.replacingOccurrences(of: "Alien", with: "Aliens")),
+            try name(Self.film.replacingOccurrences(of: "cargo", with: "vaisseau")),
+            try #require(try picture(Self.film)).fileName(serverURL: server, userId: "u", isPlain: true),
             try name(Self.film.replacingOccurrences(of: "36000000000", with: "50000000000")),
             try name(Self.film, .recentlyAdded),
             try name(Self.film, .inProgress, .german),
@@ -101,12 +105,18 @@ struct ShelfPictureTests {
 
     // MARK: Memory and interruptions
 
-    @Test("Composes only with memory to spare; no limit is not no memory")
+    @Test("The widest picture there is memory for, then the text alone, then nothing")
     func memory() {
-        #expect(ShelfPicture.allowsComposing(available: 0, isLimited: false))
-        #expect(!ShelfPicture.allowsComposing(available: 0, isLimited: true))
-        #expect(!ShelfPicture.allowsComposing(available: ShelfPicture.neededMemory - 1, isLimited: true))
-        #expect(ShelfPicture.allowsComposing(available: ShelfPicture.neededMemory, isLimited: true))
+        func means(_ megabytes: Int, isLimited: Bool = true, interruptions: Int = 0) -> ShelfPicture.Means {
+            ShelfPicture.means(available: megabytes * 1_048_576, isLimited: isLimited, interruptions: interruptions)
+        }
+        #expect(means(0, isLimited: false) == .picture(width: 1920))
+        #expect([28, 27, 14, 13, 6, 5, 0].map { means($0) } == [
+            .picture(width: 1920), .picture(width: 1280), .picture(width: 1280), .plain, .plain, .none, .none
+        ])
+        #expect((0...4).map { means(100, interruptions: $0) } == [
+            .picture(width: 1920), .picture(width: 1280), .plain, .none, .none
+        ])
     }
 
     private func withFolder(_ body: (ShelfPictureFolder) throws -> Void) throws {
@@ -116,18 +126,20 @@ struct ShelfPictureTests {
         try body(folder)
     }
 
-    @Test("Two interrupted runs stop a build; one finished run clears the count")
+    @Test("An interruption counts for the whole build, whatever succeeds after it")
     func interruptions() throws {
         try withFolder { folder in
-            folder.willCompose(build: "1")
-            #expect(folder.mayCompose(build: "1"))
-            folder.willCompose(build: "1")
-            #expect(!folder.mayCompose(build: "1"))
-            #expect(folder.mayCompose(build: "2"))
+            folder.willDraw(build: "1")
+            folder.didDraw(build: "1")
+            #expect(folder.interruptions(build: "1") == 0)
+            folder.willDraw(build: "1") // Stopped here.
+            #expect(folder.interruptions(build: "1") == 1)
+            folder.willDraw(build: "1")
+            folder.didDraw(build: "1")
+            #expect(folder.interruptions(build: "1") == 1)
+            #expect(folder.interruptions(build: "2") == 0)
             folder.removeAll()
-            #expect(!folder.mayCompose(build: "1"))
-            folder.didCompose(build: "1")
-            #expect(folder.mayCompose(build: "1"))
+            #expect(folder.interruptions(build: "1") == 1)
         }
     }
 
@@ -152,15 +164,55 @@ struct ShelfPictureTests {
         #expect(await events.reduce(into: [String]()) { $0.append($1) } == ["first done", "second"])
     }
 
-    @Test("Only the pages now shown are kept")
+    @Test("Pages neither shown nor used since go; the trace stays until the session does")
     func cleaning() throws {
         try withFolder { folder in
-            for name in ["a.jpg", "b.jpg", "c.jpg.partial"] { try Data([1]).write(to: folder.url(name)) }
-            folder.keepOnly(["b.jpg"])
-            #expect(["a.jpg", "b.jpg", "c.jpg.partial"].map(folder.contains) == [false, true, false])
+            let names = ["shown.jpg", "old.jpg", "used.jpg", "scratch-1"]
+            for name in names {
+                try Data([1]).write(to: folder.url(name))
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -60)], ofItemAtPath: folder.url(name).path)
+            }
+            var trace = ShelfTrace(composer: "app", version: "1 (1)", start: .now)
+            trace.pages = [.reused, .composed(width: 1920, milliseconds: 300)]
+            folder.write(trace)
+            // The next load finds everything: it does not erase that.
+            trace.pages = [.reused, .reused]
+            folder.write(trace)
+            #expect(folder.contains("trace-app-composing.txt"))
+            let start = Date(timeIntervalSinceNow: -30)
+            #expect(folder.use("used.jpg"))
+            #expect(!folder.use("absent.jpg"))
+            folder.keepOnly(["shown.jpg"], usedBefore: start)
+            #expect(names.map(folder.contains) == [true, false, true, false])
+            #expect(folder.contains("trace-app.txt"))
             folder.removeAll()
-            #expect(!folder.contains("b.jpg"))
+            #expect(!folder.contains("shown.jpg") && !folder.contains("trace-app.txt"))
         }
+    }
+
+    @Test("The trace: figures, and a reason for each page that is not whole")
+    func trace() {
+        var trace = ShelfTrace(composer: "extension", version: "2.9.2 (412)", start: Date(timeIntervalSince1970: 0))
+        trace.before = .init(available: 30, footprint: 12, peak: 13)
+        trace.after = .init(available: 28, footprint: 14, peak: 24)
+        (trace.interruptions, trace.milliseconds, trace.isFinished) = (1, 1234, true)
+        trace.pages = [.reused, .composed(width: 1280, milliseconds: 300), .plain(.download), .missing(.memory), .drawing(width: 1920)]
+        #expect(trace.text == """
+        version 2.9.2 (412)
+        start 1970-01-01T00:00:00Z
+        finished 1 after 1234ms
+        interruptions 1
+        MB before: available 30 footprint 12 peak 13
+        MB after: available 28 footprint 14 peak 24
+        pages wanted 5 reused 1 composed 1 plain 1
+        1 reused
+        2 composed 1280 300ms
+        3 plain download
+        4 missing memory
+        5 drawing 1920
+
+        """)
+        #expect(ShelfTrace.Memory.now.footprint > 0)
     }
 
     // MARK: Drawing
@@ -196,34 +248,52 @@ struct ShelfPictureTests {
         return CGRect(x: left * 2, y: top * 2, width: (right - left) * 2, height: (bottom - top) * 2)
     }
 
-    /// The arrows start at y 499; the app row, the buttons and the summary are
-    /// lower still. 90 and 60 points are the television's safe margins.
-    @Test("Name or logo, the block stays in the margins and above the arrows", arguments: [false, true])
+    /// The chevron over the dock starts at y 744 and « Jouer » at 798; the
+    /// arrows end at x 170 and start again at 1750.
+    @Test("Name or logo, the column stays centred, above the buttons and between the arrows", arguments: [false, true])
     func placement(hasLogo: Bool) throws {
         try withFolder { folder in
             let backdrop = folder.url("backdrop.png"), logo = folder.url("logo.png"), page = folder.url("page.jpg")
             try write(CGSize(width: 1280, height: 720), CGColor(red: 0, green: 0, blue: 0, alpha: 1), to: backdrop)
             try write(CGSize(width: 400, height: 400), CGColor(red: 1, green: 1, blue: 1, alpha: 1), to: logo)
+            let long = String(repeating: "Ein wirklich sehr langer Titel ", count: 20)
             let content = ShelfPictureRenderer.Content(
-                title: String(repeating: "Un titre vraiment très long ", count: 8),
-                context: "Reprendre · 12 h 44 min restantes · S12:E104", progress: 0.95
+                title: long, contexts: ["Fortsetzen · \(long)", "Fortsetzen · noch 12 Std. 44 Min. · S12:E104"],
+                progress: 0.95, synopsis: long
             )
             #expect(ShelfPictureRenderer.render(
                 content, backdrop: backdrop, logo: hasLogo ? logo : nil, scratch: folder.url("scratch"), output: page
             ))
             let lit = try litArea(page)
-            #expect(CGRect(x: 88, y: 60, width: 960, height: 420).contains(lit), "\(lit)")
-            #expect(!folder.contains("scratch"))
+            #expect(CGRect(x: 400, y: ShelfPictureRenderer.Layout.top, width: 1120, height: 730 - ShelfPictureRenderer.Layout.top).contains(lit), "\(lit)")
+            #expect(lit.maxY > 700)
+            #expect(abs(lit.midX - 960) < 20)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.directory.path).allSatisfy { !$0.hasPrefix("scratch") })
+        }
+    }
+
+    @Test("With no picture, the same column on a plain ground")
+    func plain() throws {
+        try withFolder { folder in
+            let page = folder.url("page.jpg")
+            #expect(ShelfPictureRenderer.render(
+                .init(title: "Alien", contexts: ["Reprendre"], progress: nil, synopsis: nil),
+                backdrop: nil, logo: nil, scratch: folder.url("scratch"), output: page
+            ))
+            let lit = try litArea(page)
+            #expect(abs(lit.midX - 960) < 20 && lit.maxY < 730 && lit.minY > 500, "\(lit)")
         }
     }
 
     /// The page over a plain backdrop, read back at one pixel per four points.
-    private func luminances(backdrop shade: CGFloat, logo: CGFloat? = nil, _ folder: ShelfPictureFolder) throws -> (Int, Int) -> Double {
+    private func luminances(
+        backdrop shade: CGFloat, logo: CGFloat? = nil, title: String = " ", synopsis: String? = nil, _ folder: ShelfPictureFolder
+    ) throws -> (Int, Int) -> Double {
         let backdrop = folder.url("backdrop.png"), mark = folder.url("logo.png"), page = folder.url("page.jpg")
         try write(CGSize(width: 1280, height: 720), CGColor(red: shade, green: shade, blue: shade, alpha: 1), to: backdrop)
         if let logo { try write(CGSize(width: 640, height: 190), CGColor(red: logo, green: logo, blue: logo, alpha: 1), to: mark) }
         #expect(ShelfPictureRenderer.render(
-            .init(title: " ", context: " ", progress: nil), backdrop: backdrop, logo: logo == nil ? nil : mark,
+            .init(title: title, contexts: [" "], progress: nil, synopsis: synopsis), backdrop: backdrop, logo: logo == nil ? nil : mark,
             scratch: folder.url("scratch"), output: page
         ))
         let source = try #require(CGImageSourceCreateWithURL(page as CFURL, nil))
@@ -244,25 +314,35 @@ struct ShelfPictureTests {
     @Test("White text reads over a white picture, which is left alone further out")
     func shade() throws {
         try withFolder { folder in
-            let luminance = try luminances(backdrop: 1, folder)
-            // The name's lines, then the narrower one under them.
-            for y in stride(from: 90, to: 350, by: 20) {
-                for x in stride(from: 90, to: y < 280 ? 870 : 740, by: 20) {
+            // Three lines of name and three of synopsis, all of blanks.
+            let luminance = try luminances(
+                backdrop: 1, title: String(repeating: "\u{A0}", count: 200), synopsis: String(repeating: "\u{A0}", count: 400), folder
+            )
+            for y in stride(from: 332, to: 724, by: 12) {
+                for x in stride(from: 410, to: 1_510, by: 20) {
                     let contrast = ShelfPictureRenderer.contrast(1, over: luminance(x, y))
                     #expect(contrast >= 4.5, "\(contrast) at \(x), \(y)")
                 }
             }
-            #expect(luminance(1_800, 200) > 0.95)
-            #expect(luminance(960, 900) > 0.95)
+            #expect(luminance(960, 20) > 0.95)
         }
+    }
+
+    @Test("The shade is what this ground needs, never less than a third")
+    func shadeAmount() {
+        let ground = ShelfPictureRenderer.readableGround
+        #expect(ShelfPictureRenderer.contrast(1, over: ground) > 4.5)
+        #expect((0.55...0.6).contains(ShelfPictureRenderer.shade(from: 1, to: ground)))
+        #expect(ShelfPictureRenderer.shade(from: 0.02, to: ground) == 0.34)
+        #expect(ShelfPictureRenderer.shade(from: 0.5, to: -0.01) == 1)
     }
 
     @Test("A logo that would vanish in its background gives way to the name")
     func logoLegibility() throws {
         try withFolder { folder in
             func isDrawn(_ logo: CGFloat, over backdrop: CGFloat) throws -> Bool {
-                let with = try luminances(backdrop: backdrop, logo: logo, folder)(400, 180)
-                return abs(with - (try luminances(backdrop: backdrop, folder))(400, 180)) > 0.02
+                let with = try luminances(backdrop: backdrop, logo: logo, folder)(960, 570)
+                return abs(with - (try luminances(backdrop: backdrop, folder))(960, 570)) > 0.02
             }
             let drawn = try [(1, 1), (0.5, 0.2), (0.5, 1), (0, 0.5)].map { try isDrawn($0.0, over: $0.1) }
             #expect(drawn == [true, true, false, false])
@@ -274,7 +354,7 @@ struct ShelfPictureTests {
         try withFolder { folder in
             try Data("not a picture".utf8).write(to: folder.url("backdrop"))
             #expect(!ShelfPictureRenderer.render(
-                .init(title: "Alien", context: "", progress: nil), backdrop: folder.url("backdrop"), logo: nil,
+                .init(title: "Alien", contexts: [], progress: nil, synopsis: nil), backdrop: folder.url("backdrop"), logo: nil,
                 scratch: folder.url("scratch"), output: folder.url("page.jpg")
             ))
             #expect(!folder.contains("page.jpg") && !folder.contains("scratch"))
