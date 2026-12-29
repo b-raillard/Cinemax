@@ -477,6 +477,16 @@ private struct SearchResultCard: View, Equatable {
     /// Published by `SearchScreen` on the grid — see `CardZoom`.
     @Environment(\.cardZoomScope) private var zoomScope
     @Environment(LocalizationManager.self) private var loc
+    @AppStorage(SettingsKey.detailHideSpoilers) private var hidesSpoilers: Bool = SettingsKey.Default.detailHideSpoilers
+
+    /// The item's own poster; its series' for an episode whose photo is hidden.
+    private var posterURL: URL? {
+        if EpisodeSpoilers.make(for: item, enabled: hidesSpoilers).hidesPhoto {
+            guard let series = item.seriesID, let tag = item.seriesPrimaryImageTag else { return nil }
+            return imageBuilder.posterURL(itemId: series, tag: tag)
+        }
+        return item.id.map { imageBuilder.posterURL(itemId: $0, tag: item.primaryImageTagValue) }
+    }
 
     var body: some View {
         let subtitle = Self.subtitle(for: item, loc: loc)
@@ -500,9 +510,7 @@ private struct SearchResultCard: View, Equatable {
             SearchPosterCard(
                 title: item.name ?? "",
                 rowTitles: rowTitles,
-                imageURL: item.id.map {
-                    imageBuilder.posterURL(itemId: $0, tag: item.primaryImageTagValue)
-                },
+                imageURL: posterURL,
                 subtitle: subtitle,
                 status: status,
                 zoomSource: zoom
@@ -524,7 +532,7 @@ private struct SearchResultCard: View, Equatable {
         // `mediaCardContextMenu`.
         .mediaCardContextMenu(
             item: item,
-            artwork: .poster,
+            artwork: .posterURL(posterURL),
             onGoToSeries: onGoToSeries
         )
     }

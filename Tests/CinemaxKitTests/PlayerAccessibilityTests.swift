@@ -402,6 +402,8 @@ struct PluralRuleTests {
                     "home.remainingTime.minutes", "movies.count", "movies.titles", "tvShows.count",
                     "person.titleCount", "syncplay.participants", "syncplay.session.more",
                     "settings.appIcon.proBanner",
+                    // Fiche: « J'ai tout vu jusqu'ici ».
+                    "detail.markUpTo.message", "detail.markUpTo.done",
                     // Live TV guide: « N chaînes sur M ont un programme dans ce guide »,
                     // and the status line « … ont un programme en ce moment ».
                     "admin.liveTv.guide.linked", "admin.liveTv.guide.someFailed", "admin.liveTv.guide.coverage",

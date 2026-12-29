@@ -899,10 +899,10 @@ extension JellyfinAPIClient {
         for prefix in Self.userDataCachePrefixes { cache.invalidate(prefix: prefix) }
     }
 
-    public func markItemPlayed(itemId: String, userId: String) async throws {
+    public func markItemPlayed(itemId: String, userId: String, datePlayed: Date?) async throws {
         do {
             guard let client = getClient() else { throw JellyfinError.notConnected }
-            _ = try await client.send(Paths.markPlayedItem(itemID: itemId, userID: userId))
+            _ = try await client.send(Paths.markPlayedItem(itemID: itemId, userID: userId, datePlayed: datePlayed))
             // Marking watched pulls the item out of Continue Watching — drop the
             // resume list so the row catches up, plus this item's short-TTL
             // getItem entry and every userData-bearing series cache (a

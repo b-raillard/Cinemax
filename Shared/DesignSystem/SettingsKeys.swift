@@ -73,6 +73,9 @@ enum SettingsKey {
     /// the item carries `remoteTrailers`. tvOS has no browser to open the URL,
     /// so the button (and its settings row) don't exist there.
     static let detailShowTrailerButton = "detail.showTrailerButton"
+    /// « Masquer les spoilers »: the photo and the synopsis of an episode not
+    /// watched yet (`EpisodeSpoilers`).
+    static let detailHideSpoilers = "detail.hideSpoilers"
 
     // Search
     /// When `true` (default), successful search queries are persisted to
@@ -290,6 +293,7 @@ enum SettingsKey {
 
         static let detailShowQualityBadges = true
         static let detailShowTrailerButton = true
+        static let detailHideSpoilers = false
 
         static let searchSaveHistory = true
 

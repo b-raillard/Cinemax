@@ -450,6 +450,7 @@ struct SettingsScreen: View {
     @AppStorage(SettingsKey.homeShowWatchingNow) var showWatchingNow: Bool = SettingsKey.Default.homeShowWatchingNow
     @AppStorage(SettingsKey.detailShowQualityBadges) var showQualityBadges: Bool = SettingsKey.Default.detailShowQualityBadges
     @AppStorage(SettingsKey.detailShowTrailerButton) var showTrailerButton: Bool = SettingsKey.Default.detailShowTrailerButton
+    @AppStorage(SettingsKey.detailHideSpoilers) var hidesSpoilers: Bool = SettingsKey.Default.detailHideSpoilers
     @AppStorage(SettingsKey.libraryBrowseLayout) var libraryBrowseLayout: String = SettingsKey.Default.libraryBrowseLayout
     @AppStorage(SettingsKey.dimUnfocusedPosters) var dimUnfocusedPosters: Bool = SettingsKey.Default.dimUnfocusedPosters
     @AppStorage(SettingsKey.sleepTimerDefaultMinutes) var sleepTimerMinutes: Int = SettingsKey.Default.sleepTimerDefaultMinutes
@@ -572,6 +573,7 @@ struct SettingsScreen: View {
         // normal player. Different mechanisms, one setting — what the user is
         // choosing is whether trailers are offered at all.
         rows.append(.init(id: "detailTrailerButton", icon: "movieclapper", label: loc.localized("settings.detailPage.trailerButton"), value: $showTrailerButton))
+        rows.append(.init(id: "detailHideSpoilers", icon: "eye.slash", label: loc.localized("settings.detailPage.hideSpoilers"), value: $hidesSpoilers))
         return rows
     }
 

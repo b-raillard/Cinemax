@@ -55,6 +55,14 @@ struct EpisodePanelRow: Equatable, Identifiable, Sendable {
     let progress: Double?
     let isWatched: Bool
     let imageTag: String?
+    /// The series' backdrop, drawn in place of the photo when spoilers are
+    /// hidden (`imageURL`).
+    let seriesBackdrop: SeriesBackdrop?
+
+    struct SeriesBackdrop: Equatable, Sendable {
+        let itemId: String
+        let tag: String
+    }
 
     var isCurrent: Bool { detail == .current }
 
@@ -69,6 +77,9 @@ struct EpisodePanelRow: Equatable, Identifiable, Sendable {
         lastNumber = episode.indexNumberEnd
         isWatched = episode.userData?.isPlayed ?? false
         imageTag = episode.primaryImageTagValue
+        seriesBackdrop = episode.parentBackdropItemID.flatMap { itemId in
+            episode.parentBackdropImageTags?.first.map { SeriesBackdrop(itemId: itemId, tag: $0) }
+        }
         let total = episode.runTimeTicks ?? 0
         let position = episode.userData?.playbackPositionTicks ?? 0
         resumeSeconds = CardPlayTargetResolver.resumeSeconds(positionTicks: position)
@@ -82,6 +93,15 @@ struct EpisodePanelRow: Equatable, Identifiable, Sendable {
             detail = total.jellyfinMinutes > 0 ? .runtime(minutes: total.jellyfinMinutes) : nil
             progress = nil
         }
+    }
+
+    /// The card's picture: the photo, or the series' backdrop for an episode
+    /// not watched yet when spoilers are hidden.
+    func imageURL(_ builder: ImageURLBuilder, hidesSpoilers: Bool) -> URL? {
+        guard EpisodeSpoilers.hides(type: .episode, isPlayed: isWatched, enabled: hidesSpoilers) else {
+            return imageTag.map { builder.imageURL(itemId: id, imageType: .primary, maxWidth: 640, tag: $0) }
+        }
+        return seriesBackdrop.map { builder.imageURL(itemId: $0.itemId, imageType: .backdrop, maxWidth: 640, tag: $0.tag) }
     }
 
     /// « 3. Sintel », « 3-4. Sintel » for a double episode, the name alone

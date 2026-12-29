@@ -170,6 +170,11 @@ final class MediaDetailViewModel {
     /// not even `isLoading`) once superseded.
     private var loadGeneration: Int = 0
 
+    /// Two episodes marked in a row: only the last one's re-read is written.
+    @ObservationIgnored private var episodeMarkGeneration = 0
+    /// « J'ai tout vu jusqu'ici » is sending its marks: a second press waits.
+    @ObservationIgnored private var isMarkingUpTo = false
+
     // MARK: Seerr — « Pas encore dans ta bibliothèque » (series)
 
     /// The active account's Seerr, set by the screen. `nil` ⇒ no row.
@@ -802,13 +807,13 @@ final class MediaDetailViewModel {
         }
     }
 
-    /// Marks an entire season as watched. `markItemPlayed` on a season id
-    /// cascades to every episode server-side, so we optimistically flip all
-    /// loaded episodes of the visible season to played, then re-fetch to catch
-    /// up to server truth. Reverts + surfaces an error toast on failure.
-    func markSeasonWatched(
+    /// Marks an entire season as watched, or not watched. The mark on a season
+    /// id cascades to every episode server-side, so we optimistically flip all
+    /// loaded episodes of the visible season, then re-read — next-up included,
+    /// « Lecture » names it. Reverts + surfaces an error toast on failure.
+    func markSeason(
         seasonId: String,
-        seriesId: String,
+        played: Bool,
         using appState: AppState,
         toast: ToastCenter,
         loc: LocalizationManager
@@ -816,52 +821,135 @@ final class MediaDetailViewModel {
         guard let userId = appState.currentUserId else { return }
 
         // Optimistic: flip every loaded episode of the visible season.
-        let previous = episodes
-        for id in episodes.compactMap(\.id) { setEpisodePlayed(id: id, played: true) }
+        let previous = (episodes: episodes, nextUp: nextUpEpisode, nextUpEpisodes: nextUpEpisodes)
+        for id in episodes.compactMap(\.id) { setEpisodePlayed(id: id, played: played) }
 
         do {
-            try await appState.apiClient.markItemPlayed(itemId: seasonId, userId: userId)
-            toast.success(loc.localized("detail.season.markedWatched"))
+            if played {
+                try await appState.apiClient.markItemPlayed(itemId: seasonId, userId: userId)
+            } else {
+                try await appState.apiClient.markItemUnplayed(itemId: seasonId, userId: userId)
+            }
+            toast.success(loc.localized(played ? "detail.season.markedWatched" : "detail.season.markedUnwatched"))
             NotificationCenter.default.post(name: .cinemaxItemUserDataChanged, object: self)
-            await refreshVisibleEpisodes(seriesId: seriesId, using: appState)
+            await refreshAfterPlayback(using: appState)
         } catch {
-            logger.error("Season mark-watched failed: \(error.localizedDescription, privacy: .public)")
-            episodes = previous
+            logger.error("Season mark failed: \(error.localizedDescription, privacy: .public)")
+            if selectedSeasonId == seasonId { episodes = previous.episodes }
+            nextUpEpisode = previous.nextUp
+            nextUpEpisodes = previous.nextUpEpisodes
             toast.error(loc.userFacingMessage(for: error))
         }
     }
 
-    /// Optimistic per-episode watched toggle. Flips the local episode payload
-    /// so the `Equatable` episode card re-renders immediately; reverts on a
-    /// server failure.
+    /// The check on an iPhone / iPad episode card: the card itself says what
+    /// happened, so a failure only puts it back.
     func toggleEpisodeWatched(_ episode: BaseItemDto, using appState: AppState) async {
+        try? await setEpisodeWatched(episode, played: !(episode.userData?.isPlayed ?? false), using: appState)
+    }
+
+    /// Optimistic watched mark of one episode. Flips the local episode payload
+    /// so the `Equatable` episode card re-renders immediately; reverts on a
+    /// server failure, and throws it for a caller that reports it (the menu).
+    func setEpisodeWatched(_ episode: BaseItemDto, played: Bool, using appState: AppState) async throws {
         guard let userId = appState.currentUserId, let id = episode.id else { return }
-        let target = !(episode.userData?.isPlayed ?? false)
-        setEpisodePlayed(id: id, played: target)
+        let previousTicks = episode.userData?.playbackPositionTicks ?? 0
+        setEpisodePlayed(id: id, played: played)
         do {
-            if target {
+            if played {
                 try await appState.apiClient.markItemPlayed(itemId: id, userId: userId)
             } else {
                 try await appState.apiClient.markItemUnplayed(itemId: id, userId: userId)
             }
-            NotificationCenter.default.post(name: .cinemaxItemUserDataChanged, object: self)
-            await refreshSeriesPlayedState(using: appState)
         } catch {
             logger.error("Episode watched toggle failed: \(error.localizedDescription, privacy: .public)")
-            setEpisodePlayed(id: id, played: !target)
+            setEpisodePlayed(id: id, played: !played, positionTicks: previousTicks)
+            throw error
         }
+        NotificationCenter.default.post(name: .cinemaxItemUserDataChanged, object: self)
+        await refreshSeriesPlayedState(using: appState)
+    }
+
+    // MARK: « J'ai tout vu jusqu'ici »
+
+    /// What the entry would mark, read from the server when it is asked for:
+    /// the season on screen says nothing about the others, and a mark made
+    /// elsewhere must not be dated again. `nil` for an episode it cannot
+    /// apply to (`WatchedUpToPlan`).
+    func watchedUpToPlan(for episodeId: String, using appState: AppState) async throws -> WatchedUpToPlan? {
+        guard let userId = appState.currentUserId, let seriesId = item?.id else { return nil }
+        let refs = try await appState.apiClient.getSeriesEpisodeRefs(seriesId: seriesId, userId: userId)
+        let data = try await appState.apiClient.getUserData(itemIds: refs.map(\.id), userId: userId)
+        return WatchedUpToPlan(
+            upTo: episodeId, in: refs,
+            seasons: seasons.compactMap { season in season.id.map { ($0, season.indexNumber) } },
+            watched: Set(data.filter { $0.value.isPlayed ?? false }.keys)
+        )
+    }
+
+    /// Sends the plan's marks in its order, one at a time, and shows each one
+    /// only once the server took it. The first failure stops everything, and
+    /// the page is re-read either way: whatever happened, it shows the truth.
+    func markWatched(
+        _ plan: WatchedUpToPlan, using appState: AppState, toast: ToastCenter, loc: LocalizationManager, now: Date = .now
+    ) async {
+        guard let userId = appState.currentUserId, let seriesId = item?.id, !isMarkingUpTo else { return }
+        isMarkingUpTo = true
+        defer { isMarkingUpTo = false }
+        let apiClient = appState.apiClient
+        var marked = 0
+        do {
+            for (index, step) in plan.steps.enumerated() {
+                let date = plan.date(ofStep: index, now: now)
+                var targets = step.episodeIds
+                if case .season(let seasonId, let meant) = step {
+                    // One light request in place of one mark per episode.
+                    let listed = try? await apiClient.getEpisodeRefs(seriesId: seriesId, seasonId: seasonId, userId: userId)
+                    if WatchedUpToPlan.marksSeasonAtOnce(meant: meant, serverList: listed) { targets = [seasonId] }
+                }
+                for id in targets {
+                    try await apiClient.markItemPlayed(itemId: id, userId: userId, datePlayed: date)
+                    marked += 1
+                }
+                for id in step.episodeIds { setEpisodePlayed(id: id, played: true) }
+            }
+            toast.success(plan.needsConfirmation
+                ? loc.counted("detail.markUpTo.done", plan.changedCount) : loc.localized("card.markedWatched"))
+        } catch {
+            logger.error("Watched up to here stopped after \(marked) marks: \(error.localizedDescription, privacy: .public)")
+            toast.error(marked > 0 ? loc.localized("detail.markUpTo.partial") : loc.userFacingMessage(for: error))
+        }
+        if marked > 0 { NotificationCenter.default.post(name: .cinemaxItemUserDataChanged, object: self) }
+        await refreshAfterPlayback(using: appState)
     }
 
     /// The SERIES' own watched state after an episode toggle: the server
     /// derives it from its episodes, and the fiche's series button stayed on
     /// its stale value — the tier-2 notification it posts is one it ignores
-    /// itself (recette 2026-10-08, D12-OBS-1). One light userData read.
+    /// itself (recette 2026-10-08, D12-OBS-1). « Lecture » moves too: it opens
+    /// the episode after the one just marked. Two light reads, and never the
+    /// episodes: a second mark made meanwhile would lose its immediate look.
     private func refreshSeriesPlayedState(using appState: AppState) async {
-        guard resolvedType == .series, let userId = appState.currentUserId, let seriesId = item?.id,
-              let data = try? await appState.apiClient.fetchUserData(itemId: seriesId, userId: userId),
-              item?.id == seriesId else { return }
-        item?.userData = data
-        isPlayed = data.isPlayed ?? false
+        guard resolvedType == .series, let userId = appState.currentUserId, let seriesId = item?.id else { return }
+        episodeMarkGeneration += 1
+        let generation = episodeMarkGeneration
+        let load = loadGeneration
+        let apiClient = appState.apiClient
+        async let dataTask = apiClient.fetchUserData(itemId: seriesId, userId: userId)
+        async let nextUpTask = apiClient.getNextUp(seriesId: seriesId, userId: userId)
+        let data = try? await dataTask
+        // Two optionals: « nothing next up » is an answer, a failure is not.
+        var nextUp: BaseItemDto??
+        do { nextUp = .some(try await nextUpTask) } catch {}
+        guard generation == episodeMarkGeneration, load == loadGeneration, item?.id == seriesId else { return }
+        if let data {
+            item?.userData = data
+            isPlayed = data.isPlayed ?? false
+        }
+        if let nextUp {
+            nextUpEpisode = nextUp
+            nextUpLoadFailed = false
+        }
     }
 
     /// Reflects a played-state change in the local episode arrays so the
@@ -870,11 +958,11 @@ final class MediaDetailViewModel {
     /// a toggle (a position alone makes a resume — `isResumable`). Only mutates the
     /// existing `userData` (episodes always carry it — fetched with
     /// `enableUserData: true`).
-    private func setEpisodePlayed(id: String, played: Bool) {
+    private func setEpisodePlayed(id: String, played: Bool, positionTicks: Int = 0) {
         func apply(to ep: inout BaseItemDto) {
             guard var userData = ep.userData else { return }
             userData.isPlayed = played
-            userData.playbackPositionTicks = 0
+            userData.playbackPositionTicks = positionTicks
             ep.userData = userData
         }
         if let idx = episodes.firstIndex(where: { $0.id == id }) { apply(to: &episodes[idx]) }
@@ -882,18 +970,6 @@ final class MediaDetailViewModel {
         if nextUpEpisode?.id == id, var ep = nextUpEpisode {
             apply(to: &ep)
             nextUpEpisode = ep
-        }
-    }
-
-    /// Re-fetches the currently selected season's episodes after a series-level
-    /// played toggle cascades server-side. Silent on failure — the optimistic
-    /// `isPlayed` flip already gave the user feedback.
-    private func refreshVisibleEpisodes(seriesId: String, using appState: AppState) async {
-        guard let userId = appState.currentUserId, let seasonId = selectedSeasonId else { return }
-        if let refreshed = try? await appState.apiClient.getEpisodes(seriesId: seriesId, seasonId: seasonId, userId: userId),
-           selectedSeasonId == seasonId {   // same guard as `refreshAfterPlayback` (B8)
-            episodes = refreshed
-            rebuildNavigationMaps()
         }
     }
 

@@ -54,8 +54,12 @@ struct MediaDetailScreen: View {
     @State var viewModel: MediaDetailViewModel
     @State private var episodeOverview: EpisodeOverviewItem?
     @State private var episodeReport: SeerrEpisodeReportDraft?
-    /// Drives the "mark whole season watched" confirmation dialog (F10).
-    @State private var showMarkSeasonWatchedConfirm = false
+    /// The question before a mark on several episodes (`EpisodeMarkQuestion`).
+    @State private var markQuestion: EpisodeMarkQuestion?
+    @State private var asksMarkQuestion = false
+    /// The episodes whose hidden synopsis the user asked for, while this page lives.
+    @State private var revealedSynopses: Set<String> = []
+    @AppStorage(SettingsKey.detailHideSpoilers) private var hidesSpoilers: Bool = SettingsKey.Default.detailHideSpoilers
     @Environment(NetworkMonitor.self) private var network
     @Environment(ToastCenter.self) private var toast
     /// Raises the root-hosted "add to a playlist" sheet. Optional because
@@ -578,7 +582,10 @@ struct MediaDetailScreen: View {
                 MediaDetailTVTitle(title: item.name ?? "", logo: logoPhase, fit: fit)
                     .frame(maxWidth: CinemaTVLayout.homeHeroTextMaxWidth, alignment: .leading)
                     .padding(.top, CinemaSpacing.spacing2)
-                if let overview = item.overview, !overview.isEmpty {
+                if hidesSynopsis(of: item) {
+                    HiddenSynopsis { revealSynopsis(of: item) }
+                        .padding(.top, CinemaSpacing.spacing3)
+                } else if let overview = item.overview, !overview.isEmpty {
                     MediaDetailTVSynopsis(overview: overview, lines: fit.overviewLines) {
                         episodeOverview = EpisodeOverviewItem(
                             id: item.id ?? viewModel.itemId, title: item.name ?? "", overview: overview)
@@ -741,7 +748,10 @@ struct MediaDetailScreen: View {
                 .frame(maxWidth: textWidth, alignment: .leading)
             padMetaLine(item)
                 .padding(.top, 14)
-            if let overview = item.overview, !overview.isEmpty {
+            if hidesSynopsis(of: item) {
+                HiddenSynopsis(font: CinemaFont.dynamicBody) { revealSynopsis(of: item) }
+                    .padding(.top, 12)
+            } else if let overview = item.overview, !overview.isEmpty {
                 MediaDetailPadSynopsis(
                     overview: overview, width: min(textWidth, max(0, viewport.width - contentPadding * 2))
                 ) {
@@ -938,7 +948,10 @@ struct MediaDetailScreen: View {
         }
 
         // Overview — Dynamic Type-aware since users read this prose.
-        if let overview = item.overview {
+        if hidesSynopsis(of: item) {
+            HiddenSynopsis(font: CinemaFont.dynamicBody) { revealSynopsis(of: item) }
+                .padding(.horizontal, contentPadding)
+        } else if let overview = item.overview {
             Text(overview)
                 .font(CinemaFont.dynamicBody)
                 .frame(maxWidth: readingMaxWidth, alignment: .leading)
@@ -2251,17 +2264,20 @@ struct MediaDetailScreen: View {
                 },
                 onRequestMissingSeason: requestMissingSeason,
                 onSelectOverview: { episodeOverview = $0 },
+                onRevealSynopsis: { revealedSynopses.insert($0) },
+                spoilers: spoilers(of:), marks: marks(of:),
                 stillURL: { seerr?.posterURL($0.stillPath) },
                 onReport: canReportEpisodes ? { openEpisodeReport() } : nil,
                 navigation: { id in
                     let nav = episodeNavigation(for: id)
                     return .init(previous: nav.previous, next: nav.next, navigator: nav.navigator)
                 },
-                navigationRevision: viewModel.navigationRevision
+                navigationRevision: viewModel.navigationRevision,
+                askedEpisodeId: askedEpisodeId
             )
-            // Season bulk "mark watched" (F10) — cascades to every episode
-            // server-side. Confirmed via the dialog attached below.
-            markSeasonWatchedButton
+            // Season bulk mark (F10) — cascades to every episode server-side.
+            // Confirmed via the question attached below.
+            markSeasonButton
                 .padding(.horizontal, contentPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .focusSection()
@@ -2281,8 +2297,8 @@ struct MediaDetailScreen: View {
                         .foregroundStyle(CinemaColor.onSurface)
                         .lineLimit(1)
                         .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 0)
-                    markSeasonWatchedButton
+                    Spacer(minLength: 0).layoutPriority(-1) // the pill's label chooses its length first
+                    markSeasonButton
                 }
 
                 if showSeasonPicker {
@@ -2313,8 +2329,8 @@ struct MediaDetailScreen: View {
                 }
 
                 if !usesPadStage {
-                    Spacer(minLength: 0)
-                    markSeasonWatchedButton
+                    Spacer(minLength: 0).layoutPriority(-1)
+                    markSeasonButton
                 }
             }
             .padding(.horizontal, contentPadding)
@@ -2333,7 +2349,10 @@ struct MediaDetailScreen: View {
                                     epNavigator: nav.navigator,
                                     navigationRevision: viewModel.navigationRevision,
                                     episodeTitleFontSize: episodeTitleFontSize,
+                                    spoilers: spoilers(of: episode),
+                                    marks: marks(of: episode),
                                     onSelectOverview: { episodeOverview = $0 },
+                                    onRevealSynopsis: { revealedSynopses.insert($0) },
                                     onToggleWatched: { ep in
                                         Task { await viewModel.toggleEpisodeWatched(ep, using: appState) }
                                     }
@@ -2370,25 +2389,78 @@ struct MediaDetailScreen: View {
             missingSeasonsRow
             #endif
         }
-        .confirmationDialog(
-            loc.localized("detail.season.markWatched"),
-            isPresented: $showMarkSeasonWatchedConfirm,
-            titleVisibility: .visible
-        ) {
-            Button(loc.localized("detail.watched.add")) {
-                if let seasonId = viewModel.selectedSeasonId {
-                    Task {
-                        await viewModel.markSeasonWatched(
-                            seasonId: seasonId, seriesId: seriesId,
-                            using: appState, toast: toast, loc: loc
-                        )
-                    }
+        .modifier(EpisodeMarkQuestionHost(question: markQuestion, isPresented: $asksMarkQuestion) { answer in
+            Task {
+                switch answer {
+                case .season(let id, let played):
+                    await viewModel.markSeason(seasonId: id, played: played, using: appState, toast: toast, loc: loc)
+                case .upTo(let plan):
+                    await viewModel.markWatched(plan, using: appState, toast: toast, loc: loc)
                 }
             }
-            Button(loc.localized("action.cancel"), role: .cancel) {}
-        } message: {
-            Text(loc.localized("detail.season.markWatched.message"))
+        })
+    }
+
+    // MARK: - Episode marks and spoilers
+
+    private func marks(of episode: BaseItemDto) -> CardEpisodeMarks {
+        // Not on a special: « up to here » says nothing about the seasons.
+        var markUpToHere: (@MainActor () -> Void)?
+        if (episode.parentIndexNumber ?? 0) != 0 {
+            markUpToHere = { askMarkUpTo(episode) }
         }
+        return CardEpisodeMarks(
+            setWatched: { played in
+                try await viewModel.setEpisodeWatched(episode, played: played, using: appState)
+            },
+            markUpToHere: markUpToHere
+        )
+    }
+
+    #if os(tvOS)
+    private var askedEpisodeId: String? {
+        guard asksMarkQuestion, case .upTo(let plan) = markQuestion else { return nil }
+        return plan.steps.last?.episodeIds.last
+    }
+    #endif
+
+    private func ask(_ question: EpisodeMarkQuestion) {
+        markQuestion = question
+        asksMarkQuestion = true
+    }
+
+    /// « J'ai tout vu jusqu'ici »: one episode is marked at once, more are asked.
+    private func askMarkUpTo(_ episode: BaseItemDto) {
+        guard let id = episode.id else { return }
+        Task {
+            do {
+                guard let plan = try await viewModel.watchedUpToPlan(for: id, using: appState) else {
+                    toast.error(loc.localized("error.generic"))
+                    return
+                }
+                if plan.needsConfirmation {
+                    ask(.upTo(plan))
+                } else {
+                    await viewModel.markWatched(plan, using: appState, toast: toast, loc: loc)
+                }
+            } catch {
+                toast.error(loc.userFacingMessage(for: error))
+            }
+        }
+    }
+
+    private func spoilers(of item: BaseItemDto) -> EpisodeSpoilers {
+        .make(for: item, enabled: hidesSpoilers, isRevealed: item.id.map(revealedSynopses.contains) ?? false)
+    }
+
+    /// The fiche's own synopsis: only ever an episode's when its series could
+    /// not be resolved.
+    private func hidesSynopsis(of item: BaseItemDto) -> Bool {
+        item.overview?.isEmpty == false && spoilers(of: item).hidesSynopsis
+    }
+
+    private func revealSynopsis(of item: BaseItemDto) {
+        if let id = item.id { revealedSynopses.insert(id) }
     }
 
     // MARK: - Missing episodes of the season on screen (Seerr)
@@ -2567,18 +2639,28 @@ struct MediaDetailScreen: View {
         seerrRequests.requestAll(films: missing, loc: loc, toasts: toast)
     }
 
-    /// Season bulk "mark watched" affordance (F10). Opens a confirmation
-    /// dialog; on confirm the whole season is marked played (cascades to every
-    /// episode server-side).
-    private var markSeasonWatchedButton: some View {
-        Button {
-            showMarkSeasonWatchedConfirm = true
+    /// Season bulk mark (F10): its label is what the episodes on screen allow
+    /// (`SeasonMarkChoices`). Opens the question; on confirm the whole season is
+    /// marked (cascades to every episode server-side).
+    private var markSeasonButton: some View {
+        let choices = SeasonMarkChoices.make(viewModel.episodes.map {
+            ($0.userData?.isPlayed ?? false, $0.userData?.playbackPositionTicks ?? 0)
+        })
+        let title = loc.localized(EpisodeMarkQuestion.titleKey(choices))
+        return Button {
+            if let id = viewModel.selectedSeasonId { ask(.season(id: id, choices: choices)) }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle")
                     .font(.system(size: CinemaScale.pt(13), weight: .semibold))
-                Text(loc.localized("detail.season.markWatched"))
-                    .font(.system(size: seasonTabFontSize, weight: .semibold))
+                // « Marquer la saison » where the whole label would wrap (German
+                // on an iPhone): the question that follows says which mark.
+                ViewThatFits(in: .horizontal) {
+                    Text(title)
+                    Text(loc.localized(EpisodeMarkQuestion.titleKey(.both)))
+                }
+                .font(.system(size: seasonTabFontSize, weight: .semibold))
+                .lineLimit(1)
             }
             .foregroundStyle(themeManager.accent)
             .padding(.horizontal, CinemaSpacing.spacing3)
@@ -2593,7 +2675,7 @@ struct MediaDetailScreen: View {
         #else
         .buttonStyle(.plain)
         #endif
-        .accessibilityLabel(loc.localized("detail.season.markWatched"))
+        .accessibilityLabel(title)
     }
 
     // MARK: - Error

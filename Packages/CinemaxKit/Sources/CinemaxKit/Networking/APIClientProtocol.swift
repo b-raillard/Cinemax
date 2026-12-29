@@ -336,8 +336,12 @@ public protocol LibraryAPI: Sendable {
 
     /// Marks the item as fully played (watched). For a series or season the
     /// server cascades the state to every child episode. Counterpart to
-    /// `markItemUnplayed`.
-    func markItemPlayed(itemId: String, userId: String) async throws
+    /// `markItemUnplayed`. `datePlayed` is the day it was watched: with `nil`
+    /// the server keeps the date the item already has, or takes its own clock.
+    /// A date also counts as one more play. The REQUIREMENT carries the date
+    /// (callers without one use the two-argument form of the extension): on
+    /// the extension alone, a mock or an existential would lose it.
+    func markItemPlayed(itemId: String, userId: String, datePlayed: Date?) async throws
 
     /// Marks/unmarks the item as a user favorite (heart).
     func setFavorite(itemId: String, userId: String, favorite: Bool) async throws
@@ -949,6 +953,10 @@ public typealias APIClientProtocol = ServerAPI & AuthAPI & LibraryAPI & Playback
 // MARK: - Default arguments
 
 public extension LibraryAPI {
+    func markItemPlayed(itemId: String, userId: String) async throws {
+        try await markItemPlayed(itemId: itemId, userId: userId, datePlayed: nil)
+    }
+
     /// Default: pretend the lightweight endpoint doesn't exist. Every mock
     /// inherits this and therefore exercises `fetchUserData`'s fallback, which
     /// is the branch that must keep working on every supported server.

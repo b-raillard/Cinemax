@@ -31,12 +31,13 @@ extension View {
         handOff: CardHandOff? = nil,
         onRemoveFromResume: (() -> Void)? = nil,
         onRemoveFromNextUp: (() -> Void)? = nil,
-        onGoToSeries: ((String) -> Void)? = nil
+        onGoToSeries: ((String) -> Void)? = nil,
+        episode: CardEpisodeMarks? = nil
     ) -> some View {
         modifier(MediaCardContextMenu(
             item: CardMenuItem(item), artwork: artwork, navigation: navigation, handOff: handOff,
             onRemoveFromResume: onRemoveFromResume, onRemoveFromNextUp: onRemoveFromNextUp,
-            onGoToSeries: onGoToSeries
+            onGoToSeries: onGoToSeries, episode: episode
         ))
     }
 }
@@ -58,6 +59,19 @@ enum CardArtwork {
     /// poster, and the preview lifted the episode's 16:9 still cropped into
     /// 2:3 instead (recette 2026-10-08, M1-16).
     case posterURL(URL?)
+    /// The same for a 16:9 card: an episode of the fiche, whose picture is its
+    /// own photo or, spoilers hidden, its series' backdrop.
+    case wideURL(URL?)
+}
+
+/// The watched marks of an episode on its series' fiche. The page holds the
+/// episodes, so IT marks them (its rows change at once, `MediaDetailViewModel`)
+/// and the menu keeps no override of its own. Its presence also leaves
+/// « favorite » out: nothing in the app lists a favorite episode.
+struct CardEpisodeMarks {
+    let setWatched: @MainActor (Bool) async throws -> Void
+    /// « J'ai tout vu jusqu'ici »; `nil` (a special) shows no entry.
+    let markUpToHere: (@MainActor () -> Void)?
 }
 
 /// Destination token for "Go to series". Declared here, alongside the
@@ -159,6 +173,7 @@ private struct MediaCardContextMenu: ViewModifier {
     /// « Retirer de À suivre » — only Home's next-up rail provides it.
     let onRemoveFromNextUp: (() -> Void)?
     let onGoToSeries: ((String) -> Void)?
+    let episode: CardEpisodeMarks?
 
     // Optimistic mirrors of the toggle state. The menu label is derived from
     // the item's `userData`, but that value is a snapshot captured when the
@@ -241,7 +256,7 @@ private struct MediaCardContextMenu: ViewModifier {
         CardMenuContent(
             item: item, playback: playback,
             onRemoveFromResume: onRemoveFromResume, onRemoveFromNextUp: onRemoveFromNextUp,
-            onGoToSeries: onGoToSeries,
+            onGoToSeries: onGoToSeries, episode: episode,
             playedOverride: $playedOverride, favoriteOverride: $favoriteOverride
         )
     }
@@ -404,6 +419,7 @@ private struct CardMenuContent: View {
     /// « Retirer de À suivre » — only Home's next-up rail provides it.
     let onRemoveFromNextUp: (() -> Void)?
     let onGoToSeries: ((String) -> Void)?
+    let episode: CardEpisodeMarks?
     @Binding var playedOverride: OptimisticFlag?
     @Binding var favoriteOverride: OptimisticFlag?
 
@@ -487,13 +503,22 @@ private struct CardMenuContent: View {
                     systemImage: isPlayed ? "checkmark.circle.fill" : "checkmark.circle"
                 )
             }
-            Button {
-                Task { await toggleFavorite(isFavorite: isFavorite) }
-            } label: {
-                Label(
-                    loc.localized(isFavorite ? "detail.favorite.remove" : "detail.favorite.add"),
-                    systemImage: isFavorite ? "heart.fill" : "heart"
-                )
+            if let markUpToHere = episode?.markUpToHere {
+                Button {
+                    markUpToHere()
+                } label: {
+                    Label(loc.localized("detail.markUpTo"), systemImage: "checkmark.rectangle.stack")
+                }
+            }
+            if episode == nil {
+                Button {
+                    Task { await toggleFavorite(isFavorite: isFavorite) }
+                } label: {
+                    Label(
+                        loc.localized(isFavorite ? "detail.favorite.remove" : "detail.favorite.add"),
+                        systemImage: isFavorite ? "heart.fill" : "heart"
+                    )
+                }
             }
             // Raises the root-hosted sheet rather than presenting one here: this
             // menu hangs off cards inside `LazyVGrid`s, and a presentation
@@ -549,13 +574,17 @@ private struct CardMenuContent: View {
     private func toggleWatched(isPlayed: Bool) async {
         guard let userId = appState.currentUserId, let id = item.id else { return }
         do {
-            if isPlayed {
+            if let episode {
+                try await episode.setWatched(!isPlayed)
+            } else if isPlayed {
                 try await appState.apiClient.markItemUnplayed(itemId: id, userId: userId)
             } else {
                 try await appState.apiClient.markItemPlayed(itemId: id, userId: userId)
             }
-            playedOverride = OptimisticFlag(base: item.isPlayed, value: !isPlayed)
             toast.success(loc.localized(isPlayed ? "card.markedUnwatched" : "card.markedWatched"))
+            // The page marked and announced it itself.
+            guard episode == nil else { return }
+            playedOverride = OptimisticFlag(base: item.isPlayed, value: !isPlayed)
             NotificationCenter.default.post(name: .cinemaxItemUserDataChanged, object: nil)
         } catch {
             logger.error("Card watched toggle failed: \(error.localizedDescription, privacy: .public)")
@@ -610,6 +639,8 @@ private struct CardArtworkPreview: View {
             )
         case .posterURL(let url):
             previewArtwork(url: url, width: Self.previewPosterWidth, height: Self.previewPosterWidth * 3 / 2)
+        case .wideURL(let url):
+            previewArtwork(url: url, width: Self.previewBackdropWidth, height: Self.previewBackdropWidth * 9 / 16)
         case .backdrop:
             previewArtwork(
                 url: item.backdropItemId.map {

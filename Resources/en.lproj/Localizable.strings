@@ -2173,7 +2173,7 @@
 "settings.help.interface.menu" = "The menu's tabs and their order.";
 "settings.help.interface.homePage" = "The rows shown on Home.";
 "settings.help.interface.library" = "By genre, or every title at once.";
-"settings.help.interface.detailPage" = "Quality badges and the trailer.";
+"settings.help.interface.detailPage" = "Quality badges, the trailer and spoilers.";
 "settings.help.theme" = "Dark or light, across the whole app.";
 "settings.help.accentColor" = "The color of buttons and selections. Press left or right to change it.";
 "settings.help.appIcon" = "The JellyGlass icon on the Home Screen.";
@@ -2244,3 +2244,21 @@
 "filter.subtitles" = "Subtitles";
 "filter.language.unspecified" = "Not specified";
 "filter.language.seriesNote" = "At least one episode in this language.";
+
+/* Episode menu, season marks, hidden spoilers */
+"detail.markUpTo" = "I've watched up to here";
+"detail.markUpTo.message" = "%d episodes will be marked as watched. Their playback positions will be cleared.";
+"detail.markUpTo.message.one" = "%d episode will be marked as watched. Its playback position will be cleared.";
+"detail.markUpTo.confirm" = "Mark as watched";
+"detail.markUpTo.done" = "%d episodes marked as watched";
+"detail.markUpTo.done.one" = "%d episode marked as watched";
+"detail.markUpTo.partial" = "Some episodes could not be marked. The page shows the ones that are.";
+"detail.season.mark" = "Mark season";
+"detail.season.mark.message" = "All episodes in this season will be marked. Their playback positions will be cleared.";
+"detail.season.markUnwatched" = "Mark season as unwatched";
+"detail.season.markUnwatched.message" = "All episodes in this season will be marked as unwatched.";
+"detail.season.markedUnwatched" = "Season marked as unwatched";
+"detail.synopsis.hidden" = "Synopsis hidden";
+"detail.synopsis.show" = "Show";
+"settings.detailPage.hideSpoilers" = "Hide spoilers";
+"settings.help.detailHideSpoilers" = "Until an episode is watched, its photo and synopsis stay hidden.";

@@ -78,6 +78,7 @@ struct HomeScreen: View {
     /// cards that fire it live.
     @State private var seriesDestination: SeriesDestination?
     @AppStorage(SettingsKey.homeShowGenreRows) private var showGenreRows: Bool = SettingsKey.Default.homeShowGenreRows
+    @AppStorage(SettingsKey.detailHideSpoilers) private var hidesSpoilers: Bool = SettingsKey.Default.detailHideSpoilers
     @AppStorage(SettingsKey.homeShowWatchingNow) private var showWatchingNow: Bool = SettingsKey.Default.homeShowWatchingNow
     /// Raw JSON of the user's picked genres. Held here only to observe changes
     /// made in Settings → Interface → Home page and refresh the rows live.
@@ -1119,7 +1120,7 @@ struct HomeScreen: View {
         if let tablet {
             TabletHero(
                 title: item.heroTitle, logoURL: heroLogoURL(item), backdropURL: heroBackdropURL(item),
-                overview: item.overview, height: heroHeight, layout: tablet
+                overview: heroOverview(item), height: heroHeight, layout: tablet
             ) {
                 if let elsewhere {
                     elsewherePill(elsewhere, onHero: true)
@@ -1169,6 +1170,14 @@ struct HomeScreen: View {
     }
     #endif
 
+    /// An episode not watched yet says « Résumé masqué » when spoilers are
+    /// hidden; its page shows the text on demand.
+    private func heroOverview(_ item: BaseItemDto) -> String? {
+        guard item.overview?.isEmpty == false,
+              EpisodeSpoilers.make(for: item, enabled: hidesSpoilers).hidesSynopsis else { return item.overview }
+        return loc.localized("detail.synopsis.hidden")
+    }
+
     private func heroLogoURL(_ item: BaseItemDto) -> URL? {
         item.titleLogo?.url(appState.imageBuilder)
     }
@@ -1181,7 +1190,7 @@ struct HomeScreen: View {
     private func tvHeroContent(_ item: BaseItemDto) -> some View {
         let elsewhere = elsewhereEntry(for: item)
         return TVHeroBlock(
-            title: item.heroTitle, logoURL: heroLogoURL(item), rating: item.officialRating, overview: item.overview,
+            title: item.heroTitle, logoURL: heroLogoURL(item), rating: item.officialRating, overview: heroOverview(item),
             height: heroHeight, playFocused: $heroPlayFocused
         ) {
             if let elsewhere {

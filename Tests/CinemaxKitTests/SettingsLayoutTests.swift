@@ -118,7 +118,7 @@ struct SettingsHelpTests {
         "audioLanguage", "subtitleLanguage", "subtitleMode",
         "homeContinueWatching", "homeNextUp", "homeRecentlyAdded", "homeFavorites", "homePlaylists", "homeCollections",
         "homeUpcoming", "homeBecauseYouWatched", "homeGenreRows", "homeWatchingNow",
-        "detailQualityBadges", "detailTrailerButton",
+        "detailQualityBadges", "detailTrailerButton", "detailHideSpoilers",
         "liveTvFavourites", "liveTvSources",
         "profiles", "switchAccount", "profile", "favorites", "watchedHistory", "privacySecurity", "quickConnect", "logout",
         "refreshConnection", "servers", "discover", "whatsNew",

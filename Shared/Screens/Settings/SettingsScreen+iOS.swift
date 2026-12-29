@@ -281,10 +281,18 @@ extension SettingsScreen {
     }
 
     var iOSDetailPageSection: some View {
-        VStack(spacing: 0) {
-            iOSToggleRowsJoined(detailPageToggleRows, accent: themeManager.accent, animated: motionEffects, loc: loc)
+        VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
+            VStack(spacing: 0) {
+                iOSToggleRowsJoined(detailPageToggleRows, accent: themeManager.accent, animated: motionEffects, loc: loc)
+            }
+            .settingsGroup()
+
+            // « Masquer les spoilers », the last row: what it hides.
+            Text(loc.localized(SettingsHelp.key("detailHideSpoilers")))
+                .font(CinemaFont.dynamicLabel(.small))
+                .foregroundStyle(CinemaColor.onSurfaceVariant)
+                .padding(.horizontal, CinemaSpacing.spacing2)
         }
-        .settingsGroup()
     }
 
     /// Page Lecture top-level : réglages du player (la section Débogage est
