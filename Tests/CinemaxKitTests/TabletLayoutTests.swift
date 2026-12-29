@@ -59,6 +59,16 @@ struct TabletLayoutTests {
         #expect(hero + 24 + 54 + 240 + 80 + 32 + 38 <= 834)
     }
 
+    /// 11-inch portrait and landscape, 13-inch portrait and landscape.
+    @Test("Home's rows always show the edge of the next card", arguments: [
+        (834.0, 1210.0, 320.0), (1210, 834, 300), (1032, 1376, 300), (1376, 1032, 300)
+    ])
+    func wideCards(width: Double, height: Double, card: Double) throws {
+        #expect(try layout(width, height).wideCardWidth == card)
+        let cut = (width - 32).truncatingRemainder(dividingBy: card + 16)
+        #expect((24...card - 24).contains(cut))
+    }
+
     @Test("The hub's title line gives the hero its height back")
     func hub() throws {
         let hub = try layout(1210, 834, top: 140)
@@ -128,7 +138,8 @@ struct TabletHeroLogoTests {
         func veil(top: CGFloat = 0, leading: CGFloat = 0, trailing: CGFloat = 0) -> StatusVeil {
             .resolve(windowInsets: EdgeInsets(top: top, leading: leading, bottom: 34, trailing: trailing))
         }
-        // Measured 2026-12-29: iPad full screen, iPad floating window, Duo open.
+        // Measured 2026-12-29: iPad full screen, iPad floating window (the veil
+        // carries the tab bar's glass there), Duo open.
         #expect(veil(top: 32) == .bar)
         #expect(veil(top: 10) == .bar)
         #expect(veil(trailing: 84) == .corner(.trailing, columnWidth: 84))
