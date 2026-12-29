@@ -27,7 +27,7 @@ struct TabletHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: 
     @ViewBuilder let buttons: Buttons
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.needsLightVeil) private var needsLightVeil
+    @Environment(\.statusVeil) private var statusVeil
     @State private var logo = TitleLogoState()
     @State private var verdict: (key: TabletHeroLogo.Key, keeps: Bool)?
 
@@ -78,7 +78,7 @@ struct TabletHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: 
                 }
                 .padding(.top, -layout.topInset)
 
-            TabletHeroShade.vertical(isLight: colorScheme == .light, hasLightVeil: needsLightVeil)
+            TabletHeroShade.vertical(isLight: colorScheme == .light, statusVeil: statusVeil)
                 .heroBackdropBleed(topExtension: layout.topInset, shaded: false)
         }
         .allowsHitTesting(false)
@@ -181,6 +181,34 @@ struct TabletHeroSwipe: UIGestureRecognizerRepresentable {
     }
 }
 
+/// `StatusVeil.corner`: a soft light spot behind the clock and the network
+/// indicator, for the hero and the fiche alike. It fades to nothing before its
+/// own frame ends, so no edge shows.
+struct StatusCornerVeil: View {
+    let veil: StatusVeil
+
+    /// Centre and reach measured on the open iPhone Duo (2026-12-29): the clock
+    /// and the indicator take 43 pt of width, from 33 to 98 pt down.
+    private static let centerY: CGFloat = 66
+    private static let radius = CGSize(width: 130, height: 150)
+    /// A bell, `(1 - t²)²`: no plateau, or the spot reads as a disc.
+    private static let stops: [Gradient.Stop] = (0...16).map { step in
+        let t = Double(step) / 16
+        return .init(color: .white.opacity(0.5 * (1 - t * t) * (1 - t * t)), location: t)
+    }
+
+    var body: some View {
+        if case let .corner(edge, columnWidth) = veil {
+            let isLeading = edge == .leading
+            let shift = Self.radius.width - columnWidth / 2
+            EllipticalGradient(stops: Self.stops, center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
+                .frame(width: Self.radius.width * 2, height: Self.radius.height * 2)
+                .offset(x: isLeading ? -shift : shift, y: Self.centerY - Self.radius.height)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isLeading ? .topLeading : .topTrailing)
+        }
+    }
+}
+
 /// The hero's shades. Pure figures: the logo is judged over them. The fiche
 /// takes `side` and `darkTop`; its light veil and its dark foot are its own
 /// (`MediaDetailPadShade`).
@@ -203,21 +231,14 @@ enum TabletHeroShade {
         )
     }
 
-    /// The light veil protects the status bar's text, which stands in the
-    /// WINDOW's top margin: 32 pt on an iPad, 10 in a floating window — and 0
-    /// on an open iPhone Duo on its side, whose clock is on the right. All or
-    /// nothing: the iPad draws the same veil over both of its margins.
-    nonisolated static func needsLightVeil(windowTopMargin: CGFloat) -> Bool { windowTopMargin > 0 }
-
     /// Under the bars, then towards the page: its own colour in dark mode, a
     /// darker picture up to the sharp edge in light mode.
-    static func vertical(isLight: Bool, hasLightVeil: Bool) -> some View {
+    static func vertical(isLight: Bool, statusVeil: StatusVeil) -> some View {
         ZStack(alignment: .top) {
             if isLight {
                 // The status bar's text stays dark in light mode (the root's
                 // `.preferredColorScheme` decides it): a light veil, that high.
-                // No status bar up there, no veil (`needsLightVeil`).
-                if hasLightVeil {
+                if statusVeil == .bar {
                     LinearGradient(
                         stops: [
                             .init(color: .white.opacity(0.72), location: 0),
@@ -228,6 +249,7 @@ enum TabletHeroShade {
                     )
                     .frame(height: 60)
                 }
+                StatusCornerVeil(veil: statusVeil)
             } else {
                 darkTop
             }

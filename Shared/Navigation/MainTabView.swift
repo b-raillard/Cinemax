@@ -217,7 +217,7 @@ struct MainTabView: View {
                 libraryHub.reset()
             }
             #if os(iOS)
-            .readsWindowTopMargin()
+            .readsStatusVeil()
             #endif
     }
 

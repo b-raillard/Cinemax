@@ -111,7 +111,7 @@ enum MediaDetailPadLogo {
 /// The bar is the one departure from it: see the note on the top gradient.
 struct MediaDetailPadShade: View {
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.needsLightVeil) private var needsLightVeil
+    @Environment(\.statusVeil) private var statusVeil
 
     /// The side and the foot together, where the logo stands.
     nonisolated static let opacityUnderLogo = 0.55
@@ -121,15 +121,16 @@ struct MediaDetailPadShade: View {
         ZStack {
             TabletHeroShade.side
             // Under the status bar, whose text follows the app's mode, not the
-            // picture: dark in light mode. No status bar up there, no veil.
+            // picture: dark in light mode. `StatusVeil`: a bar, or a spot.
             if isLight {
-                if needsLightVeil {
+                if statusVeil == .bar {
                     LinearGradient(stops: [
                         .init(color: CinemaColor.surface.opacity(0.6), location: 0),
                         .init(color: CinemaColor.surface.opacity(0.5), location: 0.04),
                         .init(color: CinemaColor.surface.opacity(0), location: 0.13)
                     ], startPoint: .top, endPoint: .bottom)
                 }
+                StatusCornerVeil(veil: statusVeil)
             } else {
                 TabletHeroShade.darkTop
             }

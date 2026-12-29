@@ -98,29 +98,50 @@ struct TabletLayoutReader: View {
     }
 }
 
-extension View {
-    /// Fills `\.needsLightVeil` for the pages under it. Goes on the tab view:
-    /// inside a page the safe area counts the bars too, and those overlap
-    /// between an iPad and an open iPhone Duo (fiche: 64 to 86 pt against 82).
-    func readsWindowTopMargin() -> some View { modifier(WindowTopMarginReader()) }
+/// Where the light veil goes over an iPad hero, in light mode: behind the status
+/// bar's text, which stays dark whatever the picture is. Read from the WINDOW's
+/// margins, never from the device.
+enum StatusVeil: Equatable, Sendable {
+    /// The status bar stands at the top of the window: across the whole top.
+    case bar
+    /// It stands in a column on one side — an open iPhone Duo on its side
+    /// (top margin 0, 84 pt on the clock's side): behind the clock only.
+    case corner(HorizontalEdge, columnWidth: CGFloat)
+    case none
+
+    nonisolated static func resolve(windowInsets insets: EdgeInsets) -> Self {
+        if insets.top > 0 { return .bar }
+        if insets.leading == insets.trailing { return .none }
+        return insets.leading > insets.trailing
+            ? .corner(.leading, columnWidth: insets.leading) : .corner(.trailing, columnWidth: insets.trailing)
+    }
 }
 
-private struct WindowTopMarginReader: ViewModifier {
-    @State private var needsLightVeil = true
+extension View {
+    /// Fills `\.statusVeil` for the pages under it. Goes on the tab view:
+    /// inside a page the safe area counts the bars too, and those overlap
+    /// between an iPad and an open iPhone Duo (fiche: 64 to 86 pt against 82).
+    func readsStatusVeil() -> some View { modifier(StatusVeilReader()) }
+}
+
+private struct StatusVeilReader: ViewModifier {
+    @State private var veil = StatusVeil.bar
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: Bool.self) {
-                TabletHeroShade.needsLightVeil(windowTopMargin: $0.safeAreaInsets.top)
-            } action: { needsLightVeil = $0 }
-            .environment(\.needsLightVeil, needsLightVeil)
+            .onGeometryChange(for: StatusVeil.self) {
+                StatusVeil.resolve(windowInsets: $0.safeAreaInsets)
+            } action: { veil = $0 }
+            .environment(\.statusVeil, veil)
     }
+}
+
+extension EnvironmentValues {
+    @Entry var statusVeil = StatusVeil.bar
 }
 #endif
 
 extension EnvironmentValues {
-    /// The iPad heroes' light mode: see `TabletHeroShade.needsLightVeil`.
-    @Entry var needsLightVeil = true
     /// Library poster cards write the year right under the title, over one
     /// reserved block, instead of under two reserved title lines. The iPad's
     /// library pages only.

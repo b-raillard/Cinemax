@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import Cinemax
 
@@ -122,12 +123,19 @@ struct TabletHeroLogoTests {
         #expect(TabletHeroShade.meanSideOpacity(from: 0.03, to: 0.3) < 0.62)
     }
 
-    @Test("The light veil: over the status bar only, whatever its margin")
-    func lightVeil() {
+    @Test("The light veil follows the status bar: across the top, or in the clock's corner")
+    func statusVeil() {
+        func veil(top: CGFloat = 0, leading: CGFloat = 0, trailing: CGFloat = 0) -> StatusVeil {
+            .resolve(windowInsets: EdgeInsets(top: top, leading: leading, bottom: 34, trailing: trailing))
+        }
         // Measured 2026-12-29: iPad full screen, iPad floating window, Duo open.
-        #expect(TabletHeroShade.needsLightVeil(windowTopMargin: 32))
-        #expect(TabletHeroShade.needsLightVeil(windowTopMargin: 10))
-        #expect(!TabletHeroShade.needsLightVeil(windowTopMargin: 0))
+        #expect(veil(top: 32) == .bar)
+        #expect(veil(top: 10) == .bar)
+        #expect(veil(trailing: 84) == .corner(.trailing, columnWidth: 84))
+        #expect(veil(leading: 84) == .corner(.leading, columnWidth: 84))
+        #expect(veil(leading: 20, trailing: 84) == .corner(.trailing, columnWidth: 84))
+        #expect(veil() == .none)
+        #expect(veil(leading: 62, trailing: 62) == .none)
     }
 
     @Test("A black logo gives way to the title, a white one stays")
