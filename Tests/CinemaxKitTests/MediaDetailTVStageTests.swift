@@ -145,7 +145,7 @@ struct MediaDetailEpisodeCardTests {
         #expect(card(position: 0, spoilers: hidden) != card(position: 0, spoilers: EpisodeSpoilers(hidesPhoto: true, hidesSynopsis: false)))
     }
 
-    private let marks = CardEpisodeMarks(setWatched: { _ in }, markUpToHere: nil)
+    private let marks = CardEpisodeMarks(setWatched: { _ in }, markUpToHere: nil, searchSubtitles: { nil })
 
     #if os(tvOS)
     private func card(position: Int, spoilers: EpisodeSpoilers = .none) -> MediaDetailEpisodeTVCard {

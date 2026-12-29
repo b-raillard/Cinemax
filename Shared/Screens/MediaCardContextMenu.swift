@@ -64,7 +64,7 @@ enum CardArtwork {
     case wideURL(URL?)
 }
 
-/// The watched marks of an episode on its series' fiche. The page holds the
+/// What the series' fiche adds to its episodes' menu. The page holds the
 /// episodes, so IT marks them (its rows change at once, `MediaDetailViewModel`)
 /// and the menu keeps no override of its own. Its presence also leaves
 /// « favorite » out: nothing in the app lists a favorite episode.
@@ -72,6 +72,9 @@ struct CardEpisodeMarks {
     let setWatched: @MainActor (Bool) async throws -> Void
     /// « J'ai tout vu jusqu'ici »; `nil` (a special) shows no entry.
     let markUpToHere: (@MainActor () -> Void)?
+    /// « Chercher des sous-titres », asked when the menu opens — the card may be
+    /// older than the network or the file's tracks; `nil` shows no entry.
+    let searchSubtitles: @MainActor () -> (() -> Void)?
 }
 
 /// Destination token for "Go to series". Declared here, alongside the
@@ -508,6 +511,11 @@ private struct CardMenuContent: View {
                     markUpToHere()
                 } label: {
                     Label(loc.localized("detail.markUpTo"), systemImage: "checkmark.rectangle.stack")
+                }
+            }
+            if let searchSubtitles = episode?.searchSubtitles() {
+                Button(action: searchSubtitles) {
+                    Label(loc.localized("subtitles.search.action"), systemImage: "captions.bubble")
                 }
             }
             if episode == nil {

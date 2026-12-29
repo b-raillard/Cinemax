@@ -2498,7 +2498,11 @@ struct MediaDetailScreen: View {
             setWatched: { played in
                 try await viewModel.setEpisodeWatched(episode, played: played, using: appState)
             },
-            markUpToHere: markUpToHere
+            markUpToHere: markUpToHere,
+            searchSubtitles: {
+                // The page's copy, not the card's: its tracks may have grown.
+                subtitleSearchAction(for: viewModel.episodes.first { $0.id == episode.id } ?? episode)
+            }
         )
     }
 
