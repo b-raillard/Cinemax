@@ -66,6 +66,9 @@ struct ShelfTrace: Sendable {
     var isFinished = false
     var pages: [Page] = []
 
+    /// Whether some page was not there yet. Does not change as they are made.
+    var hadPagesToMake: Bool { pages.contains { $0 != .reused && $0 != .missing(.name) } }
+
     var text: String {
         func count(_ isCounted: (Page) -> Bool) -> Int { pages.count(where: isCounted) }
         let composed = count { if case .composed = $0 { true } else { false } }

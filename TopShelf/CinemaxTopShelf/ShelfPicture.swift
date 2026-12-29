@@ -185,9 +185,11 @@ struct ShelfPictureFolder: Sendable {
     private static let tracePrefix = "trace-"
 
     /// The last run of each composer, rewritten as it goes: the only word of a
-    /// real device that can be read from outside (its log cannot).
+    /// real device that can be read from outside (its log cannot). A run that
+    /// had pages to make keeps a file of its own: the shelf loads again as soon
+    /// as the app is done, finds them all, and would erase what it says.
     func write(_ trace: ShelfTrace) {
-        try? Data(trace.text.utf8).write(to: url(Self.tracePrefix + trace.composer + ".txt"), options: .atomic)
+        try? Data(trace.text.utf8).write(to: url(Self.tracePrefix + trace.composer + (trace.hadPagesToMake ? "-composing" : "") + ".txt"), options: .atomic)
     }
 
     // MARK: Interruptions

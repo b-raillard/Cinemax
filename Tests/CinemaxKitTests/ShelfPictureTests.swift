@@ -172,7 +172,13 @@ struct ShelfPictureTests {
                 try Data([1]).write(to: folder.url(name))
                 try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -60)], ofItemAtPath: folder.url(name).path)
             }
-            folder.write(ShelfTrace(composer: "app", version: "1 (1)", start: .now))
+            var trace = ShelfTrace(composer: "app", version: "1 (1)", start: .now)
+            trace.pages = [.reused, .composed(width: 1920, milliseconds: 300)]
+            folder.write(trace)
+            // The next load finds everything: it does not erase that.
+            trace.pages = [.reused, .reused]
+            folder.write(trace)
+            #expect(folder.contains("trace-app-composing.txt"))
             let start = Date(timeIntervalSinceNow: -30)
             #expect(folder.use("used.jpg"))
             #expect(!folder.use("absent.jpg"))

@@ -232,7 +232,8 @@ enum ShelfLoader {
             var lack: ShelfTrace.Reason?
             var found: Downloads?
             if page.picture.backdrop != nil {
-                if let (_, task) = downloads[index] {
+                // Past the deadline, not even a picture that is there: drawing takes time too.
+                if let (_, task) = downloads[index], clock.now < deadline {
                     found = await TopShelfCarousel.within(clock.now.duration(to: deadline)) {
                         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
                     }
