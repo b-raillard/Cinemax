@@ -20,6 +20,10 @@ struct LibraryHubScreen: View {
     @Environment(MenuConfigStore.self) private var menuConfig
     @Environment(LibraryHubCoordinator.self) private var hub
     @Environment(LocalizationManager.self) private var loc
+    #if os(tvOS)
+    /// The pinned row's height, which the pages' hero gives way to.
+    @State private var pillRowHeight: CGFloat = 0
+    #endif
 
     var body: some View {
         let open = LibraryHubPolicy.opened(remembered: menuConfig.libraryHubRubrique)
@@ -30,15 +34,20 @@ struct LibraryHubScreen: View {
         // it keeps ONE identity whatever the page does — torn down, focus
         // escaped to the tab bar (spike, 2026-12-01). It stays pinned while the
         // page scrolls (owner, 2026-12-01; Menu from the content brings focus
-        // back to it, `.tvSubMenu`). The page is cut at its TOP edge only, so
-        // nothing scrolls under the background-less pills, while a focused
-        // card still grows past the sides and the bottom. The season's
+        // back to it, `.tvSubMenu`). Nothing but the Films / Séries backdrop
+        // passes under the background-less pills. The season's
         // backdrop and frost are drawn here, once, behind and over both — the
         // screens skip their own in the hub (`MediaLibraryScreen.inHub`).
+        // The Films / Séries backdrop fills the screen from BEHIND the row and
+        // the menu, so the page is not cut at the row's edge: its scroll view
+        // clips there itself (`scrollClipDisabled(!inHub)`, D1), and the row is
+        // drawn over it.
         ZStack {
             SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
             VStack(spacing: 0) {
                 LibraryHubPillRow(open: open, trailing: trailingModel(for: open, profileId: profileId))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pillRowHeight = $0 }
+                    .zIndex(1)
                 page(open, profileId: profileId)
                     // The page takes ALL the height under the row. Its
                     // spinner, empty and error states are not greedy (and the
@@ -48,14 +57,7 @@ struct LibraryHubScreen: View {
                     // row sat mid-screen (y 382–544 instead of 173) until a
                     // ScrollView arrived (seen 2026-12-01).
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    // VISUAL only: a mask hides, it does not take a view out
-                    // of the focus geometry — the pages' scroll views clip in
-                    // the hub for that (`scrollClipDisabled(!inHub)`, D1).
-                    .mask(alignment: .top) {
-                        Rectangle()
-                            .padding(.horizontal, -Self.maskBleed)
-                            .padding(.bottom, -Self.maskBleed)
-                    }
+                    .environment(\.heroTopInset, pillRowHeight)
                     // Down from the row's right end (sort, « Filtres »,
                     // « Nouvelle playlist ») found nothing straight below and
                     // stayed put — the page's controls sit at the left. As a
@@ -91,10 +93,6 @@ struct LibraryHubScreen: View {
     }
 
     #if os(tvOS)
-    /// How far the page's mask reaches past its sides and bottom — more than
-    /// a focused card's growth and halo.
-    private static let maskBleed: CGFloat = 400
-
     /// The open rubrique's kept model the row's trailing controls act on,
     /// resolved HERE, where `hub.generation` is read (the page's identity):
     /// after `reset()` the row receives the NEW model as an input, so it
