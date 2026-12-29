@@ -126,14 +126,19 @@ struct TVAccessoryActionButton: View {
                 Text(label)
                     .font(CinemaFont.label(.medium))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    // Whole at 130 % too, in the narrowed row (« Bande-annonce »,
+                    // « Abspielen auf … »): smaller, never cut.
+                    .minimumScaleFactor(0.6)
+                    .padding(.horizontal, CinemaSpacing.spacing1)
             }
             .foregroundStyle(isActive ? themeManager.accent(onDarkImage: onDarkImage) : CinemaColor.onSurface)
             // The same height as the Play CTA it sits beside: sized from its own
             // glyph + label it came out ~50 % taller than Play and set the whole
             // row's rhythm — and grew further with the font-size slider while
             // Play, a fixed 28 pt, stayed put.
-            .frame(width: CinemaTVLayout.accessoryButtonWidth, height: CinemaTVLayout.actionRowHeight)
+            // With every action there, they narrow together to the page's margin.
+            .frame(minWidth: CinemaTVLayout.accessoryButtonMinWidth, maxWidth: CinemaTVLayout.accessoryButtonWidth)
+            .frame(height: CinemaTVLayout.actionRowHeight)
             .heroSecondaryButtonEdge()
         }
         .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
