@@ -106,6 +106,11 @@ struct SearchGenreWallTests {
         #expect(SearchPhase.make(isSearching: false, hasSearched: true, searchFailed: false) == .results)
         #expect(SearchPhase.make(isSearching: true, hasSearched: true, searchFailed: false) == .results)
         #expect(SearchPhase.make(isSearching: false, hasSearched: true, searchFailed: true) == .failed)
+        // Apple TV, a recent search picked: its chip keeps the focus until the answer.
+        #expect(SearchPhase.make(
+            isSearching: true, hasSearched: false, searchFailed: false, holdsIdleFocus: true) == .idle)
+        #expect(SearchPhase.make(
+            isSearching: true, hasSearched: true, searchFailed: false, holdsIdleFocus: true) == .results)
         #expect(SearchPhase.make(isSearching: true, hasSearched: true, searchFailed: true) == .loading)
     }
 

@@ -362,11 +362,12 @@ struct SearchSurpriseButtons: View {
 // MARK: - Chip style
 
 extension View {
-    /// The chip level of the tvOS focus language, plain on iOS.
+    /// The chip level of the tvOS focus language, plain on iOS. `isFilled`: an
+    /// accent-filled chip, whose ring is drawn outside (it vanished into it).
     @ViewBuilder
-    func searchChipStyle(accent: Color) -> some View {
+    func searchChipStyle(accent: Color, isFilled: Bool = false) -> some View {
         #if os(tvOS)
-        buttonStyle(TVFilterChipButtonStyle(accent: accent))
+        buttonStyle(TVFilterChipButtonStyle(accent: accent, ringOutside: isFilled))
             .focusEffectDisabled()
             .hoverEffectDisabled()
         #else

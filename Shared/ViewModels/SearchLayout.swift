@@ -49,7 +49,13 @@ enum SearchPhase: Equatable {
     /// A new search under results already on screen keeps them there until its
     /// answer lands: the loader used to take their place, which made the page
     /// jump and, on Apple TV, destroyed the chip that had just been pressed.
-    static func make(isSearching: Bool, hasSearched: Bool, searchFailed: Bool) -> Self {
+    ///
+    /// `holdsIdleFocus` (tvOS): a recent search was just picked, the focus is
+    /// still on its chip. The page stays until the answer: under the loader
+    /// nothing takes the focus, which went up to the tab bar — with posters in
+    /// its place, it lands on one.
+    static func make(isSearching: Bool, hasSearched: Bool, searchFailed: Bool, holdsIdleFocus: Bool = false) -> Self {
+        if holdsIdleFocus, !hasSearched { return .idle }
         if isSearching, !hasSearched || searchFailed { return .loading }
         guard hasSearched else { return .idle }
         return searchFailed ? .failed : .results

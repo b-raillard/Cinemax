@@ -111,6 +111,23 @@ struct SearchScreen: View {
             // the chip had asked for.
             .onChange(of: viewModel.searchText) { scrollPosition.scrollTo(edge: .top) }
             #if os(tvOS)
+            // On the page, not on the sections it watches: a recent search
+            // picked takes them away with the focus in them, and « Effacer »
+            // was then still open to the next Down from the keyboard.
+            .onChange(of: idleFocus) { _, focus in
+                // Out of the sections: the chips that must not take the first
+                // Down are locked again — a moment later, `nil` also being what
+                // the focus reads between two controls.
+                focusRelock?.cancel()
+                if focus != nil {
+                    holdsIdleFocus = true
+                } else {
+                    focusRelock = Task {
+                        try? await Task.sleep(for: .milliseconds(150))
+                        if !Task.isCancelled { holdsIdleFocus = false }
+                    }
+                }
+            }
             .scrollClipDisabled()
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top > 24
@@ -297,7 +314,7 @@ struct SearchScreen: View {
                     in: Capsule()
                 )
         }
-        .searchChipStyle(accent: themeManager.accent)
+        .searchChipStyle(accent: themeManager.accent, isFilled: isSelected)
         .accessibilityLabel(loc.localized(scope.localizationKey))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
@@ -306,7 +323,8 @@ struct SearchScreen: View {
 
     private var phase: SearchPhase {
         SearchPhase.make(
-            isSearching: viewModel.isSearching, hasSearched: viewModel.hasSearched, searchFailed: viewModel.searchFailed)
+            isSearching: viewModel.isSearching, hasSearched: viewModel.hasSearched,
+            searchFailed: viewModel.searchFailed, holdsIdleFocus: holdsIdleFocus)
     }
 
     /// What the chips and the count show, for the results' `==`.
@@ -453,22 +471,6 @@ struct SearchScreen: View {
             #endif
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        #if os(tvOS)
-        .onChange(of: idleFocus) { _, focus in
-            // Out of the page: the chips that must not take the first Down are
-            // locked again — a moment later, `nil` also being what the focus
-            // reads between two controls.
-            focusRelock?.cancel()
-            if focus != nil {
-                holdsIdleFocus = true
-            } else {
-                focusRelock = Task {
-                    try? await Task.sleep(for: .milliseconds(150))
-                    if !Task.isCancelled { holdsIdleFocus = false }
-                }
-            }
-        }
-        #endif
     }
 
     /// Neither tiles nor recent searches to show (a server that did not answer,
@@ -478,6 +480,7 @@ struct SearchScreen: View {
             systemImage: "sparkle.magnifyingglass",
             title: loc.localized("search.searchLibrary")
         )
+        .padding(.horizontal, gridPadding)
     }
 
     private var recentsRow: some View {

@@ -181,7 +181,9 @@ struct SearchResultsView: View, Equatable {
 
     private var bottomSpace: CGFloat {
         #if os(tvOS)
-        80
+        // The tiles fit under the keyboard: room below them would only let the
+        // page scroll by a few points.
+        noMatch == nil ? 80 : 0
         #else
         CinemaSpacing.spacing4
         #endif
