@@ -502,7 +502,15 @@ struct MainTabView: View {
         #if os(tvOS)
         .environment(playerCoordinator)
         .tvCoverColorScheme()
-        .onExitCommand { deepLinkFallback = nil }
+        // Menu goes back ONE page. This handler swallows the stack's own pop,
+        // as the tab layout's does: the pushed screens register against an id
+        // of this modal's own.
+        .environment(\.tvTabID, target.id.uuidString)
+        .environment(tvBack)
+        .onExitCommand {
+            let stack = target.id.uuidString
+            if tvBack.canGoBack(in: stack) { tvBack.goBack(in: stack) } else { deepLinkFallback = nil }
+        }
         #endif
     }
 

@@ -134,9 +134,9 @@ final class TVBackCoordinator {
     }
 
     func register(_ id: UUID, tabID: String, action: @escaping () -> Void) {
-        // An empty tab id means the view isn't inside a tab's own stack (the
-        // root-hosted deep-link cover, say, or any pushed screen on iOS, where
-        // nothing injects one). Nothing there is reachable by the tab-level
+        // An empty tab id means the view isn't in a stack Menu answers for (a
+        // tab's own, or the deep-link modal's) — any pushed screen on iOS,
+        // where nothing injects one. Nothing there is reachable by the tab-level
         // handler, so registering would only ever create a stale entry.
         guard !tabID.isEmpty else { return }
         if actions[id] == nil { order[tabID, default: []].append(id) }

@@ -186,9 +186,6 @@ enum CinemaTVLayout {
     /// two thirds of the width).
     static let homeHeroTextMaxWidth: CGFloat = 1000
     static let homeHeroOverviewMaxWidth: CGFloat = 760
-    /// The detail fiche's backdrop — shorter, because the fiche's own content
-    /// starts immediately below it.
-    static let detailBackdropHeight: CGFloat = 760
     /// Caps the hero synopsis so it reads as a teaser, not a paragraph.
     static let heroOverviewMaxWidth: CGFloat = 600
     /// The TV hero's channel plate (`LiveChannelHeroPlate`, a programme
@@ -208,8 +205,6 @@ enum CinemaTVLayout {
     static let filmographyCardWidth: CGFloat = 220
     /// Circular portrait at the top of the person page.
     static let personPortraitSize: CGFloat = 280
-    /// 16:9 episode still in the detail fiche's episode row.
-    static let episodeThumbnailWidth: CGFloat = 200
     /// The square poster-stack cover heading a playlist's own page.
     static let playlistCoverSide: CGFloat = 320
 
@@ -269,8 +264,10 @@ enum CinemaTVLayout {
     /// row's rhythm was set by its secondary controls.
     static let actionRowHeight: CGFloat = 80
     /// Width of one accessory (favourite, watched, playlist…) beside Play.
-    /// Fixed so the row's geometry never depends on how long a translation is.
+    /// The same for all, whatever a translation's length; a row holding every
+    /// action narrows them, down to the minimum.
     static let accessoryButtonWidth: CGFloat = 150
+    static let accessoryButtonMinWidth: CGFloat = 130
 
     // MARK: Prose
 
