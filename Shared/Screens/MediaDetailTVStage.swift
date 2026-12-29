@@ -95,14 +95,6 @@ enum MediaDetailSynopsisFit {
     }
 }
 
-/// The episode the row opens on: the one the fiche was opened for, else the
-/// next one to watch, else the first — of the season on screen.
-enum MediaDetailOpeningEpisode {
-    nonisolated static func id(in episodeIds: [String], requested: String?, nextUp: String?) -> String? {
-        [requested, nextUp].compactMap { $0 }.first(where: episodeIds.contains) ?? episodeIds.first
-    }
-}
-
 // MARK: - Stage
 
 /// The picture behind the fiche, hung from the page's scroll content: it leaves

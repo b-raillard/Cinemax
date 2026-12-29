@@ -84,16 +84,6 @@ struct MediaDetailTVStageTests {
         #expect(MediaDetailSynopsisFit.overflows("Un.\nDeux.\nTrois.", fontSize: 25, width: 860, lines: 2))
     }
 
-    @Test("the row opens on the requested episode, else the next to watch, else the first")
-    func openingEpisode() {
-        let ids = ["a", "b", "c"]
-        #expect(MediaDetailOpeningEpisode.id(in: ids, requested: "c", nextUp: "b") == "c")
-        #expect(MediaDetailOpeningEpisode.id(in: ids, requested: nil, nextUp: "b") == "b")
-        // Both belong to another season: the one on screen opens on its first.
-        #expect(MediaDetailOpeningEpisode.id(in: ids, requested: "x", nextUp: "y") == "a")
-        #expect(MediaDetailOpeningEpisode.id(in: [], requested: "x", nextUp: nil) == nil)
-    }
-
     @Test("a card's title carries its number when it has one")
     func cardTitle() {
         #expect(MediaDetailEpisodeTVCard.title(number: 3, name: "Sintel") == "3. Sintel")
@@ -107,6 +97,16 @@ struct MediaDetailTVStageTests {
 @MainActor
 @Suite("Fiche episode cards")
 struct MediaDetailEpisodeCardTests {
+    @Test("the row opens on the requested episode, else the next to watch, else the first")
+    func openingEpisode() {
+        let ids = ["a", "b", "c"]
+        #expect(MediaDetailOpeningEpisode.id(in: ids, requested: "c", nextUp: "b") == "c")
+        #expect(MediaDetailOpeningEpisode.id(in: ids, requested: nil, nextUp: "b") == "b")
+        // Both belong to another season: the one on screen opens on its first.
+        #expect(MediaDetailOpeningEpisode.id(in: ids, requested: "x", nextUp: "y") == "a")
+        #expect(MediaDetailOpeningEpisode.id(in: [], requested: "x", nextUp: nil) == nil)
+    }
+
     private func episode(position: Int?) -> BaseItemDto {
         var episode = BaseItemDto()
         episode.id = "e1"

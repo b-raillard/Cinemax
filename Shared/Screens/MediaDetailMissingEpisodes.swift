@@ -16,6 +16,15 @@ enum MediaDetailEpisodeSlot: Identifiable {
         }
     }
 
+    /// The item id for an owned episode: what the row opens on, and on the
+    /// Apple TV what its focus is keyed on.
+    var episodeId: String {
+        switch self {
+        case .owned(let episode): episode.id ?? ""
+        case .missing(let episode): episode.id
+        }
+    }
+
     /// Pure: the owned episodes in the server's order, each missing episode
     /// slipped in before the first owned one with a higher number; the rest
     /// at the end. An owned episode without a number keeps its place.
@@ -37,6 +46,42 @@ enum MediaDetailEpisodeSlot: Identifiable {
         return slots
     }
 }
+
+/// The episode the row opens on: the one the fiche was opened for, else the
+/// next one to watch, else the first — of the season on screen.
+enum MediaDetailOpeningEpisode {
+    nonisolated static func id(in episodeIds: [String], requested: String?, nextUp: String?) -> String? {
+        [requested, nextUp].compactMap { $0 }.first(where: episodeIds.contains) ?? episodeIds.first
+    }
+}
+
+#if os(iOS)
+/// The carousel opens ON its episode, and on the one of each season picked. A
+/// return from the player or a pushed page keeps the row where the viewer left
+/// it: the state lives and goes with the scroll view.
+struct MediaDetailEpisodeRowOpening: ViewModifier {
+    let slotId: String?
+    let seasonSwapCount: Int
+    @State private var hasOpened = false
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content
+                .onAppear {
+                    guard !hasOpened else { return }
+                    hasOpened = true
+                    reveal(proxy)
+                }
+                .onChange(of: seasonSwapCount) { _, _ in reveal(proxy) }
+        }
+    }
+
+    private func reveal(_ proxy: ScrollViewProxy) {
+        guard let slotId else { return }
+        proxy.scrollTo(slotId, anchor: .leading)
+    }
+}
+#endif
 
 /// What a missing episode looks like, on both platforms: the language of a
 /// missing title in the search (`MissingTitleCard`) — its image under the same

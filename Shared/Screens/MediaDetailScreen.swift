@@ -202,13 +202,7 @@ struct MediaDetailScreen: View {
         itemType: BaseItemKind = .movie,
         onIntentPlaybackFinished: (() -> Void)? = nil
     ) {
-        #if os(tvOS)
-        let opensOnNextUpSeason = true
-        #else
-        let opensOnNextUpSeason = false
-        #endif
-        _viewModel = State(initialValue: MediaDetailViewModel(
-            itemId: itemId, itemType: itemType, opensOnNextUpSeason: opensOnNextUpSeason))
+        _viewModel = State(initialValue: MediaDetailViewModel(itemId: itemId, itemType: itemType))
         self.onIntentPlaybackFinished = onIntentPlaybackFinished
     }
 
@@ -2079,6 +2073,10 @@ struct MediaDetailScreen: View {
             ?? loc.localized("detail.season")
         #endif
         let showSeasonPicker = viewModel.seasons.count > 1
+        let slots = episodeSlots
+        let openingEpisodeId = MediaDetailOpeningEpisode.id(
+            in: viewModel.episodes.compactMap(\.id),
+            requested: viewModel.requestedEpisode?.id, nextUp: viewModel.nextUpEpisode?.id)
 
         return VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
             #if os(tvOS)
@@ -2086,10 +2084,8 @@ struct MediaDetailScreen: View {
                 seasons: viewModel.seasons,
                 selectedSeasonId: viewModel.selectedSeasonId,
                 missingSeasons: missingSeasons,
-                slots: episodeSlots,
-                openingEpisodeId: MediaDetailOpeningEpisode.id(
-                    in: viewModel.episodes.compactMap(\.id),
-                    requested: viewModel.requestedEpisode?.id, nextUp: viewModel.nextUpEpisode?.id),
+                slots: slots,
+                openingEpisodeId: openingEpisodeId,
                 seasonSwapCount: viewModel.seasonSwapCount,
                 onSelectSeason: { id in
                     Task { await viewModel.selectSeason(id, seriesId: seriesId, using: appState) }
@@ -2155,7 +2151,7 @@ struct MediaDetailScreen: View {
             // iOS: horizontal scroll of episode cards
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 16) {
-                    ForEach(episodeSlots) { slot in
+                    ForEach(slots) { slot in
                         Group {
                             switch slot {
                             case .owned(let episode):
@@ -2190,6 +2186,10 @@ struct MediaDetailScreen: View {
                 .padding(.horizontal, contentPadding)
             }
             .scrollTargetBehavior(.viewAligned)
+            .modifier(MediaDetailEpisodeRowOpening(
+                slotId: slots.first { $0.episodeId == openingEpisodeId }?.id,
+                seasonSwapCount: viewModel.seasonSwapCount
+            ))
             // AFTER the episodes, never above: the season Menu lists the owned
             // seasons only, and nothing on screen moves when Seerr answers.
             missingEpisodesBlock

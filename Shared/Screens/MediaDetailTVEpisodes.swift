@@ -131,16 +131,6 @@ struct MediaDetailTVEpisodes: View {
     }
 }
 
-private extension MediaDetailEpisodeSlot {
-    /// What the row's focus is keyed on: the item id for an owned episode.
-    var episodeId: String {
-        switch self {
-        case .owned(let episode): episode.id ?? ""
-        case .missing(let episode): episode.id
-        }
-    }
-}
-
 // MARK: - Season pills
 
 /// The seasons on the title's line, scrolled to the selected one; a full-width

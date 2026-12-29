@@ -425,24 +425,12 @@ struct MediaDetailViewModelTests {
         #expect(vm.episodes.map(\.id) == ["ep-s2e1"])
     }
 
-    @Test("A fiche opened for the series itself still lands on the first season")
-    func seriesFicheOpensOnFirstSeason() async {
-        let api = makeThreeSeasonAPI()
-        let appState = AppState.forTesting(api: api)
-        let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
-
-        await vm.load(using: appState, loc: LocalizationManager())
-
-        #expect(vm.selectedSeasonId == "season-1")
-        #expect(vm.episodes.map(\.id) == ["ep-s1e1"])
-    }
-
-    /// Apple TV : « Lecture » disait S02:E01 au-dessus de la saison 1, toute vue.
+    /// « Lecture » disait S02:E01 au-dessus de la saison 1, toute vue.
     @Test("A series opened as itself lands on its next episode's season, with no request of its own")
     func seriesFicheOpensOnNextUpSeason() async {
         let api = makeThreeSeasonAPI()
         api.stubbedNextUp = makeEpisodeInSeason(id: "ep-s3e4", name: "S3E4", seasonId: "season-3")
-        let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series, opensOnNextUpSeason: true)
+        let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
 
         await vm.load(using: AppState.forTesting(api: api), loc: LocalizationManager())
 
@@ -452,12 +440,12 @@ struct MediaDetailViewModelTests {
         #expect(api.getEpisodesCallCount == 1, "une seule liste d'épisodes, contre deux depuis la saison 1")
     }
 
-    @Test("Without the option, with nothing next up, or a season not listed: the first season")
+    @Test("With nothing next up, or a season not listed: the first season")
     func seriesFicheFallsBackToFirstSeason() async {
-        for (nextUpSeason, option) in [("season-3", false), (nil, true), ("season-9", true)] {
+        for nextUpSeason in [nil, "season-9"] {
             let api = makeThreeSeasonAPI()
             api.stubbedNextUp = nextUpSeason.map { makeEpisodeInSeason(id: "next", name: "Next", seasonId: $0) }
-            let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series, opensOnNextUpSeason: option)
+            let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
             await vm.load(using: AppState.forTesting(api: api), loc: LocalizationManager())
             #expect(vm.selectedSeasonId == "season-1")
         }
@@ -468,7 +456,7 @@ struct MediaDetailViewModelTests {
         for (id, type, expected) in [("ep-s3e4", BaseItemKind.episode, "season-3"), ("season-2", .season, "season-2")] {
             let api = makeThreeSeasonAPI()
             api.stubbedNextUp = makeEpisodeInSeason(id: "ep-s1e1", name: "S1E1", seasonId: "season-1")
-            let vm = MediaDetailViewModel(itemId: id, itemType: type, opensOnNextUpSeason: true)
+            let vm = MediaDetailViewModel(itemId: id, itemType: type)
             await vm.load(using: AppState.forTesting(api: api), loc: LocalizationManager())
             #expect(vm.selectedSeasonId == expected)
         }
@@ -479,7 +467,7 @@ struct MediaDetailViewModelTests {
         let api = makeThreeSeasonAPI()
         api.stubbedNextUp = makeEpisodeInSeason(id: "ep-s3e4", name: "S3E4", seasonId: "season-3")
         let appState = AppState.forTesting(api: api)
-        let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series, opensOnNextUpSeason: true)
+        let vm = MediaDetailViewModel(itemId: "series-1", itemType: .series)
         await vm.load(using: appState, loc: LocalizationManager())
         await vm.selectSeason("season-2", seriesId: "series-1", using: appState)
 
