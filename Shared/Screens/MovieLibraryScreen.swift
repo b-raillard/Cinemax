@@ -145,7 +145,8 @@ struct MediaLibraryScreen: View {
             #if os(iOS)
             TabletLayoutReader(layout: $tablet, topInset: $topInset)
             if tablet == nil, let kindSwitch, kindSwitch.kinds.count > 1 {
-                // On a layer that goes with it, as the hub's (`LibraryHubScreen`).
+                // On a layer that goes with it: with the title removed, the menu
+                // would leave a « ••• » of its own, even empty.
                 Color.clear.allowsHitTesting(false).accessibilityHidden(true)
                     .toolbarTitleMenu { LibraryKindPicker(kindSwitch: kindSwitch, open: displayKind) }
             }
