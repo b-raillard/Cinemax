@@ -304,7 +304,7 @@
 // MARK: - Privacy & Security
 
 "privacy.parentalControls" = "Parental Controls";
-"privacy.parentalControls.footer" = "Hides content rated above the selected age across the whole app. Unrated items stay visible.";
+"privacy.parentalControls.footer" = "Hides content rated above the selected age across the whole app. An unrated episode is judged on its series' rating; other unrated items stay visible.";
 "privacy.age.all" = "Unrestricted";
 "privacy.age.over10" = "Up to 10+";
 "privacy.age.over12" = "Up to 12+";

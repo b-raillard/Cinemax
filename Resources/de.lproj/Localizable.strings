@@ -304,7 +304,7 @@
 // MARK: - Privacy & Security
 
 "privacy.parentalControls" = "Kindersicherung";
-"privacy.parentalControls.footer" = "Blendet in der gesamten App Inhalte aus, deren Altersfreigabe über dem gewählten Alter liegt. Titel ohne Altersfreigabe bleiben sichtbar.";
+"privacy.parentalControls.footer" = "Blendet in der gesamten App Inhalte aus, deren Altersfreigabe über dem gewählten Alter liegt. Eine Folge ohne Altersfreigabe wird nach der Freigabe ihrer Serie beurteilt; andere Titel ohne Altersfreigabe bleiben sichtbar.";
 "privacy.age.all" = "Uneingeschränkt";
 "privacy.age.over10" = "Bis 10+";
 "privacy.age.over12" = "Bis 12+";

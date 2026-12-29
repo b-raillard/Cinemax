@@ -304,7 +304,7 @@
 // MARK: - Privacy & Security
 
 "privacy.parentalControls" = "Contrôle parental";
-"privacy.parentalControls.footer" = "Masque dans toute l'application le contenu classé au-dessus de l'âge sélectionné. Les titres sans classement restent visibles.";
+"privacy.parentalControls.footer" = "Masque dans toute l'application le contenu classé au-dessus de l'âge sélectionné. Un épisode sans classement est jugé sur celui de sa série ; les autres titres sans classement restent visibles.";
 "privacy.age.all" = "Sans restriction";
 "privacy.age.over10" = "Jusqu'à 10+";
 "privacy.age.over12" = "Jusqu'à 12+";
