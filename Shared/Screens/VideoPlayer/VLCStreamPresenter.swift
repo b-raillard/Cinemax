@@ -573,6 +573,18 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private let tvPrevButton = UIButton(type: .system)
     private let tvNextButton = UIButton(type: .system)
     private let tvSpeedButton = UIButton(type: .system)
+    /// « Épisodes » and its panel (`EpisodePanel.swift`), over the lower part
+    /// of the HUD: open, it takes the place of the bar, buttons and chapters.
+    private let tvEpisodesButton = UIButton(type: .system)
+    private let tvTransportScrim = UIView()
+    private var episodePanel: TVEpisodePanel?
+    private var episodePanelOpen = false
+    /// Built at the first press: nothing is asked for it before.
+    private lazy var episodeLoader: EpisodePanelLoader = {
+        let loader = EpisodePanelLoader(api: apiClient, userId: userId)
+        loader.onChange = { [weak self] in self?.renderEpisodePanel() }
+        return loader
+    }()
     /// tvOS info panel (native convention: swipe down on the touch surface
     /// while watching opens a settings strip): speed / audio / subtitles /
     /// delays / stats. Shown only while the HUD is hidden — when the HUD is
@@ -1233,6 +1245,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         pendingChapterThumbnails = nil
         #if os(tvOS)
         dismissOptionPanel()
+        if episodePanel != nil { episodeLoader.cancel() }
         // The HUD poster outlives the two media-swap paths that cancel it
         // otherwise, so a dismissal mid-fetch would leave an authenticated GET
         // nobody consumes — and, if it landed during the dismiss animation, a
@@ -2427,6 +2440,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             }
         case .unchanged:
             break
+        // Both stand where the « Épisodes » cards are: back when it closes.
+        case .nextUpCard where episodesCoverCorner, .skipButton where episodesCoverCorner:
+            break
         case .nextUpCard:
             guard let next = nextEpisode else { return }
             if activeSegmentType != nil {
@@ -2443,10 +2459,22 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 skipButton.configuration?.title = loc.localized(SkipSegmentPresentation.buttonKey(for: segment.type))
                 setSkipButtonVisible(true, change: .segmentEntered)
                 #if os(tvOS)
-                setNeedsFocusUpdate()
+                // Over bare video only: with the HUD up, asking again would
+                // take the viewer off the control they stand on.
+                if controlsContainer.alpha == 0 { setNeedsFocusUpdate() }
                 #endif
             }
         }
+    }
+
+    /// The « Épisodes » panel is over the corner of the skip button and of the
+    /// next-up card (Apple TV only).
+    private var episodesCoverCorner: Bool {
+        #if os(tvOS)
+        episodePanelOpen
+        #else
+        false
+        #endif
     }
 
     /// The ONE writer of the skip button's visibility. Animated only when
@@ -2612,7 +2640,6 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // nothing at all behind this alert (the presenter stands down).
         #if os(tvOS)
         let stopStyle = UIAlertAction.Style.cancel
-        alert.preferredAction = keepWatching // where the focus starts
         #else
         let stopStyle = UIAlertAction.Style.destructive
         #endif
@@ -3457,6 +3484,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         super.didUpdateFocus(in: context, with: coordinator)
         if controlsContainer.alpha > 0 { scheduleHideControls() }
         updateChannelStripGuide(nextFocused: context.nextFocusedView)
+        if episodePanelOpen { episodePanel?.focusMoved(to: context.nextFocusedView) }
         guard !chapterScroll.isHidden else { return }
         let inChapters = (context.nextFocusedItem as? UIView).map { v -> Bool in
             var cur: UIView? = v
@@ -3500,7 +3528,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     private func buildTVTransport(safe: UILayoutGuide) {
         // Bottom scrim so white text/controls stay legible over bright video.
-        let scrim = UIView()
+        let scrim = tvTransportScrim
         scrim.translatesAutoresizingMaskIntoConstraints = false
         scrim.backgroundColor = UIColor.black.withAlphaComponent(0.45)
         controlsContainer.insertSubview(scrim, at: 0)
@@ -3606,6 +3634,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         configureTV(tvSpeedButton, "gauge.with.needle", loc.localized("player.speed"))
         tvSpeedButton.addTarget(self, action: #selector(openSpeedMenu), for: .primaryActionTriggered)
         controlBar.addArrangedSubview(tvSpeedButton)
+        configureEpisodesButton()
+        controlBar.addArrangedSubview(tvEpisodesButton)
 
         // Always-on chapter strip — horizontal, focusable. Hidden only until
         // chapters are fetched (or if the media has none).
@@ -3808,6 +3838,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #endif
         if infoPanelVisible {
             setInfoPanelVisible(false)
+        } else if episodePanelOpen {
+            closeEpisodePanel()
         } else if channelsSurfaceOpen {
             // The « Chaînes » strip peels before the HUD it sits in.
             closeChannelsSurface()
@@ -4148,10 +4180,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Hiding the button the user just clicked drops it out of the focus
         // chain with nothing focused; ask the engine to re-home focus onto a
         // sibling instead of leaving the control bar unreachable.
+        let episodesHidden = episodePanelTarget == nil
         let losesFocus = (prevHidden && tvPrevButton.isFocused)
             || (nextHidden && tvNextButton.isFocused)
+            || (episodesHidden && tvEpisodesButton.isFocused)
         tvPrevButton.isHidden = prevHidden
         tvNextButton.isHidden = nextHidden
+        tvEpisodesButton.isHidden = episodesHidden
         if losesFocus {
             setNeedsFocusUpdate()
             updateFocusIfNeeded()
@@ -4738,6 +4773,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // card without clearing the field cannot strand focus for good.
         if let done = endOfSeriesCard?.doneButton, done.window != nil { return [done] }
         guard controlsContainer.alpha > 0 else { return [] }
+        if episodePanelOpen, let episodePanel { return episodePanel.preferredViews }
         guard isLive else { return [tvScrub] }
         // A channel. Every reveal re-asks this (`showControls` →
         // `updateFocusIfNeeded`), so: keep the control-bar button the viewer
@@ -6221,9 +6257,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// (`updateSkipButton`). It selects the recovery surface used when the
     /// negotiation fails (see `handleFailedEpisodeNav`) and keeps the sleep
     /// timer counting (`SleepTimerPolicy`). Every other caller is a choice.
-    private func navigateToEpisode(_ ref: EpisodeRef, isAutoplay: Bool = false) {
+    ///
+    /// `around`: the previous / next to follow from there on when the player's
+    /// own does not know the episode (`EpisodePanelPick`). Taken up with the
+    /// episode, so an opening that fails leaves the navigation as it was.
+    private func navigateToEpisode(_ ref: EpisodeRef, isAutoplay: Bool = false, around newNavigator: EpisodeNavigator? = nil) {
         // Only navigable when the episode-nav graph is present.
-        guard let navigator = episodeNavigator else { return }
+        guard let navigator = newNavigator ?? episodeNavigator else { return }
         // No zap behind « La chaîne ne répond plus » (an inbound next /
         // previous, the lock screen): its open would take the alert down and
         // play behind it. « Réessayer » or « Fermer » first.
@@ -6362,6 +6402,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.resolvedIsEpisode = nil
             self.audioDelayMsState = 0
             self.subtitleDelayMsState = 0
+            // Only a pick's: a channel's may have been rebuilt meanwhile (its star).
+            if let newNavigator { self.episodeNavigator = newNavigator }
             self.previousEpisode = nav?.0
             self.nextEpisode = nav?.1
             self.refreshEpisodeButtons()
@@ -6525,6 +6567,155 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         startProgressTimer()
         showSkipHUD(loc.localized(restricted ? "detail.restricted.title" : "player.episodeNav.failed"), duration: 1.8)
     }
+
+    #if os(tvOS)
+    // MARK: - « Épisodes » (Apple TV)
+
+    /// nil: no button. An episode, with the navigation previous / next need —
+    /// a pick opens through the same path.
+    private var episodePanelTarget: EpisodePanelTarget? {
+        guard episodeNavigator != nil else { return nil }
+        return EpisodePanelTarget(item: info.item, isLive: info.isLive || info.isChannel)
+    }
+
+    private func configureEpisodesButton() {
+        TVEpisodePanel.styleCapsule(tvEpisodesButton, title: loc.localized("player.episodes"), symbol: "rectangle.stack")
+        tvEpisodesButton.translatesAutoresizingMaskIntoConstraints = false
+        tvEpisodesButton.addTarget(self, action: #selector(episodesTapped), for: .primaryActionTriggered)
+    }
+
+    @objc private func episodesTapped() {
+        guard !episodePanelOpen, !isTearingDown, let target = episodePanelTarget else { return }
+        hideControlsWorkItem?.cancel()
+        let panel = episodePanel ?? makeEpisodePanel()
+        setEpisodePanelShown(true, animated: true)
+        // The corner it covers; both come back by themselves (`updateSkipButton`).
+        activeSegmentType = nil
+        setSkipButtonVisible(false, change: .segmentLeft)
+        nextUpCard?.hide()
+        episodeLoader.open(target)
+        panel.revealCurrent()
+        panel.wantsCardFocus = true
+        setNeedsFocusUpdate()
+        updateFocusIfNeeded()
+    }
+
+    private func makeEpisodePanel() -> TVEpisodePanel {
+        // The page margin of the bar and of the title.
+        let panel = TVEpisodePanel(margin: view.safeAreaInsets.left + 64)
+        panel.alpha = 0
+        panel.isHidden = true
+        panel.onPickEpisode = { [weak self] in self?.pickEpisode($0) }
+        panel.onPickSeason = { [weak self] in self?.episodeLoader.select(seasonId: $0) }
+        panel.onRetry = { [weak self] in self?.episodeLoader.retry() }
+        controlsContainer.addSubview(panel)
+        NSLayoutConstraint.activate([
+            panel.leadingAnchor.constraint(equalTo: controlsContainer.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: controlsContainer.trailingAnchor),
+            panel.bottomAnchor.constraint(equalTo: controlsContainer.bottomAnchor),
+            panel.heightAnchor.constraint(equalToConstant: TVEpisodePanel.height)
+        ])
+        controlsContainer.layoutIfNeeded()
+        episodePanel = panel
+        return panel
+    }
+
+    /// Menu, the episode on screen picked, or the media changing underneath:
+    /// back to the button that opened it, the HUD on its timer again.
+    private func closeEpisodePanel() {
+        guard episodePanelOpen else { return }
+        setEpisodePanelShown(false, animated: true)
+        optionPanelOpener = tvEpisodesButton
+        defer { optionPanelOpener = nil } // once the focus update has read it
+        setNeedsFocusUpdate()
+        updateFocusIfNeeded()
+        scheduleHideControls()
+    }
+
+    /// The bar, buttons and chapters step aside for the panel, and come back:
+    /// faded and out of the focus map, their layout untouched.
+    private func setEpisodePanelShown(_ shown: Bool, animated: Bool) {
+        guard shown != episodePanelOpen, let panel = episodePanel else { return }
+        episodePanelOpen = shown
+        if !shown { episodeLoader.cancel() }
+        let transport: [UIView] = [tvTransportScrim, tvScrub, timeLabel, durationLabel, controlBar, chapterScroll]
+        scrubPreview.isHidden = true
+        for view in [tvScrub, controlBar, chapterScroll] { view.isUserInteractionEnabled = !shown }
+        panel.isUserInteractionEnabled = shown
+        panel.isHidden = false
+        let offstage = MotionEffects.isEnabledNow
+            ? CGAffineTransform(translationX: 0, y: CinemaMotion.overlaySlideDistance) : .identity
+        if shown { panel.transform = offstage }
+        let changes = {
+            transport.forEach { $0.alpha = shown ? 0 : 1 }
+            panel.alpha = shown ? 1 : 0
+            panel.transform = shown ? .identity : offstage
+        }
+        let done: (Bool) -> Void = { [weak self] _ in
+            if self?.episodePanelOpen == false { panel.isHidden = true }
+        }
+        guard animated else {
+            changes()
+            done(true)
+            return
+        }
+        UIView.animate(withDuration: shown ? CinemaMotion.overlaySlide : CinemaMotion.overlaySlideOut, delay: 0,
+                       options: [shown ? .curveEaseOut : .curveEaseIn, .beginFromCurrentState],
+                       animations: changes, completion: done)
+    }
+
+    private var episodePanelRows: [EpisodePanelRow] {
+        episodeLoader.rows(playhead: lengthMs > 0 ? Double(currentMs) / Double(lengthMs) : nil)
+    }
+
+    private func renderEpisodePanel() {
+        guard episodePanelOpen, !isTearingDown, let panel = episodePanel else { return }
+        let rows = episodePanelRows
+        let raw = UserDefaults.standard.string(forKey: SettingsKey.accentColor) ?? SettingsKey.Default.accentColor
+        let palette = (AccentOption(rawValue: raw) ?? .green).palette
+        let onFill = AccentLabelContrast.prefersDarkLabel(hex: palette.containerDark) ? AccentLabelContrast.darkLabel : 0xFFFFFF
+        panel.render(EpisodePanelContent(
+            seasons: episodeLoader.seasons, selectedSeasonId: episodeLoader.selectedSeasonId,
+            rows: rows, phase: episodeLoader.phase,
+            strings: EpisodePanelStrings(
+                title: loc.localized("player.episodes"), current: loc.localized("player.episodes.current"),
+                watched: loc.localized("accessibility.episode.watched"),
+                loading: loc.localized("player.episodes.loading"), empty: loc.localized("player.episodes.empty"),
+                failed: loc.localized("player.episodes.failed"), retry: loc.localized("action.retry"),
+                unnamedEpisode: loc.localized("detail.episode"), unnamedSeason: loc.localized("detail.season")
+            ),
+            colors: EpisodePanelColors(accent: Self.accentColor(), fill: .cinemaHex(palette.containerDark), onFill: .cinemaHex(onFill)),
+            detail: { [loc] detail in
+                switch detail {
+                case .current: loc.localized("player.episodes.current")
+                case .remaining(let minutes): loc.remainingTime(minutes: minutes)
+                case .runtime(let minutes): loc.localized("detail.runtime.min", minutes)
+                }
+            },
+            images: Dictionary(rows.compactMap { row in
+                row.imageTag.map { (row.id, imageBuilder.imageURL(itemId: row.id, imageType: .primary, maxWidth: 640, tag: $0)) }
+            }, uniquingKeysWith: { first, _ in first }),
+            imageToken: info.authToken
+        ))
+        // The cards (or « Réessayer ») just landed: the focus was waiting.
+        if panel.wantsCardFocus {
+            panel.layoutIfNeeded()
+            setNeedsFocusUpdate()
+            updateFocusIfNeeded()
+        }
+    }
+
+    private func pickEpisode(_ id: String) {
+        let rows = episodePanelRows
+        guard episodePanelOpen, let row = rows.first(where: { $0.id == id }) else { return }
+        let pick = EpisodePanelPick.decide(
+            row, current: episodeNavigator, series: episodeLoader.seriesRefs,
+            season: rows.map { EpisodeReference(id: $0.id, name: $0.title) }
+        )
+        closeEpisodePanel()
+        if case .play(let ref, let navigator) = pick { navigateToEpisode(ref, around: navigator) }
+    }
+    #endif
 
     // MARK: - Live TV: zapping and the programme
 
@@ -8617,6 +8808,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Nor under the « Chaînes » panel / strip: it closes on a pick, its ✕,
         // a tap on the picture or Menu — never on a timer.
         if channelsSurfaceOpen { return }
+        #if os(tvOS)
+        // Nor under « Épisodes » (a pick or Menu closes it).
+        if episodePanelOpen { return }
+        #endif
         // Nor under VoiceOver: a HUD that fades every 4 s takes the element the
         // user is swiping to away from under them (audit 2026-09-22, U6).
         if UIAccessibility.isVoiceOverRunning { return }
@@ -8641,8 +8836,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         controlsContainer.isUserInteractionEnabled = false
         refreshOpeningLoaderYield()
         #if os(tvOS)
-        // The strip lives in the HUD: it goes with it.
+        // The strip and « Épisodes » live in the HUD: they go with it.
         hideChannelStrip()
+        setEpisodePanelShown(false, animated: false)
         setNeedsFocusUpdate()
         updateFocusIfNeeded()
         #else
@@ -8835,13 +9031,15 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     #if os(tvOS)
-    /// Closes the option panel when the media underneath it changes.
+    /// Closes the option panel (and « Épisodes ») when the media underneath it
+    /// changes.
     ///
     /// Its rows address the tracks of the media that raised it, and a panel that
     /// survives an episode swap keeps both `preferredRow` — so the end-of-series
     /// card's Done button is unreachable — and `pickerPresented`, which pins the
     /// HUD open for the rest of the session.
     private func closeOptionPanelForMediaChange() {
+        if episodePanelOpen { closeEpisodePanel() }
         guard optionPanel != nil else { return }
         endPicker()
     }

@@ -2136,3 +2136,10 @@
 "playlist.picker.empty" = "Kein passender Titel";
 "playlist.picker.more" = "Nutze die Suche, um weitere Titel zu finden.";
 "playlist.picker.a11y.number" = "Nummer %d";
+
+/* « Épisodes » in the Apple TV player */
+"player.episodes" = "Folgen";
+"player.episodes.current" = "Läuft gerade";
+"player.episodes.loading" = "Folgen werden geladen …";
+"player.episodes.empty" = "Keine abspielbaren Folgen in dieser Staffel";
+"player.episodes.failed" = "Die Folgen konnten nicht geladen werden";
