@@ -188,8 +188,11 @@ struct MediaLibraryScreen: View {
                 .environment(loc)
         }
         #endif
-        .task {
+        .task(id: shouldShowFilteredView) {
             await viewModel.loadInitial(using: appState, loc: loc)
+            if !shouldShowFilteredView {
+                await viewModel.loadOverviewIfNeeded(using: appState, loc: loc)
+            }
             prefetchBrowsePosters()
         }
         // Each filtered page that lands gets its posters warmed; the count is
@@ -1207,7 +1210,8 @@ private struct LibraryTVItemCount: View {
     @Environment(LocalizationManager.self) private var loc
 
     var body: some View {
-        let count = viewModel.sortFilter.isFiltered ? viewModel.filteredLoader.totalCount : viewModel.totalCount
+        let isGridCount = viewModel.sortFilter.isFiltered || viewModel.isOverviewPending
+        let count = isGridCount ? viewModel.filteredLoader.totalCount : viewModel.totalCount
         Text(loc.counted("movies.titles", count))
             .font(CinemaFont.label(.large))
             .foregroundStyle(CinemaColor.onSurfaceVariant)

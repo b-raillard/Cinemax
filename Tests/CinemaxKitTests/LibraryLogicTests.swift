@@ -360,6 +360,87 @@ struct MediaLibraryViewModelTests {
 
         #expect(vm.totalCount == 7)
     }
+
+    // MARK: A page opened on a genre (iPad sidebar, search tiles)
+
+    private func genrePage() -> (api: MockAPIClient, appState: AppState, vm: MediaLibraryViewModel) {
+        let api = MockAPIClient()
+        api.stubbedGenres = ["Action", "Drama"]
+        api.stubbedItems = [makeItem(id: "m1")]
+        api.stubbedTotalCount = 42
+        let vm = MediaLibraryViewModel(itemType: .movie)
+        vm.sortFilter.selectedGenres = ["Drama"]
+        return (api, AppState.forTesting(api: api), vm)
+    }
+
+    @Test("Opened on a genre, only the genre list is asked for: no hero, no rows, no collections")
+    func genrePageSkipsTheOverview() async {
+        let (api, appState, vm) = genrePage()
+
+        await vm.loadInitial(using: appState, loc: LocalizationManager())
+        // The grid is what shows: asking again, or a pull on it, skips as well.
+        await vm.loadOverviewIfNeeded(using: appState, loc: LocalizationManager())
+        #expect(vm.genres == ["Action", "Drama"])
+        #expect(vm.hasPresentedContent)
+        #expect(!vm.isLoading)
+        #expect(api.getGenresCallCount == 1)
+        #expect(api.getItemsQueries.isEmpty)
+        #expect(api.libraryCollectionsRequestedIds.isEmpty)
+
+        // One query, the grid's own first page.
+        await vm.reload(using: appState, loc: LocalizationManager())
+        #expect(api.getItemsQueries.map(\.genres) == [["Drama"]])
+    }
+
+    @Test("Its filter removed, the hero and the rows load, once")
+    func genrePageLoadsTheOverviewOnceUnfiltered() async {
+        let (api, appState, vm) = genrePage()
+        await vm.loadInitial(using: appState, loc: LocalizationManager())
+
+        vm.showOverview()
+        // Apple TV's hero page asks for its rows on attach: they are the
+        // overview's to load, not a second fan-out.
+        await vm.reloadGenreItems(using: appState)
+        #expect(api.getItemsQueries.isEmpty)
+
+        await vm.loadOverviewIfNeeded(using: appState, loc: LocalizationManager())
+        #expect(vm.heroItem != nil)
+        #expect(vm.totalCount == 42)
+        #expect(Set(vm.itemsByGenre.keys) == ["Action", "Drama"])
+        #expect(api.getItemsQueries.count == 3)
+
+        await vm.loadOverviewIfNeeded(using: appState, loc: LocalizationManager())
+        await vm.reloadGenreItems(using: appState)
+        #expect(api.getItemsQueries.count == 3)
+    }
+
+    @Test("A failed overview is asked for again, never latched")
+    func genrePageOverviewFailureRetries() async {
+        let (api, appState, vm) = genrePage()
+        await vm.loadInitial(using: appState, loc: LocalizationManager())
+        vm.showOverview()
+
+        api.shouldThrow = true
+        await vm.loadOverviewIfNeeded(using: appState, loc: LocalizationManager())
+        #expect(vm.errorMessage != nil)
+
+        api.shouldThrow = false
+        await vm.loadOverviewIfNeeded(using: appState, loc: LocalizationManager())
+        #expect(vm.errorMessage == nil)
+        #expect(vm.heroItem != nil)
+    }
+
+    @Test("A page already showing its hero refreshes it under a filter, as before")
+    func filteredReloadKeepsRefreshingALoadedOverview() async {
+        let (api, appState, vm) = genrePage()
+        vm.sortFilter = LibrarySortFilterState()
+        await vm.loadInitial(using: appState, loc: LocalizationManager())
+
+        vm.sortFilter.selectedGenres = ["Drama"]
+        api.stubbedTotalCount = 43
+        await vm.reload(using: appState, loc: LocalizationManager())
+        #expect(vm.totalCount == 43)
+    }
 }
 
 // MARK: - « À suivre » : l'épisode après le dernier regardé
