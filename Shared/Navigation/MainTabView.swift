@@ -577,6 +577,7 @@ struct MainTabView: View {
 
     private var showsTVAccountAvatar: Bool {
         appState.isAuthenticated && !tvBack.canGoBack(in: selectedTabID)
+            && !(selectedTabID == MenuEntry.searchID && tvBack.searchPageIsScrolled)
     }
     #endif
 

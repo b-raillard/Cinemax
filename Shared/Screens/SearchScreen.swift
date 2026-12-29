@@ -22,6 +22,7 @@ struct SearchScreen: View {
     /// Height of the idle state's scroll viewport (see `resultContent`).
     @State private var idleViewportHeight: CGFloat = 0
     #else
+    @Environment(TVBackCoordinator.self) private var tvBack: TVBackCoordinator?
     @State private var scrollPosition = ScrollPosition(edge: .top)
     #endif
     @State private var viewModel = SearchViewModel()
@@ -94,6 +95,11 @@ struct SearchScreen: View {
             // focus goes back to the keyboard, which scrolls with the page and
             // stayed cut by the offset the chip had asked for.
             .onChange(of: viewModel.searchText) { scrollPosition.scrollTo(edge: .top) }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top > 24
+            } action: { _, isScrolled in
+                tvBack?.searchPageIsScrolled = isScrolled
+            }
             #else
             // iOS: native `.searchable()` is the iOS 26 HIG-compliant pattern.
             // The search field lives in the navigation bar (auto-presented by
