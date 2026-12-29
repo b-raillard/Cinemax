@@ -59,11 +59,14 @@ enum HeroTextTone: Equatable, Sendable {
     /// The backdrop fills the hero (`CinemaLazyImage`, `.fill`): an image wider
     /// than the hero is cropped sideways and centred, a narrower one cropped
     /// vertically and anchored to the TOP (`heroBackdropBleed`). The text sits
-    /// in the lower 45 % of the hero, over its left 80 %.
-    nonisolated static func sampleRect(imageSize: CGSize, heroSize: CGSize) -> CGRect? {
+    /// in the lower 45 % of the hero, over its left 80 %. `topExtension`: how
+    /// far the image runs above the hero, behind the bars.
+    nonisolated static func sampleRect(imageSize: CGSize, heroSize: CGSize, topExtension: CGFloat = 0) -> CGRect? {
         guard imageSize.width > 0, imageSize.height > 0, heroSize.width > 0, heroSize.height > 0 else { return nil }
         let imageAspect = imageSize.width / imageSize.height
-        let heroAspect = heroSize.width / heroSize.height
+        let boxHeight = heroSize.height + topExtension
+        let heroAspect = heroSize.width / boxHeight
+        let textHeight = heroSize.height * 0.45 / boxHeight
         let visible: CGRect
         if imageAspect > heroAspect {
             let width = heroAspect / imageAspect
@@ -73,9 +76,9 @@ enum HeroTextTone: Equatable, Sendable {
         }
         return CGRect(
             x: visible.minX,
-            y: visible.minY + visible.height * 0.55,
+            y: visible.minY + visible.height * (1 - textHeight),
             width: visible.width * 0.8,
-            height: visible.height * 0.45
+            height: visible.height * textHeight
         )
     }
 
@@ -85,8 +88,10 @@ enum HeroTextTone: Equatable, Sendable {
     /// Measures the backdrop at `url` — the image the hero already shows, so
     /// Nuke serves it from its caches — and resolves the tone. Nil when the
     /// image cannot be had or measured.
-    nonisolated static func measure(url: URL, heroSize: CGSize) async -> Self? {
-        guard let mean = await average(url: url, sample: { sampleRect(imageSize: $0, heroSize: heroSize) }) else { return nil }
+    nonisolated static func measure(url: URL, heroSize: CGSize, topExtension: CGFloat) async -> Self? {
+        guard let mean = await average(url: url, sample: {
+            sampleRect(imageSize: $0, heroSize: heroSize, topExtension: topExtension)
+        }) else { return nil }
         return resolve(red: mean.x, green: mean.y, blue: mean.z)
     }
 
@@ -142,19 +147,21 @@ extension View {
 
     /// The text block of Home's or the library's hero follows its backdrop in
     /// light mode on iOS — see `HeroTextTone`. Apply it to the block filling
-    /// the hero, so its size is the hero's.
-    func heroAdaptiveText(backdropURL: URL?) -> some View {
-        modifier(HeroAdaptiveText(url: backdropURL))
+    /// the hero, so its size is the hero's. `topExtension`: the backdrop's.
+    func heroAdaptiveText(backdropURL: URL?, topExtension: CGFloat = 0) -> some View {
+        modifier(HeroAdaptiveText(url: backdropURL, topExtension: topExtension))
     }
 }
 
 private struct HeroAdaptiveText: ViewModifier {
     let url: URL?
+    let topExtension: CGFloat
 
     private struct MeasureKey: Equatable {
         let url: URL?
         let width: Int
         let height: Int
+        let topExtension: Int
         let isLight: Bool
     }
 
@@ -173,14 +180,14 @@ private struct HeroAdaptiveText: ViewModifier {
             .shadow(color: .black.opacity(onDark ? 0.35 : 0), radius: 6)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { heroSize = $0 }
             .task(id: MeasureKey(url: url, width: Int(heroSize.width), height: Int(heroSize.height),
-                                 isLight: colorScheme == .light)) {
+                                 topExtension: Int(topExtension), isLight: colorScheme == .light)) {
                 guard colorScheme == .light, let url, heroSize.width > 0 else {
                     tone = .standard
                     return
                 }
                 // The previous tone stays until the new image is measured: the
                 // carousel's next backdrop is usually already cached.
-                if let measured = await HeroTextTone.measure(url: url, heroSize: heroSize) {
+                if let measured = await HeroTextTone.measure(url: url, heroSize: heroSize, topExtension: topExtension) {
                     tone = measured
                 }
             }

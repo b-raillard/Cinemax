@@ -109,8 +109,8 @@ struct MediaPageSkeleton: View {
     /// stands for (`HomeHeroBackdropFrame`), over rows laid out like
     /// `ContentRow`'s.
     var fullScreenHero = false
-    /// The iPad's hero starts at the top edge of the screen: the part of its
-    /// height behind the bars.
+    /// The hero starts at the top edge of the screen: what stands behind the
+    /// bars.
     var underBars: CGFloat = 0
 
     @Environment(\.motionEffectsEnabled) private var motionEffects
@@ -162,7 +162,7 @@ struct MediaPageSkeleton: View {
         // skeleton left (owner's recording, 2026-11-20).
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         // Home on tvOS: the rows run to the screen's edges, like the real ones.
-        .clipShape(Rectangle().inset(by: fullScreenHero || underBars > 0 ? -CinemaSpacing.spacing20 : 0))
+        .clipShape(Rectangle().inset(by: fullScreenHero || underBars > 0 ? -max(CinemaSpacing.spacing20, underBars) : 0))
         #if os(tvOS)
         .background(alignment: .top) {
             if fullScreenHero { HomeHeroSkeletonBackdrop(heroHeight: heroHeight) }

@@ -81,6 +81,8 @@ struct TabletLayout: Equatable, Sendable {
 /// modifier: `HomeScreen.body` cannot take one more (type-checker).
 struct TabletLayoutReader: View {
     @Binding var layout: TabletLayout?
+    /// What the bars take, at every size (`PhoneHero`).
+    var topInset: Binding<CGFloat> = .constant(0)
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
@@ -93,6 +95,7 @@ struct TabletLayoutReader: View {
                     height: proxy.size.height + insets.top + insets.bottom, topInset: insets.top
                 )
             } action: { layout = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset.wrappedValue = $0 }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -118,7 +121,7 @@ enum StatusVeil: Equatable, Sendable {
 }
 
 extension View {
-    /// Fills `\.statusVeil` for the pages under it. Goes on the tab view:
+    /// Fills `\.statusVeil` and `\.statusBarHeight` for the pages under it. Goes on the tab view:
     /// inside a page the safe area counts the bars too, and those overlap
     /// between an iPad and an open iPhone Duo (fiche: 64 to 86 pt against 82).
     func readsStatusVeil() -> some View { modifier(StatusVeilReader()) }
@@ -126,18 +129,23 @@ extension View {
 
 private struct StatusVeilReader: ViewModifier {
     @State private var veil = StatusVeil.bar
+    @State private var barHeight: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: StatusVeil.self) {
                 StatusVeil.resolve(windowInsets: $0.safeAreaInsets)
             } action: { veil = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { barHeight = $0 }
             .environment(\.statusVeil, veil)
+            .environment(\.statusBarHeight, barHeight)
     }
 }
 
 extension EnvironmentValues {
     @Entry var statusVeil = StatusVeil.bar
+    /// The window's status bar, filled with `statusVeil`.
+    @Entry var statusBarHeight: CGFloat = 0
 }
 #endif
 

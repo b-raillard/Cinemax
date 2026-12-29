@@ -231,6 +231,20 @@ enum TabletHeroShade {
         )
     }
 
+    /// Behind the status bar, in light mode: nearly even down to `solid` (the
+    /// foot of the clock), then gone at `height`.
+    static func lightTop(height: CGFloat = 60, solid: CGFloat = 24) -> some View {
+        LinearGradient(
+            stops: [
+                .init(color: .white.opacity(0.72), location: 0),
+                .init(color: .white.opacity(0.6), location: solid / height),
+                .init(color: .white.opacity(0), location: 1)
+            ],
+            startPoint: .top, endPoint: .bottom
+        )
+        .frame(height: height)
+    }
+
     /// Under the bars, then towards the page: its own colour in dark mode, a
     /// darker picture up to the sharp edge in light mode.
     static func vertical(isLight: Bool, statusVeil: StatusVeil) -> some View {
@@ -238,17 +252,7 @@ enum TabletHeroShade {
             if isLight {
                 // The status bar's text stays dark in light mode (the root's
                 // `.preferredColorScheme` decides it): a light veil, that high.
-                if statusVeil == .bar {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .white.opacity(0.72), location: 0),
-                            .init(color: .white.opacity(0.6), location: 0.4),
-                            .init(color: .white.opacity(0), location: 1)
-                        ],
-                        startPoint: .top, endPoint: .bottom
-                    )
-                    .frame(height: 60)
-                }
+                if statusVeil == .bar { lightTop() }
                 StatusCornerVeil(veil: statusVeil)
             } else {
                 darkTop

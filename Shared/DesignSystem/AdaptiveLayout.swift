@@ -303,6 +303,12 @@ enum ScrollMotion {
         minY < 0 ? -minY * factor : 0
     }
 
+    /// How much a hero's picture grows, from its bottom edge, while the page is
+    /// pulled down by `minY`: its top stays where it was.
+    nonisolated static func stretch(minY: CGFloat, height: CGFloat) -> CGFloat {
+        minY > 0 && height > 0 ? (height + minY) / height : 1
+    }
+
     /// The hero text fades out over the LAST `fadeDistance` points before the
     /// hero is gone — the moment `showsBarTitle` takes over.
     nonisolated static func heroTitleOpacity(scrolled: CGFloat, heroHeight: CGFloat, fadeDistance: CGFloat = 90) -> Double {
