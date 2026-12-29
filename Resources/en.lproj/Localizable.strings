@@ -2136,5 +2136,8 @@
 "playlist.picker.more" = "Use the search to find other titles.";
 "playlist.picker.a11y.number" = "Number %d";
 
+// Apple TV: the fiche's episodes row
+"detail.episodes" = "Episodes";
+
 /* A card whose player is on its way, spoken by VoiceOver (Apple TV) */
 "card.openingPlayer" = "Opening the player";

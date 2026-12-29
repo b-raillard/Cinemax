@@ -119,12 +119,6 @@ struct MediaDetailScreen: View {
     /// this flag is tvOS-only.
     #if os(tvOS)
     @State private var showVersionPicker = false
-    /// Drives the row's own accent focus ring — `.focusEffectDisabled()` kills
-    /// the system effect, so the indicator has to be drawn from this.
-    @FocusState private var versionRowFocused: Bool
-    /// The season pill holding focus: entering the season row lands on the
-    /// selected season (`defaultFocus`, user-initiated).
-    @FocusState private var focusedSeasonId: String?
     /// The first cast card: entering the section under the action row lands
     /// on it (`defaultFocus`), not on whichever card tvOS finds nearest.
     @FocusState private var belowActionsFocused: Bool
@@ -210,7 +204,7 @@ struct MediaDetailScreen: View {
 
     var body: some View {
         ZStack {
-            SeasonalBackdrop().ignoresSafeArea()
+            SeasonalBackdrop(cornerDecor: !drawsDecorOverPicture).ignoresSafeArea()
 
             if viewModel.isLoading {
                 loadingView
@@ -228,9 +222,13 @@ struct MediaDetailScreen: View {
             } else if let item = viewModel.item {
                 detailContent(item)
             }
+
+            if drawsDecorOverPicture {
+                SeasonalTopDecor().ignoresSafeArea()
+            }
         }
-        #if os(iOS)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topBarInset = $0 }
+        #if os(iOS)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { screenWidth = $0 }
         .navigationBarTitleDisplayMode(.inline)
         // Hosted on the body's outer ZStack — eager — so the destination
@@ -390,10 +388,13 @@ struct MediaDetailScreen: View {
             onIntentPlaybackFinished?()
         }
         #endif
-        // tvOS: this screen is only ever pushed, so the Menu button must pop
-        // it — including when focus has escaped up into the tab bar, where the
-        // system default is to quit the app.
+        // tvOS: this screen is only ever pushed, so the Menu button must pop it.
         .tvPushedScreen()
+        #if os(tvOS)
+        // The page opens at its top, where tvOS shows the tab bar: it stood
+        // over the picture and took 157 pt from the text.
+        .toolbar(.hidden, for: .tabBar)
+        #endif
     }
 
     #if os(iOS)
@@ -427,6 +428,17 @@ struct MediaDetailScreen: View {
         }
     }
     #endif
+
+    /// tvOS: the fiche's picture fills the screen, so the season's frost goes in
+    /// FRONT of it, as on Home — behind, the picture would hide it.
+    private var drawsDecorOverPicture: Bool {
+        #if os(tvOS)
+        !viewModel.isLoading && viewModel.errorMessage == nil && !viewModel.isAgeRestricted
+            && !channelPlaybackPending && viewModel.item != nil
+        #else
+        false
+        #endif
+    }
 
     /// The fiche's loading state.
     private var loadingView: some View {
@@ -473,6 +485,192 @@ struct MediaDetailScreen: View {
 
     // MARK: - Detail Content
 
+    #if os(tvOS)
+    /// The stage (picture, text, actions) and the first row share the first
+    /// screen — see `MediaDetailTVStage`. A plain `VStack`: the episodes row is
+    /// lazy, and a lazy stack never holds another (`docs/rules/media-library.md`).
+    private func detailContent(_ item: BaseItemDto) -> some View {
+        let backdrop = tvBackdropURL(item)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    tvStage(item, backdrop: backdrop)
+                        .id(Self.tvStageID)
+                    tvRows(item)
+                }
+                // Entering the fiche lands on « Lecture ». Opened right after a
+                // press (Réglages → Seerr → Signalements → « Voir la fiche »), the
+                // engine treats the first pick as user-initiated, and the rows' own
+                // default won it (recette 2026-11-11). This outer one answers first.
+                .defaultFocus($lectureFocused, true, priority: .userInitiated)
+                .background(alignment: .top) {
+                    MediaDetailTVBackdrop(url: backdrop, topInset: topBarInset)
+                }
+            }
+            .scrollClipDisabled()
+            // Back up from a lower row, the engine scrolls just enough to show
+            // the button: the title stayed off screen. Only for an Up: a focus
+            // that merely passes by « Lecture » (« Masquer » removing itself
+            // before « Afficher » takes over) must not take the page away.
+            .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { note in
+                let context = note.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey] as? UIFocusUpdateContext
+                guard context?.focusHeading == .up else { return }
+                // Next turn: `lectureFocused` has not settled for this update yet.
+                Task { @MainActor in
+                    guard lectureFocused else { return }
+                    withAnimation(CinemaMotion.gated(.smooth(duration: 0.35), enabled: motionEnabled)) {
+                        proxy.scrollTo(Self.tvStageID, anchor: .top)
+                    }
+                }
+            }
+        }
+        // « Afficher » pressed: the line goes once the block is drawn, and
+        // its « Masquer » takes the focus — next turn, once it exists.
+        .onChange(of: viewModel.missingEpisodesHidden) { _, hidden in
+            guard !hidden, refocusHideOnShow else { return }
+            refocusHideOnShow = false
+            Task { @MainActor in missingHideFocused = true }
+        }
+    }
+
+    private static let tvStageID = "detail.stage"
+
+    private func tvBackdropURL(_ item: BaseItemDto) -> URL? {
+        guard item.hasBackdropImage, let id = item.backdropItemID else { return nil }
+        return appState.imageBuilder.imageURL(
+            itemId: id, imageType: .backdrop, maxWidth: ImageURLBuilder.backdropPixelWidth,
+            tag: item.backdropImageTagValue)
+    }
+
+    /// Everything on the picture. What « Lecture » opens (episode, progress,
+    /// version, quality) stands right above it; the actions are one full-width
+    /// focus section landing on it, so Up from ANY card of the first row does.
+    private func tvStage(_ item: BaseItemDto, backdrop: URL?) -> some View {
+        // An episode's or a season's fiche is titled by its own name.
+        let logo = item.type == .episode ? nil : item.titleLogo?.url(appState.imageBuilder)
+        return MediaDetailTVStage(topInset: topBarInset, backdropURL: backdrop, logoURL: logo) { fit, logoPhase in
+            VStack(alignment: .leading, spacing: 0) {
+                tvMetaLine(item)
+                MediaDetailTVTitle(title: item.name ?? "", logo: logoPhase, fit: fit)
+                    .frame(maxWidth: CinemaTVLayout.homeHeroTextMaxWidth, alignment: .leading)
+                    .padding(.top, CinemaSpacing.spacing2)
+                if let overview = item.overview, !overview.isEmpty {
+                    MediaDetailTVSynopsis(overview: overview, lines: fit.overviewLines) {
+                        episodeOverview = EpisodeOverviewItem(
+                            id: item.id ?? viewModel.itemId, title: item.name ?? "", overview: overview)
+                    }
+                    .padding(.top, CinemaSpacing.spacing3)
+                }
+            }
+        } tags: {
+            tvPlayLine(item)
+            tvTagLine(item)
+        } actions: {
+            actionButtons(item)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .defaultFocus($lectureFocused, true, priority: .userInitiated)
+                .focusSection()
+                .padding(.top, CinemaSpacing.spacing5)
+        }
+    }
+
+    /// Year, duration or seasons, genres, ratings and network on ONE line; the
+    /// genres give way first.
+    private func tvMetaLine(_ item: BaseItemDto) -> some View {
+        let genres = item.genres ?? []
+        return ViewThatFits(in: .horizontal) {
+            ForEach(Array(stride(from: min(3, genres.count), through: 0, by: -1)), id: \.self) { count in
+                HStack(spacing: CinemaSpacing.spacing4) {
+                    HStack(spacing: CinemaSpacing.spacing2) {
+                        if let rating = item.officialRating {
+                            RatingBadge(rating: rating, heroFontSize: metadataFontSize * 0.85)
+                        }
+                        Text((metadataParts(item) + genres.prefix(count)).joined(separator: " · "))
+                            .font(.system(size: metadataFontSize, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    ratingsRow(item)
+                }
+            }
+        }
+        .heroMetaStyle()
+        .homeHeroTextShadow()
+    }
+
+    @ViewBuilder
+    private func tvPlayLine(_ item: BaseItemDto) -> some View {
+        let target = resolvedPlayTarget(for: item)
+        let label = nextEpisodeLabel(target.nextEpisode)
+        if isPlayableType, label != nil || target.showResume {
+            MediaDetailTVPlayLine(
+                episodeLabel: label,
+                progress: target.showResume ? target.progress : nil,
+                remainingText: target.showResume ? loc.remainingTime(minutes: target.remainingMinutes) : nil
+            )
+            .padding(.top, CinemaSpacing.spacing4)
+        }
+    }
+
+    /// The version choice — before pressing play — then the quality of the one
+    /// that will play.
+    @ViewBuilder
+    private func tvTagLine(_ item: BaseItemDto) -> some View {
+        let sources = versionSources(item)
+        let labels = showQualityBadges
+            ? MediaQualityBadges.badgeLabels(for: versionTarget(item), source: selectedSource(item)) : []
+        if !labels.isEmpty || !sources.isEmpty {
+            HStack(spacing: CinemaSpacing.spacing2) {
+                if let selected = selectedSource(item) {
+                    tvVersionChip(item, sources: sources, selected: selected)
+                }
+                ForEach(labels, id: \.self) { MediaDetailTVTag(label: $0) }
+            }
+            .padding(.top, CinemaSpacing.spacing3)
+        }
+    }
+
+    private func tvVersionChip(_ item: BaseItemDto, sources: [MediaSourceInfo], selected: MediaSourceInfo) -> some View {
+        let index = sources.firstIndex { $0.id == selected.id } ?? 0
+        return MediaDetailTVVersionChip(value: versionLabel(selected, index: index)) {
+            showVersionPicker = true
+        }
+        .accessibilityLabel(loc.localized("detail.version"))
+        .accessibilityValue(versionRowValue(selected, index: index))
+        .accessibilityHint(loc.localized("detail.version.hint"))
+        .confirmationDialog(
+            versionRowTitle(item), isPresented: $showVersionPicker, titleVisibility: .visible
+        ) {
+            ForEach(Array(sources.enumerated()), id: \.offset) { index, source in
+                Button(versionPickerLabel(source, index: index)) {
+                    if let id = source.id { viewModel.selectMediaSource(id, for: versionTarget(item).id ?? "") }
+                }
+            }
+            Button(loc.localized("action.cancel"), role: .cancel) {}
+        }
+    }
+
+    /// Under the picture: the episodes (their own focus section, entered on the
+    /// episode to watch), then one section entered on the first cast card — so
+    /// Down from the actions always finds the first row, whichever it is.
+    private func tvRows(_ item: BaseItemDto) -> some View {
+        VStack(alignment: .leading, spacing: CinemaSpacing.spacing6) {
+            if viewModel.resolvedType == .series, !viewModel.seasons.isEmpty {
+                seasonsSection(item)
+            }
+            VStack(alignment: .leading, spacing: CinemaSpacing.spacing6) {
+                castSection(item)
+                studioLine(item)
+                    .padding(.horizontal, contentPadding)
+                relatedSections
+                Spacer(minLength: 80)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .defaultFocus($belowActionsFocused, true, priority: .userInitiated)
+            .focusSection()
+        }
+        .padding(.top, MediaDetailStageGeometry.firstRowGap)
+    }
+    #else
     private func detailContent(_ item: BaseItemDto) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -482,9 +680,6 @@ struct MediaDetailScreen: View {
                 belowHeroContent(item)
             }
         }
-        #if os(tvOS)
-        .scrollClipDisabled()
-        #else
         // Once the hero has scrolled away, the item's name shows in the bar.
         .onScrollGeometryChange(for: Bool.self) { [heroHeight] geo in
             ScrollMotion.showsBarTitle(scrolled: geo.contentOffset.y + geo.contentInsets.top, heroHeight: heroHeight)
@@ -502,17 +697,15 @@ struct MediaDetailScreen: View {
                     .accessibilityHidden(!showsBarTitle)
             }
         }
-        #endif
     }
 
-    /// Content below the backdrop hero. iPhone + tvOS stack every section
+    /// Content below the backdrop hero. The iPhone stacks every section
     /// vertically; iPad (regular width) splits it into a metadata column
     /// (action buttons / quality badges / overview) and an episodes-or-cast
     /// column. The section builders are shared verbatim between both paths —
     /// only the container differs.
     @ViewBuilder
     private func belowHeroContent(_ item: BaseItemDto) -> some View {
-        #if os(iOS)
         if useTwoColumnLayout {
             // 40 / 60 split of the full scroll width using the same
             // `containerRelativeFrame(count:span:)` grid technique as the tvOS
@@ -535,55 +728,21 @@ struct MediaDetailScreen: View {
         } else {
             stackedBelowHeroContent(item)
         }
-        #else
-        stackedBelowHeroContent(item)
-        #endif
     }
 
-    /// The single-column (iPhone / tvOS) arrangement — primary then secondary
+    /// The single-column (iPhone) arrangement — primary then secondary
     /// sections in one vertical stack, preserving the original order.
     @ViewBuilder
     private func stackedBelowHeroContent(_ item: BaseItemDto) -> some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing6) {
-            #if os(tvOS)
-            actionSections(item)
-            // One focus section from the synopsis down: it starts right under
-            // the action row, so Down from « Lecture » always finds it and
-            // lands on its first control — the first cast card — even when
-            // the cast itself is still below the screen. Without it the engine
-            // sometimes only scrolled the page (« Silo », user 2026-10-25).
-            VStack(alignment: .leading, spacing: CinemaSpacing.spacing6) {
-                readingSections(item)
-                secondaryColumnSections(item)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .defaultFocus($belowActionsFocused, true, priority: .userInitiated)
-            .focusSection()
-            #else
             primaryColumnSections(item)
             secondaryColumnSections(item)
-            #endif
             Spacer(minLength: 80)
         }
         .padding(.top, CinemaSpacing.spacing4)
-        #if os(tvOS)
-        // Entering the fiche lands on « Lecture ». Opened right after a press
-        // (Réglages → Seerr → Signalements → « Voir la fiche »), the engine
-        // treats the first pick as user-initiated, and the section's own
-        // default above won it: the fiche opened scrolled to the cast
-        // (recette 2026-11-11). This outer default answers first.
-        .defaultFocus($lectureFocused, true, priority: .userInitiated)
-        // « Afficher » pressed: the line goes once the block is drawn, and
-        // its « Masquer » takes the focus — next turn, once it exists.
-        .onChange(of: viewModel.missingEpisodesHidden) { _, hidden in
-            guard !hidden, refocusHideOnShow else { return }
-            refocusHideOnShow = false
-            Task { @MainActor in missingHideFocused = true }
-        }
-        #endif
     }
 
-    /// Metadata sections: action buttons, admin menu (iOS), quality badges,
+    /// Metadata sections: action buttons, admin menu, quality badges,
     /// overview, studio line. The iPad left column.
     @ViewBuilder
     private func primaryColumnSections(_ item: BaseItemDto) -> some View {
@@ -591,13 +750,12 @@ struct MediaDetailScreen: View {
         readingSections(item)
     }
 
-    /// The controls of the primary column: actions, admin menu (iOS), versions.
+    /// The controls of the primary column: actions, admin menu, versions.
     @ViewBuilder
     private func actionSections(_ item: BaseItemDto) -> some View {
         // Action buttons
         actionButtons(item)
 
-        #if os(iOS)
         // Admin-gated 3-dot menu (Identifier / Edit metadata / Refresh /
         // Delete). Server enforces authorization on every endpoint; client
         // gating is UX only. The admin tools are Pro (lot B): a free admin
@@ -606,7 +764,6 @@ struct MediaDetailScreen: View {
         if AdminShortcutPresence.resolve(isAdmin: appState.isAdministrator, access: proAccess) != .hidden {
             adminMenuPill(for: item)
         }
-        #endif
 
         // Version picker — only for multi-source items (see `versionSources`).
         versionRow(item)
@@ -627,8 +784,6 @@ struct MediaDetailScreen: View {
             Text(overview)
                 .font(CinemaFont.dynamicBody)
                 .frame(maxWidth: readingMaxWidth, alignment: .leading)
-                // Not focusable on tvOS: a stop on it only left a focus nobody
-                // could see between Play and the cast (user, 2026-10-25).
                 .foregroundStyle(CinemaColor.onSurfaceVariant)
                 .padding(.horizontal, contentPadding)
         }
@@ -643,7 +798,19 @@ struct MediaDetailScreen: View {
     /// right column.
     @ViewBuilder
     private func secondaryColumnSections(_ item: BaseItemDto) -> some View {
-        // Cast
+        castSection(item)
+
+        // Seasons & Episodes (for series)
+        if viewModel.resolvedType == .series, !viewModel.seasons.isEmpty {
+            seasonsSection(item)
+        }
+
+        relatedSections
+    }
+    #endif
+
+    @ViewBuilder
+    private func castSection(_ item: BaseItemDto) -> some View {
         if let people = item.people, !people.isEmpty {
             #if os(tvOS)
             MediaDetailCastSection(people: people, firstCardFocus: $belowActionsFocused).equatable()
@@ -651,12 +818,11 @@ struct MediaDetailScreen: View {
             MediaDetailCastSection(people: people).equatable()
             #endif
         }
+    }
 
-        // Seasons & Episodes (for series)
-        if viewModel.resolvedType == .series, !viewModel.seasons.isEmpty {
-            seasonsSection(item)
-        }
-
+    /// The collection, its missing films and the similar titles.
+    @ViewBuilder
+    private var relatedSections: some View {
         // Collection ("Part of: …") — movies that share a BoxSet. The saga's
         // missing films go at its END: no owned card moves when Seerr answers.
         if !viewModel.collectionItems.isEmpty {
@@ -724,13 +890,14 @@ struct MediaDetailScreen: View {
 
     // MARK: - Backdrop
 
+    #if os(iOS)
     /// The hero's title: the provider's logo artwork where it exists AND the
     /// hero has room for it, the item name otherwise.
     ///
-    /// tvOS always has room. iOS only from `AdaptiveLayout.detailLogoMinHeroWidth`
-    /// (iPad, iPhone in landscape): narrower, the logo would shrink to a width
-    /// where its own typography stops being legible, and the text title already
-    /// reads well at arm's length.
+    /// Only from `AdaptiveLayout.detailLogoMinHeroWidth` (iPad, iPhone in
+    /// landscape): narrower, the logo would shrink to a width where its own
+    /// typography stops being legible, and the text title already reads well at
+    /// arm's length. The Apple TV has its own (`MediaDetailTVTitle`).
     @ViewBuilder
     private func titleBlock(_ item: BaseItemDto) -> some View {
         if item.hasLogoImage, let id = item.id, let box = logoBox {
@@ -766,11 +933,7 @@ struct MediaDetailScreen: View {
 
     /// The logo's height-led box, or `nil` where the hero can't carry a logo.
     private var logoBox: (height: CGFloat, maxWidth: CGFloat)? {
-        #if os(tvOS)
-        (CinemaTVLayout.logoHeight, CinemaTVLayout.logoMaxWidth)
-        #else
         heroLogoHeight.map { ($0, AdaptiveLayout.detailLogoMaxWidth) }
-        #endif
     }
 
     private func titleText(_ item: BaseItemDto) -> some View {
@@ -798,9 +961,6 @@ struct MediaDetailScreen: View {
         // pushed out of the bottom of the hero.
         Color.clear
             .frame(maxWidth: .infinity)
-            #if os(tvOS)
-            .frame(height: backdropHeight)
-            #else
             // iPad hardening: clamp the backdrop to ~55% of the scroll viewport
             // so action buttons / overview stay reachable in short Stage Manager
             // or Split View windows. Full-screen sizes resolve to `backdropHeight`.
@@ -816,7 +976,6 @@ struct MediaDetailScreen: View {
                 heroLogoHeight = height
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heroHeight = $0 }
-            #endif
             .overlay {
                 Group {
                     if item.hasBackdropImage, let backdropId = item.backdropItemID {
@@ -873,16 +1032,15 @@ struct MediaDetailScreen: View {
                 // driver (`heroBackdropBleed`).
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 .clipped()
-                #if os(iOS)
                 // The hero text fades out as it leaves; the bar title takes over.
                 .visualEffect { [motionEnabled] content, proxy in
                     content.opacity(motionEnabled
                         ? ScrollMotion.heroTitleOpacity(scrolled: -proxy.frame(in: .scrollView).minY,
                                                         heroHeight: proxy.size.height) : 1)
                 }
-                #endif
             }
     }
+    #endif
 
     // MARK: - Ratings Row (backdrop)
 
@@ -980,13 +1138,15 @@ struct MediaDetailScreen: View {
 
     // MARK: - Metadata
 
+    #if os(iOS)
     private func metadataLine(_ item: BaseItemDto) -> some View {
-        let parts: [String] = viewModel.resolvedType == .boxSet
-            ? collectionMetadataParts(item)
-            : workMetadataParts(item)
-
-        return Text(parts.joined(separator: " · "))
+        Text(metadataParts(item).joined(separator: " · "))
             .font(.system(size: metadataFontSize, weight: .medium))
+    }
+    #endif
+
+    private func metadataParts(_ item: BaseItemDto) -> [String] {
+        viewModel.resolvedType == .boxSet ? collectionMetadataParts(item) : workMetadataParts(item)
     }
 
     /// A collection carries no year, runtime or genre, so the shared line came
@@ -1107,10 +1267,9 @@ struct MediaDetailScreen: View {
             .joined(separator: " · ")
     }
 
+    #if os(iOS)
     /// Labelled row under the action buttons, shown only when the item has more
-    /// than one version. Opens a native `Menu` on iOS and a
-    /// `confirmationDialog` on tvOS — one focusable unit either way, which is
-    /// what keeps it out of the way of the focus path to Play.
+    /// than one version (tvOS: `tvVersionChip`, above them).
     @ViewBuilder
     private func versionRow(_ item: BaseItemDto) -> some View {
         let sources = versionSources(item)
@@ -1119,30 +1278,6 @@ struct MediaDetailScreen: View {
             // `versionLabel` names the right one for a source the server left
             // unnamed and unclassifiable.
             let selectedIndex = sources.firstIndex { $0.id == selected.id } ?? 0
-            #if os(tvOS)
-            Button {
-                showVersionPicker = true
-            } label: {
-                versionRowLabel(selected, index: selectedIndex, title: versionRowTitle(item), isFocused: versionRowFocused)
-            }
-            .buttonStyle(.plain)
-            .focused($versionRowFocused)
-            .focusEffectDisabled()
-            .hoverEffectDisabled()
-            .padding(.horizontal, contentPadding)
-            .confirmationDialog(
-                loc.localized("detail.version"),
-                isPresented: $showVersionPicker,
-                titleVisibility: .visible
-            ) {
-                ForEach(Array(sources.enumerated()), id: \.offset) { index, source in
-                    Button(versionPickerLabel(source, index: index)) {
-                        if let id = source.id { viewModel.selectMediaSource(id, for: versionTarget(item).id ?? "") }
-                    }
-                }
-                Button(loc.localized("action.cancel"), role: .cancel) {}
-            }
-            #else
             Menu {
                 ForEach(Array(sources.enumerated()), id: \.offset) { index, source in
                     Button {
@@ -1163,9 +1298,9 @@ struct MediaDetailScreen: View {
             }
             .buttonStyle(.plain)
             .padding(.horizontal, contentPadding)
-            #endif
         }
     }
+    #endif
 
     /// One menu entry: name on the first line, specs on the second.
     private func versionPickerLabel(_ source: MediaSourceInfo, index: Int) -> String {
@@ -1174,9 +1309,8 @@ struct MediaDetailScreen: View {
         return detail.isEmpty ? name : "\(name) — \(detail)"
     }
 
-    /// `isFocused` is tvOS-only and unused on iOS (which has no focus engine);
-    /// it keeps one label builder shared between both platforms.
-    private func versionRowLabel(_ selected: MediaSourceInfo, index: Int, title: String, isFocused: Bool = false) -> some View {
+    #if os(iOS)
+    private func versionRowLabel(_ selected: MediaSourceInfo, index: Int, title: String) -> some View {
         HStack(spacing: CinemaSpacing.spacing3) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -1196,27 +1330,15 @@ struct MediaDetailScreen: View {
         }
         .padding(.horizontal, CinemaSpacing.spacing3)
         .padding(.vertical, CinemaSpacing.spacing2)
-        #if os(tvOS)
-        // Same treatment as a settings row — this is the same kind of control,
-        // and it supplies both the surface and the accent focus border. Passing
-        // `colorScheme` explicitly is required: a focused tvOS Button flips the
-        // trait collection to light inside its label and would otherwise wash
-        // out every `Color.dynamic` token in here.
-        .tvSettingsFocusable(
-            isFocused: isFocused,
-            accent: themeManager.accent,
-            colorScheme: themeManager.darkModeEnabled ? .dark : .light
-        )
-        #else
         .background(CinemaColor.surfaceContainer)
         .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
-        #endif
         .frame(maxWidth: readingMaxWidth, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(loc.localized("detail.version"))
         .accessibilityValue(versionRowValue(selected, index: index))
         .accessibilityHint(loc.localized("detail.version.hint"))
     }
+    #endif
 
     /// Row value: version name plus the spec summary when they differ (a source
     /// named only by its specs shouldn't repeat itself).
@@ -1522,6 +1644,19 @@ struct MediaDetailScreen: View {
         return members[index]
     }
 
+    /// « S02:E01 - Titre »: the episode (or the collection's film) « Lecture » opens.
+    private func nextEpisodeLabel(_ episode: BaseItemDto?) -> String? {
+        guard let episode else { return nil }
+        let prefix: String?
+        if let season = episode.parentIndexNumber, let number = episode.indexNumber {
+            prefix = String(format: "S%02d:E%02d", season, number)
+        } else {
+            prefix = episode.indexNumber.map { loc.localized("detail.episode", $0) }
+        }
+        let parts = [prefix, episode.name].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " - ")
+    }
+
     private func actionButtons(_ item: BaseItemDto) -> some View {
         let target = resolvedPlayTarget(for: item)
         let nextEp = target.nextEpisode
@@ -1533,20 +1668,6 @@ struct MediaDetailScreen: View {
 
         let playItemId = target.itemId
         let playTitle = target.title
-
-        let nextEpisodeLabel: String? = {
-            guard let ep = nextEp else { return nil }
-            let prefix: String?
-            if let season = ep.parentIndexNumber, let num = ep.indexNumber {
-                prefix = String(format: "S%02d:E%02d", season, num)
-            } else if let num = ep.indexNumber {
-                prefix = loc.localized("detail.episode", num)
-            } else {
-                prefix = nil
-            }
-            let parts: [String] = [prefix, ep.name].compactMap { $0 }
-            return parts.isEmpty ? nil : parts.joined(separator: " - ")
-        }()
 
         let remainingText: String? = showResume ? loc.remainingTime(minutes: remainingMinutes) : nil
 
@@ -1564,7 +1685,7 @@ struct MediaDetailScreen: View {
         let playSection = PlayActionButtonsSection(
             playItemId: playItemId,
             playTitle: playTitle,
-            nextEpisodeLabel: nextEpisodeLabel,
+            nextEpisodeLabel: nextEpisodeLabel(nextEp),
             startSeconds: startSeconds,
             showResume: showResume,
             progress: progress,
@@ -1590,12 +1711,8 @@ struct MediaDetailScreen: View {
         .equatable()
 
         #if os(tvOS)
-        // tvOS keeps the inline row: only two focusable ghost accessories
-        // (favorite, watched) sit beside Play, well within the wide TV safe
-        // area. `.playActionRow` centers them on the Lecture button no matter
-        // how much resume chrome (episode label, progress bar, remaining text)
-        // stacks above it.
-        return HStack(alignment: .playActionRow, spacing: CinemaSpacing.spacing3) {
+        // One inline row; what « Lecture » opens is said above it (`tvPlayLine`).
+        return HStack(spacing: CinemaSpacing.spacing3) {
             if isPlayableType { playSection }
             favoriteButton
             watchedButton
@@ -1625,9 +1742,7 @@ struct MediaDetailScreen: View {
             if watchTogetherEnabled && network.isOnline {
                 watchTogetherButton(for: item, nextEp: nextEp)
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, contentPadding)
         #else
         // iOS: Play stays the primary CTA; the secondary actions drop to a
         // labeled icon row beneath it. The old single line crammed Play plus
@@ -1929,107 +2044,42 @@ struct MediaDetailScreen: View {
 
     private func seasonsSection(_ item: BaseItemDto) -> some View {
         let seriesId = item.id ?? viewModel.itemId
+        #if os(iOS)
         let currentSeasonName = viewModel.seasons.first { $0.id == viewModel.selectedSeasonId }?.name
             ?? loc.localized("detail.season")
-
+        #endif
         let showSeasonPicker = viewModel.seasons.count > 1
 
         return VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
             #if os(tvOS)
-            // tvOS: horizontal scroll of season pills (hidden when only one season)
-            if showSeasonPicker {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: CinemaTVLayout.seasonPillSpacing) {
-                        ForEach(viewModel.seasons, id: \.id) { season in
-                            let isSelected = season.id == viewModel.selectedSeasonId
-                            Button {
-                                if let id = season.id {
-                                    Task { await viewModel.selectSeason(id, seriesId: seriesId, using: appState) }
-                                }
-                            } label: {
-                                Text(season.name ?? loc.localized("detail.season"))
-                                    .font(.system(size: seasonTabFontSize, weight: isSelected ? .bold : .medium))
-                                    .foregroundStyle(isSelected ? themeManager.onAccentContainer : CinemaColor.onSurfaceVariant)
-                                    .padding(.horizontal, CinemaSpacing.spacing3)
-                                    .padding(.vertical, CinemaTVLayout.seasonPillVerticalPadding)
-                                    .background(
-                                        isSelected
-                                            ? Capsule().fill(themeManager.accentContainer)
-                                            : Capsule().fill(CinemaColor.surfaceContainerHigh)
-                                    )
-                            }
-                            .buttonStyle(SeasonTabButtonStyle(isSelected: isSelected, accent: themeManager.accent))
-                            .focused($focusedSeasonId, equals: season.id)
-                            .focusEffectDisabled()
-                            .hoverEffectDisabled()
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        }
-                        // Seerr's missing seasons: APPENDED after the owned
-                        // pills, so nothing moves when it answers.
-                        if !missingSeasons.drawsNothing {
-                            MediaDetailMissingSeasonPills(
-                                section: missingSeasons,
-                                fontSize: seasonTabFontSize,
-                                onRequest: requestMissingSeason
-                            )
-                            .equatable()
-                        }
-                    }
-                    .padding(.horizontal, contentPadding)
-                }
-                // The focus stroke on the first / last pill sits on the row's
-                // edge; without this the scroll view clips it.
-                .scrollClipDisabled()
-                // A full-width section landing on the SELECTED season: Down
-                // from the far right of the cast skipped the pills (all on
-                // the left) for « Marquer la saison comme vue » (2026-10-25).
-                .defaultFocus($focusedSeasonId, viewModel.selectedSeasonId, priority: .userInitiated)
-                .focusSection()
-            }
+            MediaDetailTVEpisodes(
+                seasons: viewModel.seasons,
+                selectedSeasonId: viewModel.selectedSeasonId,
+                missingSeasons: missingSeasons,
+                slots: episodeSlots,
+                openingEpisodeId: MediaDetailOpeningEpisode.id(
+                    in: viewModel.episodes.compactMap(\.id),
+                    requested: viewModel.requestedEpisode?.id, nextUp: viewModel.nextUpEpisode?.id),
+                seasonSwapCount: viewModel.seasonSwapCount,
+                onSelectSeason: { id in
+                    Task { await viewModel.selectSeason(id, seriesId: seriesId, using: appState) }
+                },
+                onRequestMissingSeason: requestMissingSeason,
+                onSelectOverview: { episodeOverview = $0 },
+                stillURL: { seerr?.posterURL($0.stillPath) },
+                onReport: canReportEpisodes ? { openEpisodeReport() } : nil,
+                navigation: { id in
+                    let nav = episodeNavigation(for: id)
+                    return .init(previous: nav.previous, next: nav.next, navigator: nav.navigator)
+                },
+                navigationRevision: viewModel.navigationRevision
+            )
             // Season bulk "mark watched" (F10) — cascades to every episode
             // server-side. Confirmed via the dialog attached below.
-            HStack {
-                Spacer()
-                markSeasonWatchedButton
-            }
-            .padding(.horizontal, contentPadding)
-            .focusSection()
-            // tvOS: vertical list of unified episode rows. `LazyVStack` so a
-            // 20+ episode season doesn't render every row up-front.
-            // A plain `VStack`: one season's rows. Shrunk in place by
-            // « Masquer » (10 rows → 3), the lazy stack first left the owned
-            // rows undrawn (a black gap), then — rebuilt with `.id` — left the
-            // whole page black with no focus at all (recettes 2026-11-11 and
-            // 12). Thumbnails still load lazily (`CinemaLazyImage`).
-            VStack(spacing: 12) {
-                ForEach(episodeSlots) { slot in
-                    switch slot {
-                    case .owned(let episode):
-                        let nav = episodeNavigation(for: episode.id ?? "")
-                        MediaDetailEpisodeRow(
-                            episode: episode,
-                            epPrev: nav.previous,
-                            epNext: nav.next,
-                            epNavigator: nav.navigator,
-                            navigationRevision: viewModel.navigationRevision,
-                            episodeThumbnailWidth: episodeThumbnailWidth,
-                            episodeTitleFontSize: episodeTitleFontSize,
-                            onSelectOverview: { episodeOverview = $0 }
-                        )
-                        .equatable()
-                    case .missing(let episode):
-                        MediaDetailMissingEpisodeRow(
-                            episode: episode,
-                            stillURL: seerr?.posterURL(episode.stillPath),
-                            episodeThumbnailWidth: episodeThumbnailWidth,
-                            episodeTitleFontSize: episodeTitleFontSize,
-                            onReport: canReportEpisodes && !episode.isReported ? { openEpisodeReport() } : nil
-                        )
-                    }
-                }
-            }
-            .listSwapSlide(trigger: viewModel.seasonSwapCount)
-            .padding(.horizontal, contentPadding)
+            markSeasonWatchedButton
+                .padding(.horizontal, contentPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .focusSection()
             missingEpisodesBlock
             // One owned season: no pill row to append to, so the missing
             // seasons take the iPhone's row, after the episodes.
@@ -2369,29 +2419,19 @@ struct MediaDetailScreen: View {
 
     // MARK: - Adaptive Sizing
 
+    #if os(iOS)
     private var backdropHeight: CGFloat {
-        #if os(tvOS)
-        CinemaTVLayout.detailBackdropHeight
-        #else
         AdaptiveLayout.detailBackdropHeight(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
-        #endif
     }
+    #endif
 
-    private var detailTitleSize: CGFloat {
-        #if os(tvOS)
-        CinemaScale.pt(64)
-        #else
-        CinemaScale.pt(26)
-        #endif
-    }
+    #if os(iOS)
+    private var detailTitleSize: CGFloat { CinemaScale.pt(26) }
+    #endif
 
-    private var detailHeroSpacing: CGFloat {
-        #if os(tvOS)
-        14
-        #else
-        8
-        #endif
-    }
+    #if os(iOS)
+    private var detailHeroSpacing: CGFloat { 8 }
+    #endif
 
     private var contentPadding: CGFloat {
         #if os(tvOS)
@@ -2401,17 +2441,13 @@ struct MediaDetailScreen: View {
         #endif
     }
 
+    #if os(iOS)
     /// Max width for prose blocks (overview, studio line) on wide screens so lines stay readable.
     /// Horizontal carousels (cast, similar, episodes) intentionally ignore this and use full width.
     private var readingMaxWidth: CGFloat {
-        #if os(tvOS)
-        // Capped rather than `.infinity`: unbounded, the synopsis and the
-        // studio line ran the full 1920 px, ~200 characters a line.
-        CinemaTVLayout.readingMaxWidth
-        #else
         AdaptiveLayout.readingMaxWidth(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass)) ?? .infinity
-        #endif
     }
+    #endif
 
     private var metadataFontSize: CGFloat {
         #if os(tvOS)
@@ -2421,17 +2457,13 @@ struct MediaDetailScreen: View {
         #endif
     }
 
-    private var genreFontSize: CGFloat {
-        #if os(tvOS)
-        CinemaScale.pt(20)
-        #else
-        13
-        #endif
-    }
+    #if os(iOS)
+    private var genreFontSize: CGFloat { 13 }
+    #endif
 
     private var ratingFontSize: CGFloat {
         #if os(tvOS)
-        CinemaScale.pt(22)
+        CinemaScale.pt(20)
         #else
         15
         #endif
@@ -2478,25 +2510,13 @@ struct MediaDetailScreen: View {
         #endif
     }
 
-    private var episodeThumbnailWidth: CGFloat {
-        #if os(tvOS)
-        CinemaTVLayout.episodeThumbnailWidth
-        #else
-        130
-        #endif
-    }
-
-    private var episodeTitleFontSize: CGFloat {
-        #if os(tvOS)
-        CinemaScale.pt(22)
-        #else
-        15
-        #endif
-    }
+    #if os(iOS)
+    private var episodeTitleFontSize: CGFloat { 15 }
+    #endif
 
     private var seasonTabFontSize: CGFloat {
         #if os(tvOS)
-        CinemaScale.pt(22)
+        CinemaScale.pt(18)
         #else
         14
         #endif
@@ -2567,6 +2587,8 @@ private struct PlayActionButtonsSection: View, Equatable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
+            // tvOS says it on the line above the tags (`MediaDetailTVPlayLine`).
+            #if os(iOS)
             if let label = nextEpisodeLabel {
                 Text(label)
                     .font(CinemaFont.label(.medium))
@@ -2575,13 +2597,8 @@ private struct PlayActionButtonsSection: View, Equatable {
             }
 
             if showResume {
-                #if os(iOS)
                 ProgressBarView(progress: progress)
                     .frame(maxWidth: .infinity)
-                #else
-                ProgressBarView(progress: progress)
-                    .frame(width: playButtonWidth)
-                #endif
 
                 if let remainingText {
                     Text(remainingText)
@@ -2590,6 +2607,7 @@ private struct PlayActionButtonsSection: View, Equatable {
                         .rollingNumber(remainingText)
                 }
             }
+            #endif
 
             if !playItemId.isEmpty {
                 #if os(iOS)
@@ -2620,19 +2638,12 @@ private struct PlayActionButtonsSection: View, Equatable {
                 }
                 #else
                 // tvOS: Play and « Depuis le début » share ONE row, at the row's
-                // height. Stacked, the second button hung alone under Play while
-                // the accessories — centred on Play via `.playActionRow` — floated
-                // mid-column, and a 240 pt pill truncated « Lire depuis le… ».
-                // Natural width for the secondary: the row has the room, and a
-                // fixed width is what produced the ellipsis.
+                // height. Natural width for the secondary: a fixed one is what
+                // truncated « Lire depuis le… ».
                 HStack(spacing: CinemaSpacing.spacing3) {
                     lectureButton
                         .modifier(FirstCardFocus(binding: lectureFocus))
                         .frame(width: playButtonWidth, height: CinemaTVLayout.actionRowHeight)
-                        // Exposes this row's center to the parent HStack so the
-                        // heart / watched accessories center on the Play button
-                        // (custom alignment IDs propagate through nested stacks).
-                        .alignmentGuide(.playActionRow) { $0[VerticalAlignment.center] }
 
                     if showResume {
                         playFromBeginningButton
@@ -2661,7 +2672,11 @@ private struct PlayActionButtonsSection: View, Equatable {
                 Image(systemName: "play.fill")
                     .font(.system(size: buttonFontSize - 2, weight: .bold))
             }
+            #if os(iOS)
             .foregroundStyle(themeManager.onAccentContainer)
+            #else
+            .homeHeroMainButtonLabel()
+            #endif
             .frame(maxWidth: .infinity)
             #if os(tvOS)
             // Fills the row height so the style's fill and ring cover the whole
@@ -2707,6 +2722,8 @@ private struct PlayActionButtonsSection: View, Equatable {
             #if os(iOS)
             .background(.ultraThinMaterial)
             .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
+            #else
+            .heroSecondaryButtonEdge()
             #endif
         }
         #if os(tvOS)
@@ -2718,21 +2735,6 @@ private struct PlayActionButtonsSection: View, Equatable {
         // full action.
         .accessibilityLabel(playFromBeginningAccessibilityLabel)
     }
-}
-
-
-/// Vertical alignment carried by the Play ("Lecture") button's center, so
-/// the heart / watched accessories in the action row line up with it no
-/// matter how much resume chrome (episode label, progress bar, remaining
-/// text) sits above it. Children that don't set an explicit guide fall back
-/// to their own center — exactly the accessory behavior wanted.
-extension VerticalAlignment {
-    private enum PlayActionRow: AlignmentID {
-        static func defaultValue(in context: ViewDimensions) -> CGFloat {
-            context[VerticalAlignment.center]
-        }
-    }
-    static let playActionRow = VerticalAlignment(PlayActionRow.self)
 }
 
 // MARK: - Watch Together presentation

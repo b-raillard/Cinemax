@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Focus indicator for an individual zone inside a shared card background.
 /// Shows an accent stroke around the focused zone without adding its own background.
-/// Used by the two-zone unified episode row.
+/// Used by the synopsis of the fiche and of its episode cards.
 struct TVEpisodeZoneButtonStyle: ButtonStyle {
     let accent: Color
     @Environment(\.isFocused) private var isFocused
@@ -113,6 +113,7 @@ struct TVAccessoryActionButton: View {
     let action: () -> Void
 
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.accentOnDarkImage) private var onDarkImage
 
     var body: some View {
         Button(action: action) {
@@ -127,12 +128,13 @@ struct TVAccessoryActionButton: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            .foregroundStyle(isActive ? themeManager.accent : CinemaColor.onSurface)
+            .foregroundStyle(isActive ? themeManager.accent(onDarkImage: onDarkImage) : CinemaColor.onSurface)
             // The same height as the Play CTA it sits beside: sized from its own
             // glyph + label it came out ~50 % taller than Play and set the whole
             // row's rhythm — and grew further with the font-size slider while
             // Play, a fixed 28 pt, stayed put.
             .frame(width: CinemaTVLayout.accessoryButtonWidth, height: CinemaTVLayout.actionRowHeight)
+            .heroSecondaryButtonEdge()
         }
         .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
         .accessibilityLabel(accessibilityLabel)
