@@ -731,22 +731,11 @@ struct MediaDetailScreen: View {
     @ViewBuilder
     private func belowHeroContent(_ item: BaseItemDto) -> some View {
         if useTwoColumnLayout {
-            // 40 / 60 split of the full scroll width using the same
-            // `containerRelativeFrame(count:span:)` grid technique as the tvOS
-            // episode row. The horizontal carousels (cast / similar / episodes)
-            // in the right column measure their own scroll viewport, so they
-            // resize to the column automatically.
-            HStack(alignment: .top, spacing: 0) {
-                VStack(alignment: .leading, spacing: CinemaSpacing.spacing6) {
-                    primaryColumnSections(item)
-                }
-                .containerRelativeFrame(.horizontal, count: 5, span: 2, spacing: 0)
-
-                VStack(alignment: .leading, spacing: CinemaSpacing.spacing6) {
-                    secondaryColumnSections(item)
-                    Spacer(minLength: 80)
-                }
-                .containerRelativeFrame(.horizontal, count: 5, span: 3, spacing: 0)
+            MediaDetailColumns {
+                primaryColumnSections(item)
+            } secondary: {
+                secondaryColumnSections(item)
+                Spacer(minLength: 80)
             }
             .padding(.top, CinemaSpacing.spacing4)
         } else {
@@ -2554,6 +2543,32 @@ struct MediaDetailScreen: View {
 }
 
 // MARK: - Play Action Buttons
+
+#if os(iOS)
+/// The iPad's two columns: a 40 / 60 split of the scroll width, with the same
+/// `containerRelativeFrame(count:span:)` grid technique as the tvOS episode
+/// row. The horizontal carousels in the right column measure their own scroll
+/// viewport, so they resize to the column automatically.
+///
+/// Each column keeps its own height (`fixedSize`): the `HStack` hands both the
+/// height of the row, and a `VStack` given a height shares it out among its
+/// horizontal scroll views — a hole under the cast, squashed cards below.
+struct MediaDetailColumns<Primary: View, Secondary: View>: View {
+    @ViewBuilder let primary: Primary
+    @ViewBuilder let secondary: Secondary
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: CinemaSpacing.spacing6) { primary }
+                .fixedSize(horizontal: false, vertical: true)
+                .containerRelativeFrame(.horizontal, count: 5, span: 2, spacing: 0)
+            VStack(alignment: .leading, spacing: CinemaSpacing.spacing6) { secondary }
+                .fixedSize(horizontal: false, vertical: true)
+                .containerRelativeFrame(.horizontal, count: 5, span: 3, spacing: 0)
+        }
+    }
+}
+#endif
 
 /// Progress bar + "Play" / "Play from beginning" buttons for the detail screen.
 /// Extracted as an Equatable sub-view so `SeasonId`/`episodes` changes on the

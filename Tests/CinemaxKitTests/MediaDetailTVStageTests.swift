@@ -152,3 +152,72 @@ struct MediaDetailEpisodeCardTests {
     }
     #endif
 }
+
+#if os(iOS)
+/// iPad : un grand vide sous « Casting », les vignettes écrasées (29/12).
+@MainActor
+@Suite("Fiche iPad columns")
+struct MediaDetailColumnsTests {
+    @MainActor
+    private final class Frames {
+        var byName: [String: CGRect] = [:]
+    }
+
+    private struct Row: View {
+        let name: String
+        let cardWidth: CGFloat
+        let ratio: CGFloat
+        let frames: Frames
+
+        var body: some View {
+            ContentRow(title: name, data: Array(0..<8), id: \.self) { index in
+                Color.clear
+                    .aspectRatio(ratio, contentMode: .fit)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                        if index == 0 { frames.byName[name] = $0 }
+                    }
+                    .frame(width: cardWidth)
+            }
+        }
+    }
+
+    /// Portrait and landscape; a left column shorter, then taller than the rows.
+    @Test("cards keep their shape, no hole between the rows", arguments: [834.0, 1210.0], [300.0, 2400.0])
+    func rowsKeepTheirHeight(width: Double, synopsisHeight: Double) async throws {
+        let frames = Frames()
+        let root = ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                MediaDetailColumns {
+                    Color.clear.frame(height: synopsisHeight)
+                } secondary: {
+                    Row(name: "cast", cardWidth: 90, ratio: 0.6, frames: frames)
+                    Row(name: "episodes", cardWidth: 400, ratio: 16 / 9, frames: frames)
+                    Row(name: "similar", cardWidth: 150, ratio: 2 / 3, frames: frames)
+                    Spacer(minLength: 80)
+                }
+            }
+        }
+        .environment(ThemeManager())
+        .environment(LocalizationManager())
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: width, height: 6000)
+        window.rootViewController = UIHostingController(rootView: root)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+
+        #expect(await eventually { frames.byName.count == 3 })
+        let cast = try #require(frames.byName["cast"])
+        let episodes = try #require(frames.byName["episodes"])
+        let similar = try #require(frames.byName["similar"])
+        #expect(abs(cast.height - 150) < 1)
+        #expect(abs(episodes.height - 225) < 1)
+        #expect(abs(similar.height - 225) < 1)
+        // Titles are the same height: equal holes, and no more than a title.
+        let gaps = [episodes.minY - cast.maxY, similar.minY - episodes.maxY]
+        #expect(abs(gaps[0] - gaps[1]) < 1)
+        #expect(gaps[0] < 100)
+    }
+}
+#endif
