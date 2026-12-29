@@ -154,70 +154,113 @@ struct MediaDetailEpisodeCardTests {
 }
 
 #if os(iOS)
-/// iPad : un grand vide sous « Casting », les vignettes écrasées (29/12).
+/// The iPad's fiche (owner's choice « A · Plein écran », 2026-12-29).
 @MainActor
-@Suite("Fiche iPad columns")
-struct MediaDetailColumnsTests {
-    @MainActor
-    private final class Frames {
-        var byName: [String: CGRect] = [:]
+@Suite("Fiche iPad stage")
+struct MediaDetailPadStageTests {
+    private static let landscape = CGSize(width: 1210, height: 834)
+    private static let portrait = CGSize(width: 834, height: 1210)
+
+    @Test("the full-screen fiche needs a regular width of 700 pt and 600 pt of height", arguments: [
+        (true, CGSize(width: 1210, height: 834), true),
+        (true, CGSize(width: 930, height: 834), true), // sidebar open
+        (true, CGSize(width: 753, height: 834), true),
+        (true, CGSize(width: 669, height: 951), false), // iPhone Duo open, portrait
+        (true, CGSize(width: 951, height: 669), true),
+        (true, CGSize(width: 956, height: 440), false), // a large iPhone in landscape
+        (false, CGSize(width: 1210, height: 834), false),
+        (true, .zero, true), // not measured yet: the size class alone
+        (false, .zero, false)
+    ])
+    func usesStage(isRegularWidth: Bool, viewport: CGSize, expected: Bool) {
+        #expect(MediaDetailPadLayout.usesStage(isRegularWidth: isRegularWidth, viewport: viewport) == expected)
     }
 
-    private struct Row: View {
-        let name: String
-        let cardWidth: CGFloat
-        let ratio: CGFloat
-        let frames: Frames
-
-        var body: some View {
-            ContentRow(title: name, data: Array(0..<8), id: \.self) { index in
-                Color.clear
-                    .aspectRatio(ratio, contentMode: .fit)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-                        if index == 0 { frames.byName[name] = $0 }
-                    }
-                    .frame(width: cardWidth)
-            }
+    @Test("the picture has the mockup's height on an 11-inch, a share of a shorter window")
+    func pictureHeight() {
+        func height(_ size: CGSize, isSeries: Bool = false) -> CGFloat {
+            MediaDetailPadLayout.pictureHeight(viewport: size, isSeries: isSeries)
         }
+        #expect(height(Self.landscape) == 640)
+        #expect(height(Self.landscape, isSeries: true) == 600)
+        #expect(height(Self.portrait) == 780)
+        #expect(height(CGSize(width: 1376, height: 1032)) == 640)
+        #expect(abs(height(CGSize(width: 1000, height: 600)) - 462) < 0.001)
     }
 
-    /// Portrait and landscape; a left column shorter, then taller than the rows.
-    @Test("cards keep their shape, no hole between the rows", arguments: [834.0, 1210.0], [300.0, 2400.0])
-    func rowsKeepTheirHeight(width: Double, synopsisHeight: Double) async throws {
-        let frames = Frames()
+    @Test("a picture always carries light text; a light page without one keeps its own")
+    func tone() {
+        #expect(MediaDetailPadLayout.isTextOnDark(isLight: true, hasBackdrop: true))
+        #expect(MediaDetailPadLayout.isTextOnDark(isLight: false, hasBackdrop: false))
+        #expect(!MediaDetailPadLayout.isTextOnDark(isLight: true, hasBackdrop: false))
+    }
+
+    @Test("the button names the episode it opens")
+    func episodeCode() {
+        #expect(MediaDetailPadLayout.episodeCode(season: 1, episode: 2) == "S1:E2")
+        #expect(MediaDetailPadLayout.episodeCode(season: nil, episode: 2) == nil)
+    }
+
+    @Test("the logo is judged on the picture under it, whichever way that is cropped")
+    func logoSample() throws {
+        let image = CGSize(width: 1920, height: 1080)
+        // Cropped from the bottom: the full width shows.
+        let wide = try #require(MediaDetailPadLogo.sampleRect(
+            imageSize: image, box: CGSize(width: 1210, height: 640), width: 400))
+        #expect(abs(wide.minX - 32 / 1210) < 0.001)
+        // Cropped from the sides: the text starts well inside the image.
+        let tall = try #require(MediaDetailPadLogo.sampleRect(
+            imageSize: image, box: CGSize(width: 834, height: 780), width: 400))
+        #expect(tall.minX > 0.2)
+        #expect(MediaDetailPadLogo.sampleRect(imageSize: image, box: .zero, width: 400) == nil)
+    }
+
+    @Test("a logo stays where it reads, else the title is written")
+    func logoLegibility() {
+        func keeps(_ luminance: Double, under: Double?, onDark: Bool = true) -> Bool {
+            MediaDetailPadLogo.keeps(
+                .init(mean: luminance, dark: luminance, light: luminance),
+                underLogo: under.map { SIMD3(repeating: $0) }, onDark: onDark)
+        }
+        #expect(keeps(0.9, under: 0.3))
+        #expect(keeps(0.9, under: nil))
+        #expect(!keeps(0.01, under: 0.1))
+        // The bare light page: the other way round.
+        #expect(keeps(0.01, under: nil, onDark: false))
+        #expect(!keeps(0.9, under: nil, onDark: false))
+    }
+
+    /// The clamp is a minimum: what stands on the picture is never cut.
+    @Test("the stage grows with its text")
+    func grows() async throws {
+        #expect(try await stageHeight(contentHeight: 200) == 500)
+        #expect(try await stageHeight(contentHeight: 900) == 900 + CinemaSpacing.spacing4 + MediaDetailPadLayout.bottomPadding)
+    }
+
+    @MainActor
+    private final class Measure { var height: CGFloat = 0 }
+
+    private func stageHeight(contentHeight: CGFloat) async throws -> CGFloat {
+        let measure = Measure()
         let root = ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                MediaDetailColumns {
-                    Color.clear.frame(height: synopsisHeight)
-                } secondary: {
-                    Row(name: "cast", cardWidth: 90, ratio: 0.6, frames: frames)
-                    Row(name: "episodes", cardWidth: 400, ratio: 16 / 9, frames: frames)
-                    Row(name: "similar", cardWidth: 150, ratio: 2 / 3, frames: frames)
-                    Spacer(minLength: 80)
-                }
+            MediaDetailPadStage(
+                backdropURL: nil, logoURL: nil, isSeries: true, topInset: 100, viewport: Self.landscape
+            ) { _ in
+                Color.clear.frame(height: contentHeight)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measure.height = $0 }
         }
         .environment(ThemeManager())
         .environment(LocalizationManager())
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: width, height: 6000)
+        window.frame = CGRect(origin: .zero, size: Self.landscape)
         window.rootViewController = UIHostingController(rootView: root)
         window.isHidden = false
         defer { window.isHidden = true }
         window.layoutIfNeeded()
-
-        #expect(await eventually { frames.byName.count == 3 })
-        let cast = try #require(frames.byName["cast"])
-        let episodes = try #require(frames.byName["episodes"])
-        let similar = try #require(frames.byName["similar"])
-        #expect(abs(cast.height - 150) < 1)
-        #expect(abs(episodes.height - 225) < 1)
-        #expect(abs(similar.height - 225) < 1)
-        // Titles are the same height: equal holes, and no more than a title.
-        let gaps = [episodes.minY - cast.maxY, similar.minY - episodes.maxY]
-        #expect(abs(gaps[0] - gaps[1]) < 1)
-        #expect(gaps[0] < 100)
+        #expect(await eventually { measure.height > 0 })
+        return measure.height
     }
 }
 #endif
