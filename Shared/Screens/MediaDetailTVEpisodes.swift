@@ -30,6 +30,8 @@ struct MediaDetailTVEpisodes: View {
     let navigation: (String) -> Neighbours
     /// `MediaDetailViewModel.navigationRevision` (see `MediaDetailEpisodeTVCard`).
     let navigationRevision: Int
+    /// The episode « J'ai tout vu jusqu'ici » is asking about, while it asks.
+    let askedEpisodeId: String?
 
     /// What the player needs to go from this episode to the ones around it.
     struct Neighbours {
@@ -100,6 +102,11 @@ struct MediaDetailTVEpisodes: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: focusedEpisodeId) { _, id in
             if let id { lastEpisodeId = id }
+        }
+        // The question opens as the card's menu closes: the system no longer
+        // knows the card, and gave the focus to « Lecture ».
+        .onChange(of: askedEpisodeId) { asked, now in
+            if now == nil { focusedEpisodeId = asked }
         }
         .defaultFocus($focusedEpisodeId, entryEpisodeId, priority: .userInitiated)
         .focusSection()

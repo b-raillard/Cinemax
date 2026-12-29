@@ -143,7 +143,7 @@ struct MediaDetailEpisodeCard: View, Equatable {
                     MediaDetailEpisodeMetadataLine(episode: episode)
 
                     if overview != nil, spoilers.hidesSynopsis {
-                        HiddenSynopsis { onRevealSynopsis(id) }
+                        HiddenSynopsis(font: CinemaFont.dynamicBodyLayoutBound) { onRevealSynopsis(id) }
                             .padding(.top, 2)
                     } else if let ov = overview {
                         Text(ov)

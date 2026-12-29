@@ -2272,7 +2272,8 @@ struct MediaDetailScreen: View {
                     let nav = episodeNavigation(for: id)
                     return .init(previous: nav.previous, next: nav.next, navigator: nav.navigator)
                 },
-                navigationRevision: viewModel.navigationRevision
+                navigationRevision: viewModel.navigationRevision,
+                askedEpisodeId: askedEpisodeId
             )
             // Season bulk mark (F10) — cascades to every episode server-side.
             // Confirmed via the question attached below.
@@ -2296,7 +2297,7 @@ struct MediaDetailScreen: View {
                         .foregroundStyle(CinemaColor.onSurface)
                         .lineLimit(1)
                         .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 0).layoutPriority(-1) // the pill's label chooses its length first
                     markSeasonButton
                 }
 
@@ -2328,7 +2329,7 @@ struct MediaDetailScreen: View {
                 }
 
                 if !usesPadStage {
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 0).layoutPriority(-1)
                     markSeasonButton
                 }
             }
@@ -2415,6 +2416,13 @@ struct MediaDetailScreen: View {
             markUpToHere: markUpToHere
         )
     }
+
+    #if os(tvOS)
+    private var askedEpisodeId: String? {
+        guard asksMarkQuestion, case .upTo(let plan) = markQuestion else { return nil }
+        return plan.steps.last?.episodeIds.last
+    }
+    #endif
 
     private func ask(_ question: EpisodeMarkQuestion) {
         markQuestion = question
@@ -2645,8 +2653,14 @@ struct MediaDetailScreen: View {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle")
                     .font(.system(size: CinemaScale.pt(13), weight: .semibold))
-                Text(title)
-                    .font(.system(size: seasonTabFontSize, weight: .semibold))
+                // « Marquer la saison » where the whole label would wrap (German
+                // on an iPhone): the question that follows says which mark.
+                ViewThatFits(in: .horizontal) {
+                    Text(title)
+                    Text(loc.localized(EpisodeMarkQuestion.titleKey(.both)))
+                }
+                .font(.system(size: seasonTabFontSize, weight: .semibold))
+                .lineLimit(1)
             }
             .foregroundStyle(themeManager.accent)
             .padding(.horizontal, CinemaSpacing.spacing3)
