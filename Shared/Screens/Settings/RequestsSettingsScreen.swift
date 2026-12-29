@@ -204,8 +204,7 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
                 .padding(.bottom, CinemaSpacing.spacing8)
             }
             .settingsPageBackground()
-            .navigationTitle(SettingsCategory.requests.localizedName(loc))
-            .navigationBarTitleDisplayMode(.large)
+            .settingsPageTitle(SettingsCategory.requests.localizedName(loc))
             // Not awaited: while the pull's own spinner runs, the bar does not
             // redraw (measured: the button kept its arrow over the skeleton). The
             // pull lets go at once; the bar button and the skeleton show the rest.

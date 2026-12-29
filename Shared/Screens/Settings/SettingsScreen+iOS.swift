@@ -53,8 +53,7 @@ extension SettingsScreen {
                 .padding(.bottom, CinemaSpacing.spacing8)
             }
             .settingsPageBackground()
-            .navigationTitle(category.localizedName(loc))
-            .navigationBarTitleDisplayMode(.large)
+            .settingsPageTitle(category.localizedName(loc))
         }
     }
 
@@ -216,8 +215,7 @@ extension SettingsScreen {
                 .padding(.bottom, CinemaSpacing.spacing8)
             }
             .settingsPageBackground()
-            .navigationTitle(sub.localizedName(loc))
-            .navigationBarTitleDisplayMode(.large)
+            .settingsPageTitle(sub.localizedName(loc))
         }
     }
 

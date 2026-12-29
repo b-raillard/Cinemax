@@ -348,26 +348,36 @@ struct SettingsDidAppear: UIViewControllerRepresentable {
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
-            refreshTopInset()
             action()
         }
+    }
+}
 
-        /// A window widened while a deeper page was open moves the tab bar to
-        /// the top, and UIKit hands its height to that page's navigation bar.
-        /// This page hides the bar, and nothing gives the height back: the
-        /// content slid under the tab bar. A change of the tab controller's
-        /// insets is what makes it count again (a layout pass does not).
-        private func refreshTopInset() {
-            guard let tabs = tabBarController, tabs.traitCollection.horizontalSizeClass == .regular else { return }
-            tabs.additionalSafeAreaInsets.top += 1
-            tabs.view.layoutIfNeeded()
-            tabs.additionalSafeAreaInsets.top -= 1
+/// A page of Réglages names the bar only when it is pushed: in the right
+/// column the bar is the root's, and stays empty (`SettingsRootBar`).
+private struct SettingsPageTitle: ViewModifier {
+    @Environment(\.settingsInColumn) private var inColumn
+    let title: String
+    let mode: NavigationBarItem.TitleDisplayMode
+
+    func body(content: Content) -> some View {
+        if inColumn {
+            content
+        } else {
+            content
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(mode)
         }
     }
 }
 
 extension View {
     func reportsSettingsWidth() -> some View { modifier(SettingsWidthReporter()) }
+
+    /// The title of a page the right column can show too.
+    func settingsPageTitle(_ title: String, _ mode: NavigationBarItem.TitleDisplayMode = .large) -> some View {
+        modifier(SettingsPageTitle(title: title, mode: mode))
+    }
 }
 
 extension EnvironmentValues {

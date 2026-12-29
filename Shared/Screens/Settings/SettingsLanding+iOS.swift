@@ -16,8 +16,8 @@ extension SettingsScreen {
     /// second replaced the first and SwiftUI cleared `selectedCategory` 50 ms
     /// after the push — Back from « Page d'accueil » came out on the list.
     ///
-    /// The bar is hidden: the profile card is the account's place here, the
-    /// avatar every tab root wears would be a second one, over the rows.
+    /// The profile card is the account's place here: no avatar in the bar
+    /// (`MainTabView`), which is hidden, or empty on iPad (`SettingsRootBar`).
     var iOSLayout: some View {
         @Bindable var nav = settingsNav
         return Group {
@@ -31,7 +31,7 @@ extension SettingsScreen {
         .reportsSettingsWidth()
         // Unseen, but it names the pushed page's back button.
         .navigationTitle(loc.localized("tab.settings"))
-        .toolbar(.hidden, for: .navigationBar)
+        .modifier(SettingsRootBar())
         .task { await probeQuickConnect() }
         .onAppear { rateAppURL = AppUpdateChecker.rateAppURL() }
         .navigationDestination(item: $nav.pushedCategory) { category in
@@ -46,7 +46,6 @@ extension SettingsScreen {
                 .padding(.horizontal, CinemaSpacing.spacing3)
                 .settingsReadableWidth()
         }
-        .modifier(SettingsWindowControlsReader())
     }
 
     // MARK: Two columns
@@ -276,10 +275,24 @@ extension SettingsScreen {
     }
 }
 
-/// « Réglages », the page's own title (the bar is hidden).
+/// The bar of a page that draws its own title: hidden on iPhone, EMPTY on
+/// iPad, whatever the window's width. There the tab bar can be at the top, and
+/// UIKit then counts its height for this page or for the next one, not both:
+/// back on a page without a bar the content was under the tab bar, or
+/// « Retour » and the avatar one line below it.
+private struct SettingsRootBar: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .toolbar(UIDevice.current.userInterfaceIdiom == .pad ? .visible : .hidden, for: .navigationBar)
+            .toolbar(removing: .title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+    }
+}
+
+/// « Réglages », the page's own title.
 private struct SettingsRootTitle: View {
     @Environment(LocalizationManager.self) private var loc
-    @Environment(\.settingsWindowControlsWidth) private var windowControlsWidth
     /// Handed over resolved: a text size changed live redraws the page, not
     /// a view whose inputs did not move.
     let font: Font
@@ -293,25 +306,7 @@ private struct SettingsRootTitle: View {
             .accessibilityAddTraits(.isHeader)
             .padding(.horizontal, CinemaSpacing.spacing1)
             .padding(.top, CinemaSpacing.spacing2)
-            .padding(.leading, max(0, windowControlsWidth - CinemaSpacing.spacing3))
     }
-}
-
-/// An iPad window's three buttons sit in the top-leading corner, over the
-/// title once the tab bar is at the bottom. Measured on the page:
-/// `containerCornerOffset` on the title does nothing inside a scroll view.
-private struct SettingsWindowControlsReader: ViewModifier {
-    @State private var width: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGFloat.self) { $0.containerCornerInsets.topLeading.width } action: { width = $0 }
-            .environment(\.settingsWindowControlsWidth, width)
-    }
-}
-
-private extension EnvironmentValues {
-    @Entry var settingsWindowControlsWidth: CGFloat = 0
 }
 
 /// The left column's current row: a neutral fill, not the accent.

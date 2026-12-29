@@ -58,6 +58,8 @@ struct ProUpsellSheet: View {
                     }
                 }
         }
+        // A bar of its own, whatever page of Réglages opened it.
+        .environment(\.settingsInColumn, false)
         .presentationDetents([.medium, .large])
         .proPurchaseResultAlert { dismiss() }
         #endif

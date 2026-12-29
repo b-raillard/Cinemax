@@ -192,8 +192,7 @@ struct LiveTvSettingsScreen: View {
             .padding(.bottom, CinemaSpacing.spacing8)
         }
         .settingsPageBackground()
-        .navigationTitle(loc.localized("settings.liveTv"))
-        .navigationBarTitleDisplayMode(.large)
+        .settingsPageTitle(loc.localized("settings.liveTv"))
         .navigationDestination(isPresented: $showsSources) {
             AdminLiveTvScreen()
         }

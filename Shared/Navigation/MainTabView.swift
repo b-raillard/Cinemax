@@ -831,12 +831,13 @@ struct MainTabView: View {
         Tab(value: tab.id) {
             NavigationStack {
                 destinationView(for: tab)
-                    // Who is watching, on EVERY tab root, leading: the
+                    // Who is watching, on every tab root but Réglages (its
+                    // profile card is the same door), leading: the
                     // avatar opens the profile switcher (multi-account),
                     // or the account change without the Pro. On the root
                     // only — a pushed page's leading slot is its back
                     // button, and the player hides the bar anyway.
-                    .toolbar { AccountAvatarToolbarItem() }
+                    .toolbar { if tab.destination != .settings { AccountAvatarToolbarItem() } }
                     .navigationDestination(item: openPlaceBinding(tab.id)) { opened in
                         SidebarPlaceScreen(place: opened.place) { shownPlaces[opened.id] = $0 }
                             .id(opened.id)

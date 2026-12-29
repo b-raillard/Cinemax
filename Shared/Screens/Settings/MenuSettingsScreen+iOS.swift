@@ -34,8 +34,7 @@ extension MenuSettingsScreen {
         // mode only affects rows that opted in to moving — and we never
         // declared `.onDelete`, so no destructive UI appears either.
         .environment(\.editMode, .constant(.active))
-        .navigationTitle(loc.localized("settings.interface.menu"))
-        .navigationBarTitleDisplayMode(.large)
+        .settingsPageTitle(loc.localized("settings.interface.menu"))
         .task {
             if store.mode == .custom && store.customKind == .library && store.availableViews.isEmpty {
                 await store.refreshAvailableViews()

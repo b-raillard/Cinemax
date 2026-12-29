@@ -156,8 +156,7 @@ struct ProScreen: View {
                 ProPurchaseBar(product: product)
             }
         }
-        .navigationTitle(loc.localized("pro.tier.title"))
-        .navigationBarTitleDisplayMode(.inline)
+        .settingsPageTitle(loc.localized("pro.tier.title"), .inline)
     }
     #endif
 

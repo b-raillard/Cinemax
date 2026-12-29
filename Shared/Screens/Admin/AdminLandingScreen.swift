@@ -137,8 +137,7 @@ struct AdminLandingScreen: View {
             .padding(.bottom, CinemaSpacing.spacing8)
         }
         .settingsPageBackground()
-        .navigationTitle(loc.localized("admin.landing.title"))
-        .navigationBarTitleDisplayMode(.large)
+        .settingsPageTitle(loc.localized("admin.landing.title"))
     }
 }
 
