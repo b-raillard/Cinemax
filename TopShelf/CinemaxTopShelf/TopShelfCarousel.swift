@@ -1,4 +1,8 @@
 import Foundation
+#if !CINEMAX_EXTENSION
+// `EpisodeSpoilerRule`, which the extension compiles from source.
+import CinemaxKit
+#endif
 
 /// What the Apple TV's full-screen shelf shows, decided without TVServices or
 /// the network: which titles, in which order, and what each one says.
@@ -29,22 +33,22 @@ enum TopShelfCarousel {
         let parentIndexNumber: Int?
         let indexNumber: Int?
         let officialRating: String?
-        let overview: String?
+        private(set) var overview: String?
         let genres: [String]?
         let runTimeTicks: Int64?
         let premiereDate: String?
         let productionYear: Int?
         let userData: UserData?
         let mediaSources: [MediaSource]?
-        let imageTags: [String: String]?
-        let backdropImageTags: [String]?
+        private(set) var imageTags: [String: String]?
+        private(set) var backdropImageTags: [String]?
         let parentBackdropItemId: String?
         let parentBackdropImageTags: [String]?
-        let parentThumbItemId: String?
+        private(set) var parentThumbItemId: String?
         let parentThumbImageTag: String?
         let parentLogoItemId: String?
         let parentLogoImageTag: String?
-        let seriesPrimaryImageTag: String?
+        private(set) var seriesPrimaryImageTag: String?
 
         enum CodingKeys: String, CodingKey {
             case id = "Id", name = "Name", type = "Type", seriesName = "SeriesName", seriesId = "SeriesId"
@@ -60,11 +64,29 @@ enum TopShelfCarousel {
 
         /// An episode and its series are one work: the shelf shows it once.
         var workId: String { seriesId ?? id }
+
+        /// « Masquer les spoilers » (`EpisodeSpoilerRule`): the series' backdrop or
+        /// no picture, and no synopsis. Taken off the title ITSELF, so the page
+        /// drawn, its file name, the picture tvOS fetches and the summary
+        /// VoiceOver reads all follow.
+        func hidingSpoilers(_ isEnabled: Bool) -> Self {
+            guard EpisodeSpoilerRule.hides(
+                isEpisode: type == "Episode", isPlayed: userData?.isPlayed ?? false, enabled: isEnabled
+            ) else { return self }
+            var item = self
+            item.overview = nil
+            item.imageTags = nil
+            item.backdropImageTags = nil
+            item.parentThumbItemId = nil
+            item.seriesPrimaryImageTag = nil
+            return item
+        }
     }
 
     struct UserData: Decodable, Sendable {
         let playbackPositionTicks: Int64?
-        enum CodingKeys: String, CodingKey { case playbackPositionTicks = "PlaybackPositionTicks" }
+        let isPlayed: Bool?
+        enum CodingKeys: String, CodingKey { case playbackPositionTicks = "PlaybackPositionTicks", isPlayed = "Played" }
     }
 
     struct MediaSource: Decodable, Sendable {
@@ -109,10 +131,12 @@ enum TopShelfCarousel {
     }
 
     /// `nil` = that query failed or was given up on. A missing answer only
-    /// costs its own titles.
-    static func outcome(inProgress: [Item]?, nextUp: [Item]?, recentlyAdded: [Item]?) -> Outcome {
+    /// costs its own titles. Spoilers go last: which titles are shown does not
+    /// depend on them.
+    static func outcome(inProgress: [Item]?, nextUp: [Item]?, recentlyAdded: [Item]?, hidesSpoilers: Bool) -> Outcome {
         if inProgress == nil, nextUp == nil, recentlyAdded == nil { return .unreachable }
         let entries = merge(inProgress: inProgress ?? [], nextUp: nextUp ?? [], recentlyAdded: recentlyAdded ?? [])
+            .map { Entry(item: $0.item.hidingSpoilers(hidesSpoilers), source: $0.source) }
         return entries.isEmpty ? .nothing : .titles(entries)
     }
 

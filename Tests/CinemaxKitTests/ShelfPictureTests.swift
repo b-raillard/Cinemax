@@ -103,6 +103,25 @@ struct ShelfPictureTests {
         #expect(Set(others + [reference]).count == others.count + 1)
     }
 
+    /// tvOS keeps a picture by its URL: the page with its synopsis must not come
+    /// back once spoilers are hidden.
+    @Test("Hiding spoilers changes the page, so its name; not a film's nor a watched episode's")
+    func spoilersChangeTheName() throws {
+        let server = try #require(URL(string: "https://host/jellyfin"))
+        func name(_ json: String, hidden: Bool) throws -> String {
+            let item = try JSONDecoder().decode(Shelf.Item.self, from: Data(json.utf8)).hidingSpoilers(hidden)
+            return try #require(ShelfPicture(Shelf.Entry(item: item, source: .nextUp), .french)).fileName(serverURL: server, userId: "u")
+        }
+        let synopsis = Self.episode.replacingOccurrences(of: "{\"Id\"", with: "{\"Type\":\"Episode\",\"Overview\":\"Il meurt.\",\"Id\"")
+        let photo = Self.episode.replacingOccurrences(
+            of: "{\"Id\"", with: "{\"Type\":\"Episode\",\"BackdropImageTags\":[\"b\"],\"Id\"")
+        #expect(try name(synopsis, hidden: true) != name(synopsis, hidden: false))
+        #expect(try name(photo, hidden: true) != name(photo, hidden: false))
+        let watched = synopsis.replacingOccurrences(of: "{\"Type\"", with: "{\"UserData\":{\"Played\":true},\"Type\"")
+        #expect(try name(watched, hidden: true) == name(watched, hidden: false))
+        #expect(try name(Self.film, hidden: true) == name(Self.film, hidden: false))
+    }
+
     // MARK: Memory and interruptions
 
     @Test("The widest picture there is memory for, then the text alone, then nothing")

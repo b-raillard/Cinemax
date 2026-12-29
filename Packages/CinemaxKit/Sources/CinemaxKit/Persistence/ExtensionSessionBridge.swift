@@ -65,6 +65,10 @@ public enum ExtensionSessionBridge {
         /// SHA-256 of the LAN address's approved certificate (its own
         /// `host:port` pin — the LAN address is https only), or `nil`.
         public let localPinnedCertificateSHA256: String?
+        /// « Masquer les spoilers » (`detail.hideSpoilers`), app-private like the
+        /// cap: what the extensions draw of an episode not watched yet
+        /// (`EpisodeSpoilerRule`). Optional for the same reason; `nil` = off.
+        public let hidesSpoilers: Bool?
 
         /// Every field after `userId` defaults here — unlike on `publish`,
         /// which must never let a call site forget them. Only `publish` builds
@@ -78,7 +82,8 @@ public enum ExtensionSessionBridge {
             pinnedCertificateSHA256: String? = nil,
             localServerURL: URL? = nil,
             serverID: String? = nil,
-            localPinnedCertificateSHA256: String? = nil
+            localPinnedCertificateSHA256: String? = nil,
+            hidesSpoilers: Bool? = nil
         ) {
             self.serverURL = serverURL
             self.accessToken = accessToken
@@ -88,6 +93,7 @@ public enum ExtensionSessionBridge {
             self.localServerURL = localServerURL
             self.serverID = serverID
             self.localPinnedCertificateSHA256 = localPinnedCertificateSHA256
+            self.hidesSpoilers = hidesSpoilers
         }
     }
 
@@ -100,7 +106,8 @@ public enum ExtensionSessionBridge {
     /// close. A new call site gets a compile error instead, the same discipline
     /// as `MediaCardContextMenu`'s required `artwork:`. The LAN address, the
     /// server id and the LAN pin follow it: a forgotten one silently sends the
-    /// extensions back to the public road at home. (Eight parameters, all
+    /// extensions back to the public road at home; a forgotten « Masquer les
+    /// spoilers » puts a synopsis on the television. (Nine parameters, all
     /// required on purpose — hence the lint exemption.)
     public static func publish( // swiftlint:disable:this function_parameter_count
         serverURL: URL?,
@@ -110,7 +117,8 @@ public enum ExtensionSessionBridge {
         pinnedCertificateSHA256: String?,
         localServerURL: URL?,
         serverID: String?,
-        localPinnedCertificateSHA256: String?
+        localPinnedCertificateSHA256: String?,
+        hidesSpoilers: Bool?
     ) {
         // Runs on BOTH paths (publish + clear) and *before* the skip
         // early-return below, so an upgraded install's leftover plaintext copy
@@ -128,7 +136,8 @@ public enum ExtensionSessionBridge {
                 pinnedCertificateSHA256: pinnedCertificateSHA256,
                 localServerURL: localServerURL,
                 serverID: serverID,
-                localPinnedCertificateSHA256: localPinnedCertificateSHA256
+                localPinnedCertificateSHA256: localPinnedCertificateSHA256,
+                hidesSpoilers: hidesSpoilers
             )
         }()
 
@@ -153,8 +162,8 @@ public enum ExtensionSessionBridge {
             logger.debug("ExtensionBridge ▸ session unchanged, skipped")
             return
         }
-        // Another account, another cap or no session: what the shelf composed
-        // shows titles this one may not see.
+        // Another account, another cap, spoilers hidden or no session: what the
+        // shelf composed shows what this one may not see.
         removeShelfPictures()
         // Sole store: the shared, device-only Keychain group — the token is
         // never written in plaintext nor included in device backups.
@@ -271,7 +280,7 @@ public enum ExtensionSessionBridge {
         guard pending else { return }
         publish(
             serverURL: nil, accessToken: nil, userId: nil, maxContentAge: nil, pinnedCertificateSHA256: nil,
-            localServerURL: nil, serverID: nil, localPinnedCertificateSHA256: nil
+            localServerURL: nil, serverID: nil, localPinnedCertificateSHA256: nil, hidesSpoilers: nil
         )
     }
 

@@ -6,7 +6,7 @@ import Foundation
 /// copies of the shape must agree on:
 ///   • the app — CinemaxKit `ExtensionSessionBridge.Session` (the publisher);
 ///   • the iOS widget — `Widgets/CinemaxWidget/JellyfinLite.Session`;
-///   • the tvOS Top Shelf — `TopShelf/CinemaxTopShelf/ContentProvider.Session`.
+///   • the tvOS Top Shelf — `TopShelf/CinemaxTopShelf/ShelfLoader.Session`.
 ///
 /// The two extensions deliberately don't link CinemaxKit (widget memory budget),
 /// so they re-declare the Keychain item identifiers and the JSON shape by hand.
@@ -140,6 +140,23 @@ struct ExtensionSessionContractTests {
         #expect(session.serverID == nil)
         #expect(session.localPinnedCertificateSHA256 == nil)
         #expect(session.pinnedCertificateSHA256 == "ab12")
+    }
+
+    /// « Masquer les spoilers » (2026-12-30) : le réglage est privé à l'app, les
+    /// extensions ne le connaissent que par la session.
+    @Test("« Masquer les spoilers » voyage avec la session, absent d'un ancien blob")
+    func hiddenSpoilersRoundTrip() throws {
+        func session(_ hides: Bool?) throws -> ExtensionSessionBridge.Session {
+            .init(serverURL: try #require(URL(string: "https://jelly.example.com")), accessToken: "t", userId: "u", hidesSpoilers: hides)
+        }
+        let data = try JSONEncoder().encode(session(true))
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["hidesSpoilers"] as? Bool == true)
+        #expect(try JSONDecoder().decode(ExtensionSessionBridge.Session.self, from: data) == session(true))
+        let legacy = Data(#"{"serverURL":"https://jelly.example.com","accessToken":"t","userId":"u","maxContentAge":12}"#.utf8)
+        #expect(try JSONDecoder().decode(ExtensionSessionBridge.Session.self, from: legacy).hidesSpoilers == nil)
+        // The setting alone is a new session to publish: the shelf and the widgets redraw.
+        #expect(!ExtensionSessionBridge.isCurrent(session: try session(false), keychainData: data))
     }
 
     @Test("La forme de fil AVEC plafond se décode telle que les extensions la lisent")

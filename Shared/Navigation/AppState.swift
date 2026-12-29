@@ -1204,7 +1204,8 @@ final class AppState {
             // own pin (https only, keyed on the LAN host:port).
             localServerURL: localURL,
             serverID: entry?.serverID,
-            localPinnedCertificateSHA256: localURL.flatMap(ServerTrustDelegate.shared.pinnedFingerprint(for:))
+            localPinnedCertificateSHA256: localURL.flatMap(ServerTrustDelegate.shared.pinnedFingerprint(for:)),
+            hidesSpoilers: UserDefaults.standard.bool(forKey: SettingsKey.detailHideSpoilers)
         )
     }
 
@@ -1265,7 +1266,7 @@ final class AppState {
         keychain.clearAll()     // legacy mirror only — the registry survives (RULE)
         ExtensionSessionBridge.publish(
             serverURL: nil, accessToken: nil, userId: nil, maxContentAge: nil, pinnedCertificateSHA256: nil,
-            localServerURL: nil, serverID: nil, localPinnedCertificateSHA256: nil
+            localServerURL: nil, serverID: nil, localPinnedCertificateSHA256: nil, hidesSpoilers: nil
         )
         serverTransitionGeneration &+= 1
         isAuthenticated = false

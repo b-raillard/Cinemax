@@ -4,7 +4,8 @@ import JellyfinAPI
 
 /// « Masquer les spoilers » (`SettingsKey.detailHideSpoilers`): what an episode
 /// not watched yet — not started or in progress alike — must not show. Its
-/// number and its title always stay.
+/// number and its title always stay. The decision is `EpisodeSpoilerRule`, the
+/// Apple TV shelf's and the widgets' too.
 struct EpisodeSpoilers: Equatable, Sendable {
     /// Its own photo gives way to the series' picture (`episodeStillURL`).
     let hidesPhoto: Bool
@@ -14,7 +15,7 @@ struct EpisodeSpoilers: Equatable, Sendable {
     static let none = Self(hidesPhoto: false, hidesSynopsis: false)
 
     static func hides(type: BaseItemKind?, isPlayed: Bool, enabled: Bool) -> Bool {
-        enabled && type == .episode && !isPlayed
+        EpisodeSpoilerRule.hides(isEpisode: type == .episode, isPlayed: isPlayed, enabled: enabled)
     }
 
     static func make(for item: BaseItemDto, enabled: Bool, isRevealed: Bool = false) -> Self {

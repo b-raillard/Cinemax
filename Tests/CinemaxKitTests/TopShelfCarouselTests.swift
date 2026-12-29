@@ -74,13 +74,54 @@ struct TopShelfCarouselTests {
             if case .titles(let entries) = outcome { entries.map(\.item.id) } else { nil }
         }
         let film = [try work("film")]
-        #expect(ids(Shelf.outcome(inProgress: nil, nextUp: film, recentlyAdded: nil)) == ["film"])
-        #expect(ids(Shelf.outcome(inProgress: film, nextUp: nil, recentlyAdded: nil)) == ["film"])
-        guard case .nothing = Shelf.outcome(inProgress: [], nextUp: nil, recentlyAdded: []) else {
+        #expect(ids(Shelf.outcome(inProgress: nil, nextUp: film, recentlyAdded: nil, hidesSpoilers: false)) == ["film"])
+        #expect(ids(Shelf.outcome(inProgress: film, nextUp: nil, recentlyAdded: nil, hidesSpoilers: false)) == ["film"])
+        guard case .nothing = Shelf.outcome(inProgress: [], nextUp: nil, recentlyAdded: [], hidesSpoilers: false) else {
             Issue.record("an answered, empty shelf is the static image"); return
         }
-        guard case .unreachable = Shelf.outcome(inProgress: nil, nextUp: nil, recentlyAdded: nil) else {
+        guard case .unreachable = Shelf.outcome(inProgress: nil, nextUp: nil, recentlyAdded: nil, hidesSpoilers: false) else {
             Issue.record("no answer at all is the diagnostic tile"); return
+        }
+    }
+
+    // MARK: « Masquer les spoilers »
+
+    @Test("Hidden spoilers: the series' backdrop or no picture, no synopsis, the same titles")
+    func spoilers() throws {
+        func episode(_ extra: String, played: Bool? = nil) throws -> Shelf.Item {
+            let mark = played.map { ",\"Played\":\($0)" } ?? ""
+            return try item("""
+            {"Id":"e","Type":"Episode","Name":"Pilote","SeriesName":"Dexter","SeriesId":"s","ParentIndexNumber":1,"IndexNumber":2,
+             "Overview":"Il meurt.","UserData":{"PlaybackPositionTicks":9\(mark)}\(extra)}
+            """)
+        }
+        /// Next up: a title is only there because it has artwork.
+        func shown(_ item: Shelf.Item, hidden: Bool = true) throws -> Shelf.Entry {
+            let outcome = Shelf.outcome(inProgress: [], nextUp: [item], recentlyAdded: [], hidesSpoilers: hidden)
+            guard case .titles(let entries) = outcome else { throw CocoaError(.featureUnsupported) }
+            return try #require(entries.first)
+        }
+        let own = #","BackdropImageTags":["b"],"ImageTags":{"Primary":"p","Thumb":"t"}"#
+        let series = #","ParentBackdropItemId":"s","ParentBackdropImageTags":["sb"]"#
+
+        let entry = try shown(try episode(own + series))
+        #expect(Shelf.artwork(for: entry.item) == .init(itemId: "s", type: "Backdrop"))
+        #expect(Shelf.synopsis(entry.item) == nil)
+        #expect(Shelf.summary(entry, .french, isOnPicture: false) == "Dexter\nÀ suivre · S1:E2 · Pilote")
+        #expect(Shelf.summary(entry, .french, isOnPicture: true) == "Pilote")
+        // Its own photo was all it had: still there, without a picture.
+        #expect(Shelf.artwork(for: try shown(try episode(own)).item) == nil)
+        #expect(Shelf.artwork(for: try shown(try episode(own + #","ParentThumbItemId":"s","SeriesPrimaryImageTag":"sp""#)).item) == nil)
+
+        // Watched, or the setting off: as it was.
+        for entry in [try shown(try episode(own + series, played: true)), try shown(try episode(own + series), hidden: false)] {
+            #expect(Shelf.artwork(for: entry.item) == .init(itemId: "e", type: "Backdrop"))
+            #expect(Shelf.synopsis(entry.item) == "Il meurt.")
+        }
+        // A film and a series are not concerned.
+        for type in ["Movie", "Series"] {
+            let title = try item("{\"Id\":\"f\",\"Type\":\"\(type)\",\"Overview\":\"Un cargo.\",\"BackdropImageTags\":[\"b\"]}")
+            #expect(Shelf.synopsis(try shown(title).item) == "Un cargo.")
         }
     }
 

@@ -26,6 +26,9 @@ enum JellyfinLite {
         let localServerURL: URL?
         let serverID: String?
         let localPinnedCertificateSHA256: String?
+        /// « Masquer les spoilers » (`EpisodeSpoilerRule`). Optional for the same
+        /// reason; keep the name in sync with `ExtensionSessionBridge.Session`.
+        let hidesSpoilers: Bool?
     }
 
     struct ResumeItem: Identifiable {
@@ -33,8 +36,9 @@ enum JellyfinLite {
         let title: String
         let subtitle: String?
         /// Item whose Primary image to show — the parent series for episodes,
-        /// so the widget grid stays poster-shaped.
-        let posterItemId: String
+        /// so the widget grid stays poster-shaped. `nil` = an episode without a
+        /// series, whose own photo « Masquer les spoilers » hides.
+        let posterItemId: String?
     }
 
     /// Account + service the app's `KeychainService` writes the shared session
@@ -98,7 +102,8 @@ enum JellyfinLite {
             pinnedCertificateSHA256: endpoint.pinnedCertificateSHA256,
             localServerURL: stored.localServerURL,
             serverID: stored.serverID,
-            localPinnedCertificateSHA256: stored.localPinnedCertificateSHA256
+            localPinnedCertificateSHA256: stored.localPinnedCertificateSHA256,
+            hidesSpoilers: stored.hidesSpoilers
         )
     }
 
@@ -141,8 +146,15 @@ enum JellyfinLite {
         let parentIndexNumber: Int?
         let indexNumber: Int?
         let officialRating: String?
+        let userData: UserData?
+
+        struct UserData: Decodable {
+            let isPlayed: Bool?
+            enum CodingKeys: String, CodingKey { case isPlayed = "Played" }
+        }
+
         enum CodingKeys: String, CodingKey {
-            case id = "Id", name = "Name", type = "Type", seriesName = "SeriesName"
+            case id = "Id", name = "Name", type = "Type", seriesName = "SeriesName", userData = "UserData"
             case seriesId = "SeriesId", parentIndexNumber = "ParentIndexNumber", indexNumber = "IndexNumber"
             case officialRating = "OfficialRating"
         }
@@ -224,7 +236,7 @@ enum JellyfinLite {
             passingCap: { passingCap($0, session) },
             fetch: { await get($0, $1, session: session) }
         )
-        return await clearingSeriesCap(rail, session).map(makeResumeItem)
+        return await clearingSeriesCap(rail, session).map { makeResumeItem($0, session) }
     }
 
     private static func get(_ endpoint: String, _ query: [String: String], session: Session) async -> Data? {
@@ -259,7 +271,7 @@ enum JellyfinLite {
         guard let (data, resp) = try? await Self.send(request, session: session),
               (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
               let decoded = try? JSONDecoder().decode([Item].self, from: data) else { return nil }
-        return passingCap(decoded, session).map(makeResumeItem)
+        return passingCap(decoded, session).map { makeResumeItem($0, session) }
     }
 
     /// Shows that just received episodes, most recent first.
@@ -288,7 +300,7 @@ enum JellyfinLite {
         guard let (data, resp) = try? await Self.send(request, session: session),
               (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
               let decoded = try? JSONDecoder().decode([Item].self, from: data) else { return nil }
-        return passingCap(decoded.filter { $0.type == "Series" }, session).map(makeResumeItem)
+        return passingCap(decoded.filter { $0.type == "Series" }, session).map { makeResumeItem($0, session) }
     }
 
     private static func fetchItems(comps: URLComponents, session: Session) async -> [ResumeItem]? {
@@ -298,13 +310,13 @@ enum JellyfinLite {
         guard let (data, resp) = try? await Self.send(request, session: session),
               (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
               let decoded = try? JSONDecoder().decode(ItemsResponse.self, from: data) else { return nil }
-        return await clearingSeriesCap(decoded.items, session).map(makeResumeItem)
+        return await clearingSeriesCap(decoded.items, session).map { makeResumeItem($0, session) }
     }
 
     /// Maps a decoded Jellyfin item to a widget poster entry. Episodes show the
     /// parent series title + `SxxExx` and use the series poster so the grid
     /// stays poster-shaped.
-    private static func makeResumeItem(_ item: Item) -> ResumeItem {
+    private static func makeResumeItem(_ item: Item, _ session: Session) -> ResumeItem {
         let isEpisode = item.seriesName != nil
         let title = isEpisode ? (item.seriesName ?? "") : (item.name ?? "")
         let subtitle: String? = {
@@ -314,11 +326,15 @@ enum JellyfinLite {
             }
             return item.name
         }()
+        let hidesPhoto = EpisodeSpoilerRule.hides(
+            isEpisode: item.type == "Episode", isPlayed: item.userData?.isPlayed ?? false,
+            enabled: session.hidesSpoilers ?? false
+        )
         return ResumeItem(
             id: item.id,
             title: title,
             subtitle: subtitle,
-            posterItemId: item.seriesId ?? item.id
+            posterItemId: item.seriesId ?? (hidesPhoto ? nil : item.id)
         )
     }
 
@@ -326,8 +342,8 @@ enum JellyfinLite {
     /// `fetchImage`, which the widget always fetches through (unlike Top Shelf,
     /// where the SYSTEM loads the URL and header auth is impossible). Mirrors
     /// the app's `ImageURLBuilder` + `AuthenticatedImageFetch` split.
-    static func posterURL(session: Session, itemId: String, maxWidth: Int) -> URL? {
-        guard var comps = URLComponents(url: session.serverURL, resolvingAgainstBaseURL: false) else { return nil }
+    static func posterURL(session: Session, itemId: String?, maxWidth: Int) -> URL? {
+        guard let itemId, var comps = URLComponents(url: session.serverURL, resolvingAgainstBaseURL: false) else { return nil }
         comps.path = endpointPath("/Items/\(itemId)/Images/Primary", serverURL: session.serverURL)
         comps.queryItems = [
             URLQueryItem(name: "maxWidth", value: String(maxWidth)),

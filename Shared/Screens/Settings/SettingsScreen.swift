@@ -573,7 +573,15 @@ struct SettingsScreen: View {
         // normal player. Different mechanisms, one setting — what the user is
         // choosing is whether trailers are offered at all.
         rows.append(.init(id: "detailTrailerButton", icon: "movieclapper", label: loc.localized("settings.detailPage.trailerButton"), value: $showTrailerButton))
-        rows.append(.init(id: "detailHideSpoilers", icon: "eye.slash", label: loc.localized("settings.detailPage.hideSpoilers"), value: $hidesSpoilers))
+        rows.append(.init(id: "detailHideSpoilers", icon: "eye.slash", label: loc.localized("settings.detailPage.hideSpoilers"), value: Binding(
+            get: { hidesSpoilers },
+            set: {
+                hidesSpoilers = $0
+                // The Apple TV shelf and the widgets read it from the session
+                // snapshot, which nothing else publishes on a settings change.
+                appState.republishExtensionSession()
+            }
+        )))
         return rows
     }
 

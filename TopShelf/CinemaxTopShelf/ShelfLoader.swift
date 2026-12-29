@@ -37,6 +37,9 @@ enum ShelfLoader {
         let localServerURL: URL?
         let serverID: String?
         let localPinnedCertificateSHA256: String?
+        /// « Masquer les spoilers » (`EpisodeSpoilerRule`). Optional for the same
+        /// reason; keep the name in sync with `ExtensionSessionBridge.Session`.
+        let hidesSpoilers: Bool?
     }
 
     typealias Item = TopShelfCarousel.Item
@@ -98,7 +101,10 @@ enum ShelfLoader {
         }
         let (inProgress, nextUp, recentlyAdded) = (shown[0], shown[1], shown[2])
         logger.info("TopShelf ▸ in progress \(count(inProgress), privacy: .public), next up \(count(nextUp), privacy: .public), recently added \(count(recentlyAdded), privacy: .public)")
-        let outcome = TopShelfCarousel.outcome(inProgress: inProgress, nextUp: nextUp, recentlyAdded: recentlyAdded)
+        let outcome = TopShelfCarousel.outcome(
+            inProgress: inProgress, nextUp: nextUp, recentlyAdded: recentlyAdded,
+            hidesSpoilers: session.hidesSpoilers ?? false
+        )
         guard case .titles(let entries) = outcome, let folder, folder.prepare() else {
             return Shelf(outcome: outcome, pages: [:], session: session, start: start, folder: folder)
         }
@@ -148,7 +154,8 @@ enum ShelfLoader {
             pinnedCertificateSHA256: endpoint.pinnedCertificateSHA256,
             localServerURL: stored.localServerURL,
             serverID: stored.serverID,
-            localPinnedCertificateSHA256: stored.localPinnedCertificateSHA256
+            localPinnedCertificateSHA256: stored.localPinnedCertificateSHA256,
+            hidesSpoilers: stored.hidesSpoilers
         )
         return dialed
     }

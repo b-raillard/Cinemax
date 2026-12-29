@@ -375,6 +375,8 @@ targets:
       # The age-cap table, shared by SOURCE with CinemaxKit (the extension links
       # no package): one file, compiled into the package and both extensions.
       - path: Packages/CinemaxKit/Sources/CinemaxKit/Models/ContentRatingClassifier.swift
+      # « Masquer les spoilers », the app's decision (same reason).
+      - path: Packages/CinemaxKit/Sources/CinemaxKit/Models/EpisodeSpoilerRule.swift
       # The one definition of « local », shared by source the same way (read by
       # ExtensionServerRoute.swift, the LAN probe).
       - path: Packages/CinemaxKit/Sources/CinemaxKit/Models/LocalNetworkAddress.swift
@@ -433,6 +435,8 @@ targets:
       - path: Widgets/CinemaxWidget/ExtensionAgeCap.swift
       # The age-cap table, shared by source with CinemaxKit (see the widget).
       - path: Packages/CinemaxKit/Sources/CinemaxKit/Models/ContentRatingClassifier.swift
+      # « Masquer les spoilers », the app's decision (same reason).
+      - path: Packages/CinemaxKit/Sources/CinemaxKit/Models/EpisodeSpoilerRule.swift
     entitlements:
       path: TopShelf/CinemaxTopShelf.entitlements
       properties:

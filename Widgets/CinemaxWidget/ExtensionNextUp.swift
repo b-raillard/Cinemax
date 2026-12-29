@@ -80,7 +80,7 @@ enum ExtensionNextUp {
         var rail = server
         if !wanted.isEmpty,
            let fetched = await get(Envelope<Item>.self, "/Items", [
-               "ids": wanted.joined(separator: ","), "enableUserData": "false", "fields": fields
+               "ids": wanted.joined(separator: ","), "enableUserData": "true", "fields": fields
            ], fetch: fetch)?.items {
             let corrected = wanted.compactMap { id in fetched.first { $0.id == id } }
             let replaced = Set(corrected.compactMap(\.seriesId))
