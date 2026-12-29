@@ -614,7 +614,6 @@
 
 // MARK: - Accessibility
 
-"accessibility.clearSearch" = "Effacer la recherche";
 "accessibility.voiceSearch" = "Recherche vocale";
 "accessibility.clearRecentSearches" = "Effacer les recherches récentes";
 "accessibility.searchAgainFor" = "Rechercher à nouveau %@";
@@ -2141,3 +2140,6 @@
 
 // Apple TV: the fiche's episodes row
 "detail.episodes" = "Épisodes";
+
+/* A card whose player is on its way, spoken by VoiceOver (Apple TV) */
+"card.openingPlayer" = "Ouverture du lecteur";

@@ -147,6 +147,8 @@ private struct MediaCardContextMenu: ViewModifier {
     @Environment(CardActionPresenter.self) private var cardActions: CardActionPresenter?
     #if os(tvOS)
     @Environment(VideoPlayerCoordinator.self) private var coordinator: VideoPlayerCoordinator?
+    /// This card and no other: the same title can stand in two rails.
+    @Namespace private var cardKey
     #endif
 
     let item: CardMenuItem
@@ -195,6 +197,7 @@ private struct MediaCardContextMenu: ViewModifier {
         #else
         // tvOS has no `preview:` overload, and no lift to correct.
         content
+            .cardOpeningHost(cardKey)
             .contextMenu { forwardingEnvironment(menuContent) }
             // The remote's Play/Pause on the focused card = the menu's
             // « Lecture / Reprendre ». `nil` leaves the press alone.
@@ -215,14 +218,12 @@ private struct MediaCardContextMenu: ViewModifier {
         guard let id = item.id, let coordinator else { return }
         let playback = playback
         let ticks = CardPlayback.effectiveTicks(of: item, playedOverride: playedOverride)
-        let start: @MainActor () async -> Void = { await playback.start(fromStart: false, positionTicks: ticks) }
+        let start: @MainActor () async -> Bool = { await playback.start(fromStart: false, positionTicks: ticks) }
         guard let cardActions else {
-            Task { await start() }
+            Task { _ = await start() }
             return
         }
-        cardActions.startFromRemote(
-            itemId: id, playersEnded: coordinator.playerDismissals &+ coordinator.playbackFailures, start: start
-        )
+        cardActions.startFromRemote(itemId: id, card: cardKey, player: coordinator, start: start)
     }
     #endif
 
@@ -285,11 +286,14 @@ private struct CardPlayback {
     /// root presenter, exactly what `PlayLink` does); iOS goes through the
     /// `fullScreenCover` hosted by `AppNavigation`, because a menu button
     /// inside a lazy container can't push a `NavigationLink`.
-    func start(fromStart: Bool, positionTicks: Int) async {
+    ///
+    /// Returns whether the player was asked for — not whether it opened.
+    @discardableResult
+    func start(fromStart: Bool, positionTicks: Int) async -> Bool {
         #if os(tvOS)
         let generation = coordinator?.currentGeneration
         #endif
-        guard let target = await target(positionTicks: positionTicks) else { return }
+        guard let target = await target(positionTicks: positionTicks) else { return false }
         // The screen's own trio when it has one (Home's two rails), else
         // resolve it here — without this, an episode played from Search or
         // Watch History reached the player with no neighbours and no
@@ -312,7 +316,7 @@ private struct CardPlayback {
         #if os(tvOS)
         // Another card's Play/Pause, or any playback started elsewhere, took
         // over while this one resolved: it opens nothing.
-        guard !Task.isCancelled, coordinator?.currentGeneration == generation else { return }
+        guard !Task.isCancelled, coordinator?.currentGeneration == generation else { return false }
         coordinator?.play(
             itemId: nav?.episodeId ?? target.itemId, title: target.title, startTime: opening.startTime,
             previousEpisode: nav?.previous, nextEpisode: nav?.next,
@@ -328,6 +332,7 @@ private struct CardPlayback {
             onPlaybackStarted: opening.onStart
         ))
         #endif
+        return true
     }
 
     /// The episode graph for what is about to play, for the surfaces that

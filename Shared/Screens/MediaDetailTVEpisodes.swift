@@ -293,6 +293,8 @@ struct MediaDetailEpisodeTVCard: View, Equatable {
         .focusEffectDisabled()
         .hoverEffectDisabled()
         .focused(focus, equals: id)
+        // The wait for the player, drawn by the card itself.
+        .cardOpeningHost(id)
         .onPlayPauseCommand { playFromRemote(id) }
         .accessibilityLabel(spokenLabel)
     }
@@ -313,8 +315,10 @@ struct MediaDetailEpisodeTVCard: View, Equatable {
             Task { await start() }
             return
         }
-        cardActions.startFromRemote(
-            itemId: id, playersEnded: coordinator.playerDismissals &+ coordinator.playbackFailures, start: start)
+        cardActions.startFromRemote(itemId: id, card: id, player: coordinator) {
+            await start()
+            return true
+        }
     }
 
     /// The picture's quality (a season often mixes them) and the synopsis.

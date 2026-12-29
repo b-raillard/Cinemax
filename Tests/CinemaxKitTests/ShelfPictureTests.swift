@@ -237,7 +237,7 @@ struct ShelfPictureTests {
         }
         return { x, y in
             let value = Double(pixels[(y / 4 * width + x / 4) * 4]) / 255
-            return ShelfPictureRenderer.luminance(red: value, green: value, blue: value)
+            return LogoLegibility.luminance(red: value, green: value, blue: value)
         }
     }
 

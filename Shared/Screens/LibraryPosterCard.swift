@@ -152,6 +152,7 @@ private struct PosterCardContent: View {
                         .clipped()
                         .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
                         .mediaCardStatusOverlay(status)
+                        .cardOpeningVeil()
                         // Same reason as `PosterCard` — see the RULE there. A
                         // filled image overflows this 2:3 box and stays
                         // hit-testable past the clip, so the neighbouring card

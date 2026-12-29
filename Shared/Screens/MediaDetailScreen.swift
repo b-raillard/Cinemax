@@ -494,7 +494,7 @@ struct MediaDetailScreen: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    tvStage(item, hasBackdrop: backdrop != nil)
+                    tvStage(item, backdrop: backdrop)
                         .id(Self.tvStageID)
                     tvRows(item)
                 }
@@ -545,11 +545,13 @@ struct MediaDetailScreen: View {
     /// Everything on the picture. What « Lecture » opens (episode, progress,
     /// version, quality) stands right above it; the actions are one full-width
     /// focus section landing on it, so Up from ANY card of the first row does.
-    private func tvStage(_ item: BaseItemDto, hasBackdrop: Bool) -> some View {
-        MediaDetailTVStage(topInset: topBarInset, hasBackdrop: hasBackdrop) { fit in
+    private func tvStage(_ item: BaseItemDto, backdrop: URL?) -> some View {
+        // An episode's or a season's fiche is titled by its own name.
+        let logo = item.type == .episode ? nil : item.titleLogo?.url(appState.imageBuilder)
+        return MediaDetailTVStage(topInset: topBarInset, backdropURL: backdrop, logoURL: logo) { fit, logoPhase in
             VStack(alignment: .leading, spacing: 0) {
                 tvMetaLine(item)
-                titleBlock(item, scale: fit.titleScale, lineLimit: fit.titleLineLimit)
+                MediaDetailTVTitle(title: item.name ?? "", logo: logoPhase, fit: fit)
                     .frame(maxWidth: CinemaTVLayout.homeHeroTextMaxWidth, alignment: .leading)
                     .padding(.top, CinemaSpacing.spacing2)
                 if let overview = item.overview, !overview.isEmpty {
@@ -888,18 +890,16 @@ struct MediaDetailScreen: View {
 
     // MARK: - Backdrop
 
+    #if os(iOS)
     /// The hero's title: the provider's logo artwork where it exists AND the
     /// hero has room for it, the item name otherwise.
     ///
-    /// tvOS always has room. iOS only from `AdaptiveLayout.detailLogoMinHeroWidth`
-    /// (iPad, iPhone in landscape): narrower, the logo would shrink to a width
-    /// where its own typography stops being legible, and the text title already
-    /// reads well at arm's length.
-    ///
-    /// `scale` / `lineLimit`: how the tvOS stage fits its text
-    /// (`MediaDetailStageFit`); iOS always draws it whole.
+    /// Only from `AdaptiveLayout.detailLogoMinHeroWidth` (iPad, iPhone in
+    /// landscape): narrower, the logo would shrink to a width where its own
+    /// typography stops being legible, and the text title already reads well at
+    /// arm's length. The Apple TV has its own (`MediaDetailTVTitle`).
     @ViewBuilder
-    private func titleBlock(_ item: BaseItemDto, scale: CGFloat = 1, lineLimit: Int? = 2) -> some View {
+    private func titleBlock(_ item: BaseItemDto) -> some View {
         if item.hasLogoImage, let id = item.id, let box = logoBox {
             CinemaLazyImage(
                 url: appState.imageBuilder.imageURL(
@@ -920,37 +920,29 @@ struct MediaDetailScreen: View {
             // mostly-transparent canvas (measured 2026-09-09 on the demo
             // library: 94 × 32 px of ink on a 700 × 238 canvas) still renders
             // as a sliver — that is the artwork, and the fix is a better logo.
-            .frame(height: box.height * scale)
+            .frame(height: box.height)
             .frame(maxWidth: box.maxWidth, alignment: .leading)
             // A logo carries no text VoiceOver can read: one element, named
             // after the work, exactly what the text title would have said.
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(item.name ?? "")
         } else {
-            titleText(item, scale: scale, lineLimit: lineLimit)
+            titleText(item)
         }
     }
 
     /// The logo's height-led box, or `nil` where the hero can't carry a logo.
     private var logoBox: (height: CGFloat, maxWidth: CGFloat)? {
-        #if os(tvOS)
-        (CinemaTVLayout.logoHeight, CinemaTVLayout.logoMaxWidth)
-        #else
         heroLogoHeight.map { ($0, AdaptiveLayout.detailLogoMaxWidth) }
-        #endif
     }
 
-    private func titleText(_ item: BaseItemDto, scale: CGFloat, lineLimit: Int?) -> some View {
+    private func titleText(_ item: BaseItemDto) -> some View {
         Text(item.name ?? "")
-            .heroTitleStyle(size: detailTitleSize * scale, uppercase: false)
+            .heroTitleStyle(size: detailTitleSize, uppercase: false)
             .foregroundStyle(CinemaColor.onSurface)
-            .lineLimit(lineLimit)
-            #if os(tvOS)
-            .homeHeroTextShadow()
-            #endif
+            .lineLimit(2)
     }
 
-    #if os(iOS)
     /// Layout-bound: a hero clamped to a viewport fraction cannot follow Dynamic
     /// Type past `CinemaDynamicType.layoutCap` without pushing its own badges
     /// and title out of the frame. The synopsis lives OUTSIDE it and scales fully.
@@ -2433,13 +2425,9 @@ struct MediaDetailScreen: View {
     }
     #endif
 
-    private var detailTitleSize: CGFloat {
-        #if os(tvOS)
-        CinemaScale.pt(60)
-        #else
-        CinemaScale.pt(26)
-        #endif
-    }
+    #if os(iOS)
+    private var detailTitleSize: CGFloat { CinemaScale.pt(26) }
+    #endif
 
     #if os(iOS)
     private var detailHeroSpacing: CGFloat { 8 }

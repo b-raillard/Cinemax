@@ -263,16 +263,10 @@ targets:
       - path: Shared
         excludes:
           - "**/CLAUDE.md"
-      # AppShortcuts.strings carries the Siri phrases, and App Intents are
-      # iOS-only here (the intents, their entity and query are #if os(iOS) —
-      # none of the surfaces they feed exist on tvOS; IntentSessionProvider
-      # and MediaEntityID compile on tvOS but feed no intent). Bundling the phrases anyway is
-      # dead weight AND makes Xcode run ValidateAppShortcutStringsMetadata on
-      # this target, which then can't find the Metadata.appintents/
-      # extract.actionsdata this target never produces:
-      #   warning: Unable to find extract.actionsdata in '--input-data-path' …
-      #   warning: Unable to read App Intents metadata. AppShortcuts phrases …
-      # Excluding the file drops the phase, and with it both warnings.
+      # AppShortcuts.strings carries the Siri phrases of the iOS intents. tvOS
+      # has one intent (SearchInAppIntent), which the system finds by its type,
+      # and declares no phrase: the file is dead weight there, and bundling it
+      # makes Xcode run ValidateAppShortcutStringsMetadata on this target.
       - path: Resources
         excludes:
           - "**/AppShortcuts.strings"
@@ -423,6 +417,8 @@ targets:
     platform: tvOS
     sources:
       - path: TopShelf/CinemaxTopShelf
+      # When a logo gives way to the written name: the app's heroes' rule too.
+      - path: Shared/DesignSystem/Components/LogoLegibility.swift
       # The widget's copy, shared by source — see the file.
       - path: Widgets/CinemaxWidget/ExtensionServerTrust.swift
       # The widget's LAN probe and the definition of « local » it reads, shared

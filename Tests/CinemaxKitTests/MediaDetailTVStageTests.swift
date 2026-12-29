@@ -41,6 +41,27 @@ struct MediaDetailTVStageTests {
         #expect(MediaDetailStageGeometry.tone(isLight: true, hasBackdrop: false) == .standard)
     }
 
+    @Test("a logo stays where it reads under the stage's shade, else the title is written")
+    func logo() {
+        let page = SIMD3<Double>(repeating: 0.055)
+        func keeps(_ luminance: Double, under: Double, isLight: Bool, hasBackdrop: Bool = true) -> Bool {
+            MediaDetailStageLogo.keeps(
+                TitleLogoMeasure(mark: .init(mean: luminance, dark: luminance, light: luminance), width: 500),
+                underLogo: SIMD3(repeating: under), isLight: isLight, hasBackdrop: hasBackdrop, surface: page)
+        }
+        // On a picture the text's side is shaded in both modes: white stays,
+        // navy goes.
+        for isLight in [false, true] {
+            #expect(keeps(0.9, under: 0.3, isLight: isLight))
+            #expect(!keeps(0.01, under: 0.1, isLight: isLight))
+        }
+        // White on a very bright picture reads no worse than the white title.
+        #expect(keeps(0.9, under: 1, isLight: true))
+        // Without a picture the light page is bare: the other way round.
+        #expect(keeps(0.01, under: 0.95, isLight: true, hasBackdrop: false))
+        #expect(!keeps(0.9, under: 0.95, isLight: true, hasBackdrop: false))
+    }
+
     @Test("the title shrinks before the synopsis loses a line, which never goes entirely")
     func fitOrder() {
         let all = MediaDetailStageFit.candidates

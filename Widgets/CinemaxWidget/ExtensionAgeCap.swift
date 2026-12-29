@@ -28,12 +28,9 @@ enum ExtensionAgeCap {
         enum CodingKeys: String, CodingKey { case items = "Items" }
     }
 
-    /// How many titles to ask for when `shown` are drawn. The cap filters AFTER
-    /// the server has cut its list: asking for exactly what is shown, three
-    /// titles it hides at the head left the widget empty. Without a cap nothing
-    /// is dropped, so nothing more is asked for.
+    /// How many titles to ask for when `shown` are drawn.
     static func queryLimit(shown: Int, maxAge: Int) -> Int {
-        maxAge > 0 ? shown + 20 : shown
+        ContentRatingClassifier.queryLimit(shown: shown, maxAge: maxAge)
     }
 
     /// `lists` without what the cap hides; a `nil` list (a failed query) stays
@@ -55,14 +52,12 @@ enum ExtensionAgeCap {
             "ids": seriesIds.sorted().joined(separator: ","), "fields": "OfficialRating",
             "enableUserData": "false", "enableImages": "false"
         ]).flatMap { try? JSONDecoder().decode(SeriesResponse.self, from: $0) }
-        let series = Dictionary((answer?.items ?? []).map { ($0.id, $0) }) { first, _ in first }
+        let ratings = Dictionary((answer?.items ?? []).map { ($0.id, $0.officialRating) }) { first, _ in first }
 
         return cleared.map { list in
-            list?.filter { item in
-                guard let seriesId = item.seriesId else { return true }
-                guard let series = series[seriesId] else { return false }
-                return ContentRatingClassifier.passes(
-                    rating: item.officialRating, seriesRating: series.officialRating, maxAge: maxAge
+            list?.filter {
+                ContentRatingClassifier.passes(
+                    rating: $0.officialRating, seriesId: $0.seriesId, seriesRatings: ratings, maxAge: maxAge
                 )
             }
         }

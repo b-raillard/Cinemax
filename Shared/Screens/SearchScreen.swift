@@ -16,18 +16,14 @@ struct SearchScreen: View {
     #if !os(tvOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
-    // Both platforms now: tvOS drives the search field's own focus stroke from
-    // this binding, and animates it against the motion-effects setting.
+    #if os(iOS)
     @Environment(\.motionEffectsEnabled) private var motionEffects
     @FocusState private var searchFieldFocused: Bool
-    #if os(tvOS)
-    /// The ✕ beside the field, reached by explicit routing — see
-    /// `SearchClearButtonRoute`.
-    @FocusState private var clearButtonFocused: Bool
-    #endif
-    #if os(iOS)
     /// Height of the idle state's scroll viewport (see `resultContent`).
     @State private var idleViewportHeight: CGFloat = 0
+    #else
+    @Environment(TVBackCoordinator.self) private var tvBack: TVBackCoordinator?
+    @State private var scrollPosition = ScrollPosition(edge: .top)
     #endif
     @State private var viewModel = SearchViewModel()
     @AppStorage(SettingsKey.searchSaveHistory) private var saveSearchHistory: Bool = SettingsKey.Default.searchSaveHistory
@@ -81,24 +77,28 @@ struct SearchScreen: View {
             CinemaColor.surface.ignoresSafeArea()
 
             #if os(tvOS)
-            // tvOS path is wrapped in a ScrollView + ScrollViewReader so we can
-            // force the page back to the top whenever it reappears (e.g., user
-            // pops back from a result detail). This is what surfaces the tvOS
-            // top tab bar — it stays hidden when content overlaps its area.
-            ScrollViewReader { proxy in
-                ScrollView {
-                    Color.clear.frame(height: 0).id("search.top")
-                    VStack(spacing: 0) {
-                        searchField
-                        filterChips
-                        resultContent
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 720, maxHeight: .infinity)
+            // `.searchable` (below) is the system's search page on tvOS: its
+            // own field and inline keyboard, which take the remote's dictation,
+            // above this content (docs/rules/search.md, « tvOS dictation »).
+            // The chips stay outside `resultContent`: a chip pressed keeps the
+            // focus while the loader replaces the results.
+            ScrollView {
+                VStack(spacing: 0) {
+                    filterChips
+                    resultContent
                 }
-                .scrollClipDisabled()
-                .onAppear {
-                    proxy.scrollTo("search.top", anchor: .top)
-                }
+                .frame(maxWidth: .infinity)
+            }
+            .scrollClipDisabled()
+            .scrollPosition($scrollPosition)
+            // A recent search picked low in the page takes its chip away: the
+            // focus goes back to the keyboard, which scrolls with the page and
+            // stayed cut by the offset the chip had asked for.
+            .onChange(of: viewModel.searchText) { scrollPosition.scrollTo(edge: .top) }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top > 24
+            } action: { _, isScrolled in
+                tvBack?.searchPageIsScrolled = isScrolled
             }
             #else
             // iOS: native `.searchable()` is the iOS 26 HIG-compliant pattern.
@@ -136,16 +136,24 @@ struct SearchScreen: View {
             }
             consumeIntentSearchRequest()
         }
+        #if os(iOS)
+        // tvOS: `MainTabView.openSearch` rebuilds this screen instead.
         .onChange(of: appState.pendingIntentSearchQuery) { _, _ in
             consumeIntentSearchRequest()
         }
+        #endif
         // History is per-server: load the active server's list on appear —
         // which also re-reads it after a wipe from Privacy & Security — and
         // swap it on a server switch.
         .task(id: appState.activeAccountKey ?? appState.activeServerId) {
             viewModel.loadHistory(serverId: appState.activeServerId, accountKey: appState.activeAccountKey)
         }
-        #if os(iOS)
+        .onChange(of: viewModel.searchText) {
+            viewModel.search(using: appState)
+        }
+        #if os(tvOS)
+        .searchable(text: Bindable(viewModel).searchText, prompt: Text(loc.localized("search.placeholder")))
+        #else
         .navigationTitle(loc.localized("search.title"))
         .searchable(
             text: Bindable(viewModel).searchText,
@@ -155,9 +163,6 @@ struct SearchScreen: View {
         .searchFocused($searchFieldFocused)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
-        .onChange(of: viewModel.searchText) {
-            viewModel.search(using: appState)
-        }
         .toolbar {
             // Voice mic — trailing toolbar item, paired with the native search
             // field's clear button. The mic is a separate `ToolbarItem` so it
@@ -217,122 +222,6 @@ struct SearchScreen: View {
         }
         #endif
     }
-
-    // MARK: - Search Field
-
-    private var searchField: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(CinemaColor.onSurfaceVariant)
-                .font(.system(size: searchIconSize))
-                .accessibilityHidden(true)
-
-            TextField(loc.localized("search.placeholder"), text: Bindable(viewModel).searchText)
-                #if os(iOS)
-                .textFieldStyle(.plain)
-                #endif
-                // Bound on BOTH platforms: on tvOS the binding is what drives
-                // the field's own focus stroke, and it was previously written
-                // only on iOS, so the indicator would have stayed dark.
-                .focused($searchFieldFocused)
-                .font(.system(size: searchFontSize))
-                .foregroundStyle(CinemaColor.onSurface)
-                // No `.autocorrectionDisabled()` on this field (drawn on tvOS
-                // only — iOS searches through `.searchable`): holding the
-                // remote's Siri button over its keyboard did nothing on the
-                // owner's Apple TV, while the App Store's search dictates.
-                // Removing the one non-default trait is a TRIAL, not an
-                // established cause — docs/rules/search.md, « tvOS dictation ».
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .onChange(of: viewModel.searchText) {
-                    viewModel.search(using: appState)
-                }
-                #if os(tvOS)
-                .onMoveCommand { routeClearButtonMove($0, fromClearButton: false) }
-                #endif
-
-            // Microphone button — iOS only
-            #if os(iOS)
-            VoiceSearchButton(
-                isListening: viewModel.isListening,
-                iconSize: searchIconSize,
-                onTap: { viewModel.toggleListening(using: appState) }
-            )
-            #endif
-
-            if !viewModel.searchText.isEmpty {
-                Button {
-                    viewModel.searchText = ""
-                    viewModel.results = []
-                    viewModel.hasSearched = false
-                    #if os(iOS)
-                    if viewModel.isListening {
-                        viewModel.stopListening()
-                    }
-                    #else
-                    // The ✕ leaves with the query: hand the focus to the
-                    // field rather than to whatever UIKit falls back on.
-                    searchFieldFocused = true
-                    #endif
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(CinemaColor.onSurfaceVariant)
-                        #if os(tvOS)
-                        // A small disc so the chip-level focus stroke has a
-                        // shape to trace; `.plain` alone showed no focus.
-                        .padding(CinemaSpacing.spacing1)
-                        .background(CinemaColor.surfaceContainerHigh, in: Circle())
-                        #endif
-                }
-                #if os(tvOS)
-                .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
-                .focused($clearButtonFocused)
-                .onMoveCommand { routeClearButtonMove($0, fromClearButton: true) }
-                #else
-                .buttonStyle(.plain)
-                #endif
-                .accessibilityLabel(loc.localized("accessibility.clearSearch"))
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        #if os(tvOS)
-        // Glass rather than an opaque fill: the design system is called Cinema
-        // Glass, and on tvOS almost every `.ultraThinMaterial` was gated to
-        // iOS, so the field read as a flat grey slab.
-        .glassPanel(cornerRadius: CinemaRadius.large)
-        // A `TextField` carries no focus chrome of its own here, so the field
-        // was the one control on the page that said nothing when focus
-        // arrived. Row level, per `CinemaTVFocus`.
-        .overlay(
-            RoundedRectangle(cornerRadius: CinemaRadius.large)
-                .strokeBorder(
-                    themeManager.accent.opacity(searchFieldFocused ? CinemaTVFocus.strokeOpacity : 0),
-                    lineWidth: CinemaTVFocus.strokeWidth
-                )
-        )
-        .animation(motionEffects ? .easeOut(duration: CinemaTVFocus.rowDuration) : nil, value: searchFieldFocused)
-        #else
-        .background(CinemaColor.surfaceContainerHigh)
-        .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
-        #endif
-        .padding(.horizontal, gridPadding)
-        .padding(.vertical, CinemaSpacing.spacing3)
-    }
-
-    #if os(tvOS)
-    private func routeClearButtonMove(_ direction: MoveCommandDirection, fromClearButton: Bool) {
-        switch SearchClearButtonRoute.target(
-            direction, fromClearButton: fromClearButton, hasQuery: !viewModel.searchText.isEmpty
-        ) {
-        case .clearButton: clearButtonFocused = true
-        case .field: searchFieldFocused = true
-        case nil: break
-        }
-    }
-    #endif
 
     // MARK: - Filter chips (All / Movies / Series)
 
@@ -449,9 +338,8 @@ struct SearchScreen: View {
             .scrollBounceBehavior(.basedOnSize)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { idleViewportHeight = $0 }
             #else
-            Spacer()
             idleContent
-            Spacer()
+                .padding(.vertical, CinemaSpacing.spacing6)
             #endif
         } else {
             SearchResultsGrid(
@@ -500,19 +388,36 @@ struct SearchScreen: View {
     /// Nothing typed yet: the invitation, past queries, the « surprise » pills.
     private var idleContent: some View {
         VStack(spacing: CinemaSpacing.spacing4) {
-            EmptyStateView(
-                systemImage: "sparkle.magnifyingglass",
-                title: loc.localized("search.searchLibrary")
-            )
+            if showsIdleInvitation {
+                EmptyStateView(
+                    systemImage: "sparkle.magnifyingglass",
+                    title: loc.localized("search.searchLibrary")
+                )
+            }
 
             // Past queries as one-tap chips (gated on the Privacy toggle).
-            if saveSearchHistory, !viewModel.recentSearches.isEmpty {
+            if showsRecentSearches {
                 recentSearchesSection
             }
 
             // "Not sure what to watch?" → two pills for a random movie or series.
             surpriseMePills
         }
+    }
+
+    private var showsRecentSearches: Bool {
+        saveSearchHistory && !viewModel.recentSearches.isEmpty
+    }
+
+    /// tvOS: the system field already says what to do, and under its keyboard
+    /// the invitation pushed the recent searches off the screen — the page then
+    /// scrolled by a few points and the account avatar covered the field's icon.
+    private var showsIdleInvitation: Bool {
+        #if os(tvOS)
+        !showsRecentSearches
+        #else
+        true
+        #endif
     }
 
     // MARK: - Seerr (« Pas encore dans ta bibliothèque »)
@@ -788,99 +693,7 @@ struct SearchScreen: View {
         16
         #endif
     }
-
-    private var searchFontSize: CGFloat {
-        #if os(tvOS)
-        CinemaScale.pt(24)
-        #else
-        CinemaScale.pt(17)
-        #endif
-    }
-
-    private var searchIconSize: CGFloat {
-        #if os(tvOS)
-        CinemaScale.pt(22)
-        #else
-        CinemaScale.pt(17)
-        #endif
-    }
 }
-
-// MARK: - Clear button routing (tvOS only)
-
-#if os(tvOS)
-/// Where Right from the search field and Left from its ✕ go on tvOS.
-///
-/// The focus engine never finds the ✕ on its own (measured 2026-12-12, Apple
-/// TV simulator): inside the page's `ScrollView`, SwiftUI reports its focus
-/// items' frames 80 pt (equal to the horizontal safe-area inset) left of
-/// where they are drawn, while the field is a real `UITextField` whose frame
-/// is exact — so to UIKit the ✕ sits INSIDE the field's span and is never
-/// « to the right ». With a 100 pt gap before the ✕ (the field ending
-/// ~112 pt earlier) it was reached. The move is therefore routed by hand,
-/// only between these two and only with a query.
-enum SearchClearButtonRoute: Equatable {
-    case clearButton
-    case field
-
-    static func target(_ direction: MoveCommandDirection,
-                       fromClearButton: Bool,
-                       hasQuery: Bool) -> Self? {
-        guard hasQuery else { return nil }
-        switch direction {
-        case .right where !fromClearButton: return .clearButton
-        case .left where fromClearButton: return .field
-        default: return nil
-        }
-    }
-}
-#endif
-
-// MARK: - Voice Search Button (iOS only)
-
-#if os(iOS)
-/// Microphone pill with a pulsing accent ring while listening. Owns its own
-/// pulsing state so the parent doesn't need to track animation flags.
-private struct VoiceSearchButton: View {
-    let isListening: Bool
-    let iconSize: CGFloat
-    let onTap: () -> Void
-
-    @Environment(ThemeManager.self) private var themeManager
-    @Environment(LocalizationManager.self) private var loc
-    @Environment(\.motionEffectsEnabled) private var motionEffects
-    @State private var isPulsing = false
-
-    var body: some View {
-        Button(action: onTap) {
-            ZStack {
-                if isListening {
-                    Circle()
-                        .fill(themeManager.accent.opacity(0.25))
-                        .frame(width: isPulsing ? 36 : 28, height: isPulsing ? 36 : 28)
-                        .animation(
-                            motionEffects
-                                ? .easeInOut(duration: 0.8).repeatForever(autoreverses: true)
-                                : nil,
-                            value: isPulsing
-                        )
-                }
-
-                Image(systemName: "mic.fill")
-                    .font(.system(size: iconSize))
-                    .foregroundStyle(isListening ? themeManager.accent : CinemaColor.onSurfaceVariant)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(isListening
-            ? loc.localized("accessibility.stopVoiceSearch")
-            : loc.localized("accessibility.voiceSearch"))
-        .onChange(of: isListening) { _, newValue in
-            isPulsing = newValue
-        }
-    }
-}
-#endif
 
 // MARK: - Results Grid
 

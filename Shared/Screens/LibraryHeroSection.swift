@@ -2,16 +2,14 @@ import SwiftUI
 import CinemaxKit
 import JellyfinAPI
 
-/// Full-bleed hero block at the top of the library browse view. Used on
-/// both iOS and tvOS — sizing/typography branch on platform via the
-/// `*Size`/`*Padding` computed properties below.
+#if os(iOS)
+/// Full-bleed hero block at the top of the library browse view. The Apple TV
+/// draws `LibraryTVHero` instead.
 struct LibraryHeroSection: View {
     @Environment(AppState.self) private var appState
     @Environment(ThemeManager.self) private var themeManager
     @Environment(LocalizationManager.self) private var loc
-    #if !os(tvOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
-    #endif
 
     let item: BaseItemDto
     let itemType: BaseItemKind
@@ -42,16 +40,12 @@ struct LibraryHeroSection: View {
         // outside the visible hero bounds.
         Color.clear
             .frame(maxWidth: .infinity)
-            #if os(tvOS)
-            .frame(height: heroHeight)
-            #else
             // iPad hardening: clamp to ~60% of the scroll viewport so short
             // Stage Manager / Split View windows keep content below the hero
             // reachable. Full-screen devices resolve to `heroHeight`.
             .containerRelativeFrame(.vertical) { length, _ in
                 min(heroHeight, length * 0.62)
             }
-            #endif
             .overlay {
                 Group {
                     if let url = backdropURL {
@@ -81,16 +75,6 @@ struct LibraryHeroSection: View {
                         .foregroundStyle(CinemaColor.onSurface)
                         .lineLimit(2)
 
-                    #if os(tvOS)
-                    if let overview = item.overview {
-                        Text(overview)
-                            .font(.system(size: overviewFontSize))
-                            .foregroundStyle(CinemaColor.onSurfaceVariant)
-                            .lineLimit(3)
-                            .frame(maxWidth: maxOverviewWidth, alignment: .leading)
-                    }
-                    #endif
-
                     if let id = item.id {
                         heroActionButtons(id: id)
                     }
@@ -108,8 +92,7 @@ struct LibraryHeroSection: View {
     /// The hero's backdrop, or nil for the fallback — the one URL both the
     /// image and its text's tone (`heroAdaptiveText`) read.
     private var backdropURL: URL? {
-        guard item.hasBackdropImage, let id = item.id else { return nil }
-        return appState.imageBuilder.imageURL(itemId: id, imageType: .backdrop, maxWidth: ImageURLBuilder.backdropPixelWidth, tag: item.backdropImageTagValue)
+        item.libraryHeroBackdropURL(appState.imageBuilder)
     }
 
     @ViewBuilder
@@ -136,16 +119,10 @@ struct LibraryHeroSection: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, heroButtonVerticalPadding)
                 .padding(.horizontal, CinemaSpacing.spacing4)
-                #if os(iOS)
                 .background(themeManager.accentContainer)
                 .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
-                #endif
             }
-            #if os(tvOS)
-            .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .accent))
-            #else
             .buttonStyle(.plain)
-            #endif
             .frame(width: heroButtonWidth)
             .accessibilityLabel(String(format: loc.localized("accessibility.playItem"), item.name ?? ""))
 
@@ -164,130 +141,169 @@ struct LibraryHeroSection: View {
                 .foregroundStyle(CinemaColor.onSurface)
                 .padding(.vertical, heroButtonVerticalPadding)
                 .padding(.horizontal, CinemaSpacing.spacing4)
-                #if os(iOS)
                 .heroSecondaryButtonBackground()
-                #endif
             }
-            #if os(tvOS)
-            .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
-            #else
             .buttonStyle(.plain)
-            #endif
             // Intrinsic width, like Home's hero: the two heroes are neighbouring
             // tabs and this one drew a 240 + 240 pair where Home draws 220 +
             // natural.
             .fixedSize()
             .accessibilityLabel(String(format: loc.localized("accessibility.moreInfoAbout"), item.name ?? ""))
         }
-        #if os(tvOS)
-        // Pair with `.focusSection()` on the library top bar so the focus
-        // engine can step up out of the hero's bottom-aligned button row to
-        // the sort/filter chips / tab bar above without getting trapped.
-        .focusSection()
-        #endif
     }
 
     private var heroMetadataText: some View {
-        let parts: [String] = [
-            item.productionYear.map(String.init),
-            itemType == .series
-                ? item.childCount.map { loc.seasonCount($0) }
-                : item.runTimeTicks.map { loc.runtime(minutes: $0.jellyfinMinutes) },
-            item.genres?.first
-        ].compactMap { $0 }
-
-        return Text(parts.joined(separator: " · "))
+        Text(item.libraryHeroMetadata(itemType, loc))
             .font(.system(size: metadataFontSize, weight: .medium))
     }
 
     // MARK: - Adaptive Sizing
 
     private var heroHeight: CGFloat {
-        #if os(tvOS)
-        CinemaTVLayout.heroHeight
-        #else
         AdaptiveLayout.heroHeight(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
-        #endif
     }
 
     private var heroTitleSize: CGFloat {
-        #if os(tvOS)
-        CinemaScale.pt(72)
-        #else
         CinemaScale.pt(20)
-        #endif
-    }
-
-    private var overviewFontSize: CGFloat {
-        #if os(tvOS)
-        CinemaScale.pt(18)
-        #else
-        CinemaScale.pt(14)
-        #endif
     }
 
     private var heroPadding: CGFloat {
-        #if os(tvOS)
-        CinemaTVLayout.pagePadding
-        #else
         // The page column of the rails and grid below (`ContentRow`).
         AdaptiveLayout.horizontalPadding(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
-        #endif
     }
 
     private var heroContentSpacing: CGFloat {
-        #if os(tvOS)
-        16
-        #else
         10
-        #endif
-    }
-
-    private var maxOverviewWidth: CGFloat {
-        #if os(tvOS)
-        CinemaTVLayout.heroOverviewMaxWidth
-        #else
-        300
-        #endif
     }
 
     private var heroButtonWidth: CGFloat {
-        #if os(tvOS)
-        CinemaTVLayout.heroPlayButtonWidth
-        #else
         160
-        #endif
     }
 
     private var heroButtonFontSize: CGFloat {
-        #if os(tvOS)
-        CinemaTVLayout.ctaLabelFontSize
-        #else
         CinemaScale.pt(16)
-        #endif
     }
 
     private var heroButtonVerticalPadding: CGFloat {
-        #if os(tvOS)
-        CinemaSpacing.spacing4
-        #else
         CinemaSpacing.spacing2
-        #endif
     }
 
     private var heroButtonSpacing: CGFloat {
-        #if os(tvOS)
-        CinemaSpacing.spacing5
-        #else
         12
-        #endif
     }
 
     private var metadataFontSize: CGFloat {
-        #if os(tvOS)
-        CinemaScale.pt(16)
-        #else
         CinemaScale.pt(13)
-        #endif
     }
 }
+#endif
+
+extension BaseItemDto {
+    /// The library hero's backdrop, or nil for the fallback.
+    @MainActor
+    func libraryHeroBackdropURL(_ builder: ImageURLBuilder) -> URL? {
+        guard hasBackdropImage, let id else { return nil }
+        return builder.imageURL(itemId: id, imageType: .backdrop, maxWidth: ImageURLBuilder.backdropPixelWidth, tag: backdropImageTagValue)
+    }
+
+    /// « 2026 · 2h · Science-fiction », a series' seasons in place of the runtime.
+    @MainActor
+    fileprivate func libraryHeroMetadata(_ itemType: BaseItemKind, _ loc: LocalizationManager) -> String {
+        [
+            productionYear.map(String.init),
+            itemType == .series
+                ? childCount.map { loc.seasonCount($0) }
+                : runTimeTicks.map { loc.runtime(minutes: $0.jellyfinMinutes) },
+            genres?.first
+        ].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+#if os(tvOS)
+/// The hero of Films and Séries on Apple TV: Home's (`TVHeroBlock`, over the
+/// full-screen backdrop of `homeHeroStage`). `controls` — count, sort and
+/// « Filtres » — close the button row, on its line: the page has no title bar
+/// above its hero, so Up from the hero goes straight to the menu.
+struct LibraryTVHero<Controls: View>: View {
+    let item: BaseItemDto
+    let itemType: BaseItemKind
+    /// See `LibraryHeroSection.heroPlay`: without it a series' last episode
+    /// ends in silence.
+    let heroPlay: MediaLibraryViewModel.HeroPlay?
+    let height: CGFloat
+    @ViewBuilder let controls: Controls
+
+    @Environment(AppState.self) private var appState
+    @Environment(LocalizationManager.self) private var loc
+    @FocusState private var playFocused: Bool
+
+    var body: some View {
+        TVHeroBlock(
+            title: item.name ?? "", logoURL: item.titleLogo?.url(appState.imageBuilder),
+            rating: item.officialRating, overview: item.overview, height: height, playFocused: $playFocused
+        ) {
+        } meta: {
+            Text(item.libraryHeroMetadata(itemType, loc))
+        } stateLine: {
+        } buttons: {
+            HStack(spacing: 12) {
+                if let id = item.id {
+                    playButton(id)
+                    moreInfoLink(id)
+                }
+                Spacer(minLength: CinemaSpacing.spacing4)
+                controls
+            }
+        }
+    }
+
+    private func playButton(_ id: String) -> some View {
+        PlayLink(
+            // A series plays its resolved next-up EPISODE — see `LibraryHeroSection`.
+            itemId: heroPlay?.itemId ?? id,
+            title: heroPlay?.title ?? item.name ?? "",
+            startTime: heroPlay?.startSeconds,
+            previousEpisode: heroPlay?.previous,
+            nextEpisode: heroPlay?.next,
+            episodeNavigator: heroPlay?.navigator
+        ) {
+            label("action.play", icon: "play.fill")
+                .homeHeroMainButtonLabel()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, CinemaSpacing.spacing4)
+                .padding(.horizontal, CinemaSpacing.spacing4)
+        }
+        .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .accent))
+        .focused($playFocused)
+        .frame(width: CinemaTVLayout.heroPlayButtonWidth)
+        .accessibilityLabel(String(format: loc.localized("accessibility.playItem"), item.name ?? ""))
+    }
+
+    private func moreInfoLink(_ id: String) -> some View {
+        NavigationLink {
+            DeferredView {
+                MediaDetailScreen(itemId: id, itemType: itemType)
+            }
+        } label: {
+            label("action.moreInfo", icon: "info.circle")
+                .foregroundStyle(CinemaColor.onSurface)
+                .padding(.vertical, CinemaSpacing.spacing4)
+                .padding(.horizontal, CinemaSpacing.spacing4)
+                .heroSecondaryButtonEdge()
+        }
+        .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
+        .fixedSize()
+        .accessibilityLabel(String(format: loc.localized("accessibility.moreInfoAbout"), item.name ?? ""))
+    }
+
+    private func label(_ key: String, icon: String) -> some View {
+        HStack(spacing: CinemaSpacing.spacing2) {
+            Text(loc.localized(key))
+                .font(.system(size: CinemaTVLayout.ctaLabelFontSize, weight: .bold))
+                .lineLimit(1)
+            Image(systemName: icon)
+                .font(.system(size: CinemaTVLayout.ctaLabelFontSize - 2, weight: .bold))
+        }
+    }
+}
+#endif

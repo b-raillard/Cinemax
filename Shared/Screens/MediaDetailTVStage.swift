@@ -126,6 +126,8 @@ struct MediaDetailTVBackdrop: View {
                 BackdropFallbackView(glyphCenter: UnitPoint(x: 0.76, y: 0.4))
             }
         }
+        // A fiche pushed in the « Bibliothèque » hub is not under its pills.
+        .environment(\.heroTopInset, 0)
         .offset(y: MediaDetailStageGeometry.backdropOffset(topInset: topInset))
     }
 }
@@ -134,8 +136,9 @@ struct MediaDetailTVBackdrop: View {
 /// foot of what `tags` and `actions` leave it.
 struct MediaDetailTVStage<StageText: View, Tags: View, Actions: View>: View {
     let topInset: CGFloat
-    let hasBackdrop: Bool
-    @ViewBuilder let text: (MediaDetailStageFit) -> StageText
+    let backdropURL: URL?
+    let logoURL: URL?
+    @ViewBuilder let text: (MediaDetailStageFit, TitleLogoState.Phase) -> StageText
     @ViewBuilder let tags: Tags
     @ViewBuilder let actions: Actions
 
@@ -145,12 +148,23 @@ struct MediaDetailTVStage<StageText: View, Tags: View, Actions: View>: View {
     /// no candidates: standing above the actions, they won the first focus over
     /// every `defaultFocus` (measured 2026-12-29, pushed fiche and deep link).
     @State private var focusHasLanded = false
+    /// Held here, above the layouts tried: each measures the same title.
+    @State private var logo = TitleLogoState()
+    /// The first verdict on a logo stands: logo and title never swap on screen.
+    @State private var keepsLogo: [MediaDetailStageLogo.Key: Bool] = [:]
+    @Environment(\.seasonID) private var seasonID
+    @Environment(\.motionEffectsEnabled) private var motionEnabled
 
     var body: some View {
+        let logoKey = MediaDetailStageLogo.Key(
+            logoURL: logoURL, backdropURL: backdropURL, isLight: colorScheme == .light,
+            textScale: themeManager.uiScale,
+            surface: SeasonalThemeCatalogue.theme(id: seasonID)?.dark.surface ?? 0x0E0E0E)
+        let phase = logo.phase(for: logoURL).judged(keepsLogo: keepsLogo[logoKey])
         VStack(alignment: .leading, spacing: 0) {
             ViewThatFits(in: .vertical) {
                 ForEach(MediaDetailStageFit.candidates, id: \.self) { fit in
-                    text(fit)
+                    text(fit, phase)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -165,11 +179,109 @@ struct MediaDetailTVStage<StageText: View, Tags: View, Actions: View>: View {
         .frame(height: MediaDetailStageGeometry.height(textScale: themeManager.uiScale, topInset: topInset))
         .homeHeroTone()
         .environment(\.heroTextTone, MediaDetailStageGeometry.tone(
-            isLight: colorScheme == .light, hasBackdrop: hasBackdrop))
+            isLight: colorScheme == .light, hasBackdrop: backdropURL != nil))
+        .loadsTitleLogo(logoURL, into: $logo)
+        .task(id: logoKey) { await judgeLogo(logoKey) }
         .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { note in
             let context = note.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey] as? UIFocusUpdateContext
             if !focusHasLanded, context?.nextFocusedItem != nil { focusHasLanded = true }
         }
+    }
+
+    /// Whether the logo stays on this picture, judged on the images the stage
+    /// draws. A backdrop that is late is not waited for beyond 2 s.
+    private func judgeLogo(_ key: MediaDetailStageLogo.Key) async {
+        guard key.logoURL != nil, keepsLogo[key] == nil else { return }
+        let measure = await key.measure()
+        guard !Task.isCancelled else { return }
+        let animation = CinemaMotion.gated(CinemaMotion.imageFade, enabled: motionEnabled)
+        func settle(_ underLogo: SIMD3<Double>?) {
+            guard keepsLogo[key] == nil else { return }
+            // Nothing measurable in it: the load itself decides.
+            withAnimation(animation) { keepsLogo[key] = measure.map { key.keeps($0, underLogo: underLogo) } ?? true }
+        }
+        let patience = Task {
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { settle(nil) }
+        }
+        let underLogo = await key.underLogo(width: measure?.width)
+        patience.cancel()
+        if !Task.isCancelled { settle(underLogo) }
+    }
+}
+
+/// Whether a logo reads on the stage, by the one rule of Home and the Top Shelf
+/// (`LogoLegibility`). Home's own verdict (`HomeHeroLook`) also picks the
+/// text's tone from the picture; here the tone is fixed
+/// (`MediaDetailStageGeometry.tone`), and only the shade under it counts.
+enum MediaDetailStageLogo {
+    struct Key: Hashable, Sendable {
+        let logoURL: URL?
+        let backdropURL: URL?
+        let isLight: Bool
+        let textScale: CGFloat
+        /// The page colour the dark shade is made of.
+        let surface: UInt
+
+        nonisolated func measure() async -> TitleLogoMeasure? {
+            guard let logoURL else { return nil }
+            return await TitleLogoMeasure.load(
+                logoURL, in: CGSize(width: CinemaTVLayout.logoMaxWidth, height: CinemaTVLayout.logoHeight))
+        }
+
+        /// The picture's mean colour under a logo of that width.
+        nonisolated func underLogo(width: CGFloat?) async -> SIMD3<Double>? {
+            guard let backdropURL, let width else { return nil }
+            let heroHeight = MediaDetailStageGeometry.backdropHeroHeight(textScale: textScale), isLight = isLight
+            return await HeroTextTone.average(url: backdropURL) {
+                HomeHeroGeometry.sampleRect(imageSize: $0, heroHeight: heroHeight, width: width, isLight: isLight)
+            }
+        }
+
+        /// `nil`: no picture to be had, the bare page colour.
+        nonisolated func keeps(_ logo: TitleLogoMeasure, underLogo: SIMD3<Double>?) -> Bool {
+            let page = SIMD3(Double((surface >> 16) & 0xFF), Double((surface >> 8) & 0xFF), Double(surface & 0xFF)) / 255
+            return MediaDetailStageLogo.keeps(
+                logo, underLogo: underLogo ?? HomeHeroLook.Picture.fallback(isLight: isLight).underLogo,
+                isLight: isLight, hasBackdrop: backdropURL != nil, surface: page)
+        }
+    }
+
+    nonisolated static func keeps(
+        _ logo: TitleLogoMeasure, underLogo: SIMD3<Double>, isLight: Bool, hasBackdrop: Bool, surface: SIMD3<Double>
+    ) -> Bool {
+        let tone = MediaDetailStageGeometry.tone(isLight: isLight, hasBackdrop: hasBackdrop)
+        let shade = HomeHeroShade.resolve(isLight: isLight, tone: tone)
+        let start = HomeHeroGeometry.textLeading, screen = CinemaTVLayout.screenSize.width
+        let opacity = shade.sideOpacity(from: start / screen, to: (start + logo.width) / screen)
+        let ground = underLogo * (1 - opacity) + (isLight ? .zero : surface) * opacity
+        // `onSurface`, dark-mode and light-mode, as in `HomeHeroLook`.
+        return LogoLegibility.keeps(
+            logo.mark, over: LogoLegibility.luminance(red: ground.x, green: ground.y, blue: ground.z),
+            text: tone == .onDark ? 0.75 : 0.01)
+    }
+}
+
+/// The work's logo, or its title written: text only where there is no logo, or
+/// one that failed or would vanish — never the text first.
+struct MediaDetailTVTitle: View {
+    let title: String
+    let logo: TitleLogoState.Phase
+    let fit: MediaDetailStageFit
+
+    var body: some View {
+        Group {
+            if logo.takesLogoBox {
+                TitleLogoView(image: logo.image, title: title,
+                              height: CinemaTVLayout.logoHeight * fit.titleScale, maxWidth: CinemaTVLayout.logoMaxWidth)
+            } else {
+                Text(title)
+                    .heroTitleStyle(size: CinemaScale.pt(60) * fit.titleScale, uppercase: false)
+                    .foregroundStyle(CinemaColor.onSurface)
+                    .lineLimit(fit.titleLineLimit)
+            }
+        }
+        .homeHeroTextShadow()
     }
 }
 

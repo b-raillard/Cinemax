@@ -68,6 +68,12 @@ struct MediaLibraryScreen: View {
     /// iOS: no difference (the hub hangs its title menu on this screen's
     /// inline title).
     let inHub: Bool
+    #if os(tvOS)
+    /// The hub's pinned pill row, between the tab bar and this page.
+    @Environment(\.heroTopInset) private var heroTopInset
+    /// How far the page has scrolled, for the hub's backdrop — see `browseView`.
+    @State private var heroScroll = HomeHeroScroll()
+    #endif
 
     init(
         itemType: BaseItemKind?,
@@ -334,11 +340,43 @@ struct MediaLibraryScreen: View {
     /// `ScrollViewReader` so we can scroll back to the `library.top` anchor
     /// when the TAB is entered (the top tab bar shows). Not on a pop: the user
     /// comes back to the card they opened, and Menu from there reaches the bar.
+    @ViewBuilder
     private var browseView: some View {
         #if os(tvOS)
+        if inHub {
+            // The page clips under the pinned pills: the backdrop, which shows
+            // through them and the menu, hangs behind the scroll VIEW.
+            heroStage(tvBrowseScroll(browseStack).tracksHeroScroll(heroScroll), scroll: heroScroll)
+        } else {
+            tvBrowseScroll(heroStage(browseStack))
+        }
+        #else
+        ScrollView {
+            browseStack
+        }
+        .refreshable { await viewModel.reload(using: appState, loc: loc) }
+        #endif
+    }
+
+    #if os(tvOS)
+    private func heroStage(_ page: some View, scroll: HomeHeroScroll? = nil) -> some View {
+        let builder = appState.imageBuilder
+        let hero = viewModel.heroItem
+        return page.homeHeroStage(
+            url: hero?.libraryHeroBackdropURL(builder), logoURL: hero?.titleLogo?.url(builder),
+            hasHero: hero != nil, heroHeight: heroHeight, scroll: scroll
+        )
+    }
+
+    /// Home's hero, over a row of posters.
+    private var heroHeight: CGFloat {
+        HomeHeroGeometry.heroHeight(firstRow: .posterCut, textScale: themeManager.uiScale, topInset: heroTopInset)
+    }
+
+    private func tvBrowseScroll(_ content: some View) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                browseStack
+                content
             }
             // Clipped in the « Bibliothèque » hub: rows scrolled up under the
             // pinned pill row were hidden by the hub's mask only, and stayed
@@ -358,34 +396,38 @@ struct MediaLibraryScreen: View {
             }
             .onTVTabEntry { proxy.scrollTo("library.top", anchor: .top) }
         }
-        #else
-        ScrollView {
-            browseStack
-        }
-        .refreshable { await viewModel.reload(using: appState, loc: loc) }
-        #endif
     }
+    #endif
 
-    /// Vertical stack shared by iOS and tvOS browse views. tvOS prepends the
-    /// compact top bar (sort menu + filters button + count) so it sits above
-    /// the hero; iOS uses the navigation toolbar instead.
+    /// Vertical stack shared by iOS and tvOS browse views. On tvOS the count,
+    /// the sort and « Filtres » close the hero's button row (the compact top
+    /// bar stands in when there is no hero); iOS uses the navigation toolbar.
     @ViewBuilder
     private var browseStack: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             #if os(tvOS)
             Color.clear.frame(height: 0).id("library.top")
             // In the hub, the pinned pill row above the page stands in for it.
-            if !inHub {
+            if !inHub, viewModel.heroItem == nil {
                 tvTopBar
                     .padding(.bottom, CinemaSpacing.spacing4)
             }
-            #endif
-
+            if let hero = viewModel.heroItem {
+                LibraryTVHero(item: hero, itemType: displayKind, heroPlay: viewModel.heroPlay, height: heroHeight) {
+                    if !inHub {
+                        LibraryTVSortFilterControls(viewModel: viewModel)
+                    }
+                }
+                .padding(.bottom, CinemaSpacing.spacing6)
+                .contentReveal(step: 0)
+            }
+            #else
             if let hero = viewModel.heroItem {
                 LibraryHeroSection(item: hero, itemType: displayKind, heroPlay: viewModel.heroPlay)
                     .padding(.bottom, CinemaSpacing.spacing6)
                     .contentReveal(step: 0)
             }
+            #endif
 
             ForEach(viewModel.genres.prefix(viewModel.genreLoadLimit), id: \.self) { genre in
                 if let items = viewModel.itemsByGenre[genre], !items.isEmpty {
@@ -637,6 +679,8 @@ struct MediaLibraryScreen: View {
 
     /// Compact top bar that replaces the previous full-screen filter wall:
     /// title + count on the left, sort menu and filters button on the right.
+    /// Drawn over the grid, and over a browse page without a hero: a hero
+    /// carries the count and both buttons itself (`LibraryTVHero`).
     /// Filter detail (chips for watch status / decade / genre) lives inside
     /// the shared `LibrarySortFilterSheet` — one focusable button reaches
     /// all of it, freeing the entire viewport for posters and the hero.
@@ -665,10 +709,8 @@ struct MediaLibraryScreen: View {
         }
         .padding(.vertical, CinemaSpacing.spacing3)
         .padding(.horizontal, CinemaTVLayout.pagePadding)
-        // Group sort/filter as a discrete focus section so up-presses from the
-        // hero's Play/More Info row reliably bridge the ~700pt of empty hero
-        // backdrop and land on the top bar (and ultimately escape upward to
-        // the tab bar) instead of getting absorbed by the hero's own bounds.
+        // Full width as one focus section: Up from any poster reaches the two
+        // buttons at the right.
         .focusSection()
     }
     #endif
@@ -818,7 +860,8 @@ struct MediaLibraryScreen: View {
                 rows: [.poster, .poster],
                 posterCardWidth: skeletonPosterWidth,
                 wideCardWidth: skeletonPosterWidth * 2,
-                horizontalPadding: browseGenresPadding
+                horizontalPadding: browseGenresPadding,
+                fullScreenHero: skeletonFillsScreen
             )
         }
     }
@@ -843,9 +886,17 @@ struct MediaLibraryScreen: View {
 
     private var skeletonHeroHeight: CGFloat {
         #if os(tvOS)
-        CinemaTVLayout.heroHeight
+        heroHeight
         #else
         AdaptiveLayout.heroHeight(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
+        #endif
+    }
+
+    private var skeletonFillsScreen: Bool {
+        #if os(tvOS)
+        true
+        #else
+        false
         #endif
     }
 
@@ -1054,16 +1105,18 @@ private struct LibraryTVItemCount: View {
 }
 
 /// The count, the sort pill and « Filtres » of a media library page — at
-/// the end of `MediaLibraryScreen`'s top bar (which keeps the count under its
-/// title, `showsCount: false`) and of the « Bibliothèque » hub's pill row,
+/// the end of the hero's button row, of `MediaLibraryScreen`'s top bar (which
+/// keeps the count under its title, `showsCount: false`) and of the « Bibliothèque » hub's pill row,
 /// where they act on the open rubrique's kept model. Both buttons raise the
 /// model's `isSortFilterPresented`; the sheet presents from the screen.
 struct LibraryTVSortFilterControls: View {
     let viewModel: MediaLibraryViewModel
-    /// The hub's row has no title line to carry the count.
+    /// The hub's row and the hero have no title line to carry the count.
     var showsCount = true
 
     @Environment(ThemeManager.self) private var themeManager
+    /// On a hero in light mode — see `ThemeManager.accent(onDarkImage:)`.
+    @Environment(\.accentOnDarkImage) private var onDarkImage
     @Environment(LocalizationManager.self) private var loc
 
     /// Whether `ViewThatFits` drew the count — read from the width it
@@ -1097,6 +1150,10 @@ struct LibraryTVSortFilterControls: View {
                             LibraryTVItemCount(viewModel: viewModel)
                         }
                     }
+                    // It stands on the hero's picture, unshaded on that side.
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(CinemaColor.surfaceContainerHigh.opacity(0.8), in: Capsule())
                     .padding(.trailing, CinemaSpacing.spacing4)
                     Color.clear.frame(width: 0, height: 0)
                 }
@@ -1134,7 +1191,7 @@ struct LibraryTVSortFilterControls: View {
             .background(CinemaColor.surfaceContainerHigh)
             .clipShape(Capsule())
         }
-        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
+        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent(onDarkImage: onDarkImage)))
         .focusEffectDisabled()
         .hoverEffectDisabled()
     }
@@ -1166,7 +1223,7 @@ struct LibraryTVSortFilterControls: View {
             .background(isActive ? themeManager.accentContainer : CinemaColor.surfaceContainerHigh)
             .clipShape(Capsule())
         }
-        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
+        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent(onDarkImage: onDarkImage)))
         .focusEffectDisabled()
         .hoverEffectDisabled()
     }
