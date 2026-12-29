@@ -374,7 +374,7 @@ struct SkipButtonPresentationTests {
     }
 }
 
-/// The two prompts of the bottom-right corner while the HUD is up (Apple TV).
+/// The two prompts of the bottom-right corner while the HUD is up.
 @Suite("Coin du lecteur : carte « Épisode suivant » et bouton « Passer »")
 struct CornerPromptPolicyTests {
     @Test("slides with the HUD's fade, only on screen and with motion on")
@@ -390,5 +390,27 @@ struct CornerPromptPolicyTests {
         #expect(CornerPromptPolicy.takesFocus(justAppeared: true, hudHidden: true))
         #expect(!CornerPromptPolicy.takesFocus(justAppeared: true, hudHidden: false))
         #expect(!CornerPromptPolicy.takesFocus(justAppeared: false, hudHidden: true))
+    }
+
+    @Test("the card is raised while the controls are up, except in table mode")
+    func raisesCard() {
+        #expect(CornerPromptPolicy.raisesCard(controlsUp: true, tableMode: false))
+        #expect(!CornerPromptPolicy.raisesCard(controlsUp: false, tableMode: false))
+        #expect(!CornerPromptPolicy.raisesCard(controlsUp: true, tableMode: true))
+        #expect(!CornerPromptPolicy.raisesCard(controlsUp: false, tableMode: true))
+    }
+
+    @Test("the card's buttons: side by side in the usual width while they fit")
+    func buttonsSideBySide() {
+        #expect(CornerPromptPolicy.sideBySideCardWidth(needed: 294, shortHeight: false) == 320)
+        #expect(CornerPromptPolicy.sideBySideCardWidth(needed: 294, shortHeight: true) == 320)
+        #expect(CornerPromptPolicy.sideBySideCardWidth(needed: 320, shortHeight: false) == 320)
+    }
+
+    @Test("large text: stacked in portrait, a wider card where the height is short")
+    func buttonsAtLargeText() {
+        #expect(CornerPromptPolicy.sideBySideCardWidth(needed: 334, shortHeight: false) == nil)
+        #expect(CornerPromptPolicy.sideBySideCardWidth(needed: 478.7, shortHeight: true) == 479)
+        #expect(CornerPromptPolicy.sideBySideCardWidth(needed: 561, shortHeight: true) == nil)
     }
 }

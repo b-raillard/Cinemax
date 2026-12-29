@@ -269,7 +269,7 @@ enum SkipButtonPresentation {
     }
 }
 
-// MARK: - Corner prompts under the HUD (Apple TV)
+// MARK: - Corner prompts under the HUD
 
 /// « Épisode suivant dans… » and « Passer… » share the bottom-right corner with
 /// the HUD's bar, times, buttons and chapters. While the HUD is up they stand
@@ -287,4 +287,24 @@ enum CornerPromptPolicy {
     nonisolated static func takesFocus(justAppeared: Bool, hudHidden: Bool) -> Bool {
         justAppeared && hudHidden
     }
+
+    /// Whether the next-up card stands above the controls. In table mode they
+    /// are on the lower screen: the card keeps its corner of the upper one.
+    nonisolated static func raisesCard(controlsUp: Bool, tableMode: Bool) -> Bool {
+        controlsUp && !tableMode
+    }
+
+    /// The width of the iPhone / iPad card with its two buttons side by side,
+    /// each on one line; `nil` = one under the other. `needed` is what the
+    /// buttons ask for, margins included. Where the height is short (iPhone in
+    /// landscape), a stacked card does not fit above the transport buttons at
+    /// the large text sizes: it widens instead.
+    nonisolated static func sideBySideCardWidth(needed: CGFloat, shortHeight: Bool) -> CGFloat? {
+        if needed <= cardWidth { return cardWidth }
+        return shortHeight && needed <= wideCardWidth ? needed.rounded(.up) : nil
+    }
+
+    nonisolated static let cardWidth: CGFloat = 320
+    /// Still inside the smallest iPhone in landscape, margins included.
+    nonisolated private static let wideCardWidth: CGFloat = 560
 }

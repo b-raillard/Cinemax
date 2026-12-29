@@ -737,9 +737,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// button, and the next-up card (which goes with its card).
     private lazy var skipLift = skipButton.bottomAnchor.constraint(
         equalTo: durationLabel.topAnchor, constant: -Self.cornerPromptGap)
-    private var nextUpCardLift: NSLayoutConstraint?
     private static let cornerPromptGap: CGFloat = 20
     #endif
+    /// What raises the next-up card while the HUD is up (`placeCornerPrompts`).
+    private var nextUpCardLift: [NSLayoutConstraint] = []
 
     // P3: sleep timer
     private var sleepRemaining: TimeInterval = 0
@@ -2359,27 +2360,53 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #endif
     }
 
-    #if os(tvOS)
-    /// The skip button and the next-up card stand above the times and the bar
-    /// while the HUD is up, and back in the corner with it: there the card
-    /// covered the end of the bar, the remaining time and the last button, and
-    /// the skip button stood on the buttons' row. Tied to the time label, so
-    /// an expanding chapter row takes them along.
+    /// The next-up card (and, on Apple TV, the skip button) stands above the
+    /// controls while the HUD is up, and back in the corner with it: there it
+    /// covered the times and the buttons. Tied to the HUD's own views, so an
+    /// expanding chapter row takes it along. In table mode the controls are on
+    /// the lower screen: the card keeps its corner of the upper one.
     private func placeCornerPrompts(over duration: TimeInterval) {
-        let lifts = [skipLift, nextUpCardLift].compactMap { $0 }
-        guard lifts.contains(where: { $0.isActive != controlsVisible }) else { return }
+        #if os(tvOS)
+        let lifted = CornerPromptPolicy.raisesCard(controlsUp: controlsVisible, tableMode: false)
+        let lifts = [skipLift] + nextUpCardLift
         let onScreen = !skipButton.isHidden || nextUpCard?.isHidden == false
+        #else
+        let lifted = CornerPromptPolicy.raisesCard(controlsUp: controlsVisible, tableMode: layoutMode == .tabletop)
+        let lifts = nextUpCardLift
+        let onScreen = nextUpCard?.isHidden == false
+        #endif
+        guard lifts.contains(where: { $0.isActive != lifted }) else { return }
         let slides = CornerPromptPolicy.slides(
             hudFades: duration > 0, promptOnScreen: onScreen, motionEnabled: MotionEffects.isEnabledNow)
         if slides { view.layoutIfNeeded() }
-        lifts.forEach { $0.isActive = controlsVisible }
+        lifts.forEach { $0.isActive = lifted }
         if slides {
             UIView.animate(withDuration: duration) { self.view.layoutIfNeeded() }
         } else if onScreen {
             UIView.performWithoutAnimation { view.layoutIfNeeded() }
         }
     }
-    #endif
+
+    /// Where the next-up card stands over the HUD. iPhone / iPad: above the
+    /// chapters, clear of the top row, clear of the transport buttons, whole on
+    /// screen — short of height, it gives them up in that order: the buttons
+    /// are what a finger reaches for at that moment. All under a label's
+    /// compression resistance, so nothing is squeezed.
+    private func makeNextUpCardLift(_ card: UIView) -> [NSLayoutConstraint] {
+        #if os(tvOS)
+        [card.bottomAnchor.constraint(equalTo: durationLabel.topAnchor, constant: -Self.cornerPromptGap)]
+        #else
+        let onScreen = card.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor, constant: 8)
+        let clearOfTop = card.topAnchor.constraint(greaterThanOrEqualTo: closeButton.bottomAnchor, constant: 8)
+        let clearOfButtons = card.bottomAnchor.constraint(lessThanOrEqualTo: transportRow.topAnchor, constant: -8)
+        let aboveChapters = card.bottomAnchor.constraint(equalTo: chapterScroll.topAnchor, constant: -4)
+        onScreen.priority = .defaultHigh - 1
+        clearOfButtons.priority = .defaultHigh - 2
+        clearOfTop.priority = .defaultHigh - 3
+        aboveChapters.priority = .defaultHigh - 4
+        return [onScreen, clearOfButtons, clearOfTop, aboveChapters]
+        #endif
+    }
 
     #if os(iOS)
     /// Keeps « Passer » off what shares its corner. HUD up: it slides left of
@@ -2593,9 +2620,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             view.insertSubview(card, belowSubview: scrubPreview)
             #endif
             let cardBottom = card.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -64)
-            // Same as the skip button's: at the label's own compression
-            // resistance, the lifted card flattened the remaining time.
-            cardBottom.priority = .defaultHigh - 1
+            // Under the lift, and like it under a label's own compression
+            // resistance: at it, the lifted card flattened the remaining time.
+            cardBottom.priority = .defaultHigh - 5
             NSLayoutConstraint.activate([
                 card.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -32),
                 cardBottom,
@@ -2603,11 +2630,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 card.bottomAnchor.constraint(lessThanOrEqualTo: videoArea.bottomAnchor, constant: -24)
             ])
             nextUpCard = card
-            #if os(tvOS)
-            nextUpCardLift = card.bottomAnchor.constraint(
-                equalTo: durationLabel.topAnchor, constant: -Self.cornerPromptGap)
+            nextUpCardLift = makeNextUpCardLift(card)
             placeCornerPrompts(over: 0)
-            #endif
         }
         let wasHidden = nextUpCard?.isHidden ?? true
         nextUpCard?.show()
@@ -2622,9 +2646,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private func tearDownNextUpCard() {
         nextUpCard?.removeFromSuperview()
         nextUpCard = nil
-        #if os(tvOS)
-        nextUpCardLift = nil
-        #endif
+        nextUpCardLift = []
         nextUpCancelledForThisItem = false
     }
 
@@ -4446,6 +4468,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         statsPanel.setTwoColumns(tabletop)
         if statsVisible { refreshStats() }
         clearSkipButton(over: 0)
+        placeCornerPrompts(over: 0)
         // An open « Chaînes » panel follows: the deck in table mode, the side
         // or the lower part otherwise.
         placeChannelsPanel(size: size)
@@ -8919,9 +8942,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #if os(iOS)
         clearSkipButton(over: 0.25)
         #else
-        placeCornerPrompts(over: 0.25)
         scrubPreview.isHidden = true
         #endif
+        placeCornerPrompts(over: 0.25)
         controlsContainer.isUserInteractionEnabled = false
         refreshOpeningLoaderYield()
         #if os(tvOS)
@@ -8947,9 +8970,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         UIView.animate(withDuration: 0.2) { self.controlsContainer.alpha = 1 }
         #if os(iOS)
         clearSkipButton(over: 0.2)
-        #else
-        placeCornerPrompts(over: 0.2)
         #endif
+        placeCornerPrompts(over: 0.2)
         controlsContainer.isUserInteractionEnabled = true
         refreshOpeningLoaderYield()
         #if os(tvOS)
