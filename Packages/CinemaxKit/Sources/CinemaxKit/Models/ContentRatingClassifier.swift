@@ -86,6 +86,27 @@ public enum ContentRatingClassifier {
         passes(rating: rating, maxAge: maxAge) && passes(rating: seriesRating, maxAge: maxAge)
     }
 
+    /// The verdict for a title of a LIST, where the series is known by its id
+    /// only. `seriesRatings` holds what the server answered: `nil` for an
+    /// unrated series, which passes; a series ABSENT from it was not answered
+    /// for, and hides the title. The app (`JellyfinAPIClient.applyAgeCap`) and
+    /// both extensions (`ExtensionAgeCap`) decide here.
+    public static func passes(
+        rating: String?, seriesId: String?, seriesRatings: [String: String?], maxAge: Int
+    ) -> Bool {
+        guard maxAge > 0, let seriesId else { return passes(rating: rating, maxAge: maxAge) }
+        guard let seriesRating = seriesRatings[seriesId] else { return false }
+        return passes(rating: rating, seriesRating: seriesRating, maxAge: maxAge)
+    }
+
+    /// How many titles to ask for when `shown` are kept, on a route the server
+    /// does not cap: the filter runs AFTER it has cut its list, so three titles
+    /// hidden at the head left a short row — or an empty one. Without a cap
+    /// nothing is dropped, so nothing more is asked for.
+    public static func queryLimit(shown: Int, maxAge: Int) -> Int {
+        maxAge > 0 ? shown + 20 : shown
+    }
+
     /// The `maxOfficialRating` to send on server-side `/Items` queries for a
     /// user-selected maximum content age: **the age itself, as an integer
     /// string** (`"12"`), or `nil` when `maxAge <= 0` (no filter).

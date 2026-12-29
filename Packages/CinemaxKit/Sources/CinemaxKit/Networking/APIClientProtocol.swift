@@ -309,6 +309,10 @@ public protocol LibraryAPI: Sendable {
     /// mocks need not stub a rail they don't exercise — the `SyncPlayAPI`
     /// pattern.
     func getUpcomingEpisodes(userId: String, limit: Int) async throws -> [BaseItemDto]
+    /// `items` without what the age cap hides, an episode judged on its series'
+    /// rating too — for a list that is not one of these queries (« En direct »:
+    /// what other people watch). The default hides nothing: test mocks have no cap.
+    func titlesPassingAgeCap(_ items: [BaseItemDto], userId: String) async -> [BaseItemDto]
     /// Server-held trailers for an item. Same default-no-op reasoning.
     func getLocalTrailers(itemId: String, userId: String) async throws -> [BaseItemDto]
 
@@ -995,6 +999,7 @@ public extension LibraryAPI {
     }
     func getUpcomingEpisodes(userId: String, limit: Int) async throws -> [BaseItemDto] { [] }
     func getLocalTrailers(itemId: String, userId: String) async throws -> [BaseItemDto] { [] }
+    func titlesPassingAgeCap(_ items: [BaseItemDto], userId: String) async -> [BaseItemDto] { items }
 
     func getNextUpEpisodes(userId: String, limit: Int = 20) async throws -> [BaseItemDto] {
         try await getNextUpEpisodes(userId: userId, limit: limit)

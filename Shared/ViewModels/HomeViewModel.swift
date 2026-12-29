@@ -85,7 +85,9 @@ struct BecauseYouWatchedRail: Equatable {
 /// Signing out of a server or removing it deletes that server's files.
 struct HomeSnapshot: Codable, Sendable, Equatable {
     /// Bumped when the shape changes; an older file is ignored, not migrated.
-    static let currentVersion = 1
+    /// 2: an unrated episode of a series above the age cap no longer passes, and
+    /// a file written before that still held it.
+    static let currentVersion = 2
 
     var version = Self.currentVersion
     var resumeItems: [BaseItemDto] = []
@@ -1556,7 +1558,12 @@ final class HomeViewModel {
             guard let all = try? await client.getActiveSessions(
                 activeWithinSeconds: 60, controllableByUserId: queryUserId
             ) else { return nil }
-            return all.filter { $0.nowPlayingItem != nil && ($0.userID ?? "") != userId }
+            let watching = all.filter { $0.nowPlayingItem != nil && ($0.userID ?? "") != userId }
+            // What they watch obeys the age cap like every other row.
+            let shown = Set(await client.titlesPassingAgeCap(
+                watching.compactMap(\.nowPlayingItem), userId: userId
+            ).compactMap(\.id))
+            return watching.filter { $0.nowPlayingItem?.id.map(shown.contains) ?? false }
         }()
 
         async let groups: [SyncPlayGroup]? = {

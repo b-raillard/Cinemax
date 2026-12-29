@@ -49,6 +49,12 @@ final class VideoPlayerCoordinator {
     /// fiche that held a spinner for an inbound channel playback.
     private(set) var playbackFailures: Int = 0
 
+    var playersEnded: Int { playerDismissals &+ playbackFailures }
+
+    /// The last `play()` is over: its player is on screen, its error is up, or
+    /// a newer one took over.
+    func openingEnded() async { await playTask?.value }
+
     var maxBitrate: Int { render4K ? 120_000_000 : 20_000_000 }
 
     func play(
@@ -185,4 +191,6 @@ final class VideoPlayerCoordinator {
         top.present(alert, animated: true)
     }
 }
+
+extension VideoPlayerCoordinator: CardPlayerOpening {}
 #endif
