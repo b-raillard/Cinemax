@@ -125,12 +125,25 @@ struct LibrarySortFilterSheet: View {
 
                 // Filter sections
                 ScrollView {
-                    VStack(alignment: .leading, spacing: CinemaSpacing.spacing6) {
-                        sortSection
-                        sortOrderSection
-                        filterSections
-                        Spacer(minLength: CinemaSpacing.spacing6)
+                    // The sort at the left, the filters at the right: in one
+                    // column the filters began six presses down, and the
+                    // footer thirteen (2026-12-29).
+                    HStack(alignment: .top, spacing: CinemaSpacing.spacing10) {
+                        VStack(alignment: .leading, spacing: CinemaSpacing.spacing6) {
+                            sortSection
+                            sortOrderSection
+                        }
+                        .frame(width: 480)
+                        // As tall as the filters: Left finds the sort from the
+                        // lowest of them.
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .focusSection()
+
+                        VStack(alignment: .leading, spacing: CinemaSpacing.spacing6) {
+                            filterSections
+                        }
                     }
+                    .padding(.bottom, CinemaSpacing.spacing6)
                     .padding(.horizontal, sheetHorizontalPadding)
                     .padding(.top, CinemaSpacing.spacing2)
                     .frame(maxWidth: .infinity, alignment: .leading)
