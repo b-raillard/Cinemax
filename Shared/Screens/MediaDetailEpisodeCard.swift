@@ -89,6 +89,8 @@ struct MediaDetailEpisodeCard: View, Equatable {
                         .frame(maxWidth: .infinity)
                         .overlay {
                             CinemaLazyImage(url: stillURL, fallbackIcon: "play.circle")
+                                // One loader per address — see the RULE in `docs/rules/media-detail.md`.
+                                .id(stillURL)
                         }
                         .overlay(alignment: .bottom) {
                             if let p = resume.progress {

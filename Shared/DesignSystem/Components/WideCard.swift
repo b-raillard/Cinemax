@@ -34,6 +34,8 @@ struct WideCard: View {
                 .frame(maxWidth: .infinity)
                 .overlay {
                     CinemaLazyImage(url: imageURL, fallbackIcon: fallbackIcon)
+                        // One loader per address — see the RULE in `docs/rules/media-detail.md`.
+                        .id(imageURL)
                 }
                 .overlay(alignment: .bottom) {
                     if let progress, progress > 0 {
