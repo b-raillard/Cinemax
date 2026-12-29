@@ -156,7 +156,7 @@ struct EntitlementDebugRows: View {
         } label: {
             iOSSettingsRow {
                 SettingsRowAdaptiveLayout {
-                    HStack {
+                    HStack(spacing: 0) {
                         iOSRowIcon(systemName: "person.2.badge.key", color: .orange)
                         Text(loc.localized("settings.debug.proTier"))
                             .font(CinemaFont.dynamicLabel(.large))
@@ -184,7 +184,7 @@ struct EntitlementDebugRows: View {
                 // value took half the row and German words broke mid-word at
                 // the accessibility sizes (« Berechtigun/gen », recette 2026-10-02).
                 SettingsRowAdaptiveLayout {
-                    HStack {
+                    HStack(spacing: 0) {
                         iOSRowIcon(systemName: "star.circle", color: .orange)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(loc.localized("settings.debug.earlyAdopter"))
@@ -212,7 +212,7 @@ struct EntitlementDebugRows: View {
     private var statusRow: some View {
         iOSSettingsRow {
             SettingsRowAdaptiveLayout {
-                HStack {
+                HStack(spacing: 0) {
                     iOSRowIcon(systemName: "crown", color: .orange)
                     Text(loc.localized("settings.debug.entitlement"))
                         .font(CinemaFont.dynamicLabel(.large))

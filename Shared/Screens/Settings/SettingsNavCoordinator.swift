@@ -59,6 +59,37 @@ final class SettingsNavCoordinator {
     var pendingLiveTvSetup = false
 
     #if os(iOS)
+    /// The list and the page side by side (`SettingsLayoutPolicy`), as the
+    /// page in FRONT last measured it (`reportsSettingsWidth`). A page deeper
+    /// than those two levels reports nothing: a window resized over it changes
+    /// the layout only once it is closed, so it is never lost.
+    private(set) var showsTwoColumns = false
+
+    func setTwoColumns(_ twoColumns: Bool) {
+        if showsTwoColumns != twoColumns { showsTwoColumns = twoColumns }
+    }
+
+    /// The page the list PUSHES. Side by side nothing is pushed: the
+    /// selection is drawn in the right column, and SwiftUI writing `nil` as
+    /// it takes a pushed page away (the window just grew) must not clear it.
+    var pushedCategory: SettingsCategory? {
+        get { showsTwoColumns ? nil : selectedCategory }
+        set { if !showsTwoColumns { selectedCategory = newValue } }
+    }
+
+    /// The same, for the sub-page Interface pushes.
+    var pushedInterfaceSub: InterfaceSubcategory? {
+        get { showsTwoColumns ? nil : selectedInterfaceSub }
+        set { if !showsTwoColumns { selectedInterfaceSub = newValue } }
+    }
+
+    /// A row of the list was picked. Picked again, a category goes back to its
+    /// first page.
+    func open(_ category: SettingsCategory) {
+        if selectedInterfaceSub != nil { selectedInterfaceSub = nil }
+        if selectedCategory != category { selectedCategory = category }
+    }
+
     /// The setup assistant's sheet is up (`LiveTvSetupAssistantSheet`): a
     /// second scan of the Apple TV's code leaves it, and what was typed, alone
     /// (`LiveTvSetupLinkArrival`). Nothing draws from it.
@@ -79,8 +110,13 @@ final class SettingsNavCoordinator {
     /// request belongs to « TV en direct » alone — left there, it would open
     /// the assistant unprompted on a later visit (and a stuck `true` would
     /// hide the next « Configurer » from every `onChange`).
+    ///
+    /// An Interface sub-page belongs to Interface the same way: left behind
+    /// (the back button's menu pops two levels at once), it would open by
+    /// itself on the next visit.
     func categoryDidChange(to category: SettingsCategory?) {
         if category != .liveTV, pendingLiveTvSetup { pendingLiveTvSetup = false }
+        if category != .interface, selectedInterfaceSub != nil { selectedInterfaceSub = nil }
     }
 
     /// Another account became active, or the user signed in / out
@@ -115,6 +151,7 @@ final class SettingsNavCoordinator {
         requestsPage = nil
         pendingLiveTvSetup = false
         #if os(tvOS)
+        showsAboutPage = false
         liveTvSourcesPage = nil
         #endif
     }
@@ -130,6 +167,10 @@ final class SettingsNavCoordinator {
     }
 
     #if os(tvOS)
+    /// tvOS: the landing's « À propos » page. Not a `SettingsCategory`: iOS
+    /// has its rows on the landing. Only drawn while no category is open.
+    var showsAboutPage = false
+
     /// tvOS: TV en direct → the sources page (`.list`), then its forms
     /// (`.add`, `.addGuide`) or the setup assistant (`.setup`), drawn in
     /// place. Closed by Menu or the « ‹ TV en direct » row one level at a

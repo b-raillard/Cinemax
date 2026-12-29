@@ -102,7 +102,7 @@ struct DiagnosticsExportRows: View {
         @ViewBuilder trailing: () -> Trailing
     ) -> some View {
         iOSSettingsRow {
-            HStack {
+            HStack(spacing: 0) {
                 iOSRowIcon(systemName: icon, color: .orange)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)

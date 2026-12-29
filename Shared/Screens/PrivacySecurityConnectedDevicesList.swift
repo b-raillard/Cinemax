@@ -81,10 +81,15 @@ struct ConnectedDevicesList: View {
             .frame(maxWidth: CinemaTVLayout.formMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
             #else
-            .padding(CinemaSpacing.spacing4)
+            .padding(CinemaSpacing.spacing3)
+            .settingsReadableWidth()
             #endif
         }
+        #if os(iOS)
+        .settingsPageBackground()
+        #else
         .background(CinemaColor.surface.ignoresSafeArea())
+        #endif
         .navigationTitle(loc.localized("privacy.activeSessions"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -139,7 +144,7 @@ struct ConnectedDevicesList: View {
         #else
         deviceRowContent(device, isRevoking: isRevoking)
             .padding(CinemaSpacing.spacing4)
-            .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+            .settingsGroup()
         #endif
     }
 
@@ -228,7 +233,7 @@ struct ConnectedDevicesList: View {
         .focusEffectDisabled()
         .focused($focusedItem, equals: .current)
         #else
-        .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+        .settingsGroup()
         #endif
     }
 

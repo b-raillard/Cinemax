@@ -103,50 +103,58 @@ struct SettingsCountBadge: View {
 @ViewBuilder
 func iOSSettingsRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
     content()
-        .padding(.horizontal, CinemaSpacing.spacing4)
-        .padding(.vertical, CinemaSpacing.spacing3)
+        .padding(.horizontal, CinemaSpacing.spacing3)
+        .padding(.vertical, CinemaSpacing.spacing2)
+        .frame(minHeight: 54)
         .contentShape(Rectangle())
 }
 
-/// Colored icon badge used as the leading element of a settings row.
+/// The leading symbol of a settings row: plain, in its colour, no badge.
 @MainActor
 func iOSRowIcon(systemName: String, color: Color) -> some View {
     SettingsRowIcon(systemName: systemName, color: color)
 }
 
-/// The badge itself, a view so it can read the text size: at the
-/// ACCESSIBILITY sizes it steps aside. Its 40 pt left the label too narrow for
-/// a single German syllable group — « Bewegung / seffekte », « Berechtigu /
-/// ngen », broken mid-word even with the control already moved underneath
-/// (recette 2026-10-08, M1-08 / M1-09). The label carries the meaning; the
-/// badge is decoration.
+/// A view so it can read the text size: at the ACCESSIBILITY sizes it steps
+/// aside. Its width left the label too narrow for a single German syllable
+/// group — « Bewegung / seffekte », broken mid-word even with the control
+/// already moved underneath (recette 2026-10-08, M1-08 / M1-09). The label
+/// carries the meaning; the symbol is decoration.
 private struct SettingsRowIcon: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let systemName: String
     let color: Color
 
+    nonisolated static let width: CGFloat = 28
+
     var body: some View {
         if !dynamicTypeSize.isAccessibilitySize {
-            ZStack {
-                RoundedRectangle(cornerRadius: CinemaRadius.small)
-                    .fill(color.opacity(0.12))
-                    .frame(width: 32, height: 32)
-
-                Image(systemName: systemName)
-                    .font(.system(size: CinemaScale.pt(14), weight: .semibold))
-                    .foregroundStyle(color)
-            }
-            .padding(.trailing, CinemaSpacing.spacing2)
+            Image(systemName: systemName)
+                .font(.system(size: CinemaScale.pt(18), weight: .medium))
+                .foregroundStyle(color)
+                .frame(width: Self.width)
+                .padding(.trailing, CinemaSpacing.spacing2)
         }
     }
 }
 
-/// Thin divider inset to align with row text (past the icon).
-var iOSSettingsDivider: some View {
-    Rectangle()
-        .fill(CinemaColor.surfaceContainerHighest.opacity(0.6))
-        .frame(height: 1)
-        .padding(.leading, CinemaSpacing.spacing4 + 32 + CinemaSpacing.spacing2)
+/// Thin divider, inset to align with the row's text (past the icon, which
+/// steps aside at the accessibility sizes).
+@MainActor
+var iOSSettingsDivider: some View { SettingsRowDivider() }
+
+struct SettingsRowDivider: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// `false` for rows that carry no icon.
+    var pastIcon = true
+
+    var body: some View {
+        Rectangle()
+            .fill(CinemaColor.outlineVariant.opacity(0.5))
+            .frame(height: 0.5)
+            .padding(.leading, CinemaSpacing.spacing3
+                + (dynamicTypeSize.isAccessibilitySize || !pastIcon ? 0 : SettingsRowIcon.width + CinemaSpacing.spacing2))
+    }
 }
 
 /// Uppercase section header label.
@@ -156,7 +164,10 @@ func iOSSettingsSectionHeader(_ title: String) -> some View {
         .font(CinemaFont.dynamicLabel(.small))
         .foregroundStyle(CinemaColor.onSurfaceVariant)
         .tracking(1.2)
-        .padding(.horizontal, CinemaSpacing.spacing2)
+        // One line that shrinks: « PERSONNALISATI / ON » at the largest text size.
+        .lineLimit(1)
+        .minimumScaleFactor(0.5)
+        .padding(.horizontal, CinemaSpacing.spacing3)
         // A header for VoiceOver's rotor, read in its natural case rather than
         // as the upper-cased display string.
         .accessibilityLabel(title)
@@ -216,7 +227,7 @@ func iOSToggleRow(
     } label: {
         iOSSettingsRow {
             SettingsRowAdaptiveLayout {
-                HStack {
+                HStack(spacing: 0) {
                     iOSRowIcon(systemName: icon, color: accent)
                     Text(label)
                         .font(CinemaFont.dynamicLabel(.large))
@@ -242,7 +253,7 @@ func iOSToggleRow(
 }
 
 /// Renders a list of `SettingsToggleRow` as iOS toggle rows separated by
-/// `iOSSettingsDivider`. Caller is responsible for wrapping in a `glassPanel`
+/// `iOSSettingsDivider`. Caller is responsible for wrapping in a `settingsGroup`
 /// and for appending any non-toggle rows (sleep timer, font size, etc.) —
 /// this keeps the helper compatible with mixed-row sections.
 @MainActor
@@ -303,7 +314,7 @@ extension SeerrSettingsChrome {
         #endif
     }
 
-    /// iOS: one glass panel, rows split by dividers. tvOS: separate focusable
+    /// iOS: one card, rows split by dividers. tvOS: separate focusable
     /// rows, each with its own opaque background (`tvSettingsFocusable`).
     @ViewBuilder
     func panel<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
@@ -311,7 +322,7 @@ extension SeerrSettingsChrome {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) { content() }
         #else
         VStack(spacing: 0) { content() }
-            .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+            .settingsGroup()
         #endif
     }
 

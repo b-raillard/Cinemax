@@ -1387,10 +1387,12 @@ struct LiveTvSourcesPageAccountTests {
     @Test func accountChangeClosesTheSourcesPage() {
         let nav = SettingsNavCoordinator()
         nav.selectedCategory = .liveTV
+        nav.showsAboutPage = true
         nav.liveTvSourcesPage = .add
         nav.closeAccountScopedPages()
         #expect(nav.liveTvSourcesPage == nil)
         #expect(nav.selectedCategory == nil)
+        #expect(!nav.showsAboutPage)
     }
 }
 #endif

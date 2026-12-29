@@ -185,13 +185,13 @@ struct LiveTvSettingsScreen: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+                    .settingsGroup()
                 }
             }
             .padding(.horizontal, CinemaSpacing.spacing3)
             .padding(.bottom, CinemaSpacing.spacing8)
         }
-        .background(CinemaColor.surface.ignoresSafeArea())
+        .settingsPageBackground()
         .navigationTitle(loc.localized("settings.liveTv"))
         .navigationBarTitleDisplayMode(.large)
         .navigationDestination(isPresented: $showsSources) {
@@ -221,24 +221,9 @@ struct LiveTvSettingsScreen: View {
         }
     }
 
-    /// `iOSSettingsRow` INSIDE the link's label (DesignSystem RULE), so the
-    /// whole row answers. The label wraps at the largest text sizes, where
-    /// the icon badge steps aside.
+    /// The row INSIDE the link's label (DesignSystem RULE), so all of it answers.
     private func row(icon: String, label: String) -> some View {
-        iOSSettingsRow {
-            HStack {
-                iOSRowIcon(systemName: icon, color: themeManager.accent)
-                Text(label)
-                    .font(CinemaFont.dynamicLabel(.large))
-                    .foregroundStyle(CinemaColor.onSurface)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: CinemaSpacing.spacing2)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: CinemaScale.pt(15), weight: .semibold))
-                    .foregroundStyle(CinemaColor.outlineVariant)
-                    .accessibilityHidden(true)
-            }
-        }
+        SettingsListRow(icon: icon, title: label) { EmptyView() }
     }
 }
 #endif
