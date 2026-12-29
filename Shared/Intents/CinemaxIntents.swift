@@ -45,6 +45,10 @@ enum CinemaxIntentError: Error, CaseIterable, CustomLocalizedStringResourceConve
     }
 }
 
+#if os(iOS)
+/// iOS only: on the Apple TV the search by Siri is free (owner, 2026-12-29), so
+/// the gate does not exist there and `SearchInAppIntent` cannot ask it.
+///
 /// Siri, Shortcuts and the Control Center « Reprendre » are ONE Pro feature
 /// (`ProFeatureID.shortcuts`, spec 2026-10-22). Asked FIRST in every
 /// `perform()` — before the session, so a free user hears « fonction Pro »,
@@ -64,6 +68,7 @@ enum IntentProGate {
         try admit(AppNavigation.sharedProAccess)
     }
 }
+#endif
 
 // MARK: - Shared routing
 
@@ -104,6 +109,7 @@ private enum IntentRouter {
 ///
 /// The system finds it by its type (`ShowInAppSearchResultsIntent`): no phrase,
 /// no entitlement, no `Info.plist` key — see « tvOS » in this folder's CLAUDE.md.
+/// Free for everybody, unlike the iOS intents.
 struct SearchInAppIntent: ShowInAppSearchResultsIntent {
     static let title: LocalizedStringResource = "intent.search.title"
     static let description = IntentDescription("intent.search.description")
@@ -114,7 +120,6 @@ struct SearchInAppIntent: ShowInAppSearchResultsIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        try IntentProGate.admit()
         // Signed out, nothing is armed: the query would run after a sign-in
         // nobody related to it.
         guard IntentSessionProvider.resolveContext(keychain: KeychainService()) != nil else {
