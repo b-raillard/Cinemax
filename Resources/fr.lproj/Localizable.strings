@@ -614,7 +614,6 @@
 
 // MARK: - Accessibility
 
-"accessibility.clearSearch" = "Effacer la recherche";
 "accessibility.voiceSearch" = "Recherche vocale";
 "accessibility.clearRecentSearches" = "Effacer les recherches récentes";
 "accessibility.searchAgainFor" = "Rechercher à nouveau %@";

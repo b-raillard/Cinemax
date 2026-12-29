@@ -529,6 +529,13 @@ final class AppState {
     /// runs the search; `pendingDeepLinkTabId` gets the user to that tab.
     var pendingIntentSearchQuery: String?
 
+    /// Asks again for the tab of a search raised while « Qui regarde ? » was up
+    /// at launch (tvOS): it waited for the profile, whose age cap applies.
+    func reraiseHeldIntentSearch() {
+        guard pendingIntentSearchQuery != nil else { return }
+        pendingDeepLinkTabId = MenuEntry.searchID
+    }
+
     /// Both carriers — the custom scheme the app's own extensions emit and the
     /// Universal Links form (`https://<host>/item/{id}`, delivered by iOS only
     /// after the host's AASA verified this app) — read through the one pure

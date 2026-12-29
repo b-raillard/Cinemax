@@ -1,4 +1,3 @@
-#if os(iOS)
 import AppIntents
 import Foundation
 import CinemaxKit
@@ -46,6 +45,10 @@ enum CinemaxIntentError: Error, CaseIterable, CustomLocalizedStringResourceConve
     }
 }
 
+#if os(iOS)
+/// iOS only: on the Apple TV the search by Siri is free (owner, 2026-12-29), so
+/// the gate does not exist there and `SearchInAppIntent` cannot ask it.
+///
 /// Siri, Shortcuts and the Control Center « Reprendre » are ONE Pro feature
 /// (`ProFeatureID.shortcuts`, spec 2026-10-22). Asked FIRST in every
 /// `perform()` — before the session, so a free user hears « fonction Pro »,
@@ -65,6 +68,7 @@ enum IntentProGate {
         try admit(AppNavigation.sharedProAccess)
     }
 }
+#endif
 
 // MARK: - Shared routing
 
@@ -96,6 +100,40 @@ private enum IntentRouter {
     }
 }
 
+// MARK: - Search from the remote's Siri button (tvOS)
+
+#if os(tvOS)
+/// The app's search as the Apple TV itself offers it: a short press on the
+/// remote's Siri button while the app is open brings up the system's search
+/// field, and what is said or typed there comes here.
+///
+/// The system finds it by its type (`ShowInAppSearchResultsIntent`): no phrase,
+/// no entitlement, no `Info.plist` key — see « tvOS » in this folder's CLAUDE.md.
+/// Free for everybody, unlike the iOS intents.
+struct SearchInAppIntent: ShowInAppSearchResultsIntent {
+    static let title: LocalizedStringResource = "intent.search.title"
+    static let description = IntentDescription("intent.search.description")
+    static let searchScopes: [StringSearchScope] = [.general, .movies, .tv]
+
+    @Parameter(title: "intent.param.query")
+    var criteria: StringSearchCriteria
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        // Signed out, nothing is armed: the query would run after a sign-in
+        // nobody related to it.
+        guard IntentSessionProvider.resolveContext(keychain: KeychainService()) != nil else {
+            throw CinemaxIntentError.notSignedIn
+        }
+        let cleaned = LibrarySearchRanker.sanitize(criteria.term)
+        guard !cleaned.isEmpty else { throw CinemaxIntentError.itemUnavailable }
+        IntentRouter.search(query: cleaned)
+        return .result()
+    }
+}
+#endif
+
+#if os(iOS)
 /// Resolves an entity to an item id on the **active** server.
 ///
 /// The cross-server guard, applied a second time at perform time: a shortcut

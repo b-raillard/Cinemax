@@ -123,6 +123,10 @@ final class TVBackCoordinator {
     /// every change of that flag. Locked by `subMenuStateIsObserved`.
     private var subMenus: [String: SubMenu] = [:]
 
+    /// The Search page is scrolled: the system's field moves up with it, under
+    /// the account avatar, which `MainTabView` then takes away.
+    var searchPageIsScrolled = false
+
     /// True when this tab has something to go back to — a pushed screen, or a
     /// sub-page state that registered its own action.
     func canGoBack(in tabID: String) -> Bool {
