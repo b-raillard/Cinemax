@@ -2138,3 +2138,6 @@
 "playlist.picker.empty" = "Aucun titre ne correspond";
 "playlist.picker.more" = "Utilise la recherche pour trouver d'autres titres.";
 "playlist.picker.a11y.number" = "Numéro %d";
+
+/* A card whose player is on its way, spoken by VoiceOver (Apple TV) */
+"card.openingPlayer" = "Ouverture du lecteur";

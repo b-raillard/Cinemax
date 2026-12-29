@@ -29,6 +29,7 @@ struct PosterCard: View {
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
                 .mediaCardStatusOverlay(status)
+                .cardOpeningVeil()
                 // RULE — a clipped `CinemaLazyImage` MUST be followed by
                 // `.contentShape(Rectangle())`. `CinemaLazyImage` scales to
                 // FILL, so any source whose aspect ratio differs from the box
