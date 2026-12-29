@@ -17,7 +17,7 @@ runs `init(from:)`, so only real bytes can prove the contract.
 |---|---|---|
 | `UserDto` | `GET /Users/Me` | `UserDto` |
 | `BaseItemDto-movie` | `GET /Items/{id}?userId=…` | `BaseItemDto` |
-| `Resume` | `GET /UserItems/Resume?userId=…&limit=10&enableUserData=true&enableImageTypes=Primary,Backdrop,Thumb` | `BaseItemDtoQueryResult` |
+| `Resume` | `GET /UserItems/Resume?userId=…&limit=10&enableUserData=true&enableImageTypes=Primary,Backdrop,Thumb` (the app also asks for `Logo` since 2026-12-29) | `BaseItemDtoQueryResult` |
 | `NextUp` | `GET /Shows/NextUp?userId=…&limit=20&enableUserData=true` | `BaseItemDtoQueryResult` |
 
 The folder rides `project.yml` as a **folder reference** in the test target's
