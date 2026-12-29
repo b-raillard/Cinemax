@@ -230,6 +230,8 @@ private struct HomeHeroStage: ViewModifier {
         let url: URL?
         let logoURL: URL?
         let isLight: Bool
+        let heroHeight: CGFloat
+        let topInset: CGFloat
     }
 
     func body(content: Content) -> some View {
@@ -250,7 +252,8 @@ private struct HomeHeroStage: ViewModifier {
                     .contentReveal(step: 0)
                 }
             }
-            .task(id: MeasureKey(url: url, logoURL: logoURL, isLight: isLight)) {
+            .task(id: MeasureKey(url: url, logoURL: logoURL, isLight: isLight,
+                                 heroHeight: heroHeight, topInset: topInset)) {
                 guard isLight, url != nil || logoURL != nil else {
                     measured = .standard
                     return
