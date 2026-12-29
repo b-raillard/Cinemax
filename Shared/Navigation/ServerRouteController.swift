@@ -9,6 +9,8 @@ private let logger = Logger(subsystem: "com.cinemax", category: "Servers")
 /// carries besides the class (never an address).
 enum ServerRouteReason: String, Sendable {
     case launch, foreground, pathChange, serverChange, addressChanged
+    /// A page in error tries its server again (`ServerReconnector`).
+    case retry
 }
 
 /// What a route change pushes beyond the API client: images, the libVLC
@@ -42,8 +44,9 @@ struct RouteTransports {
 /// loads can wait for it through `awaitPendingProbe`),
 /// on return to the foreground, on every network path change (identity first,
 /// then the probe) and after every client rebuild (`AppState.onClientRepointed`,
-/// which covers server AND account switches) and once each sign-in hold is
-/// released. A no-op unless a session is established and no sign-in holds the
+/// which covers server AND account switches), once each sign-in hold is
+/// released, and before each try of a page whose server is away
+/// (`ServerReconnector`). A no-op unless a session is established and no sign-in holds the
 /// shared client: `setDialURL` cancels an in-flight sign-in.
 @MainActor @Observable
 final class ServerRouteController {

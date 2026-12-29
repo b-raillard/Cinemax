@@ -184,10 +184,15 @@ final class MediaLibraryViewModel {
     // Shared state
     var totalCount = 0
     var isLoading = true
-    /// False until a load has put a whole first screen up (or failed). The
-    /// screen shows its skeleton only before that — see `performLoad`.
+    /// False until a load has put a whole first screen up. The screen shows its
+    /// skeleton only before that — see `performLoad` — so also while it
+    /// comes back from an error page: without it, that load showed a black
+    /// page, then the genre list sliding under the hero.
     private(set) var hasPresentedContent = false
     var errorMessage: String?
+    /// The error behind `errorMessage`: the error page tries again by itself
+    /// when the server was not there (`ServerErrorView`).
+    private(set) var loadFailure: (any Error)?
     /// The page opened on a filter — a genre of the iPad sidebar, a search
     /// tile — so its hero, genre rows and collections were not asked for: the
     /// grid shows none of them. `loadOverviewIfNeeded` fetches them when the
@@ -404,6 +409,7 @@ final class MediaLibraryViewModel {
         guard let userId = appState.currentUserId else { return false }
         isLoading = true
         errorMessage = nil
+        loadFailure = nil
 
         let typeFilter: [BaseItemKind]? = itemType.map { [$0] }
 
@@ -531,8 +537,8 @@ final class MediaLibraryViewModel {
         }
         logger.error("Library load failed: \(error.localizedDescription, privacy: .public)")
         errorMessage = loc.userFacingMessage(for: error)
+        loadFailure = error
         isLoading = false
-        hasPresentedContent = true
         return false
     }
 

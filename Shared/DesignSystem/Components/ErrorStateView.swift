@@ -9,6 +9,8 @@ struct ErrorStateView: View {
     /// `.offline` where the message is explicitly "can't reach the server".
     /// `nil` keeps the triangle.
     var illustration: CinemaIllustration? = nil
+    /// A second, quieter sentence — what the app is doing about it.
+    var note: String?
     let onRetry: () -> Void
 
     var body: some View {
@@ -27,6 +29,13 @@ struct ErrorStateView: View {
                 .foregroundStyle(CinemaColor.onSurfaceVariant)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, CinemaSpacing.spacing6)
+            if let note {
+                Text(note)
+                    .font(CinemaFont.dynamicSystem(15, weight: .regular, relativeTo: .subheadline))
+                    .foregroundStyle(CinemaColor.onSurfaceVariant)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, CinemaSpacing.spacing6)
+            }
             CinemaButton(title: retryTitle, style: .ghost) {
                 onRetry()
             }

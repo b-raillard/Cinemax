@@ -2264,3 +2264,7 @@
 "detail.synopsis.show" = "Afficher";
 "settings.detailPage.hideSpoilers" = "Masquer les spoilers";
 "settings.help.detailHideSpoilers" = "Tant qu'un épisode n'est pas vu, sa photo et son résumé restent cachés.";
+
+/* Reconnexion automatique */
+"error.serverStopped" = "Le serveur est arrêté ou en cours de démarrage.";
+"error.keepsTrying" = "JellyGlass continue d'essayer. La page reviendra toute seule.";

@@ -2262,3 +2262,7 @@
 "detail.synopsis.show" = "Show";
 "settings.detailPage.hideSpoilers" = "Hide spoilers";
 "settings.help.detailHideSpoilers" = "Until an episode is watched, its photo and synopsis stay hidden.";
+
+/* Automatic reconnection */
+"error.serverStopped" = "The server is stopped or still starting.";
+"error.keepsTrying" = "JellyGlass keeps trying. The page will come back by itself.";

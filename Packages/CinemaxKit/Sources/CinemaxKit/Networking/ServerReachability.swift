@@ -29,13 +29,26 @@ public enum ServerReachability {
     public static let probeTimeout: TimeInterval = 4
 
     public static func ping(url: URL, session: URLSession? = nil) async -> PingResult {
-        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return .offline }
+        guard let answer = await publicInfo(url: url, session: session) else { return .offline }
+        return .online(name: answer.info?.serverName, version: answer.info?.version, serverID: answer.info?.serverID)
+    }
+
+    /// Whether the server can serve a page again — stricter than `ping`, which
+    /// only drives a status dot. See `PublicSystemInfoLite.canServe`.
+    public static func isReady(url: URL, session: URLSession? = nil) async -> Bool {
+        await publicInfo(url: url, session: session)?.info?.canServe ?? false
+    }
+
+    /// The probe's one request. `nil`: no 2xx answer. `info` is `nil` when the
+    /// body is not a Jellyfin one.
+    private static func publicInfo(url: URL, session: URLSession?) async -> PublicInfoAnswer? {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         // Preserve a reverse-proxy base path — assigning `path` directly would
         // drop `/jellyfin` and 404 every sub-path-hosted server.
         components.setEndpointPath("/System/Info/Public", preservingBasePathOf: url)
         components.query = nil
         components.fragment = nil
-        guard let endpoint = components.url else { return .offline }
+        guard let endpoint = components.url else { return nil }
 
         var request = URLRequest(url: endpoint)
         request.httpMethod = "GET"
@@ -50,25 +63,40 @@ public enum ServerReachability {
         do {
             let (data, response) = try await (session ?? probeSession).data(for: request)
             guard let http = response as? HTTPURLResponse,
-                  (200..<300).contains(http.statusCode) else { return .offline }
-            let info = try? JSONDecoder().decode(PublicSystemInfoLite.self, from: data)
-            return .online(name: info?.serverName, version: info?.version, serverID: info?.serverID)
+                  (200..<300).contains(http.statusCode) else { return nil }
+            return PublicInfoAnswer(info: try? JSONDecoder().decode(PublicSystemInfoLite.self, from: data))
         } catch {
-            return .offline
+            return nil
         }
+    }
+
+    private struct PublicInfoAnswer {
+        let info: PublicSystemInfoLite?
     }
 
     /// Minimal shape of `/System/Info/Public` — decoded opportunistically, so a
     /// server that omits either field still reports `.online`.
-    private struct PublicSystemInfoLite: Decodable {
+    struct PublicSystemInfoLite: Decodable {
         let serverName: String?
         let version: String?
         let serverID: String?
+        let isSetUp: Bool?
 
         private enum CodingKeys: String, CodingKey {
             case serverName = "ServerName"
             case version = "Version"
             case serverID = "Id"
+            case isSetUp = "StartupWizardCompleted"
+        }
+
+        /// An `Id`, so that a proxy's own « back soon » page answering 200 is
+        /// not taken for the server; and not the small server Jellyfin 10.11+
+        /// runs while it starts, which answers this one route with the real
+        /// `Id` but `StartupWizardCompleted: false`, and 503 everywhere else
+        /// (`SetupServer.cs`). A server someone is signed in to has long been
+        /// set up.
+        var canServe: Bool {
+            serverID?.isEmpty == false && isSetUp != false
         }
     }
 

@@ -2262,3 +2262,7 @@
 "detail.synopsis.show" = "Anzeigen";
 "settings.detailPage.hideSpoilers" = "Spoiler ausblenden";
 "settings.help.detailHideSpoilers" = "Solange eine Folge nicht gesehen ist, bleiben Bild und Inhaltsangabe verborgen.";
+
+/* Automatische Wiederverbindung */
+"error.serverStopped" = "Der Server ist aus oder startet gerade.";
+"error.keepsTrying" = "JellyGlass versucht es weiter. Die Seite kommt von selbst zurück.";

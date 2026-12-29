@@ -112,6 +112,26 @@ struct ServerRouteControllerTests {
         #expect(refreshes.count == 1)
     }
 
+    /// A page in error tries again (`ServerReconnector`): the LAN address that
+    /// was silent at launch is taken once it answers, and left when it goes.
+    @Test func retryChoosesTheAddressAgain() async {
+        let api = MockAPIClient()
+        let app = makeApp(api: api, entries: [entry()])
+        let stub = ProbeStub(.failed(localNetworkDenied: false))
+        let controller = makeController(stub, app: app)
+        await controller.evaluate(.launch)
+        #expect(controller.activeDialURL == identity)
+
+        stub.set(outcome: .answered(serverID: "S", connectedAddressIsLocal: true))
+        await controller.evaluate(.retry)
+        #expect(controller.activeDialURL == lan)
+        #expect(api.dialURLs.last == lan)
+
+        stub.set(outcome: .failed(localNetworkDenied: false))
+        await controller.evaluate(.retry)
+        #expect(controller.activeDialURL == identity)
+    }
+
     /// R17 — signed out, nothing reads a stale « Local »: the route, the dial,
     /// the memo and the images go back to the identity at logout.
     @Test func logoutResetsRoute() async {

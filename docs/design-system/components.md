@@ -229,11 +229,11 @@ These four cover every "not the happy path" surface. Use them — don't build ad
 - **File**: `Shared/DesignSystem/Components/ErrorStateView.swift`
 - **Signature**:
   ```swift
-  ErrorStateView(message: String, retryTitle: String, illustration: CinemaIllustration? = nil, onRetry: @escaping () -> Void)
+  ErrorStateView(message: String, retryTitle: String, illustration: CinemaIllustration? = nil, note: String? = nil, onRetry: @escaping () -> Void)
   ```
 - **Purpose**: A request failed and the user should retry.
-- **Anatomy**: 48 pt `exclamationmark.triangle` in `CinemaColor.error` (or a `CinemaIllustration`) → message text → 160 pt ghost retry button.
-- **Notes**: For per-row inline errors (e.g. one failed genre row on Home), render an inline retry capsule — not this full-area view. Pass `illustration: .offline` only when the message itself says the server can't be reached.
+- **Anatomy**: 48 pt `exclamationmark.triangle` in `CinemaColor.error` (or a `CinemaIllustration`) → message text → optional `note`, smaller → 160 pt ghost retry button.
+- **Notes**: For per-row inline errors (e.g. one failed genre row on Home), render an inline retry capsule — not this full-area view. Pass `illustration: .offline` only when the message itself says the server can't be reached. A page fed by the server uses `ServerErrorView` (`Shared/Navigation/ServerReconnect.swift`), which wraps this one and comes back by itself.
 
 ### `CinemaIllustration`
 
