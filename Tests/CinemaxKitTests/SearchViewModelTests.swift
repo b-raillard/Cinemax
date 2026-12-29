@@ -157,6 +157,65 @@ struct SearchViewModelTests {
         #expect(!vm.isSearching)
     }
 
+    /// The screen keeps the results while the next search runs under them, and
+    /// says « no title for … » about the query they answer.
+    @Test("a new search keeps the previous results and their query until its answer")
+    func previousResultsStayDuringTheNextSearch() async {
+        let api = MockAPIClient()
+        api.stubbedSearchResults = [makeItem(id: "1", name: "Dune")]
+        let vm = SearchViewModel(defaults: .isolatedForTesting())
+        let appState = AppState.forTesting(api: api)
+        vm.searchText = "dune"
+        vm.search(using: appState)
+        await vm.searchTask?.value
+        #expect(vm.searchedQuery == "dune")
+
+        let entered = TestLatch()
+        let release = TestLatch()
+        api.searchItemsHandler = { _ in
+            entered.open()
+            await release.wait()
+            return []
+        }
+        vm.searchText = "zxcv"
+        vm.search(using: appState)
+        await entered.wait()
+        #expect(vm.isSearching)
+        #expect(vm.results.map(\.id) == ["1"])
+        #expect(vm.searchedQuery == "dune")
+
+        release.open()
+        await vm.searchTask?.value
+        #expect(vm.results.isEmpty)
+        #expect(vm.searchedQuery == "zxcv")
+        #expect(!vm.isSearching)
+    }
+
+    @Test("emptying the field during a search switches the spinner off at once")
+    func emptiedFieldStopsTheSpinner() async {
+        let api = MockAPIClient()
+        let entered = TestLatch()
+        let release = TestLatch()
+        api.searchItemsHandler = { _ in
+            entered.open()
+            await release.wait()
+            return []
+        }
+        let vm = SearchViewModel(defaults: .isolatedForTesting())
+        let appState = AppState.forTesting(api: api)
+        vm.searchText = "dune"
+        vm.search(using: appState)
+        let running = vm.searchTask
+        await entered.wait()
+        vm.searchText = ""
+        vm.search(using: appState)
+        #expect(!vm.isSearching)
+        release.open()
+        await running?.value
+        #expect(!vm.hasSearched)
+        #expect(vm.searchedQuery.isEmpty)
+    }
+
     @Test("API failure leaves isSearching false and results empty")
     func apiFailureClearsState() async {
         let api = MockAPIClient()

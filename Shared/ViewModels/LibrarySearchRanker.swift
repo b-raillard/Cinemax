@@ -193,7 +193,23 @@ enum LibrarySearchRanker {
             )
             return best > 0 ? (item, best) : nil
         }
-        return (scored.sorted { $0.score > $1.score }.map(\.item), failed)
+        return (scored.sorted(by: Self.ranksBefore).map(\.item), failed)
+    }
+
+    /// Best score first, and a TOTAL order after it: name, year, id. The
+    /// candidates come out of a dictionary, whose order changes from one run
+    /// to the next, so titles of one score (« Série 1 » … « Série 9 » for
+    /// « serie ») used to swap places each time the same search ran.
+    static func ranksBefore(_ lhs: (item: BaseItemDto, score: Double), _ rhs: (item: BaseItemDto, score: Double)) -> Bool {
+        if lhs.score != rhs.score { return lhs.score > rhs.score }
+        // No locale: the same list whatever the device's language. `.numeric`
+        // puts « Série 2 » before « Série 10 ».
+        let byName = (lhs.item.name ?? "").compare(
+            rhs.item.name ?? "", options: [.caseInsensitive, .diacriticInsensitive, .numeric])
+        if byName != .orderedSame { return byName == .orderedAscending }
+        let years = (lhs.item.productionYear ?? 0, rhs.item.productionYear ?? 0)
+        if years.0 != years.1 { return years.0 < years.1 }
+        return (lhs.item.id ?? "") < (rhs.item.id ?? "")
     }
 
     /// Persons matching the query, ordered for display in the search screen's
@@ -226,7 +242,7 @@ enum LibrarySearchRanker {
             return value > 0 ? (person, value) : nil
         }
         return scored
-            .sorted { $0.score > $1.score }
+            .sorted(by: Self.ranksBefore)
             .prefix(personRowLimit)
             .map(\.item)
     }

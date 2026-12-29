@@ -2156,3 +2156,9 @@
 // iPad: the « Tout afficher » grid of Films and Séries
 "library.genres.all" = "All";
 "library.overview" = "Overview";
+/* Search — genre tiles, no result */
+"search.genres.title" = "Browse by genre";
+"search.otherTitles" = "Other titles";
+"search.noTitle" = "No title for “%@”";
+"search.noTitle.hintGenres" = "Check the spelling, or pick a genre.";
+"search.noTitle.hint" = "Check the spelling.";

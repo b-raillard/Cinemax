@@ -200,11 +200,15 @@ public protocol AuthAPI: Sendable {
 /// `.cardWithMatchFields` is `.card` plus `Tags`, `Genres` and `OriginalTitle`:
 /// what a season row's filter reads on the device (« Films de Noël »,
 /// `SeasonRowFilter`), asked only by that row's one keyword query.
+/// `.genreArtwork` is `Genres` and the backdrop tag, WITHOUT the userData nor
+/// the other images: the one batch the search screen's genre tiles are built
+/// from (`SearchGenreWall`). Never for something drawn as a card.
 public enum ItemFieldSet: Sendable, Equatable {
     case detail
     case card
     case cardWithProviderIds
     case cardWithMatchFields
+    case genreArtwork
 }
 
 /// What one `searchItems` pass asks for beyond the items themselves.
