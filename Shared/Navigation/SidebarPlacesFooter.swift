@@ -11,10 +11,13 @@ struct SidebarPlacesFooter: View {
     let genres: [SidebarPlace]
     /// The place on screen, if one is.
     let open: SidebarPlace?
+    /// Handed in, never read with `@Environment(Type.self)`: UIKit lays the
+    /// footer out once without the app's environment when a narrow window goes
+    /// wide, and a missing object is a crash.
+    let accent: Color
+    let loc: LocalizationManager
     let onOpen: (SidebarPlace) -> Void
 
-    @Environment(ThemeManager.self) private var themeManager
-    @Environment(LocalizationManager.self) private var loc
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var anchor = SidebarAnchor()
 
@@ -54,7 +57,7 @@ struct SidebarPlacesFooter: View {
         } label: {
             HStack(spacing: isLarge ? 6 : 12) {
                 Image(systemName: place.icon)
-                    .foregroundStyle(themeManager.accent)
+                    .foregroundStyle(accent)
                     // A floor: the symbol grows with the text.
                     .frame(minWidth: 30)
                     .accessibilityHidden(true)
@@ -67,7 +70,7 @@ struct SidebarPlacesFooter: View {
             .padding(.trailing, isLarge ? 0 : 12)
             .padding(.vertical, 8)
             .frame(minHeight: 44)
-            .background(isOpen ? themeManager.accent.opacity(0.2) : .clear, in: .capsule)
+            .background(isOpen ? accent.opacity(0.2) : .clear, in: .capsule)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)

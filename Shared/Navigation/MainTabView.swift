@@ -767,7 +767,9 @@ struct MainTabView: View {
             library: SidebarPolicy.libraryPlaces(
                 tabs: tabs.map(\.destination), collectionTypes: isKnown ? sidebar.collectionTypes : nil),
             genres: isKnown ? SidebarPolicy.genrePlaces(sidebar.genres) : [],
-            open: openPlace(in: tabs)
+            open: openPlace(in: tabs),
+            accent: themeManager.accent,
+            loc: loc
         ) { open($0, in: tabs) }
     }
 
