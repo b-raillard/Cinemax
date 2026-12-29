@@ -17,6 +17,8 @@ struct LibraryGenreRow: View {
     /// `navigationDestination(item:)` either. See `AdminItemMenu` for
     /// the contract.
     var onAdminAction: ((BaseItemDto, AdminItemMenu.Destination) -> Void)? = nil
+    /// The iPad's library page has its own (`TabletLayout`).
+    var cardWidth: CGFloat?
     #endif
 
     #if !os(tvOS)
@@ -45,7 +47,7 @@ struct LibraryGenreRow: View {
         #if os(tvOS)
         CinemaTVLayout.posterCardWidth
         #else
-        AdaptiveLayout.posterCardWidth(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
+        cardWidth ?? AdaptiveLayout.posterCardWidth(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
         #endif
     }
 }

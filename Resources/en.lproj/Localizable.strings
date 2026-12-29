@@ -2148,3 +2148,7 @@
 "player.episodes.loading" = "Loading episodes…";
 "player.episodes.empty" = "No episodes to play in this season";
 "player.episodes.failed" = "The episodes could not be loaded";
+
+// iPad: the « Tout afficher » grid of Films and Séries
+"library.genres.all" = "All";
+"library.overview" = "Overview";

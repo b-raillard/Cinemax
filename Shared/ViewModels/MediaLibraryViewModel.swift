@@ -45,6 +45,20 @@ enum LibrarySortOption {
     }
 }
 
+/// Which of its two pages a library shows: the hero and its genre rows, or the
+/// grid of every title.
+enum LibraryPageMode {
+    /// - `isNarrowed`: a filter (iOS: or a sort) the hero page cannot show.
+    /// - `chosen`: what was asked on the page itself, on iPad
+    ///   (`MediaLibraryViewModel.showsEveryTitle`). It outweighs the setting,
+    ///   and only where the page has the buttons that undo it (`hasSwitch`).
+    nonisolated static func showsGrid(setting: String, isNarrowed: Bool, chosen: Bool?, hasSwitch: Bool) -> Bool {
+        if isNarrowed { return true }
+        if hasSwitch, let chosen { return chosen }
+        return LibraryBrowseLayout(rawValue: setting) == .grid
+    }
+}
+
 // MARK: - Deferred refresh
 
 /// The two refresh tiers a library page answers (Settings RULE « two-tier
@@ -144,6 +158,23 @@ final class MediaLibraryViewModel {
 
     // Sort & filter
     var sortFilter = LibrarySortFilterState()
+
+    /// iPad: the grid (`true`) or the hero page (`false`) asked for on the page
+    /// itself, until the app closes; `nil` follows the setting. The genre is
+    /// not in it — `sortFilter` alone says that.
+    private(set) var showsEveryTitle: Bool?
+
+    /// The grid, on one genre or (`nil`) on all of them. The other filters stay.
+    func showEveryTitle(genre: String?) {
+        showsEveryTitle = true
+        sortFilter.selectedGenres = genre.map { [$0] } ?? []
+    }
+
+    /// The hero page: nothing on it can show a filter or a sort, so both go.
+    func showOverview() {
+        showsEveryTitle = false
+        sortFilter = LibrarySortFilterState()
+    }
 
     /// A refresh noted while the page was hidden — `MediaLibraryScreen` runs it
     /// on its next `.onAppear`. Not observed: nothing draws it.
@@ -256,7 +287,7 @@ final class MediaLibraryViewModel {
             // Unchanged for a *failed* load (the error screen owns the state
             // either way), but skipped for a superseded one: a newer reload has
             // already drained us and is about to fetch this itself.
-            if !Task.isCancelled, self.sortFilter.isFiltered {
+            if !Task.isCancelled, self.sortFilter.isFiltered || self.showsEveryTitle == true {
                 await self.applyFilter(using: appState)
             }
             // Safe to clear unconditionally: a successor only registers after

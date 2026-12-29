@@ -1,0 +1,107 @@
+import SwiftUI
+
+/// The iPad's own layout of Home and the library pages, decided from the space
+/// the page REALLY has (window, sidebar), never from the device or its
+/// orientation: a full-bleed hero under the bars, sized so that the first row
+/// under it shows whole, and a genre column beside the grid when it fits.
+///
+/// Measured at the screen's root (`tabletLayout(_:)`): inside a scroll view the
+/// hero reports no top inset.
+struct TabletLayout: Equatable, Sendable {
+    /// The page's column — a sidebar already taken off.
+    let width: CGFloat
+    /// The window's, bars included.
+    let height: CGFloat
+    /// What the status bar, the tab bar and the hub's title line take.
+    let topInset: CGFloat
+
+    /// `nil` = the layout of every other size: an iPhone, a narrow window, and
+    /// the largest iPhones on their side, which report a REGULAR width on some
+    /// 440 pt of height.
+    nonisolated static func resolve(isRegular: Bool, width: CGFloat, height: CGFloat, topInset: CGFloat) -> Self? {
+        guard isRegular, width >= minimumWidth, height >= minimumHeight else { return nil }
+        return Self(width: width, height: height, topInset: topInset)
+    }
+
+    nonisolated static let minimumWidth: CGFloat = 460
+    nonisolated static let minimumHeight: CGFloat = 520
+    /// A page this wide carries its genres in a column on the left.
+    nonisolated static let sideColumnMinimumWidth: CGFloat = 1000
+    nonisolated static let sideColumnWidth: CGFloat = 236
+    /// Under this, « Tout afficher » is its icon alone: the hero's own two
+    /// buttons keep their words.
+    nonisolated static let labelledShowAllMinimumWidth: CGFloat = 660
+
+    var hasSideColumn: Bool { width >= Self.sideColumnMinimumWidth }
+    var labelsShowAll: Bool { width >= Self.labelledShowAllMinimumWidth }
+    private var isLandscape: Bool { width > height }
+
+    // MARK: Cards
+
+    var wideCardWidth: CGFloat { isLandscape || width < 700 ? 300 : 320 }
+    nonisolated static let posterCardWidth: CGFloat = 160
+    /// Six posters beside the genre column on an 11-inch iPad, five without it.
+    nonisolated static let gridPosterMinimumWidth: CGFloat = 130
+
+    // MARK: Heroes
+
+    /// Between the hero and the first row. In light mode the hero ends on a
+    /// sharp edge, which needs air; in dark mode it melts into the page.
+    nonisolated static func heroGap(isLight: Bool) -> CGFloat { isLight ? 24 : 8 }
+
+    /// Home: the first row (title, picture, name, time left) shows whole
+    /// without scrolling. `textScale`: the interface scale.
+    func homeHeroHeight(textScale: CGFloat) -> CGFloat {
+        let row = Self.rowHeader(textScale) + wideCardWidth * 9 / 16 + 64 * textScale
+        let free = height - Self.heroGap(isLight: true) - row - 12
+        return heroHeight(free: free, widthShare: 0.84, floor: 300)
+    }
+
+    /// Films and Séries: shorter, so that the first genre shows whole and the
+    /// next one's title appears.
+    func libraryHeroHeight(textScale: CGFloat) -> CGFloat {
+        let row = Self.rowHeader(textScale) + Self.posterCardWidth * 3 / 2 + 80 * textScale
+        let free = height - Self.heroGap(isLight: true) - row - 32 - Self.rowHeader(textScale)
+        return min(480, heroHeight(free: free, widthShare: 0.84, floor: 268))
+    }
+
+    /// `floor`: what the logo, the line under it and the buttons need below the
+    /// bars. A short window keeps it, up to most of its height.
+    private func heroHeight(free: CGFloat, widthShare: CGFloat, floor: CGFloat) -> CGFloat {
+        min(max(min(free, width * widthShare), topInset + floor), height * 0.72).rounded()
+    }
+
+    private nonisolated static func rowHeader(_ textScale: CGFloat) -> CGFloat {
+        38 * textScale + CinemaSpacing.spacing3
+    }
+}
+
+#if os(iOS)
+/// Measures the page it is a layer of. A layer of the root stack, not a
+/// modifier: `HomeScreen.body` cannot take one more (type-checker).
+struct TabletLayoutReader: View {
+    @Binding var layout: TabletLayout?
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        let isRegular = sizeClass == .regular
+        Color.clear
+            .onGeometryChange(for: TabletLayout?.self) { [isRegular] proxy in
+                let insets = proxy.safeAreaInsets
+                return TabletLayout.resolve(
+                    isRegular: isRegular, width: proxy.size.width,
+                    height: proxy.size.height + insets.top + insets.bottom, topInset: insets.top
+                )
+            } action: { layout = $0 }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+#endif
+
+extension EnvironmentValues {
+    /// Library poster cards write the year right under the title, over one
+    /// reserved block, instead of under two reserved title lines. The iPad's
+    /// library pages only.
+    @Entry var tightPosterCaption = false
+}

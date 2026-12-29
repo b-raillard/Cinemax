@@ -2148,3 +2148,7 @@
 "player.episodes.loading" = "Folgen werden geladen …";
 "player.episodes.empty" = "Keine abspielbaren Folgen in dieser Staffel";
 "player.episodes.failed" = "Die Folgen konnten nicht geladen werden";
+
+// iPad: the « Tout afficher » grid of Films and Séries
+"library.genres.all" = "Alle";
+"library.overview" = "Übersicht";

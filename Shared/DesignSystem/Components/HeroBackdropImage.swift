@@ -59,8 +59,14 @@ extension View {
     ///
     /// `clearInLightMode`: Home's and the library's heroes draw NO gradient
     /// in light mode on iOS — see `HeroBackdropShade`.
-    func heroBackdropBleed(topExtension: CGFloat = 0, parallax: Bool = false, clearInLightMode: Bool = false) -> some View {
-        modifier(HeroBackdropBleed(topExtension: topExtension, parallax: parallax, clearInLightMode: clearInLightMode))
+    ///
+    /// `shaded: false` (iOS): no gradient in either theme, the caller draws its
+    /// own — the iPad's hero (`TabletHero`), which also runs its shade through here.
+    func heroBackdropBleed(
+        topExtension: CGFloat = 0, parallax: Bool = false, clearInLightMode: Bool = false, shaded: Bool = true
+    ) -> some View {
+        modifier(HeroBackdropBleed(
+            topExtension: topExtension, parallax: parallax, clearInLightMode: clearInLightMode, shaded: shaded))
     }
 
     /// The glass behind a hero's « Plus d'infos » (Home and the library), with
@@ -127,6 +133,7 @@ private struct HeroBackdropBleed: ViewModifier {
     let topExtension: CGFloat
     var parallax: Bool = false
     var clearInLightMode: Bool = false
+    var shaded = true
     @Environment(\.colorScheme) private var colorScheme
     #if os(iOS)
     @State private var reportedInsets = EdgeInsets()
@@ -156,7 +163,7 @@ private struct HeroBackdropBleed: ViewModifier {
                         }
                     }
                     .overlay {
-                        if shade == .gradient {
+                        if shaded, shade == .gradient {
                             CinemaGradient.heroOverlay.allowsHitTesting(false)
                         }
                     }

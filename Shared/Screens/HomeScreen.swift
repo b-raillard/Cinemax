@@ -25,11 +25,14 @@ struct HomeScreen: View {
     /// When the skeleton last gave way to content — drives `.contentReveal`.
     @State private var revealClock = ContentRevealClock()
     #if os(iOS)
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     /// Index of the hero currently shown in the rotating carousel (iOS only —
     /// tvOS keeps a single static hero; the focus engine + `.focusSection` rules
     /// make auto-advancing focusable chrome hazardous there).
     @State private var heroIndex = 0
+    /// The iPad's layout, `nil` at every other size — see `TabletLayout`.
+    @State private var tablet: TabletLayout?
     #endif
     #if os(tvOS)
     /// The hero's main button (« Lecture » / « Reprendre ici »). Down from the
@@ -126,6 +129,9 @@ struct HomeScreen: View {
         let skeleton = revealClock.noting(skeletonVisible: showsSkeleton, motionEnabled: motionEffects)
         ZStack {
             SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
+            #if os(iOS)
+            TabletLayoutReader(layout: $tablet)
+            #endif
 
             if skeleton {
                 loadingSkeleton
@@ -545,7 +551,8 @@ struct HomeScreen: View {
             posterCardWidth: posterCardWidth,
             wideCardWidth: wideCardWidth,
             horizontalPadding: skeletonPadding,
-            fullScreenHero: fillsScreenWithHero
+            fullScreenHero: fillsScreenWithHero,
+            underBars: heroUnderBars
         )
     }
 
@@ -648,7 +655,7 @@ struct HomeScreen: View {
                     if !heroCandidateList.isEmpty {
                         heroCarousel(heroCandidateList)
                             .id(scrollTopID)
-                            .padding(.bottom, CinemaSpacing.spacing6)
+                            .padding(.bottom, heroGap)
                             .contentReveal(step: 0)
                     } else {
                         Color.clear.frame(height: 0).id(scrollTopID)
@@ -1015,12 +1022,14 @@ struct HomeScreen: View {
         HStack(spacing: CinemaSpacing.spacing1) {
             ForEach(0..<count, id: \.self) { i in
                 Circle()
-                    .fill(i == active ? themeManager.accent : CinemaColor.onSurfaceVariant.opacity(0.4))
+                    .fill(i == active ? themeManager.accent(onDarkImage: tablet != nil) : CinemaColor.onSurfaceVariant.opacity(0.4))
                     .frame(width: 7, height: 7)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.bottom, heroPadding)
+        // The iPad's stand low on the shaded picture, in its light tone.
+        .environment(\.colorScheme, tablet == nil ? colorScheme : .dark)
+        .padding(.bottom, tablet == nil ? heroPadding : 16)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(loc.localized("home.hero.a11y"))
@@ -1084,7 +1093,14 @@ struct HomeScreen: View {
         #if os(tvOS)
         tvHeroContent(item)
         #else
-        heroSectionContent(item).layoutBoundDynamicType()
+        Group {
+            if let tablet {
+                tabletHero(item, layout: tablet)
+            } else {
+                heroSectionContent(item)
+            }
+        }
+        .layoutBoundDynamicType()
         #endif
     }
 
@@ -1160,6 +1176,42 @@ struct HomeScreen: View {
     }
     #endif
 
+    #if os(iOS)
+    /// The iPad's hero, from the top edge of the screen — see `TabletHero`.
+    private func tabletHero(_ item: BaseItemDto, layout: TabletLayout) -> some View {
+        let elsewhere = elsewhereEntry(for: item)
+        return TabletHero(
+            title: item.heroTitle, logoURL: heroLogoURL(item), backdropURL: heroBackdropURL(item),
+            overview: item.overview, height: heroHeight, layout: layout
+        ) {
+            if let elsewhere {
+                elsewherePill(elsewhere, onHero: true)
+            }
+        } meta: {
+            HStack(spacing: 8) {
+                if let rating = item.officialRating {
+                    RatingBadge(rating: rating)
+                }
+                metadataText(for: item)
+            }
+        } stateLine: {
+            if let elsewhere {
+                Text(elsewhereStateLine(elsewhere))
+                    .font(.system(size: heroButtonFontSize, weight: .semibold))
+                    .foregroundStyle(themeManager.accent(onDarkImage: true))
+                    .lineLimit(1)
+                    .padding(.top, CinemaSpacing.spacing2)
+            }
+        } buttons: {
+            heroButtons(item, elsewhere: elsewhere)
+        }
+    }
+    #endif
+
+    private func heroLogoURL(_ item: BaseItemDto) -> URL? {
+        item.titleLogo?.url(appState.imageBuilder)
+    }
+
     #if os(tvOS)
     /// The Apple TV hero: only its text and buttons, on `homeHeroHeight` points
     /// — the backdrop fills the whole screen from BEHIND the page's rows
@@ -1188,10 +1240,6 @@ struct HomeScreen: View {
         } buttons: {
             heroButtons(item, elsewhere: elsewhere)
         }
-    }
-
-    private func heroLogoURL(_ item: BaseItemDto) -> URL? {
-        item.titleLogo?.url(appState.imageBuilder)
     }
     #endif
 
@@ -1712,7 +1760,7 @@ struct HomeScreen: View {
         #if os(tvOS)
         .homeHeroAccent(themeManager.accent, onHero: onHero)
         #else
-        .foregroundStyle(themeManager.accent)
+        .foregroundStyle(themeManager.accent(onDarkImage: onHero))
         #endif
         .padding(.horizontal, 6 * scale)
         .padding(.vertical, 3 * scale)
@@ -2140,7 +2188,16 @@ struct HomeScreen: View {
         #if os(tvOS)
         HomeHeroGeometry.heroHeight(firstRow: firstRow, textScale: themeManager.uiScale)
         #else
-        AdaptiveLayout.heroHeight(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
+        tablet?.homeHeroHeight(textScale: themeManager.uiScale) ?? AdaptiveLayout.heroHeight(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
+        #endif
+    }
+
+    /// How much of the hero stands behind the status bar and the tab bar.
+    private var heroUnderBars: CGFloat {
+        #if os(tvOS)
+        0
+        #else
+        tablet?.topInset ?? 0
         #endif
     }
 
@@ -2165,6 +2222,11 @@ struct HomeScreen: View {
     #endif
 
     #if os(iOS)
+    /// Between the hero and the first row.
+    private var heroGap: CGFloat {
+        tablet == nil ? CinemaSpacing.spacing6 : TabletLayout.heroGap(isLight: colorScheme == .light)
+    }
+
     private var heroTitleSize: CGFloat { CinemaScale.pt(20) }
     #endif
 
@@ -2201,7 +2263,7 @@ struct HomeScreen: View {
         #if os(tvOS)
         CinemaTVLayout.wideCardWidth
         #else
-        AdaptiveLayout.wideCardWidth(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
+        tablet?.wideCardWidth ?? AdaptiveLayout.wideCardWidth(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
         #endif
     }
 
@@ -2209,7 +2271,7 @@ struct HomeScreen: View {
         #if os(tvOS)
         CinemaTVLayout.posterCardWidth
         #else
-        AdaptiveLayout.posterCardWidth(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
+        tablet == nil ? AdaptiveLayout.posterCardWidth(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass)) : TabletLayout.posterCardWidth
         #endif
     }
 
