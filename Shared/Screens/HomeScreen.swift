@@ -1006,7 +1006,7 @@ struct HomeScreen: View {
         }
         // Simultaneous (not exclusive) so button taps inside the hero still
         // land; the direction guard keeps vertical scrolls from switching heroes.
-        .simultaneousGesture(heroSwipeGesture(count: candidates.count))
+        .simultaneousGesture(heroSwipeGesture(count: candidates.count), isEnabled: tablet == nil)
         // VoiceOver pages the carousel through the page dots, an ADJUSTABLE
         // element (« À la une, 2 sur 5 »). It was an `accessibilityScrollAction`
         // on the whole hero, which also took the VERTICAL three-finger swipe —
@@ -1207,6 +1207,7 @@ struct HomeScreen: View {
         } buttons: {
             heroButtons(item, elsewhere: elsewhere)
         }
+        .gesture(TabletHeroSwipe { advanceHero(forward: $0, count: heroCandidates.count) })
     }
     #endif
 

@@ -44,6 +44,9 @@ struct TabletHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: 
                     .environment(\.colorScheme, .dark)
                     .environment(\.heroTextTone, .onDark)
             }
+            // The picture takes no touch: without a shape, Home's swipe between
+            // heroes found nothing to land on.
+            .contentShape(Rectangle())
             .loadsTitleLogo(logoURL, into: $logo)
             .task(id: logoKey) {
                 let key = logoKey
@@ -135,6 +138,45 @@ struct TabletHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: 
             logoURL: logoURL, backdropURL: backdropURL,
             hero: CGSize(width: layout.width, height: height), logoHeight: logoHeight
         )
+    }
+}
+
+/// A sideways swipe that leaves the page its scroll. A SwiftUI `DragGesture`,
+/// even simultaneous, keeps the scroll view from moving when the finger starts
+/// on it — on a hero most of the screen high, Home could not be scrolled. This
+/// pan begins on a sideways movement only.
+struct TabletHeroSwipe: UIGestureRecognizerRepresentable {
+    let onSwipe: (_ forward: Bool) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        guard recognizer.state == .ended else { return }
+        let distance = context.coordinator.beganAt + recognizer.translation(in: recognizer.view).x
+        if abs(distance) > 50 { onSwipe(distance < 0) }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        /// Covered before the pan began, which then counts from zero: most of
+        /// a quick flick.
+        fileprivate var beganAt: CGFloat = 0
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
+            let velocity = pan.velocity(in: pan.view)
+            beganAt = pan.translation(in: pan.view).x
+            return abs(velocity.x) > abs(velocity.y)
+        }
+
+        func gestureRecognizer(
+            _ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool { true }
     }
 }
 
