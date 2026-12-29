@@ -343,11 +343,16 @@ final class HomeHeroLookModel {
             .resolve(isLight: key.isLight, picture: picture, logo: measure, surface: surface)
         }
         let unseen = resolve(.fallback(isLight: key.isLight))
-        // Only a logo waits: a text title keeps the previous tone meanwhile.
-        let impatient = measure == nil ? nil : Task { @MainActor in
+        // Only a logo waits, one that could not be measured too: its place is
+        // empty until a verdict, and it may be drawn all the same (else the
+        // text title takes over by itself, `TitleLogoState`). A text title
+        // keeps the previous tone meanwhile.
+        let impatient = key.logoURL == nil ? nil : Task { @MainActor in
             await patience()
             guard !Task.isCancelled else { return }
-            withAnimation(animation) { shown = (key, unseen) }
+            withAnimation(animation) {
+                shown = (key, measure == nil ? HomeHeroLook(tone: tone(for: key), keepsLogo: true) : unseen)
+            }
         }
         // Cancelled with this task: another hero is on screen by then.
         let colours = await withTaskCancellationHandler {
@@ -359,7 +364,7 @@ final class HomeHeroLookModel {
         guard !Task.isCancelled else { return }
         guard let colours else {
             // No backdrop to be had, for now: not remembered.
-            if measure != nil, shown?.key != key { withAnimation(animation) { shown = (key, unseen) } }
+            if key.logoURL != nil { withAnimation(animation) { shown = (key, unseen) } }
             return
         }
         let look = resolve(colours)

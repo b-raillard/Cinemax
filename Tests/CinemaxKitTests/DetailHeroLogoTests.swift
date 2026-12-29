@@ -380,5 +380,27 @@ struct HomeHeroLookTests {
         #expect(model.look(for: key)?.keepsLogo == true)
         #expect(HomeHeroLookModel().look(for: key) == nil)
     }
+
+    @Test("a logo that cannot be measured never leaves its place empty, whatever its backdrop does")
+    func unmeasuredLogo() async throws {
+        // The backdrop fails.
+        let failed = try key(), model = HomeHeroLookModel()
+        await model.measure(failed, animation: nil, logo: { nil }, picture: { _ in nil }, patience: { await TestLatch().wait() })
+        #expect(model.look(for: failed)?.keepsLogo == true)
+        // It never answers: the text keeps its tone, the logo stops waiting.
+        let dark = try key(isLight: true), waiting = try key(isLight: true), latch = TestLatch()
+        await model.measure(dark, animation: nil, logo: { nil }, picture: { _ in Self.plain(0.1) }, patience: { await TestLatch().wait() })
+        let work = Task {
+            await model.measure(waiting, animation: nil, logo: { nil }, picture: { _ in
+                await latch.wait()
+                return nil
+            }, patience: {})
+        }
+        #expect(await eventually { model.look(for: waiting) != nil })
+        #expect(model.look(for: waiting) == .init(tone: .onDark, keepsLogo: true))
+        latch.open()
+        await work.value
+        #expect(model.look(for: waiting) == .init(tone: .standard, keepsLogo: true), "no picture in the end: the page's own tone")
+    }
 }
 #endif
