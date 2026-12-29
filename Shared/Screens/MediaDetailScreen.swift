@@ -127,6 +127,8 @@ struct MediaDetailScreen: View {
     private var lectureFocusBinding: FocusState<Bool>.Binding? { $lectureFocused }
     /// The focus is anywhere in the action row.
     @FocusState private var actionsFocused: Bool
+    /// The remote has moved the focus since the fiche opened.
+    @State private var viewerMovedFocus = false
     /// « Masquer » of the missing episodes: « Afficher » hands it the focus
     /// once the block is back (`refocusHideOnShow`), else the vanished line
     /// left the fiche jumping up to « Lecture » (recette 2026-11-12).
@@ -516,6 +518,13 @@ struct MediaDetailScreen: View {
                 }
             }
             .scrollClipDisabled()
+            // A collection's « Tout lire » waits for its films, and the focus
+            // had landed on the next button. It takes it back, unless the
+            // viewer has moved meanwhile.
+            .onChange(of: isPlayableType) { _, playable in
+                guard playable, actionsFocused, !viewerMovedFocus else { return }
+                Task { @MainActor in lectureFocused = true }
+            }
             // Back up from a lower row, the engine scrolls just enough to show
             // the button: the title stayed off screen. The whole row counts: an
             // empty collection has no « Lecture ». Only for an Up: a focus
@@ -523,6 +532,7 @@ struct MediaDetailScreen: View {
             // before « Afficher » takes over) must not take the page away.
             .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { note in
                 let context = note.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey] as? UIFocusUpdateContext
+                if let heading = context?.focusHeading, !heading.isEmpty { viewerMovedFocus = true }
                 guard context?.focusHeading == .up else { return }
                 // Next turn: `actionsFocused` has not settled for this update yet.
                 Task { @MainActor in
