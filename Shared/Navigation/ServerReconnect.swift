@@ -60,6 +60,8 @@ final class ServerReconnector {
     private(set) var schedule = ServerReconnectSchedule()
     /// The page is reloading — asked by the viewer or by a test.
     private(set) var isReloading = false
+    /// The wait before the next test, which « Réessayer » cuts short.
+    private var wait: Task<Void, any Error>?
 
     private let isServerReady: @MainActor () async -> Bool
     private let chooseRoute: @MainActor () async -> Void
@@ -94,9 +96,14 @@ final class ServerReconnector {
         schedule.enter(situation)
         guard situation.isInForeground else { return }
         while !Task.isCancelled {
+            let delay = schedule.nextDelay()
+            let wait = Task { try await sleep(delay) }
+            self.wait = wait
             do {
-                try await sleep(schedule.nextDelay())
+                try await withTaskCancellationHandler { try await wait.value } onCancel: { wait.cancel() }
             } catch {
+                // Cut short by « Réessayer »: a new wait, from the first step.
+                if wait.isCancelled, !Task.isCancelled { continue }
                 // Left while waiting: back on the page, the first step again.
                 if !isReloading { schedule.startOver() }
                 return
@@ -113,7 +120,8 @@ final class ServerReconnector {
     }
 
     /// « Réessayer »: the address is chosen again, the page reloads, and the
-    /// spacing starts over if that fails.
+    /// spacing starts over if that fails — the wait under way included, which
+    /// a failure too quick to take the error view down would leave running.
     func retryNow(_ reload: @escaping @MainActor () async -> Bool) {
         guard !isReloading else { return }
         run(startsOver: true) { [chooseRoute] in
@@ -134,6 +142,7 @@ final class ServerReconnector {
             let hasLoaded = await reload()
             if hasLoaded || startsOver { schedule.startOver() }
             isReloading = false
+            if startsOver { wait?.cancel() }
         }
     }
 }

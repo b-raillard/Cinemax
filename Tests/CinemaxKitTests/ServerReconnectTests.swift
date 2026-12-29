@@ -145,6 +145,8 @@ struct ServerReconnectorTests {
         var waits: Int
         var mayTest = true
         var onWait: ((Int) -> Void)?
+        /// This wait lasts until it is cancelled; the others end at once.
+        var endlessWait: Int?
         private(set) var waited: [Duration] = []
 
         init(answers: [Bool], loads: [Bool] = [true], waits: Int) {
@@ -163,8 +165,13 @@ struct ServerReconnectorTests {
                 guard waited.count < waits else { throw EndOfTest() }
                 waited.append(delay)
                 onWait?(waited.count)
+                if waited.count == endlessWait { try await untilCancelled() }
             }
         )
+
+        private func untilCancelled() async throws {
+            try await Task.sleep(for: .seconds(3600))
+        }
 
         func reload() async -> Bool {
             events.append("reload")
@@ -226,6 +233,19 @@ struct ServerReconnectorTests {
         #expect(left.reconnector.schedule.testsDone == 0)
     }
 
+    @Test("« Réessayer » that fails cuts the long wait under way: the first step again")
+    func retryCutsTheWaitUnderWay() async {
+        let bench = Bench(answers: [false], loads: [false], waits: 6)
+        bench.endlessWait = 5
+        let task = Task { await bench.keepTrying() }
+        #expect(await eventually { bench.waited.count == 5 })
+        bench.reconnector.retryNow { await bench.reload() }
+        #expect(await eventually { bench.waited.count == 6 })
+        #expect(bench.waited.suffix(2) == [.seconds(30), .seconds(3)])
+        task.cancel()
+        await task.value
+    }
+
     @Test("« Réessayer » chooses the address again, starts the spacing over, and never loads twice")
     func retryNow() async {
         let bench = Bench(answers: [false], loads: [false], waits: 4)
@@ -263,6 +283,7 @@ struct ReconnectFailureKindTests {
         let vm = MediaLibraryViewModel(itemType: .movie)
         await vm.reload(using: appState, loc: LocalizationManager())
         #expect(vm.loadFailure.flatMap { ServerOutage($0) } == .unreachable)
+        #expect(!vm.hasPresentedContent, "nothing was shown: the page comes back through its skeleton")
 
         api.shouldThrow = false
         await vm.reload(using: appState, loc: LocalizationManager())

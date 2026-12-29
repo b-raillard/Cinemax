@@ -158,8 +158,10 @@ final class MediaLibraryViewModel {
     // Shared state
     var totalCount = 0
     var isLoading = true
-    /// False until a load has put a whole first screen up (or failed). The
-    /// screen shows its skeleton only before that — see `performLoad`.
+    /// False until a load has put a whole first screen up. The screen shows its
+    /// skeleton only before that — see `performLoad` — so also while it
+    /// comes back from an error page: without it, that load showed a black
+    /// page, then the genre list sliding under the hero.
     private(set) var hasPresentedContent = false
     var errorMessage: String?
     /// The error behind `errorMessage`: the error page tries again by itself
@@ -482,7 +484,6 @@ final class MediaLibraryViewModel {
         errorMessage = loc.userFacingMessage(for: error)
         loadFailure = error
         isLoading = false
-        hasPresentedContent = true
         return false
     }
 

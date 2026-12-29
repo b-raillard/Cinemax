@@ -1057,13 +1057,18 @@ struct MediaLibraryScreen: View {
     }
 
     private func errorView(_ failure: any Error) -> some View {
-        ServerErrorView(failure: failure, reconnector: reconnector) {
-            // `reload` (not `loadInitial`) — `loadInitial` latches `hasLoaded`
-            // on success and is a no-op once attempted, so Retry must go through
-            // the reload path that always re-fetches.
-            await viewModel.reload(using: appState, loc: loc)
-            return viewModel.loadFailure == nil
+        // Scrolls when the text is too large for the page; centred otherwise.
+        ScrollView {
+            ServerErrorView(failure: failure, reconnector: reconnector) {
+                // `reload` (not `loadInitial`) — `loadInitial` latches `hasLoaded`
+                // on success and is a no-op once attempted, so Retry must go through
+                // the reload path that always re-fetches.
+                await viewModel.reload(using: appState, loc: loc)
+                return viewModel.loadFailure == nil
+            }
         }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     // MARK: - Empty States
