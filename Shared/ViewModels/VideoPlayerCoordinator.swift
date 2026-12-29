@@ -187,7 +187,7 @@ final class VideoPlayerCoordinator {
             message: message,
             preferredStyle: .alert
         )
-        alert.addAction(UIAlertAction(title: loc.localized("playback.error.close"), style: .default))
+        alert.addAction(UIAlertAction(title: loc.localized("playback.error.close"), style: .runByMenu(iOS: .default)))
         top.present(alert, animated: true)
     }
 }

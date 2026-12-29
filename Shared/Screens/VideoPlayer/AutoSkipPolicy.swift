@@ -268,3 +268,23 @@ enum SkipButtonPresentation {
         }
     }
 }
+
+// MARK: - Corner prompts under the HUD (Apple TV)
+
+/// « Épisode suivant dans… » and « Passer… » share the bottom-right corner with
+/// the HUD's bar, times, buttons and chapters. While the HUD is up they stand
+/// above its bar.
+enum CornerPromptPolicy {
+    /// Whether going up or down is a slide. Motion Effects off: they change
+    /// place at once; not on screen: nothing to show moving.
+    nonisolated static func slides(hudFades: Bool, promptOnScreen: Bool, motionEnabled: Bool) -> Bool {
+        hudFades && promptOnScreen && motionEnabled
+    }
+
+    /// Whether a prompt that has just appeared asks for the focus: over bare
+    /// video only. With the HUD up, asking takes the viewer off the control
+    /// they stand on, to the scrub bar.
+    nonisolated static func takesFocus(justAppeared: Bool, hudHidden: Bool) -> Bool {
+        justAppeared && hudHidden
+    }
+}

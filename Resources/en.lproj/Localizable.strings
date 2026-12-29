@@ -2141,3 +2141,10 @@
 
 /* A card whose player is on its way, spoken by VoiceOver (Apple TV) */
 "card.openingPlayer" = "Opening the player";
+
+/* « Épisodes » in the Apple TV player */
+"player.episodes" = "Episodes";
+"player.episodes.current" = "Now playing";
+"player.episodes.loading" = "Loading episodes…";
+"player.episodes.empty" = "No episodes to play in this season";
+"player.episodes.failed" = "The episodes could not be loaded";
