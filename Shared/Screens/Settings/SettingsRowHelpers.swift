@@ -58,17 +58,14 @@ func serverStatusBadge(label: String, fontSize: Double, dotSize: CGFloat = 6) ->
 
 /// The bubble beside « Seerr » — requests waiting plus reports open, for a
 /// Seerr manager (`SeerrSession.settingsBadgeCount`), in the accent like the
-/// Réglages tab's; also a summary row's own count. `onAccent`: drawn on an
-/// accent-filled pill (the focused tvOS pill), where it turns inside out to
-/// stay visible. Decoration for VoiceOver: the row reads the count as its
-/// value (`SettingsScreen.badgeValue`).
+/// Réglages tab's; also a summary row's own count. Decoration for VoiceOver: the
+/// row reads the count as its value (`SettingsScreen.badgeValue`).
 struct SettingsCountBadge: View {
     @Environment(ThemeManager.self) private var themeManager
     /// Read so a text-size change re-renders the bubble: its font is a point
     /// size computed in `body` (measured: it kept the old size until relaunch).
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let label: String
-    var onAccent = false
 
     var body: some View {
         Text(label)
@@ -80,10 +77,10 @@ struct SettingsCountBadge: View {
             .monospacedDigit()
             .lineLimit(1)
             .fixedSize()
-            .foregroundStyle(onAccent ? themeManager.accentContainer : themeManager.onAccentContainer)
+            .foregroundStyle(themeManager.onAccentContainer)
             .padding(.horizontal, CinemaSpacing.spacing2 * 0.6)
             .padding(.vertical, CinemaSpacing.spacing1 * 0.5)
-            .background(Capsule().fill(onAccent ? themeManager.onAccentContainer : themeManager.accentContainer))
+            .background(Capsule().fill(themeManager.accentContainer))
             .accessibilityHidden(true)
     }
 }

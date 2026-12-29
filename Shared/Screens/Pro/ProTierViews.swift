@@ -43,18 +43,6 @@ struct ProTierLook {
         tier == .founder ? CinemaColor.onFounderGold : themeManager.onAccentContainer
     }
 
-    var chipInk: Color {
-        tier == .founder ? CinemaColor.founderGoldInk : themeManager.accent
-    }
-
-    var chipFill: Color {
-        switch tier {
-        case .founder: CinemaColor.founderGold.opacity(0.22)
-        case .pro: themeManager.accent.opacity(0.16)
-        case .free: CinemaColor.surfaceContainerHigh
-        }
-    }
-
     var glow: Color {
         switch tier {
         case .founder: CinemaColor.founderGoldRing.opacity(0.55)
@@ -135,56 +123,6 @@ private struct ProTierLogoOptional: ViewModifier {
         } else {
             content
         }
-    }
-}
-
-/// « ★ Fondateur · tout est inclus › » — the chip under the Settings title.
-/// The ONE door to the Pro page (it no longer takes a row of the list).
-struct ProTierChip: View {
-    @Environment(LocalizationManager.self) private var loc
-    @Environment(ThemeManager.self) private var themeManager
-
-    let tier: ProTier
-    let action: () -> Void
-
-    private var look: ProTierLook { ProTierLook(tier: tier, themeManager: themeManager) }
-
-    private var text: String {
-        switch tier {
-        case .founder: loc.localized("pro.chip.founder")
-        case .pro: loc.localized("pro.chip.pro")
-        case .free: loc.localized("pro.chip.free")
-        }
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: CinemaSpacing.spacing1 + 2) {
-                if let glyph = look.glyph {
-                    Image(systemName: glyph)
-                        .font(.system(size: CinemaScale.pt(12), weight: .black))
-                        .accessibilityHidden(true)
-                }
-                Text(text)
-                    .font(CinemaFont.dynamicLabel(.large))
-                Image(systemName: "chevron.right")
-                    .font(.system(size: CinemaScale.pt(11), weight: .bold))
-                    .accessibilityHidden(true)
-            }
-            .foregroundStyle(look.chipInk)
-            .padding(.horizontal, CinemaSpacing.spacing3)
-            .padding(.vertical, CinemaSpacing.spacing1 + 3)
-            .background(look.chipFill, in: Capsule())
-            .contentShape(Capsule())
-        }
-        #if os(tvOS)
-        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
-        #else
-        .buttonStyle(.plain)
-        #endif
-        .accessibilityLabel(loc.localized("pro.chip.accessibility", tier.name(loc)))
     }
 }
 

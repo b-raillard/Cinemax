@@ -1735,10 +1735,6 @@
 "pro.tier.founder" = "Gründer";
 "pro.tier.pro" = "Pro";
 "pro.tier.free" = "Kostenlos";
-"pro.chip.founder" = "Gründer · alles inklusive";
-"pro.chip.pro" = "Pro aktiv";
-"pro.chip.free" = "JellyGlass Pro entdecken";
-"pro.chip.accessibility" = "Deine Stufe: %@";
 "pro.card.line.founder" = "Alles inklusive, für immer";
 "pro.card.line.pro" = "Danke, dass du JellyGlass unterstützt";
 "pro.card.line.free" = "Volle Wiedergabe, ohne Grenzen";

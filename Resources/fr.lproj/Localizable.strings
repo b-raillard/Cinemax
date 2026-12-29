@@ -1737,10 +1737,6 @@
 "pro.tier.founder" = "Fondateur";
 "pro.tier.pro" = "Pro";
 "pro.tier.free" = "Gratuit";
-"pro.chip.founder" = "Fondateur · tout est inclus";
-"pro.chip.pro" = "Pro actif";
-"pro.chip.free" = "Découvrir JellyGlass Pro";
-"pro.chip.accessibility" = "Votre niveau : %@";
 "pro.card.line.founder" = "Tout est inclus, pour toujours";
 "pro.card.line.pro" = "Merci de soutenir JellyGlass";
 "pro.card.line.free" = "Lecture complète, sans limite";

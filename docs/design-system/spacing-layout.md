@@ -119,7 +119,7 @@ Cap prose (detail overview, licence page, long body text) at `readingMaxWidth` o
 
 tvOS does not use `AdaptiveLayout`. Defaults to apply at call sites:
 
-- **Page outer horizontal padding**: `spacing20` (112) for settings landing / splash layouts; `spacing10` (56) or `spacing6` (32) for content-heavy screens (library grids, home).
+- **Page outer horizontal padding**: `spacing20` (112) for splash layouts; Settings has its own two columns, inset 24 pt inside the safe area (`SettingsTVMetrics`); `spacing10` (56) or `spacing6` (32) for content-heavy screens (library grids, home).
 - **Content rows horizontal padding**: `spacing10` (56) — matches the visual inset you see on Netflix/Apple TV+.
 - **Scroll clip**: `.scrollClipDisabled()` on horizontal rows so focus-scale (1.05×) doesn't clip at row edges.
 - **Row card widths**: `PosterCard` ends up ~320 pt wide on tvOS after layout, set by grid spacing rather than a hard token. Don't hardcode — let `LazyHStack` sizing decide.
