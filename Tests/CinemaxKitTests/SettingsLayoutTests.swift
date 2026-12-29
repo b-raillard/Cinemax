@@ -15,6 +15,8 @@ struct SettingsLayoutTests {
         #expect(SettingsLayoutPolicy.usesTwoColumns(width: 1366, isRegular: true))
         // A landscape iPhone: wide, but very short.
         #expect(!SettingsLayoutPolicy.usesTwoColumns(width: 874, isRegular: false))
+        // A landscape Pro Max is just as short, but the system calls it regular.
+        #expect(SettingsLayoutPolicy.usesTwoColumns(width: 956, isRegular: true))
     }
 
     @Test("the list keeps 270 to 320 pt")
@@ -39,6 +41,7 @@ struct SettingsLayoutTests {
     @Test("side by side nothing is pushed, and taking the pushed page away keeps the selection")
     func columnsPushNothing() {
         let nav = SettingsNavCoordinator()
+        nav.pageDidAppear()
         nav.open(.interface)
         nav.pushedInterfaceSub = .homePage
         #expect(nav.pushedCategory == .interface)
@@ -58,9 +61,22 @@ struct SettingsLayoutTests {
         #expect(nav.pushedInterfaceSub == .homePage)
     }
 
+    @Test("a link that opens Réglages for the first time pushes nothing before the page has appeared")
+    func nothingPushedBeforeThePageAppears() {
+        let nav = SettingsNavCoordinator()
+        nav.selectedCategory = .liveTV
+        #expect(nav.pushedCategory == nil)
+        nav.pushedCategory = nil
+        #expect(nav.selectedCategory == .liveTV)
+
+        nav.pageDidAppear()
+        #expect(nav.pushedCategory == .liveTV)
+    }
+
     @Test("back from an Interface sub-page is the Interface page, not the list")
     func backFromASubPage() {
         let nav = SettingsNavCoordinator()
+        nav.pageDidAppear()
         nav.open(.interface)
         nav.pushedInterfaceSub = .homePage
         nav.pushedInterfaceSub = nil

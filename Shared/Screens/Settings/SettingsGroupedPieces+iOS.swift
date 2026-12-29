@@ -313,7 +313,11 @@ private struct SettingsWidthReporter: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0; report() }
-            .background(SettingsDidAppear { isCovered = false; report() })
+            .background(SettingsDidAppear {
+                isCovered = false
+                report()
+                settingsNav.pageDidAppear()
+            })
             .onDisappear { isCovered = true }
             .onChange(of: horizontalSizeClass) { _, _ in report() }
     }
@@ -326,7 +330,7 @@ private struct SettingsWidthReporter: ViewModifier {
 }
 
 /// `viewDidAppear`, which SwiftUI does not give: the transition is over.
-private struct SettingsDidAppear: UIViewControllerRepresentable {
+struct SettingsDidAppear: UIViewControllerRepresentable {
     let action: () -> Void
 
     func makeUIViewController(context: Context) -> Controller { Controller() }

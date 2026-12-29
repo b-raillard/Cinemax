@@ -65,23 +65,36 @@ final class SettingsNavCoordinator {
     /// the layout only once it is closed, so it is never lost.
     private(set) var showsTwoColumns = false
 
+    /// Réglages has been on screen (`viewDidAppear`). NOTHING is pushed before
+    /// that: the page's very first layout pass is at a provisional 166 pt, one
+    /// column, so a link opening the tab for the first time (« Configurer »,
+    /// Seerr) had its page pushed, then drawn beside the list as well — the
+    /// sources were on the stack twice and Back needed two presses.
+    private var canPush = false
+
     func setTwoColumns(_ twoColumns: Bool) {
         if showsTwoColumns != twoColumns { showsTwoColumns = twoColumns }
+    }
+
+    func pageDidAppear() {
+        if !canPush { canPush = true }
     }
 
     /// The page the list PUSHES. Side by side nothing is pushed: the
     /// selection is drawn in the right column, and SwiftUI writing `nil` as
     /// it takes a pushed page away (the window just grew) must not clear it.
     var pushedCategory: SettingsCategory? {
-        get { showsTwoColumns ? nil : selectedCategory }
-        set { if !showsTwoColumns { selectedCategory = newValue } }
+        get { pushes ? selectedCategory : nil }
+        set { if pushes { selectedCategory = newValue } }
     }
 
     /// The same, for the sub-page Interface pushes.
     var pushedInterfaceSub: InterfaceSubcategory? {
-        get { showsTwoColumns ? nil : selectedInterfaceSub }
-        set { if !showsTwoColumns { selectedInterfaceSub = newValue } }
+        get { pushes ? selectedInterfaceSub : nil }
+        set { if pushes { selectedInterfaceSub = newValue } }
     }
+
+    private var pushes: Bool { canPush && !showsTwoColumns }
 
     /// A row of the list was picked. Picked again, a category goes back to its
     /// first page.

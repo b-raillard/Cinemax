@@ -199,7 +199,9 @@ struct LiveTvSettingsScreen: View {
         }
         // « Configurer » lands here (pushed by the route) or finds the page
         // already up: either way it continues to the sources.
-        .onAppear { openSourcesIfAsked() }
+        // Once it has slid in: pushed during the slide, the sources lost their
+        // large title (a link opening the app, 2026-12-29).
+        .background(SettingsDidAppear { openSourcesIfAsked() })
         .onChange(of: settingsNav.pendingLiveTvSetup) { _, pending in
             if pending { openSourcesIfAsked() }
         }
