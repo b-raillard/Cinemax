@@ -1230,7 +1230,17 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     private(set) var markPlayedCalls: [String] = []
     private(set) var markUnplayedCalls: [String] = []
     func markItemUnplayed(itemId: String, userId: String) async throws { recordLock.withLock { markUnplayedCalls.append(itemId) } }
-    func markItemPlayed(itemId: String, userId: String) async throws { recordLock.withLock { markPlayedCalls.append(itemId) } }
+    /// The date sent with each `markPlayedCalls` entry.
+    private(set) var markPlayedDates: [Date?] = []
+    /// The mark of this item fails (never recorded).
+    var markPlayedFailingId: String?
+    func markItemPlayed(itemId: String, userId: String, datePlayed: Date?) async throws {
+        if itemId == markPlayedFailingId { throw stubbedError }
+        recordLock.withLock {
+            markPlayedCalls.append(itemId)
+            markPlayedDates.append(datePlayed)
+        }
+    }
     /// Thrown by `setFavorite` when set (after the call is recorded).
     var setFavoriteError: Error?
     /// Every `setFavorite`, in order.
