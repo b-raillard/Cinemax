@@ -54,6 +54,8 @@ enum ShelfPictureRenderer {
         static let synopsisSize: CGFloat = 29
         static let synopsisLines = 3
         static let gap: CGFloat = 26
+        /// On top of `gap`: a logo has none of the blank a line of text has below.
+        static let underLogo: CGFloat = 14
         static let bar = CGSize(width: 400, height: 8)
         /// The highest the column can start: the shade is tested from there.
         static let top: CGFloat = 290
@@ -104,7 +106,7 @@ enum ShelfPictureRenderer {
             .compactMap { wrapped(content.title, size: $0.size, bold: true, lines: $0.lines) }
             .first(where: \.isWhole)
             ?? Layout.titleSizes.last.flatMap { wrapped(content.title, size: $0.size, bold: true, lines: $0.lines) }
-        let mark = logo.flatMap { placedLogo($0, bottom: nameBottom, on: bitmap) }
+        let mark = logo.flatMap { placedLogo($0, bottom: nameBottom - Layout.underLogo, on: bitmap) }
         let top = nameBottom - (mark?.rect.height ?? name?.height ?? 0)
         let column = CGRect(x: (canvas.width - Layout.width) / 2, y: top, width: Layout.width, height: Layout.bottom - top)
         let forText = shade(from: bitmap.luminances(in: column, scale: scale).max() ?? 1, to: readableGround)

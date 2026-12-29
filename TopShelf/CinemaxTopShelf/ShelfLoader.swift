@@ -333,7 +333,13 @@ enum ShelfLoader {
         return download
     }
 
-    static var language: TopShelfCarousel.Language { .init(preferred: Locale.preferredLanguages) }
+    /// The DEVICE's language, the one tvOS writes the buttons in. Never
+    /// `Locale.preferredLanguages`: in the app it starts with the app's own
+    /// language, and the extension would not find the pages it composed.
+    static var language: TopShelfCarousel.Language {
+        let device = CFPreferencesCopyAppValue("AppleLanguages" as CFString, kCFPreferencesAnyApplication) as? [String]
+        return .init(preferred: device ?? Locale.preferredLanguages)
+    }
 
     /// Sole store: the shared, device-only Keychain group the app publishes
     /// to. The legacy plaintext App Group fallback is gone — the app has
