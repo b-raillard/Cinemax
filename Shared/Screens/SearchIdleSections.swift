@@ -64,6 +64,10 @@ struct SearchRecentsRow: View {
                 }
                 clearButton
             }
+            // On the stack, not on the ScrollView: there it hid the chips from
+            // VoiceOver altogether.
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(loc.localized("search.recent"))
             .padding(.horizontal, horizontalPadding)
             #if os(tvOS)
             .padding(.vertical, CinemaSpacing.spacing1)
@@ -72,8 +76,6 @@ struct SearchRecentsRow: View {
         #if os(tvOS)
         .scrollClipDisabled()
         #endif
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(loc.localized("search.recent"))
     }
 
     private func chip(_ term: String) -> some View {
@@ -329,6 +331,7 @@ struct SearchSurpriseButtons: View {
             .background(CinemaColor.surfaceContainerHigh, in: Capsule())
             #else
             .padding(.horizontal, CinemaSpacing.spacing3)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 52)
             .background(CinemaColor.surfaceContainerHigh, in: RoundedRectangle(cornerRadius: CinemaRadius.large))
             .contentShape(Rectangle())
@@ -343,7 +346,7 @@ struct SearchSurpriseButtons: View {
         #if os(tvOS)
         CinemaFont.label(.medium)
         #else
-        CinemaFont.dynamicSystem(17, weight: .semibold)
+        .system(size: CinemaScale.pt(17), weight: .semibold)
         #endif
     }
 

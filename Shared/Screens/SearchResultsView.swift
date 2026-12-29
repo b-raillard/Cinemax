@@ -345,7 +345,9 @@ private struct SearchPersonRow: View {
                         personLink(person)
                     }
                 }
-                .padding(.horizontal, horizontalPadding)
+                // The first portrait — not the wider box its name needs —
+                // stands under the title.
+                .padding(.horizontal, horizontalPadding - (SearchPersonCircle.width - SearchPersonCircle.size) / 2)
                 #if os(tvOS)
                 .padding(.vertical, CinemaSpacing.spacing2)
                 #endif
