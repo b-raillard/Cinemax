@@ -1267,8 +1267,8 @@ struct HomeScreen: View {
                     startTime: heroStart,
                     previousEpisode: heroNav?.previous, nextEpisode: heroNav?.next,
                     episodeNavigator: heroNav?.navigator,
-                    onStart: elsewhere.map { entry in { startHandOff(entry) } },
-                    startTimeAtOpen: elsewhere.map { entry in { entry.startSeconds(at: Date()) } }
+                    onStart: elsewhere.map { entry in { @MainActor in startHandOff(entry) } },
+                    startTimeAtOpen: elsewhere.map { entry in { @MainActor in entry.startSeconds(at: Date()) } }
                 ) {
                     HStack(spacing: CinemaSpacing.spacing2) {
                         Text(playTitle)
