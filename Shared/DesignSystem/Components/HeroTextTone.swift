@@ -37,6 +37,22 @@ enum HeroTextTone: Equatable, Sendable {
         return light > dark ? .onDark : .standard
     }
 
+    /// The tone with a title LOGO in the block, which keeps its own colours:
+    /// most are drawn for a dark ground, and vanished on an unshaded light
+    /// image. Such a logo takes the dark-mode look, side shade included,
+    /// whatever the image; a dark one follows the image.
+    nonisolated static func resolve(image: Self, logoReadsOnDark: Bool) -> Self {
+        logoReadsOnDark ? .onDark : image
+    }
+
+    /// Whether a logo of this mean colour keeps the contrast of a large mark
+    /// (2.5, the Top Shelf's figure) on the dark side shade.
+    nonisolated static func logoReadsOnDark(_ mean: SIMD3<Double>) -> Bool {
+        AccentLabelContrast.contrast(
+            AccentLabelContrast.luminance(red: mean.x, green: mean.y, blue: mean.z), 0
+        ) >= 2.5
+    }
+
     /// How the meta line (rating, year, genre) is drawn.
     struct MetaStyle: Equatable {
         /// `onSurface`, the title's colour, instead of the `onSurfaceVariant` grey.
@@ -95,7 +111,23 @@ enum HeroTextTone: Equatable, Sendable {
         guard let image = try? await ImagePipeline.shared.image(for: ImageRequest(url: url)),
               let cgImage = image.cgImage else { return nil }
         let size = CGSize(width: cgImage.width, height: cgImage.height)
-        guard let unit = sample(size) else { return nil }
+        guard let unit = sample(size), let mean = average(cgImage, over: unit) else { return nil }
+        return resolve(red: mean.x, green: mean.y, blue: mean.z)
+    }
+
+    /// `logoReadsOnDark` for the logo at `url`. False when it cannot be had or
+    /// measured.
+    nonisolated static func logoReadsOnDark(url: URL) async -> Bool {
+        guard let image = try? await ImagePipeline.shared.image(for: ImageRequest(url: url)),
+              let cgImage = image.cgImage,
+              let mean = average(cgImage, over: CGRect(x: 0, y: 0, width: 1, height: 1)) else { return false }
+        return logoReadsOnDark(mean)
+    }
+
+    /// The mean colour of the opaque part of `image` in `unit` (unit square,
+    /// origin top-left) as red, green, blue; nil when there is next to nothing in it.
+    nonisolated static func average(_ cgImage: CGImage, over unit: CGRect) -> SIMD3<Double>? {
+        let size = CGSize(width: cgImage.width, height: cgImage.height)
         // Core Image's origin is bottom-left.
         let extent = CGRect(
             x: unit.minX * size.width,
@@ -111,7 +143,10 @@ enum HeroTextTone: Equatable, Sendable {
         context.render(output, toBitmap: &pixel, rowBytes: 4,
                        bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
                        format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
-        return resolve(red: Double(pixel[0]) / 255, green: Double(pixel[1]) / 255, blue: Double(pixel[2]) / 255)
+        // Premultiplied: each pixel counts for what it covers.
+        let alpha = Double(pixel[3])
+        guard alpha >= 4 else { return nil }
+        return SIMD3(min(1, Double(pixel[0]) / alpha), min(1, Double(pixel[1]) / alpha), min(1, Double(pixel[2]) / alpha))
     }
 }
 

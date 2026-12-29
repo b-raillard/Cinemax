@@ -2,8 +2,8 @@ import SwiftUI
 
 #if os(tvOS)
 
-// The Apple TV's Home hero (owner's choice « B », and « Clair 1 » in light
-// mode, 2026-12-21): the text and buttons are a SHORT block (`homeHeroHeight`),
+// The Apple TV's hero, one for Home, Films and Séries (owner's choice « B », and
+// « Clair 1 » in light mode, 2026-12-21; Films and Séries 2026-12-29): the text and buttons are a SHORT block (`homeHeroHeight`),
 // the backdrop a full-screen image behind the tab bar and the first row. The
 // image therefore hangs from the page's scroll content, not from the hero: a
 // `LazyVStack` drops the hero once its own frame has scrolled away, while the
@@ -26,7 +26,8 @@ enum HomeHeroShade: Equatable, Sendable {
 }
 
 /// How the hero's text fits the little height it has: the synopsis goes first,
-/// then the title shrinks. `candidates` is ordered, the first that fits wins
+/// then the title shrinks. A LOGO shrinks a little before the synopsis goes: it
+/// still reads. `candidates` is ordered, the first that fits wins
 /// (`ViewThatFits`) — the pill and state line of « Reprendre ici », and the
 /// app's text-size setting, take their share the same way.
 struct HomeHeroFit: Hashable, Sendable {
@@ -38,8 +39,16 @@ struct HomeHeroFit: Hashable, Sendable {
 
     nonisolated static let titleScales: [CGFloat] = [1, 0.8, 0.64, 0.5]
 
-    nonisolated static func candidates(hasOverview: Bool) -> [Self] {
-        titleScales.flatMap { scale -> [Self] in
+    /// Shares of `CinemaTVLayout.logoHeight`.
+    nonisolated static let logoScales: [CGFloat] = [1, 0.75, 0.6]
+
+    nonisolated static func candidates(hasOverview: Bool, hasLogo: Bool = false) -> [Self] {
+        guard !hasLogo else {
+            return (hasOverview ? [true, false] : [false]).flatMap { showsOverview in
+                logoScales.map { Self(titleScale: $0, showsOverview: showsOverview, titleLineLimit: nil) }
+            }
+        }
+        return titleScales.flatMap { scale -> [Self] in
             let bare = Self(titleScale: scale, showsOverview: false,
                             titleLineLimit: scale == titleScales.last ? 2 : nil)
             guard hasOverview else { return [bare] }
@@ -52,6 +61,9 @@ struct HomeHeroFit: Hashable, Sendable {
 /// « En direct » card carries one more line.
 enum HomeFirstRow: Equatable, Sendable {
     case wide, live, poster
+    /// Films and Séries: the posters and the first line of their titles, the
+    /// rest one press down — the synopsis keeps its place above.
+    case posterCut
 
     /// The row at text scale 1: its text lines, and everything that does not
     /// follow the text-size setting (artwork, gaps, focus padding).
@@ -60,44 +72,51 @@ enum HomeFirstRow: Equatable, Sendable {
         case .wide: (113, 274)
         case .live: (137, 285)
         case .poster: (145, 349)
+        case .posterCut: (77, 349)
         }
     }
 }
 
-/// The hero's geometry, in the 1920 × 1080 space.
+/// The hero's geometry, in the 1920 × 1080 space. `topInset`: what stands
+/// between the tab bar and the hero (`\.heroTopInset`).
 enum HomeHeroGeometry {
+    /// The floor under a `topInset`: the pinned pills take their height there,
+    /// and a logo or a title with its line still fits.
+    nonisolated static let insetMinHeight: CGFloat = 304
+
     /// The hero takes what the first row leaves, so that the row is WHOLE on
-    /// opening, titles and subtitles included, at any text size.
-    nonisolated static func heroHeight(firstRow: HomeFirstRow, textScale: CGFloat) -> CGFloat {
+    /// opening, titles and subtitles included, at any text size (`.posterCut`
+    /// apart).
+    nonisolated static func heroHeight(firstRow: HomeFirstRow, textScale: CGFloat, topInset: CGFloat = 0) -> CGFloat {
         let row = firstRow.metrics.fixed + firstRow.metrics.text * textScale
-        let left = CinemaTVLayout.homeFirstRowBottom - row - CinemaSpacing.spacing6 - CinemaTVLayout.tabBarInset
-        return max(CinemaTVLayout.homeHeroMinHeight, min(CinemaTVLayout.homeHeroHeight, left))
+        let left = CinemaTVLayout.homeFirstRowBottom - row - CinemaSpacing.spacing6 - CinemaTVLayout.tabBarInset - topInset
+        return max(topInset > 0 ? insetMinHeight : CinemaTVLayout.homeHeroMinHeight, min(CinemaTVLayout.homeHeroHeight, left))
     }
 
     /// Light mode: the image stops at the hero's foot, with a straight edge.
-    nonisolated static func lightHeight(heroHeight: CGFloat) -> CGFloat {
-        CinemaTVLayout.tabBarInset + heroHeight
+    nonisolated static func lightHeight(heroHeight: CGFloat, topInset: CGFloat = 0) -> CGFloat {
+        CinemaTVLayout.tabBarInset + topInset + heroHeight
     }
 
     /// The image is laid out full screen in both modes; the shorter light
     /// window shows it from here — a fifth of the cut above, the rest below,
     /// so heads stay in the picture.
-    nonisolated static func lightTop(heroHeight: CGFloat) -> CGFloat {
-        (CinemaTVLayout.screenSize.height - lightHeight(heroHeight: heroHeight)) * 0.2
+    nonisolated static func lightTop(heroHeight: CGFloat, topInset: CGFloat = 0) -> CGFloat {
+        (CinemaTVLayout.screenSize.height - lightHeight(heroHeight: heroHeight, topInset: topInset)) * 0.2
     }
 
     /// The part of the SOURCE image (unit square, origin top-left) under the
     /// text and buttons in light mode. The image fills the screen, centred.
-    nonisolated static func sampleRect(imageSize: CGSize, heroHeight: CGFloat) -> CGRect? {
+    nonisolated static func sampleRect(imageSize: CGSize, heroHeight: CGFloat, topInset: CGFloat = 0) -> CGRect? {
         guard imageSize.width > 0, imageSize.height > 0 else { return nil }
         let screen = CinemaTVLayout.screenSize
         let scale = max(screen.width / imageSize.width, screen.height / imageSize.height)
         let drawn = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
         let margin = (screen.width - CinemaTVLayout.contentWidth) / 2 + CinemaTVLayout.pagePadding
-        let zone = CGRect(x: margin, y: CinemaTVLayout.tabBarInset, width: CinemaTVLayout.homeHeroTextMaxWidth,
+        let zone = CGRect(x: margin, y: CinemaTVLayout.tabBarInset + topInset, width: CinemaTVLayout.homeHeroTextMaxWidth,
                           height: heroHeight - CinemaTVLayout.homeHeroButtonsBottom)
             .offsetBy(dx: (drawn.width - screen.width) / 2,
-                      dy: (drawn.height - screen.height) / 2 + lightTop(heroHeight: heroHeight))
+                      dy: (drawn.height - screen.height) / 2 + lightTop(heroHeight: heroHeight, topInset: topInset))
         return CGRect(x: zone.minX / drawn.width, y: zone.minY / drawn.height,
                       width: zone.width / drawn.width, height: zone.height / drawn.height)
     }
@@ -110,21 +129,22 @@ struct HomeHeroBackdropFrame<Image: View>: View {
     let shade: HomeHeroShade
     let heroHeight: CGFloat
     @ViewBuilder let image: Image
+    @Environment(\.heroTopInset) private var topInset
 
     var body: some View {
         let screen = CinemaTVLayout.screenSize
         let fillsScreen = shade == .cinema
         image
             .frame(width: screen.width, height: screen.height)
-            .offset(y: fillsScreen ? 0 : -HomeHeroGeometry.lightTop(heroHeight: heroHeight))
+            .offset(y: fillsScreen ? 0 : -HomeHeroGeometry.lightTop(heroHeight: heroHeight, topInset: topInset))
             .frame(width: screen.width,
-                   height: fillsScreen ? screen.height : HomeHeroGeometry.lightHeight(heroHeight: heroHeight),
+                   height: fillsScreen ? screen.height : HomeHeroGeometry.lightHeight(heroHeight: heroHeight, topInset: topInset),
                    alignment: .top)
             .overlay { side.opacity(shade == .none ? 0 : 1) }
             .overlay { if fillsScreen { Self.vertical } }
             .clipped()
             // Up under the tab bar; the page column is centred on the screen.
-            .offset(y: -CinemaTVLayout.tabBarInset)
+            .offset(y: -CinemaTVLayout.tabBarInset - topInset)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -162,7 +182,7 @@ struct HomeHeroBackdropFrame<Image: View>: View {
     }
 }
 
-/// The hero's place in Home's skeleton, the shape of the backdrop to come.
+/// The hero's place in the page's skeleton, the shape of the backdrop to come.
 struct HomeHeroSkeletonBackdrop: View {
     let heroHeight: CGFloat
     @Environment(\.colorScheme) private var colorScheme
@@ -174,17 +194,41 @@ struct HomeHeroSkeletonBackdrop: View {
     }
 }
 
-/// Puts the backdrop behind Home's scroll content and owns the text's tone,
+/// How far a page has scrolled, for a backdrop that cannot hang from the scroll
+/// content. A class, read by `HomeHeroFollowsScroll` alone: the page is not
+/// re-evaluated as it scrolls.
+@MainActor @Observable
+final class HomeHeroScroll {
+    var offset: CGFloat = 0
+}
+
+private struct HomeHeroFollowsScroll: ViewModifier {
+    let scroll: HomeHeroScroll?
+
+    func body(content: Content) -> some View {
+        content.offset(y: -(scroll?.offset ?? 0))
+    }
+}
+
+/// Puts the backdrop behind the page's scroll content and owns the text's tone,
 /// which both the shade and the hero's text follow.
+///
+/// On the scroll CONTENT, where it scrolls for free. Under a `heroTopInset` the
+/// scroll view clips at its top edge (the « Bibliothèque » hub, whose pills are
+/// pinned), so the stage goes on the scroll VIEW and `scroll` moves the image.
 private struct HomeHeroStage: ViewModifier {
     let url: URL?
+    let logoURL: URL?
     let hasHero: Bool
     let heroHeight: CGFloat
+    let scroll: HomeHeroScroll?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.heroTopInset) private var topInset
     @State private var measured: HeroTextTone = .standard
 
     private struct MeasureKey: Equatable {
         let url: URL?
+        let logoURL: URL?
         let isLight: Bool
     }
 
@@ -202,21 +246,129 @@ private struct HomeHeroStage: ViewModifier {
                             BackdropFallbackView(glyphCenter: UnitPoint(x: 0.76, y: 0.4))
                         }
                     }
+                    .modifier(HomeHeroFollowsScroll(scroll: scroll))
                     .contentReveal(step: 0)
                 }
             }
-            .task(id: MeasureKey(url: url, isLight: isLight)) {
-                guard isLight, let url else {
+            .task(id: MeasureKey(url: url, logoURL: logoURL, isLight: isLight)) {
+                guard isLight, url != nil || logoURL != nil else {
                     measured = .standard
                     return
                 }
                 // The previous tone stays until the new image is measured.
-                let sample: @Sendable (CGSize) -> CGRect? = { [heroHeight] in HomeHeroGeometry.sampleRect(imageSize: $0, heroHeight: heroHeight) }
-                if let tone = await HeroTextTone.measure(url: url, sample: sample) {
-                    measured = tone
+                let sample: @Sendable (CGSize) -> CGRect? = { [heroHeight, topInset] in
+                    HomeHeroGeometry.sampleRect(imageSize: $0, heroHeight: heroHeight, topInset: topInset)
+                }
+                let logoReadsOnDark = if let logoURL { await HeroTextTone.logoReadsOnDark(url: logoURL) } else { false }
+                // Without a backdrop, the light fallback stands there.
+                let image: HeroTextTone? = if let url { await HeroTextTone.measure(url: url, sample: sample) } else { .standard }
+                if let image, !Task.isCancelled {
+                    measured = .resolve(image: image, logoReadsOnDark: logoReadsOnDark)
                 }
             }
     }
+}
+
+/// The hero's text and buttons, the same block for Home, Films and Séries. The
+/// buttons hold the foot; what stands above them gives way when it does not fit
+/// (`HomeHeroFit`). The title is the work's logo when the server holds one.
+struct TVHeroBlock<Pill: View, Meta: View, StateLine: View, Buttons: View>: View {
+    let title: String
+    let logoURL: URL?
+    let rating: String?
+    let overview: String?
+    let height: CGFloat
+    /// The main button (« Lecture »): entering the hero lands on it.
+    let playFocused: FocusState<Bool>.Binding
+    @ViewBuilder let pill: Pill
+    @ViewBuilder let meta: Meta
+    @ViewBuilder let stateLine: StateLine
+    @ViewBuilder let buttons: Buttons
+
+    @Environment(ThemeManager.self) private var themeManager
+    @State private var logo = TitleLogoState()
+
+    var body: some View {
+        // The type below reads `CinemaScale`: re-read with the setting.
+        _ = themeManager.uiScale
+        let phase = logo.phase(for: logoURL)
+        let overview = overview?.isEmpty == false ? overview : nil
+        return VStack(alignment: .leading, spacing: CinemaTVLayout.homeHeroButtonsGap) {
+            ViewThatFits(in: .vertical) {
+                ForEach(HomeHeroFit.candidates(hasOverview: overview != nil, hasLogo: phase.takesLogoBox), id: \.self) { fit in
+                    text(fit, phase: phase, overview: overview)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .homeHeroTextShadow()
+
+            buttons
+                // Discrete focus section so up-presses from Play / More Info
+                // can escape the bottom-aligned overlay and reach the tab
+                // bar instead of getting trapped inside the hero bounds.
+                // Entering it (Down from the tab bar) lands on the main
+                // button, whichever button sits under the focused tab.
+                // Full width, so Up from ANY card of the row below reaches it:
+                // only the first card sat under the buttons, the others'
+                // beam found nothing and Up did nothing (user, 2026-10-25).
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .defaultFocus(playFocused, true, priority: .userInitiated)
+                .focusSection()
+        }
+        .padding(.horizontal, CinemaTVLayout.pagePadding)
+        .padding(.bottom, CinemaTVLayout.homeHeroButtonsBottom)
+        .frame(height: height)
+        .homeHeroTone()
+        .loadsTitleLogo(logoURL, into: $logo)
+        .layoutBoundDynamicType()
+    }
+
+    private func text(_ fit: HomeHeroFit, phase: TitleLogoState.Phase, overview: String?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            pill
+            HStack(spacing: CinemaSpacing.spacing2) {
+                if let rating {
+                    RatingBadge(rating: rating, heroFontSize: Self.metaFontSize * 0.85)
+                }
+                meta
+                    .font(.system(size: Self.metaFontSize, weight: .medium))
+                    .lineLimit(1)
+            }
+            .heroMetaStyle()
+
+            if phase.takesLogoBox {
+                TitleLogoView(image: phase.image, title: title,
+                              height: CinemaTVLayout.logoHeight * fit.titleScale, maxWidth: CinemaTVLayout.logoMaxWidth)
+                    .padding(.top, CinemaSpacing.spacing2)
+            } else {
+                Text(title)
+                    .heroTitleStyle(size: CinemaScale.pt(72) * fit.titleScale, uppercase: true)
+                    .foregroundStyle(CinemaColor.onSurface)
+                    .lineLimit(fit.titleLineLimit)
+                    .padding(.top, CinemaSpacing.spacing1)
+            }
+
+            stateLine
+
+            if fit.showsOverview, let overview {
+                Text(overview)
+                    .font(.system(size: CinemaScale.pt(18)))
+                    .foregroundStyle(CinemaColor.onSurface.opacity(0.85))
+                    .lineLimit(2)
+                    .frame(maxWidth: CinemaTVLayout.homeHeroOverviewMaxWidth, alignment: .leading)
+                    .padding(.top, CinemaSpacing.spacing3)
+            }
+        }
+        .frame(maxWidth: CinemaTVLayout.homeHeroTextMaxWidth, alignment: .leading)
+    }
+
+    private static var metaFontSize: CGFloat { CinemaScale.pt(20) }
+}
+
+extension EnvironmentValues {
+    /// What stands between the tab bar and the page's hero: 0, but in the
+    /// « Bibliothèque » hub, whose pill row is pinned there.
+    @Entry var heroTopInset: CGFloat = 0
 }
 
 /// The hero's text and buttons take the dark-mode look over a dark image —
@@ -288,8 +440,20 @@ private struct HeroSecondaryButtonEdge: ViewModifier {
 }
 
 extension View {
-    func homeHeroStage(url: URL?, hasHero: Bool, heroHeight: CGFloat) -> some View {
-        modifier(HomeHeroStage(url: url, hasHero: hasHero, heroHeight: heroHeight))
+    func homeHeroStage(
+        url: URL?, logoURL: URL?, hasHero: Bool, heroHeight: CGFloat, scroll: HomeHeroScroll? = nil
+    ) -> some View {
+        modifier(HomeHeroStage(url: url, logoURL: logoURL, hasHero: hasHero, heroHeight: heroHeight, scroll: scroll))
+    }
+
+    /// Feeds `scroll` from the scroll view this is put on. Nothing moves once
+    /// the image has left the screen.
+    func tracksHeroScroll(_ scroll: HomeHeroScroll) -> some View {
+        onScrollGeometryChange(for: CGFloat.self) { geometry in
+            min(geometry.contentOffset.y + geometry.contentInsets.top, CinemaTVLayout.screenSize.height)
+        } action: { _, offset in
+            scroll.offset = offset
+        }
     }
 
     func homeHeroTone() -> some View { modifier(HomeHeroTone()) }

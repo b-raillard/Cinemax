@@ -617,6 +617,7 @@
 		9D82D96962599EEBBA0CF8BC /* SeerrClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E216C89149045702E9FA6C8 /* SeerrClientTests.swift */; };
 		9DFC50C40A3BBEFD971A0C11 /* ShelfPicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286F49E92604282C3DE1016D /* ShelfPicture.swift */; };
 		9EF88DCE280B7911F2FBD125 /* WhatsNewDuoScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6ABA2067D1592776041CEF /* WhatsNewDuoScene.swift */; };
+		9F05397908749CDA43043D58 /* TitleLogo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82DB95E45CF13AB0D1CECD83 /* TitleLogo.swift */; };
 		9F1BE20C2B3A0D8DE09BE790 /* TopShelfCarousel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0863713D84E5D2DF1AE32387 /* TopShelfCarousel.swift */; };
 		9F20EBD08F781451961E2C95 /* HomeCardFocus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6785A24FAA51D3ECAD647197 /* HomeCardFocus.swift */; };
 		9F4E23E8D1FF5B730B545655 /* SyncPlayHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = A350CFA644A65DA91D2A002D /* SyncPlayHUD.swift */; };
@@ -724,6 +725,7 @@
 		BB60281C449D13F7F5398F6F /* CinemaLazyImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0F3D66A0647688B34958DEF /* CinemaLazyImage.swift */; };
 		BB6E6731B126689364023FF7 /* LiveChannelScheduleScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D760CE21DDBA3185C9FB6B4 /* LiveChannelScheduleScreen.swift */; };
 		BB9B21B840531CD425A477E7 /* AppUpdatePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FAFE033C26A9BF1B8CDF937 /* AppUpdatePolicy.swift */; };
+		BCD7F1738D87403122261788 /* TitleLogo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82DB95E45CF13AB0D1CECD83 /* TitleLogo.swift */; };
 		BD422BC05A93D2B14C914466 /* ParentalLockPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38B8D8C834BA3B08E60B139A /* ParentalLockPolicyTests.swift */; };
 		BD8FBFE8DC4DEF13AC277604 /* LibraryCollectionsRowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68373EC6A78E3A4BDD527E69 /* LibraryCollectionsRowTests.swift */; };
 		BDC870354FB98732311E3A53 /* LocalNetworkAddress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0714291BF47E5932F22F29C4 /* LocalNetworkAddress.swift */; };
@@ -1283,6 +1285,7 @@
 		81CA48534F99E448DA5327ED /* ServerCompatibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerCompatibilityTests.swift; sourceTree = "<group>"; };
 		82450169A96719815C44F205 /* CinemaxTopShelf.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = CinemaxTopShelf.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		82A628B8872B47A31F501C42 /* RemotePlayTargetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePlayTargetTests.swift; sourceTree = "<group>"; };
+		82DB95E45CF13AB0D1CECD83 /* TitleLogo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TitleLogo.swift; sourceTree = "<group>"; };
 		82FEEACBA26545504425AD67 /* SeerrSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeerrSessionTests.swift; sourceTree = "<group>"; };
 		8324C15002E8D55B4849D71F /* MediaDetailScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaDetailScreen.swift; sourceTree = "<group>"; };
 		84AB014A3C1C0B27BC4DF487 /* SeasonalTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeasonalTypography.swift; sourceTree = "<group>"; };
@@ -2405,6 +2408,7 @@
 				A862B86E04553CE19E85DEA1 /* RainbowAccentSwatch.swift */,
 				19C632FC97E86299EBCAA2CA /* RatingBadge.swift */,
 				E92DA34832DA62A5B0A010C5 /* SkeletonViews.swift */,
+				82DB95E45CF13AB0D1CECD83 /* TitleLogo.swift */,
 				0E5C1E6AA06EF0B35E4B4CD2 /* ToastOverlay.swift */,
 				E3A228513FD8334E5B1A5357 /* ToastWindow.swift */,
 				8FFCCAA7179A62CDE9CECD2E /* UserAvatar.swift */,
@@ -3186,6 +3190,7 @@
 				B5CC7518A3156EC02C43F814 /* TabletopHUDStyle.swift in Sources */,
 				0C5E255118B7E7192CA7BA9E /* TabletopHalo.swift in Sources */,
 				F253F28BCDA12B2EC62BE33E /* ThemeManager.swift in Sources */,
+				BCD7F1738D87403122261788 /* TitleLogo.swift in Sources */,
 				CE17365839F203B1BB0A34F9 /* ToastCenter.swift in Sources */,
 				390666CDBDB35103BE1D0246 /* ToastOverlay.swift in Sources */,
 				4CF0B139A3E7C5F3229318DE /* ToastWindow.swift in Sources */,
@@ -3679,6 +3684,7 @@
 				11213EB31DBB653B072A4B12 /* TabletopHUDStyle.swift in Sources */,
 				D87CC3C9E3DF142DECE27059 /* TabletopHalo.swift in Sources */,
 				7FB1C0EDE50B3335093F475C /* ThemeManager.swift in Sources */,
+				9F05397908749CDA43043D58 /* TitleLogo.swift in Sources */,
 				2E1A085843FA335D04A9B52B /* ToastCenter.swift in Sources */,
 				84668E94D3ACB7EA30769308 /* ToastOverlay.swift in Sources */,
 				3DF42D42CD833E00EF00D757 /* ToastWindow.swift in Sources */,

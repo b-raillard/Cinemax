@@ -114,6 +114,41 @@ struct HomeTVHeroTests {
         #expect(HomeHeroFit.candidates(hasOverview: false).allSatisfy { !$0.showsOverview })
     }
 
+    @Test("a logo shrinks before the synopsis goes, and shrinks again without it")
+    func logoFitOrder() {
+        let all = HomeHeroFit.candidates(hasOverview: true, hasLogo: true)
+        #expect(all.map(\.titleScale) == HomeHeroFit.logoScales + HomeHeroFit.logoScales)
+        #expect(all.map(\.showsOverview) == [true, true, true, false, false, false])
+        #expect(HomeHeroFit.candidates(hasOverview: false, hasLogo: true).map(\.titleScale) == HomeHeroFit.logoScales)
+    }
+
+    @Test("Films and Séries give the hero the second title line and the year of their posters")
+    func cutPosterRow() {
+        for scale in [CGFloat(1), 1.2, 1.4] {
+            let cut = HomeHeroGeometry.heroHeight(firstRow: .posterCut, textScale: scale)
+            #expect(cut > HomeHeroGeometry.heroHeight(firstRow: .poster, textScale: scale))
+            #expect(cut <= CinemaTVLayout.homeHeroHeight)
+        }
+    }
+
+    @Test("under the hub's pinned pills the hero gives their height back, down to its own floor")
+    func heightUnderAnInset() {
+        let plain = HomeHeroGeometry.heroHeight(firstRow: .poster, textScale: 1)
+        #expect(HomeHeroGeometry.heroHeight(firstRow: .poster, textScale: 1, topInset: 40) == plain - 40)
+        #expect(HomeHeroGeometry.heroHeight(firstRow: .poster, textScale: 1.4, topInset: 90) == HomeHeroGeometry.insetMinHeight)
+        // The straight edge of light mode stays at the hero's foot.
+        #expect(HomeHeroGeometry.lightHeight(heroHeight: 300, topInset: 90) == CinemaTVLayout.tabBarInset + 90 + 300)
+    }
+
+    @Test("the measured part follows the text down under an inset")
+    func sampleUnderAnInset() throws {
+        let size = CGSize(width: 3840, height: 2160)
+        let rect = try #require(HomeHeroGeometry.sampleRect(imageSize: size, heroHeight: 320, topInset: 90))
+        let top = HomeHeroGeometry.lightTop(heroHeight: 320, topInset: 90)
+        #expect(abs(rect.minY * 1080 - top - CinemaTVLayout.tabBarInset - 90) < 0.01)
+        #expect(abs(rect.height * 1080 - (320 - CinemaTVLayout.homeHeroButtonsBottom)) < 0.01)
+    }
+
     @Test("the hero leaves the first row whole, and never grows past its size nor under its floor")
     func height() {
         #expect(HomeHeroGeometry.heroHeight(firstRow: .wide, textScale: 1) == CinemaTVLayout.homeHeroHeight)

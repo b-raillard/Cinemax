@@ -763,6 +763,7 @@ struct HomeScreen: View {
                 }
                 #if os(tvOS)
                 .homeHeroStage(url: viewModel.heroItem.flatMap(heroBackdropURL),
+                               logoURL: viewModel.heroItem.flatMap(heroLogoURL),
                                hasHero: viewModel.heroItem != nil, heroHeight: heroHeight)
                 #endif
             }
@@ -1081,7 +1082,7 @@ struct HomeScreen: View {
     /// Layout-bound — see `CinemaDynamicType`.
     private func heroSection(_ item: BaseItemDto) -> some View {
         #if os(tvOS)
-        tvHeroContent(item).layoutBoundDynamicType()
+        tvHeroContent(item)
         #else
         heroSectionContent(item).layoutBoundDynamicType()
         #endif
@@ -1162,58 +1163,21 @@ struct HomeScreen: View {
     #if os(tvOS)
     /// The Apple TV hero: only its text and buttons, on `homeHeroHeight` points
     /// — the backdrop fills the whole screen from BEHIND the page's rows
-    /// (`homeHeroStage`, on the scroll content). The buttons hold the foot;
-    /// what stands above them gives way when it does not fit (`HomeHeroFit`).
+    /// (`homeHeroStage`, on the scroll content). The block itself is shared
+    /// with Films and Séries (`TVHeroBlock`).
     private func tvHeroContent(_ item: BaseItemDto) -> some View {
         let elsewhere = elsewhereEntry(for: item)
-        return VStack(alignment: .leading, spacing: CinemaTVLayout.homeHeroButtonsGap) {
-            ViewThatFits(in: .vertical) {
-                ForEach(HomeHeroFit.candidates(hasOverview: item.overview?.isEmpty == false), id: \.self) { fit in
-                    tvHeroText(item, elsewhere: elsewhere, fit: fit)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            .homeHeroTextShadow()
-
-            heroButtons(item, elsewhere: elsewhere)
-                // Discrete focus section so up-presses from Play / More Info
-                // can escape the bottom-aligned overlay and reach the tab
-                // bar instead of getting trapped inside the hero bounds.
-                // Entering it (Down from the tab bar) lands on the main
-                // button, whichever button sits under the focused tab.
-                // Full width, so Up from ANY « Reprendre » card reaches it:
-                // only the first card sat under the buttons, the others'
-                // beam found nothing and Up did nothing (user, 2026-10-25).
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .defaultFocus($heroPlayFocused, true, priority: .userInitiated)
-                .focusSection()
-        }
-        .padding(.horizontal, heroPadding)
-        .padding(.bottom, CinemaTVLayout.homeHeroButtonsBottom)
-        .frame(height: heroHeight)
-        .homeHeroTone()
-    }
-
-    private func tvHeroText(_ item: BaseItemDto, elsewhere: ElsewherePlayback?, fit: HomeHeroFit) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        return TVHeroBlock(
+            title: item.heroTitle, logoURL: heroLogoURL(item), rating: item.officialRating, overview: item.overview,
+            height: heroHeight, playFocused: $heroPlayFocused
+        ) {
             if let elsewhere {
                 elsewherePill(elsewhere, scale: 1.6, onHero: true)
                     .padding(.bottom, CinemaSpacing.spacing2)
             }
-            HStack(spacing: CinemaSpacing.spacing2) {
-                if let rating = item.officialRating {
-                    RatingBadge(rating: rating, heroFontSize: metadataFontSize * 0.85)
-                }
-                metadataText(for: item).lineLimit(1)
-            }
-            .heroMetaStyle()
-
-            Text(item.heroTitle)
-                .heroTitleStyle(size: heroTitleSize * fit.titleScale, uppercase: true)
-                .foregroundStyle(CinemaColor.onSurface)
-                .lineLimit(fit.titleLineLimit)
-                .padding(.top, CinemaSpacing.spacing1)
-
+        } meta: {
+            metadataText(for: item)
+        } stateLine: {
             if let elsewhere {
                 Text(elsewhereStateLine(elsewhere))
                     .font(.system(size: heroButtonFontSize, weight: .semibold))
@@ -1221,17 +1185,13 @@ struct HomeScreen: View {
                     .lineLimit(1)
                     .padding(.top, CinemaSpacing.spacing1)
             }
-
-            if fit.showsOverview, let overview = item.overview {
-                Text(overview)
-                    .font(.system(size: overviewFontSize))
-                    .foregroundStyle(CinemaColor.onSurface.opacity(0.85))
-                    .lineLimit(2)
-                    .frame(maxWidth: CinemaTVLayout.homeHeroOverviewMaxWidth, alignment: .leading)
-                    .padding(.top, CinemaSpacing.spacing3)
-            }
+        } buttons: {
+            heroButtons(item, elsewhere: elsewhere)
         }
-        .frame(maxWidth: CinemaTVLayout.homeHeroTextMaxWidth, alignment: .leading)
+    }
+
+    private func heroLogoURL(_ item: BaseItemDto) -> URL? {
+        item.titleLogo?.url(appState.imageBuilder)
     }
     #endif
 
@@ -2204,21 +2164,9 @@ struct HomeScreen: View {
     }
     #endif
 
-    private var heroTitleSize: CGFloat {
-        #if os(tvOS)
-        CinemaScale.pt(72)
-        #else
-        CinemaScale.pt(20)
-        #endif
-    }
-
-    private var overviewFontSize: CGFloat {
-        #if os(tvOS)
-        CinemaScale.pt(18)
-        #else
-        CinemaScale.pt(14)
-        #endif
-    }
+    #if os(iOS)
+    private var heroTitleSize: CGFloat { CinemaScale.pt(20) }
+    #endif
 
     private var heroPadding: CGFloat {
         #if os(tvOS)

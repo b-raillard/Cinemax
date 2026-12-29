@@ -75,7 +75,9 @@ extension JellyfinAPIClient {
                 limit: limit,
                 mediaTypes: [.video],
                 enableUserData: true,
-                enableImageTypes: [.primary, .backdrop, .thumb]
+                // The logo's tag (the series', for an episode): the first of
+                // these is Home's hero, which draws it in place of the title.
+                enableImageTypes: [.primary, .backdrop, .thumb, .logo]
             )
             let response = try await client.send(Paths.getResumeItems(parameters: params))
             let result = applyRatingFilter(response.value.items ?? [])
@@ -228,7 +230,9 @@ extension JellyfinAPIClient {
             case .cardWithMatchFields: params.fields = [.childCount, .tags, .genres, .originalTitle]
             }
             params.enableUserData = true
-            params.enableImageTypes = [.primary, .backdrop, .thumb]
+            // The heroes read `.detail`: they draw the logo in place of the
+            // title. The rows and grids (`.card…`) never do.
+            params.enableImageTypes = fieldSet == .detail ? [.primary, .backdrop, .thumb, .logo] : [.primary, .backdrop, .thumb]
             params.imageTypeLimit = 1
             params.enableTotalRecordCount = enableTotalRecordCount
             let response = try await client.send(Paths.getItems(parameters: params))
