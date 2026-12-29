@@ -23,6 +23,32 @@ enum HomeHeroShade: Equatable, Sendable {
         guard isLight else { return .cinema }
         return tone == .onDark ? .side : .none
     }
+
+    typealias Stop = (location: CGFloat, opacity: Double)
+
+    /// The gradient on the text's side, from the screen's leading edge.
+    nonisolated var sideStops: [Stop] {
+        switch self {
+        case .cinema:
+            [(0, 0.9), (0.2, 0.75), (0.32, 0.62), (0.44, 0.42), (0.54, 0.22), (0.62, 0.09), (0.7, 0.02), (0.76, 0)]
+        case .side:
+            [(0, 0.6), (0.2, 0.46), (0.32, 0.34), (0.42, 0.2), (0.52, 0.08), (0.6, 0.02), (0.66, 0)]
+        case .none: []
+        }
+    }
+
+    /// Its mean opacity between two places of the screen's width (0...1).
+    nonisolated func sideOpacity(from start: CGFloat, to end: CGFloat) -> Double {
+        let stops = sideStops, steps = 16
+        guard let first = stops.first else { return 0 }
+        return (0...steps).reduce(0) { total, step in
+            let place = start + (end - start) * CGFloat(step) / CGFloat(steps)
+            guard let next = stops.firstIndex(where: { $0.location >= place }) else { return total }
+            guard next > 0 else { return total + first.opacity }
+            let (low, high) = (stops[next - 1], stops[next])
+            return total + low.opacity + (high.opacity - low.opacity) * Double((place - low.location) / (high.location - low.location))
+        } / Double(steps + 1)
+    }
 }
 
 /// How the hero's text fits the little height it has: the synopsis goes first,
@@ -105,18 +131,27 @@ enum HomeHeroGeometry {
         (CinemaTVLayout.screenSize.height - lightHeight(heroHeight: heroHeight, topInset: topInset)) * 0.2
     }
 
+    /// Where the text column starts, from the screen's leading edge.
+    nonisolated static var textLeading: CGFloat {
+        (CinemaTVLayout.screenSize.width - CinemaTVLayout.contentWidth) / 2 + CinemaTVLayout.pagePadding
+    }
+
     /// The part of the SOURCE image (unit square, origin top-left) under the
-    /// text and buttons in light mode. The image fills the screen, centred.
-    nonisolated static func sampleRect(imageSize: CGSize, heroHeight: CGFloat, topInset: CGFloat = 0) -> CGRect? {
+    /// text, or under the first `width` points of it. The image fills the
+    /// screen, centred; `isLight`: in the shorter light window.
+    nonisolated static func sampleRect(
+        imageSize: CGSize, heroHeight: CGFloat, topInset: CGFloat = 0,
+        width: CGFloat = CinemaTVLayout.homeHeroTextMaxWidth, isLight: Bool = true
+    ) -> CGRect? {
         guard imageSize.width > 0, imageSize.height > 0 else { return nil }
         let screen = CinemaTVLayout.screenSize
         let scale = max(screen.width / imageSize.width, screen.height / imageSize.height)
         let drawn = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
-        let margin = (screen.width - CinemaTVLayout.contentWidth) / 2 + CinemaTVLayout.pagePadding
-        let zone = CGRect(x: margin, y: CinemaTVLayout.tabBarInset + topInset, width: CinemaTVLayout.homeHeroTextMaxWidth,
+        let zone = CGRect(x: textLeading, y: CinemaTVLayout.tabBarInset + topInset, width: width,
                           height: heroHeight - CinemaTVLayout.homeHeroButtonsBottom)
             .offsetBy(dx: (drawn.width - screen.width) / 2,
-                      dy: (drawn.height - screen.height) / 2 + lightTop(heroHeight: heroHeight, topInset: topInset))
+                      dy: (drawn.height - screen.height) / 2
+                        + (isLight ? lightTop(heroHeight: heroHeight, topInset: topInset) : 0))
         return CGRect(x: zone.minX / drawn.width, y: zone.minY / drawn.height,
                       width: zone.width / drawn.width, height: zone.height / drawn.height)
     }
@@ -153,13 +188,9 @@ struct HomeHeroBackdropFrame<Image: View>: View {
         // The page's own colour in dark mode (a season's night blue), black
         // over a light page: « Clair 1 » keeps the image's colours, no veil.
         let cinema = shade == .cinema
-        return Self.gradient(
-            cinema ? CinemaColor.surface : .black,
-            cinema
-                ? [(0, 0.9), (0.2, 0.75), (0.32, 0.62), (0.44, 0.42), (0.54, 0.22), (0.62, 0.09), (0.7, 0.02), (0.76, 0)]
-                : [(0, 0.6), (0.2, 0.46), (0.32, 0.34), (0.42, 0.2), (0.52, 0.08), (0.6, 0.02), (0.66, 0)],
-            from: .leading, to: .trailing
-        )
+        // Never empty: `.none` hides it, and the fade needs both ends.
+        return Self.gradient(cinema ? CinemaColor.surface : .black, (cinema ? HomeHeroShade.cinema : .side).sideStops,
+                             from: .leading, to: .trailing)
     }
 
     private static var vertical: LinearGradient {
@@ -173,7 +204,7 @@ struct HomeHeroBackdropFrame<Image: View>: View {
 
     /// Several stops easing out to nothing: a straight ramp ending dead drew a
     /// visible line across a pale sky.
-    private static func gradient(_ color: Color, _ stops: [(location: CGFloat, opacity: Double)],
+    private static func gradient(_ color: Color, _ stops: [HomeHeroShade.Stop],
                                  from start: UnitPoint, to end: UnitPoint) -> LinearGradient {
         LinearGradient(
             stops: stops.map { .init(color: color.opacity($0.opacity), location: $0.location) },
@@ -210,8 +241,139 @@ private struct HomeHeroFollowsScroll: ViewModifier {
     }
 }
 
-/// Puts the backdrop behind the page's scroll content and owns the text's tone,
-/// which both the shade and the hero's text follow.
+/// How the hero's text block is drawn: its tone, and whether the logo stays or
+/// gives way to the written title (`LogoLegibility`, the Top Shelf's rule).
+struct HomeHeroLook: Equatable, Sendable {
+    let tone: HeroTextTone
+    let keepsLogo: Bool
+
+    /// The backdrop's mean colours (sRGB): under the text, and under the logo.
+    struct Picture: Equatable, Sendable {
+        let underText: SIMD3<Double>
+        let underLogo: SIMD3<Double>
+
+        /// What stands there without a backdrop, or while one never comes.
+        nonisolated static func fallback(isLight: Bool) -> Self {
+            let grey = SIMD3<Double>(repeating: isLight ? 0.95 : 0.075)
+            return Self(underText: grey, underLogo: grey)
+        }
+    }
+
+    /// `surface`: the page colour the dark shade is made of.
+    ///
+    /// Light mode: a logo drawn for a dark ground (white, gold, red — most are)
+    /// takes the dark look, side shade included, whatever the image. When it
+    /// reads neither there nor on the image as it is, the title follows the
+    /// image as if there had been no logo.
+    nonisolated static func resolve(
+        isLight: Bool, picture: Picture, logo: TitleLogoMeasure?, surface: SIMD3<Double>
+    ) -> Self {
+        let image: HeroTextTone = isLight
+            ? .resolve(red: picture.underText.x, green: picture.underText.y, blue: picture.underText.z)
+            : .onDark
+        guard let logo else { return Self(tone: image, keepsLogo: true) }
+        let readsOnDark = LogoLegibility.contrast(logo.mark.mean, 0) >= LogoLegibility.minimumContrast
+        for tone in readsOnDark ? [.onDark, image] : [image] {
+            let shade = HomeHeroShade.resolve(isLight: isLight, tone: tone)
+            let start = HomeHeroGeometry.textLeading, screen = CinemaTVLayout.screenSize.width
+            let opacity = shade.sideOpacity(from: start / screen, to: (start + logo.width) / screen)
+            let ground = picture.underLogo * (1 - opacity) + (isLight ? .zero : surface) * opacity
+            if LogoLegibility.keeps(logo.mark, over: LogoLegibility.luminance(red: ground.x, green: ground.y, blue: ground.z),
+                                    text: textLuminance(tone)) {
+                return Self(tone: tone, keepsLogo: true)
+            }
+        }
+        return Self(tone: image, keepsLogo: false)
+    }
+
+    /// `onSurface`, dark-mode and light-mode.
+    private nonisolated static func textLuminance(_ tone: HeroTextTone) -> Double {
+        tone == .onDark ? 0.75 : 0.01
+    }
+}
+
+/// The look of the hero on screen, measured once per logo and backdrop from the
+/// images it draws, and remembered: coming back to a hero shows it at once.
+@MainActor @Observable
+final class HomeHeroLookModel {
+    struct Key: Hashable {
+        let url: URL?
+        let logoURL: URL?
+        let isLight: Bool
+        let heroHeight: CGFloat
+        let topInset: CGFloat
+        let surface: UInt
+    }
+
+    private static var known: [Key: HomeHeroLook] = [:]
+
+    private var shown: (key: Key, look: HomeHeroLook)?
+
+    /// `nil` = not known yet. Read from `body`.
+    func look(for key: Key) -> HomeHeroLook? {
+        if let shown, shown.key == key { return shown.look }
+        return Self.known[key]
+    }
+
+    /// The previous tone stays until the new image is measured.
+    func tone(for key: Key) -> HeroTextTone {
+        look(for: key)?.tone ?? shown?.look.tone ?? .standard
+    }
+
+    /// `picture` gives the backdrop's colours under a logo of that width.
+    /// `patience` ends when the logo has waited for the backdrop long enough: it
+    /// is then judged without it, and that verdict stands on this screen — a
+    /// late backdrop still sets the text's tone, never swaps logo and title.
+    func measure(
+        _ key: Key, animation: Animation?,
+        logo: () async -> TitleLogoMeasure?,
+        picture: (_ logoWidth: CGFloat?) async -> HomeHeroLook.Picture?,
+        patience: @escaping @Sendable () async -> Void
+    ) async {
+        if let known = Self.known[key] {
+            shown = (key, known)
+            return
+        }
+        let measure = await logo()
+        guard !Task.isCancelled else { return }
+        let surface = SIMD3(Double((key.surface >> 16) & 0xFF), Double((key.surface >> 8) & 0xFF), Double(key.surface & 0xFF)) / 255
+        func resolve(_ picture: HomeHeroLook.Picture) -> HomeHeroLook {
+            .resolve(isLight: key.isLight, picture: picture, logo: measure, surface: surface)
+        }
+        let unseen = resolve(.fallback(isLight: key.isLight))
+        // Only a logo waits: a text title keeps the previous tone meanwhile.
+        let impatient = measure == nil ? nil : Task { @MainActor in
+            await patience()
+            guard !Task.isCancelled else { return }
+            withAnimation(animation) { shown = (key, unseen) }
+        }
+        // Cancelled with this task: another hero is on screen by then.
+        let colours = await withTaskCancellationHandler {
+            await picture(measure?.width)
+        } onCancel: {
+            impatient?.cancel()
+        }
+        impatient?.cancel()
+        guard !Task.isCancelled else { return }
+        guard let colours else {
+            // No backdrop to be had, for now: not remembered.
+            if measure != nil, shown?.key != key { withAnimation(animation) { shown = (key, unseen) } }
+            return
+        }
+        let look = resolve(colours)
+        if key.logoURL == nil || measure != nil {
+            if Self.known.count > 200 { Self.known.removeAll() }
+            Self.known[key] = look
+        }
+        let keepsLogo = shown?.key == key ? shown?.look.keepsLogo : nil
+        withAnimation(animation) {
+            shown = (key, HomeHeroLook(tone: look.tone, keepsLogo: keepsLogo ?? look.keepsLogo))
+        }
+    }
+}
+
+/// Puts the backdrop behind the page's scroll content and owns the look of the
+/// text block, which both the shade and the hero's text follow.
 ///
 /// On the scroll CONTENT, where it scrolls for free. Under a `heroTopInset` the
 /// scroll view clips at its top edge (the « Bibliothèque » hub, whose pills are
@@ -224,21 +386,20 @@ private struct HomeHeroStage: ViewModifier {
     let scroll: HomeHeroScroll?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.heroTopInset) private var topInset
-    @State private var measured: HeroTextTone = .standard
-
-    private struct MeasureKey: Equatable {
-        let url: URL?
-        let logoURL: URL?
-        let isLight: Bool
-        let heroHeight: CGFloat
-        let topInset: CGFloat
-    }
+    @Environment(\.seasonID) private var seasonID
+    @Environment(\.motionEffectsEnabled) private var motionEnabled
+    @State private var model = HomeHeroLookModel()
 
     func body(content: Content) -> some View {
         let isLight = colorScheme == .light
-        let tone: HeroTextTone = isLight ? measured : .onDark
+        let key = HomeHeroLookModel.Key(
+            url: url, logoURL: logoURL, isLight: isLight, heroHeight: heroHeight, topInset: topInset,
+            surface: SeasonalThemeCatalogue.theme(id: seasonID)?.dark.surface ?? 0x0E0E0E
+        )
+        let tone: HeroTextTone = isLight ? model.tone(for: key) : .onDark
         content
             .environment(\.heroTextTone, tone)
+            .environment(\.heroKeepsLogo, model.look(for: key)?.keepsLogo)
             .background(alignment: .top) {
                 if hasHero {
                     HomeHeroBackdropFrame(shade: .resolve(isLight: isLight, tone: tone), heroHeight: heroHeight) {
@@ -252,23 +413,35 @@ private struct HomeHeroStage: ViewModifier {
                     .contentReveal(step: 0)
                 }
             }
-            .task(id: MeasureKey(url: url, logoURL: logoURL, isLight: isLight,
-                                 heroHeight: heroHeight, topInset: topInset)) {
-                guard isLight, url != nil || logoURL != nil else {
-                    measured = .standard
-                    return
-                }
-                // The previous tone stays until the new image is measured.
-                let sample: @Sendable (CGSize) -> CGRect? = { [heroHeight, topInset] in
-                    HomeHeroGeometry.sampleRect(imageSize: $0, heroHeight: heroHeight, topInset: topInset)
-                }
-                let logoReadsOnDark = if let logoURL { await HeroTextTone.logoReadsOnDark(url: logoURL) } else { false }
-                // Without a backdrop, the light fallback stands there.
-                let image: HeroTextTone? = if let url { await HeroTextTone.measure(url: url, sample: sample) } else { .standard }
-                if let image, !Task.isCancelled {
-                    measured = .resolve(image: image, logoReadsOnDark: logoReadsOnDark)
+            .task(id: key) {
+                // In dark mode the logo alone depends on the image.
+                guard logoURL != nil || (isLight && url != nil) else { return }
+                await model.measure(
+                    key, animation: CinemaMotion.gated(CinemaMotion.imageFade, enabled: motionEnabled)
+                ) {
+                    guard let logoURL else { return nil }
+                    return await TitleLogoMeasure.load(
+                        logoURL, in: CGSize(width: CinemaTVLayout.logoMaxWidth, height: CinemaTVLayout.logoHeight)
+                    )
+                } picture: { logoWidth in
+                    guard let url else { return .fallback(isLight: isLight) }
+                    return await Self.colours(url, key: key, logoWidth: logoWidth)
+                } patience: {
+                    try? await Task.sleep(for: .seconds(2))
                 }
             }
+    }
+
+    private nonisolated static func colours(
+        _ url: URL, key: HomeHeroLookModel.Key, logoWidth: CGFloat?
+    ) async -> HomeHeroLook.Picture? {
+        func zone(_ width: CGFloat) -> @Sendable (CGSize) -> CGRect? {
+            { HomeHeroGeometry.sampleRect(imageSize: $0, heroHeight: key.heroHeight, topInset: key.topInset,
+                                          width: width, isLight: key.isLight) }
+        }
+        guard let text = await HeroTextTone.average(url: url, sample: zone(CinemaTVLayout.homeHeroTextMaxWidth)) else { return nil }
+        guard let logoWidth else { return .init(underText: text, underLogo: text) }
+        return await HeroTextTone.average(url: url, sample: zone(logoWidth)).map { .init(underText: text, underLogo: $0) }
     }
 }
 
@@ -289,12 +462,13 @@ struct TVHeroBlock<Pill: View, Meta: View, StateLine: View, Buttons: View>: View
     @ViewBuilder let buttons: Buttons
 
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.heroKeepsLogo) private var keepsLogo
     @State private var logo = TitleLogoState()
 
     var body: some View {
         // The type below reads `CinemaScale`: re-read with the setting.
         _ = themeManager.uiScale
-        let phase = logo.phase(for: logoURL)
+        let phase = logo.phase(for: logoURL).judged(keepsLogo: keepsLogo)
         let overview = overview?.isEmpty == false ? overview : nil
         return VStack(alignment: .leading, spacing: CinemaTVLayout.homeHeroButtonsGap) {
             ViewThatFits(in: .vertical) {
@@ -372,6 +546,8 @@ extension EnvironmentValues {
     /// What stands between the tab bar and the page's hero: 0, but in the
     /// « Bibliothèque » hub, whose pill row is pinned there.
     @Entry var heroTopInset: CGFloat = 0
+    /// `HomeHeroLook.keepsLogo`, `nil` while it is measured.
+    @Entry var heroKeepsLogo: Bool?
 }
 
 /// The hero's text and buttons take the dark-mode look over a dark image —

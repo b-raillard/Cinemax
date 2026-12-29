@@ -31,6 +31,20 @@ extension BaseItemDto {
     }
 }
 
+/// A logo as measured for a hero: what it draws, and how wide it is drawn.
+struct TitleLogoMeasure: Equatable, Sendable {
+    let mark: LogoLegibility.Mark
+    let width: CGFloat
+
+    /// The logo at `url`, the file the hero draws, in a box of that size.
+    nonisolated static func load(_ url: URL, in box: CGSize) async -> Self? {
+        guard let image = try? await ImagePipeline.shared.image(for: ImageRequest(url: url)).cgImage,
+              let mark = LogoLegibility.measure(image) else { return nil }
+        let size = CGSize(width: image.width, height: image.height)
+        return Self(mark: mark, width: size.width * min(box.width / size.width, box.height / size.height))
+    }
+}
+
 /// Where a title logo stands. Held by the hero, above whatever lays the title
 /// out, so that every layout tried measures the same thing.
 struct TitleLogoState {
@@ -40,7 +54,7 @@ struct TitleLogoState {
         /// The logo's place is kept, empty — never the text first.
         case loading
         case loaded(UIImage)
-        /// The text title takes over.
+        /// The text title takes over: no image, or one that would vanish.
         case failed
 
         /// Whether the title takes the logo's box, rather than text.
@@ -53,6 +67,17 @@ struct TitleLogoState {
 
         var image: UIImage? {
             if case .loaded(let image) = self { image } else { nil }
+        }
+
+        /// With the verdict on the logo over its picture (`LogoLegibility`),
+        /// `nil` while it is pending: the place stays empty, as during the
+        /// load, so that no logo is ever drawn then replaced.
+        func judged(keepsLogo: Bool?) -> Self {
+            switch (self, keepsLogo) {
+            case (.loaded, nil): .loading
+            case (.loaded, false), (.loading, false): .failed
+            default: self
+            }
         }
     }
 
@@ -107,8 +132,7 @@ extension View {
 /// The logo in its box: led by the HEIGHT — widths vary enormously from one
 /// title to the next — with a width ceiling, as on the fiche. The box is the
 /// same empty, so nothing around it moves when the image lands. Drawn as it
-/// is, whatever its colours (the fiche's rule). One accessibility element that
-/// says the title.
+/// is, in its own colours. One accessibility element that says the title.
 struct TitleLogoView: View {
     let image: UIImage?
     let title: String

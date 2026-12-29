@@ -37,22 +37,6 @@ enum HeroTextTone: Equatable, Sendable {
         return light > dark ? .onDark : .standard
     }
 
-    /// The tone with a title LOGO in the block, which keeps its own colours:
-    /// most are drawn for a dark ground, and vanished on an unshaded light
-    /// image. Such a logo takes the dark-mode look, side shade included,
-    /// whatever the image; a dark one follows the image.
-    nonisolated static func resolve(image: Self, logoReadsOnDark: Bool) -> Self {
-        logoReadsOnDark ? .onDark : image
-    }
-
-    /// Whether a logo of this mean colour keeps the contrast of a large mark
-    /// (2.5, the Top Shelf's figure) on the dark side shade.
-    nonisolated static func logoReadsOnDark(_ mean: SIMD3<Double>) -> Bool {
-        AccentLabelContrast.contrast(
-            AccentLabelContrast.luminance(red: mean.x, green: mean.y, blue: mean.z), 0
-        ) >= 2.5
-    }
-
     /// How the meta line (rating, year, genre) is drawn.
     struct MetaStyle: Equatable {
         /// `onSurface`, the title's colour, instead of the `onSurfaceVariant` grey.
@@ -102,26 +86,18 @@ enum HeroTextTone: Equatable, Sendable {
     /// Nuke serves it from its caches — and resolves the tone. Nil when the
     /// image cannot be had or measured.
     nonisolated static func measure(url: URL, heroSize: CGSize) async -> Self? {
-        await measure(url: url) { sampleRect(imageSize: $0, heroSize: heroSize) }
-    }
-
-    /// `sample`: the part of the source image (its size in, a unit rectangle
-    /// out) that lies under the text — the Apple TV's Home hero has its own.
-    nonisolated static func measure(url: URL, sample: @Sendable (CGSize) -> CGRect?) async -> Self? {
-        guard let image = try? await ImagePipeline.shared.image(for: ImageRequest(url: url)),
-              let cgImage = image.cgImage else { return nil }
-        let size = CGSize(width: cgImage.width, height: cgImage.height)
-        guard let unit = sample(size), let mean = average(cgImage, over: unit) else { return nil }
+        guard let mean = await average(url: url, sample: { sampleRect(imageSize: $0, heroSize: heroSize) }) else { return nil }
         return resolve(red: mean.x, green: mean.y, blue: mean.z)
     }
 
-    /// `logoReadsOnDark` for the logo at `url`. False when it cannot be had or
-    /// measured.
-    nonisolated static func logoReadsOnDark(url: URL) async -> Bool {
+    /// The mean colour of a part of the image at `url`, nil when it cannot be
+    /// had. `sample`: that part (the image's size in, a unit rectangle out) —
+    /// the Apple TV's heroes have their own.
+    nonisolated static func average(url: URL, sample: @Sendable (CGSize) -> CGRect?) async -> SIMD3<Double>? {
         guard let image = try? await ImagePipeline.shared.image(for: ImageRequest(url: url)),
-              let cgImage = image.cgImage,
-              let mean = average(cgImage, over: CGRect(x: 0, y: 0, width: 1, height: 1)) else { return false }
-        return logoReadsOnDark(mean)
+              let cgImage = image.cgImage else { return nil }
+        guard let unit = sample(CGSize(width: cgImage.width, height: cgImage.height)) else { return nil }
+        return average(cgImage, over: unit)
     }
 
     /// The mean colour of the opaque part of `image` in `unit` (unit square,

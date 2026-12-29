@@ -451,6 +451,7 @@
 		70247C5A32673CC464D68A32 /* LocalizationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32016E5B7B38AFDEB6E75857 /* LocalizationManager.swift */; };
 		7076CE0394969C525E3CF184 /* SyncPlayLeaveConfirmationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C504F76A11D707DD6676370D /* SyncPlayLeaveConfirmationTests.swift */; };
 		70845724465C8D22DA5A783B /* RemoteImageCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9B0EBFA7FD313F6CEB0E3A2 /* RemoteImageCatalogTests.swift */; };
+		70914EAAC4F3A5E692D093CD /* LogoLegibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70DB9D5533BC7840198B04A /* LogoLegibility.swift */; };
 		70AA7510474C61BC215F7181 /* MediaQualityBadges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D53C46CC9C173E104ABA41C /* MediaQualityBadges.swift */; };
 		71448B532787D84CB37C5B41 /* WhatsNewPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E19706AD8199FD7B1BDF875 /* WhatsNewPolicy.swift */; };
 		714FD612D8E0DC64B2864B9E /* LiveTvSetupTVPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905024E583DB52783AACD9A4 /* LiveTvSetupTVPages.swift */; };
@@ -713,6 +714,7 @@
 		B80ACE8603E29EDE8606D6F5 /* LateSubtitles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74D5587B443E18EAA34D7359 /* LateSubtitles.swift */; };
 		B829EE05B1CC9A3C80DF6D0F /* PersonDetailScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD1F1F7CB8C870E4EE07D978 /* PersonDetailScreen.swift */; };
 		B85E7A052901C626B02AAAC4 /* HomePlaylistsRailTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC5F18833DA46BAF242C18BC /* HomePlaylistsRailTests.swift */; };
+		B8C88A37C072259F25420487 /* LogoLegibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70DB9D5533BC7840198B04A /* LogoLegibility.swift */; };
 		B8D3F4C802A068C1080367C5 /* EmptyStateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81F4A35762E8619A3D24747 /* EmptyStateView.swift */; };
 		B968ABF0D1BEB4352EF41594 /* MetadataEditorEditPreservationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7750ED007F8E5EC5ADD00E1 /* MetadataEditorEditPreservationTests.swift */; };
 		B9C835EC896B721F17217A6D /* LiveTvSourcesTVPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0963D5D75EF025274164AB /* LiveTvSourcesTVPage.swift */; };
@@ -790,6 +792,7 @@
 		CD91E6809950607DF2908347 /* WhatsNewFrostScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9171B9FC9F6F1483DB1352F4 /* WhatsNewFrostScene.swift */; };
 		CDF34FF264E8F135FDC4A706 /* DiagnosticsExportRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97840C240F2E6935526A2E18 /* DiagnosticsExportRows.swift */; };
 		CE17365839F203B1BB0A34F9 /* ToastCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5610FD34CD71B2F9E4D65FC6 /* ToastCenter.swift */; };
+		CE4FAB64D38700DDFE1673AA /* LogoLegibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70DB9D5533BC7840198B04A /* LogoLegibility.swift */; };
 		CECD6F0550D4470ABD17BD82 /* HomeViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69FA0DC94A5D41FE4D6DC0A2 /* HomeViewModelTests.swift */; };
 		CF365DC49B58C4C38ADB95A8 /* ServerCompatibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81CA48534F99E448DA5327ED /* ServerCompatibilityTests.swift */; };
 		CF9AC2FE2683ACF8F970C686 /* VideoPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D97F65D618EBC05344F98AD7 /* VideoPlayerView.swift */; };
@@ -1391,6 +1394,7 @@
 		B57EDB2280862CE06D0A8515 /* NetworkLogoCatalogue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkLogoCatalogue.swift; sourceTree = "<group>"; };
 		B5C675F04EABA7C6F9C6292F /* CinemaxIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CinemaxIntents.swift; sourceTree = "<group>"; };
 		B66D79E78292DF655B3F508E /* SettingsScreen+iOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsScreen+iOS.swift"; sourceTree = "<group>"; };
+		B70DB9D5533BC7840198B04A /* LogoLegibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogoLegibility.swift; sourceTree = "<group>"; };
 		B75E31AFD401103DCB67B370 /* LibraryHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryHub.swift; sourceTree = "<group>"; };
 		B96ADE87168AF0370A64A5B6 /* CinemaIllustration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CinemaIllustration.swift; sourceTree = "<group>"; };
 		BA0B2775D4776FF99A90FB12 /* WideCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WideCard.swift; sourceTree = "<group>"; };
@@ -2402,6 +2406,7 @@
 				5F9F27523FAE9EC94A0D3EED /* HeroTextTone.swift */,
 				AF686CBDC53AC418388180ED /* LiveChannelTile.swift */,
 				A863021FF6B842EE2A0E27CA /* LoadingStateView.swift */,
+				B70DB9D5533BC7840198B04A /* LogoLegibility.swift */,
 				7D53C46CC9C173E104ABA41C /* MediaQualityBadges.swift */,
 				8AE5FB096BB1BE0581798DFD /* PosterCard.swift */,
 				D3DF8C441837A8A10C480077 /* ProgressBarView.swift */,
@@ -3032,6 +3037,7 @@
 				F3AB01F4B3E98B4F0B9107BC /* LogScrubber.swift in Sources */,
 				8D24463B5C884F60485FD40C /* LoginScreen.swift in Sources */,
 				C66DEBC7160DF78205F50CAB /* LoginViewModel.swift in Sources */,
+				CE4FAB64D38700DDFE1673AA /* LogoLegibility.swift in Sources */,
 				276021C21CB270437185ACF2 /* MainTabView.swift in Sources */,
 				361021F309B6A20617E25D5A /* MediaCardContextMenu.swift in Sources */,
 				1BE6E3C085D620D4F697285D /* MediaDetailButtonStyles.swift in Sources */,
@@ -3233,6 +3239,7 @@
 				60F611538FAF3F8D3787C786 /* ExtensionServerRoute.swift in Sources */,
 				ABD57E24D2A91AA6E3D05A72 /* ExtensionServerTrust.swift in Sources */,
 				BDC870354FB98732311E3A53 /* LocalNetworkAddress.swift in Sources */,
+				B8C88A37C072259F25420487 /* LogoLegibility.swift in Sources */,
 				648ADAEA04E05C23B854DBB7 /* ShelfPicture.swift in Sources */,
 				ADBF94FC28AB86DDFA1151D5 /* ShelfPictureRenderer.swift in Sources */,
 				C2148638D1DB2BBF3DBDCE9E /* TopShelfCarousel.swift in Sources */,
@@ -3527,6 +3534,7 @@
 				8EFADBED264B9B445D504ECB /* LogScrubber.swift in Sources */,
 				B17B6055000707C83658C8DF /* LoginScreen.swift in Sources */,
 				1B6075E5B54067D4015EC06F /* LoginViewModel.swift in Sources */,
+				70914EAAC4F3A5E692D093CD /* LogoLegibility.swift in Sources */,
 				389E81F4513E0CE8A622D08F /* MainTabView.swift in Sources */,
 				4EF709049635AAD87766C943 /* MediaCardContextMenu.swift in Sources */,
 				D28F8E1BE381E23C09859A6C /* MediaDetailButtonStyles.swift in Sources */,
