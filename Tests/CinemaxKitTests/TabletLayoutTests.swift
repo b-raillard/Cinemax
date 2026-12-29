@@ -122,6 +122,14 @@ struct TabletHeroLogoTests {
         #expect(TabletHeroShade.meanSideOpacity(from: 0.03, to: 0.3) < 0.62)
     }
 
+    @Test("The light veil: over the status bar only, whatever its margin")
+    func lightVeil() {
+        // Measured 2026-12-29: iPad full screen, iPad floating window, Duo open.
+        #expect(TabletHeroShade.needsLightVeil(windowTopMargin: 32))
+        #expect(TabletHeroShade.needsLightVeil(windowTopMargin: 10))
+        #expect(!TabletHeroShade.needsLightVeil(windowTopMargin: 0))
+    }
+
     @Test("A black logo gives way to the title, a white one stays")
     func verdict() {
         let dark = SIMD3<Double>(repeating: 0.2)

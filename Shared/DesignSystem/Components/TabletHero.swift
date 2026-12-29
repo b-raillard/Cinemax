@@ -27,6 +27,7 @@ struct TabletHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: 
     @ViewBuilder let buttons: Buttons
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.needsLightVeil) private var needsLightVeil
     @State private var logo = TitleLogoState()
     @State private var verdict: (key: TabletHeroLogo.Key, keeps: Bool)?
 
@@ -77,7 +78,7 @@ struct TabletHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: 
                 }
                 .padding(.top, -layout.topInset)
 
-            TabletHeroShade.vertical(isLight: colorScheme == .light)
+            TabletHeroShade.vertical(isLight: colorScheme == .light, hasLightVeil: needsLightVeil)
                 .heroBackdropBleed(topExtension: layout.topInset, shaded: false)
         }
         .allowsHitTesting(false)
@@ -202,22 +203,31 @@ enum TabletHeroShade {
         )
     }
 
+    /// The light veil protects the status bar's text, which stands in the
+    /// WINDOW's top margin: 32 pt on an iPad, 10 in a floating window — and 0
+    /// on an open iPhone Duo on its side, whose clock is on the right. All or
+    /// nothing: the iPad draws the same veil over both of its margins.
+    nonisolated static func needsLightVeil(windowTopMargin: CGFloat) -> Bool { windowTopMargin > 0 }
+
     /// Under the bars, then towards the page: its own colour in dark mode, a
     /// darker picture up to the sharp edge in light mode.
-    static func vertical(isLight: Bool) -> some View {
+    static func vertical(isLight: Bool, hasLightVeil: Bool) -> some View {
         ZStack(alignment: .top) {
             if isLight {
                 // The status bar's text stays dark in light mode (the root's
                 // `.preferredColorScheme` decides it): a light veil, that high.
-                LinearGradient(
-                    stops: [
-                        .init(color: .white.opacity(0.72), location: 0),
-                        .init(color: .white.opacity(0.6), location: 0.4),
-                        .init(color: .white.opacity(0), location: 1)
-                    ],
-                    startPoint: .top, endPoint: .bottom
-                )
-                .frame(height: 60)
+                // No status bar up there, no veil (`needsLightVeil`).
+                if hasLightVeil {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .white.opacity(0.72), location: 0),
+                            .init(color: .white.opacity(0.6), location: 0.4),
+                            .init(color: .white.opacity(0), location: 1)
+                        ],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                    .frame(height: 60)
+                }
             } else {
                 darkTop
             }

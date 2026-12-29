@@ -216,6 +216,9 @@ struct MainTabView: View {
             .onChange(of: LibraryHubPolicy.isInBar(menuConfig.resolvedTabs.map(\.destination))) {
                 libraryHub.reset()
             }
+            #if os(iOS)
+            .readsWindowTopMargin()
+            #endif
     }
 
     @ViewBuilder

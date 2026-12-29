@@ -97,9 +97,30 @@ struct TabletLayoutReader: View {
             .accessibilityHidden(true)
     }
 }
+
+extension View {
+    /// Fills `\.needsLightVeil` for the pages under it. Goes on the tab view:
+    /// inside a page the safe area counts the bars too, and those overlap
+    /// between an iPad and an open iPhone Duo (fiche: 64 to 86 pt against 82).
+    func readsWindowTopMargin() -> some View { modifier(WindowTopMarginReader()) }
+}
+
+private struct WindowTopMarginReader: ViewModifier {
+    @State private var needsLightVeil = true
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: Bool.self) {
+                TabletHeroShade.needsLightVeil(windowTopMargin: $0.safeAreaInsets.top)
+            } action: { needsLightVeil = $0 }
+            .environment(\.needsLightVeil, needsLightVeil)
+    }
+}
 #endif
 
 extension EnvironmentValues {
+    /// The iPad heroes' light mode: see `TabletHeroShade.needsLightVeil`.
+    @Entry var needsLightVeil = true
     /// Library poster cards write the year right under the title, over one
     /// reserved block, instead of under two reserved title lines. The iPad's
     /// library pages only.
