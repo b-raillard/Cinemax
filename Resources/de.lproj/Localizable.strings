@@ -1148,7 +1148,6 @@
 
 // MARK: - Accessibility
 
-"accessibility.clearSearch" = "Suche löschen";
 "accessibility.voiceSearch" = "Sprachsuche";
 "accessibility.clearRecentSearches" = "Letzte Suchen löschen";
 "accessibility.searchAgainFor" = "Erneut nach %@ suchen";

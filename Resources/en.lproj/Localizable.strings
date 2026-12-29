@@ -1148,7 +1148,6 @@
 
 // MARK: - Accessibility
 
-"accessibility.clearSearch" = "Clear search";
 "accessibility.voiceSearch" = "Voice search";
 "accessibility.clearRecentSearches" = "Clear recent searches";
 "accessibility.searchAgainFor" = "Search again for %@";
