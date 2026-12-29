@@ -2249,8 +2249,8 @@
 "subtitles.search.hearingImpaired" = "For the deaf and hard of hearing";
 "subtitles.search.machine" = "Machine translated";
 "subtitles.search.forcedOnly" = "Foreign-language passages only";
-"subtitles.search.downloads" = "%d downloads";
-"subtitles.search.downloads.one" = "%d download";
+"subtitles.search.downloads" = "%@ downloads";
+"subtitles.search.downloads.one" = "%@ download";
 "subtitles.search.untitled" = "Unnamed subtitles";
 "subtitles.search.pick.hint" = "Adds these subtitles on the server";
 "subtitles.search.working" = "The server is fetching the file. You can close this page: a message will let you know.";

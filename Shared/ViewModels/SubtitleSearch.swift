@@ -247,7 +247,7 @@ final class SubtitleDownloadCenter {
                 NotificationCenter.default.post(name: .cinemaxSubtitlesAdded, object: target.itemId)
                 toast.success(loc.localized("subtitles.search.added"), message: loc.localized("subtitles.search.added.message"))
             case .failed(_, let message) where fileOnScreen != target.id:
-                toast.error(loc.localized("subtitles.search.failed"), message: message)
+                toast.error(loc.localized("subtitles.search.failed"), message: message, duration: 8)
             default:
                 break
             }
@@ -279,6 +279,9 @@ final class SubtitleDownloadCenter {
             try await session.api.downloadRemoteSubtitle(itemId: target.fileId, subtitleId: subtitleId)
         } catch let error as URLError where error.code == .timedOut || error.code == .networkConnectionLost {
             // The server goes on fetching without us: the track decides.
+        } catch JellyfinError.malformedRecord {
+            // An id that cannot be sent: another result may be.
+            return failed(notAdded)
         } catch {
             return failed(loc.subtitleSearchMessage(for: error))
         }

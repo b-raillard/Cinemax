@@ -279,10 +279,12 @@ struct SubtitleSearchSheet: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// « Open Subtitles · SRT · 1240 téléchargements ».
+    /// « Open Subtitles · SRT · 1 240 téléchargements ».
     private func details(_ result: RemoteSubtitleInfo) -> String {
         [result.providerName, result.format?.uppercased(),
-         result.downloadCount.map { loc.counted("subtitles.search.downloads", $0) }]
+         result.downloadCount.map {
+             loc.localized(loc.pluralKey("subtitles.search.downloads", $0), $0.formatted(.number.locale(Locale(identifier: loc.languageCode))))
+         }]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 

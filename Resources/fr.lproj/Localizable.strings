@@ -2251,8 +2251,8 @@
 "subtitles.search.hearingImpaired" = "Pour sourds et malentendants";
 "subtitles.search.machine" = "Traduit par une machine";
 "subtitles.search.forcedOnly" = "Passages en langue étrangère seulement";
-"subtitles.search.downloads" = "%d téléchargements";
-"subtitles.search.downloads.one" = "%d téléchargement";
+"subtitles.search.downloads" = "%@ téléchargements";
+"subtitles.search.downloads.one" = "%@ téléchargement";
 "subtitles.search.untitled" = "Sous-titres sans nom";
 "subtitles.search.pick.hint" = "Ajoute ces sous-titres sur le serveur";
 "subtitles.search.working" = "Le serveur récupère le fichier. Vous pouvez fermer cette page : un message vous préviendra.";

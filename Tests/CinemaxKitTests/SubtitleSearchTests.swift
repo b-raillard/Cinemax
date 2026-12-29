@@ -124,6 +124,36 @@ struct SubtitleSearchPolicyTests {
     }
 }
 
+@Suite("Subtitle requests")
+struct SubtitleRequestPathTests {
+    /// No server: a string that passes the check ends on `.notConnected`.
+    private func refuses(_ request: (JellyfinAPIClient) async throws -> Void) async -> Bool {
+        do {
+            try await request(JellyfinAPIClient())
+        } catch JellyfinError.malformedRecord {
+            return true
+        } catch {}
+        return false
+    }
+
+    @Test("an id that would leave its path segment is never sent", arguments: [
+        "", ".", "..", "h_a/b", "../../Users", "a\\b", "a%2Fb", "a?b", "a#b", "a\nb", "a\u{0}b"
+    ])
+    func refused(id: String) async {
+        #expect(await refuses { try await $0.downloadRemoteSubtitle(itemId: "film", subtitleId: id) })
+        #expect(await refuses { try await $0.downloadRemoteSubtitle(itemId: id, subtitleId: "h_srt-fra-1") })
+        #expect(await refuses { _ = try await $0.searchRemoteSubtitles(itemId: id, language: "fra") })
+        #expect(await refuses { _ = try await $0.searchRemoteSubtitles(itemId: "film", language: id) })
+    }
+
+    @Test("the ids the providers build go through", arguments: [
+        "0b3a1f8e6e1d4d0f9c2b7a5d8e4f1c22_srt-fra-1234567-sdh-forced", "0b3a_eyJJZCI6IjEyIn0=", "0b3a_ZnJ8aHR0cHM6-_A+", "0b3a_1.2..3"
+    ])
+    func accepted(id: String) async {
+        #expect(!(await refuses { try await $0.downloadRemoteSubtitle(itemId: "film", subtitleId: id) }))
+    }
+}
+
 @Suite("Subtitle search sheet")
 @MainActor
 struct SubtitleSearchModelTests {
@@ -226,6 +256,15 @@ struct SubtitleDownloadTests {
             subtitleId: "srt-1", message: bench.loc.localized("subtitles.search.forbidden")))
         #expect(bench.elapsed == .zero)
         #expect(bench.toast.current == nil)
+    }
+
+    @Test("an id that cannot be sent ends on the ordinary failure")
+    func unsendable() async throws {
+        let bench = try Bench()
+        bench.api.mediaSourcesHandler = { _ in [source("version")] }
+        bench.api.downloadSubtitleHandler = { throw JellyfinError.malformedRecord }
+        #expect(await bench.run() == .failed(
+            subtitleId: "srt-1", message: bench.loc.localized("subtitles.search.failed.message")))
     }
 
     @Test("a request that timed out is not repeated: the track decides")

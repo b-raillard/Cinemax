@@ -8,11 +8,25 @@ import JellyfinAPI
 
 extension JellyfinAPIClient: SubtitleSearchAPI {
     public func searchRemoteSubtitles(itemId: String, language: String) async throws -> [RemoteSubtitleInfo] {
-        try await subtitleRequest(Paths.searchRemoteSubtitles(itemID: itemId, language: language))
+        try await subtitleRequest(Paths.searchRemoteSubtitles(
+            itemID: pathSegment(itemId), language: pathSegment(language)))
     }
 
     public func downloadRemoteSubtitle(itemId: String, subtitleId: String) async throws {
-        try await subtitleRequest(Paths.downloadRemoteSubtitles(itemID: itemId, subtitleID: subtitleId))
+        try await subtitleRequest(Paths.downloadRemoteSubtitles(
+            itemID: pathSegment(itemId), subtitleID: pathSegment(subtitleId)))
+    }
+
+    /// `value` when it stays inside the path segment it is put in, else a throw:
+    /// the SDK writes these strings into the path as they are, Get escapes
+    /// neither « / » nor « .. », and the request carries the account's token. A
+    /// subtitle's id is `<provider's hash>_<whatever the provider chose>`.
+    private func pathSegment(_ value: String) throws -> String {
+        let leaving = CharacterSet(charactersIn: "/\\%?#").union(.controlCharacters)
+        guard !value.isEmpty, value != ".", value != "..", value.rangeOfCharacter(from: leaving) == nil else {
+            throw JellyfinError.malformedRecord
+        }
+        return value
     }
 
     public func getMediaSources(itemId: String, userId: String) async throws -> [MediaSourceInfo] {
