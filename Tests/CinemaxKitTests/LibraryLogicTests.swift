@@ -57,6 +57,28 @@ struct LibrarySortFilterStateTests {
         #expect(state.isNonDefault)
     }
 
+    @Test("each server-side filter counts and filters; a rating is one, a language is one whatever its codes")
+    func activeFilterCount() {
+        var state = LibrarySortFilterState()
+        #expect(state.activeFilterCount == 0)
+        #expect(state.mediaFilter == ItemMediaFilter())
+
+        state.show4KOnly = true
+        #expect(state.activeFilterCount == 1)
+        state.minRating = 6
+        state.minRating = 8
+        #expect(state.activeFilterCount == 2)
+        state.audioLanguages["fr"] = ["fre", "fra"]
+        state.subtitleLanguages["fr"] = ["fre"]
+        state.subtitleLanguages["en"] = ["eng"]
+        #expect(state.activeFilterCount == 5)
+        #expect(state.isFiltered && state.isNonDefault)
+        state.selectedGenres = ["Action", "Drame"]
+        state.selectedDecades = [1990]
+        state.showUnwatchedOnly = true
+        #expect(state.activeFilterCount == 9)
+    }
+
     @Test("genre / unwatched / decade filters flip both isFiltered and isNonDefault")
     func filterChanges() {
         var state = LibrarySortFilterState()
@@ -73,6 +95,50 @@ struct LibrarySortFilterStateTests {
         state.selectedDecades = [1990]
         #expect(state.isFiltered)
         #expect(state.isNonDefault)
+    }
+}
+
+// MARK: - LibraryFilterChoices
+
+@Suite("Library filter choices")
+struct LibraryFilterChoicesTests {
+    @Test("4K: films everywhere, series and mixed libraries from Jellyfin 12, an unknown version is an old one")
+    func offers4K() {
+        let old = ServerVersion(10, 11, 11), new = ServerVersion(12)
+        #expect([nil, old, new].allSatisfy { LibraryFilterChoices.offers4K(itemType: .movie, version: $0) })
+        for kind in [BaseItemKind.series, nil] {
+            #expect(!LibraryFilterChoices.offers4K(itemType: kind, version: nil))
+            #expect(!LibraryFilterChoices.offers4K(itemType: kind, version: old))
+            #expect(LibraryFilterChoices.offers4K(itemType: kind, version: new))
+        }
+    }
+
+    private func names(_ codes: [String], _ locale: String) -> [String] {
+        LibraryFilterChoices.languages(
+            codes: codes, locale: Locale(identifier: locale), unspecifiedName: "Non précisée"
+        ).map(\.name)
+    }
+
+    @Test("One chip per language, whatever its codes, which are all sent back")
+    func oneChipPerLanguage() {
+        let languages = LibraryFilterChoices.languages(
+            codes: ["fre", "eng", "fra"], locale: Locale(identifier: "fr"), unspecifiedName: "?"
+        )
+        #expect(languages.map(\.id) == ["en", "fr"])
+        #expect(languages.map(\.codes) == [["eng"], ["fra", "fre"]])
+    }
+
+    @Test("Names in the app's language, in its order; the tracks without a language last")
+    func namesAndOrder() {
+        let codes = ["und", "swe", "ger", "fre", "eng", "mul", "qaa"]
+        #expect(names(codes, "fr") == ["Allemand", "Anglais", "Français", "QAA", "Suédois", "Non précisée"])
+        #expect(names(codes, "de") == ["Deutsch", "Englisch", "Französisch", "QAA", "Schwedisch", "Non précisée"])
+    }
+
+    @Test("Nothing to choose between: no chip at all")
+    func nothingToChoose() {
+        #expect(names([], "fr").isEmpty)
+        #expect(names(["und"], "fr").isEmpty)
     }
 }
 
@@ -359,6 +425,86 @@ struct MediaLibraryViewModelTests {
         await vm.loadInitial(using: appState, loc: LocalizationManager())
 
         #expect(vm.totalCount == 7)
+    }
+
+    // MARK: The filters that need the server (4K, rating, languages)
+
+    @Test("Every page of the grid carries the whole filter: next page, letter anchor, refresh in place")
+    func everyPageCarriesTheFilter() async {
+        let api = MockAPIClient()
+        api.stubbedItems = (0..<40).map { makeItem(id: "m\($0)") }
+        api.stubbedTotalCount = 80
+        let appState = AppState.forTesting(api: api)
+        let vm = MediaLibraryViewModel(itemType: .movie)
+        vm.sortFilter.show4KOnly = true
+        vm.sortFilter.minRating = 7
+        vm.sortFilter.selectedDecades = [1990]
+        vm.sortFilter.audioLanguages = ["fr": ["fre", "fra"]]
+        vm.sortFilter.subtitleLanguages = ["en": ["eng"]]
+
+        await vm.applyFilter(using: appState)
+        await vm.loadMoreFiltered(using: appState)
+        await vm.refreshUserData(using: appState)
+        await vm.anchorGrid(atLetter: "M", using: appState)
+
+        let wanted = ItemMediaFilter(
+            years: Array(1990...1999), is4K: true, minCommunityRating: 7,
+            audioLanguages: ["fra", "fre"], subtitleLanguages: ["eng"]
+        )
+        #expect(api.mediaFilters.count >= 4)
+        #expect(api.mediaFilters.allSatisfy { $0 == wanted })
+        #expect(api.lastNameAnchor == "M")
+    }
+
+    @Test("The languages are asked for the library on screen, and an unknown version is learned first")
+    func languagesAreScoped() async {
+        let api = MockAPIClient()
+        api.versionTaughtByServerInfo = ServerVersion(12)
+        api.stubbedMediaLanguages = MediaLanguageCodes(audio: ["fre"], subtitles: ["eng"])
+        let appState = AppState.forTesting(api: api)
+        let vm = MediaLibraryViewModel(itemType: .series, parentId: "anime")
+
+        vm.loadLanguageCodes(using: appState)
+        await vm.languageCodesTask?.value
+
+        #expect(api.knownServerVersion() == ServerVersion(12))
+        #expect(api.mediaLanguagesCalls.map(\.parentId) == ["anime"])
+        #expect(api.mediaLanguagesCalls.map(\.includeItemTypes) == [[.series]])
+        #expect(vm.languageCodes == api.stubbedMediaLanguages)
+    }
+
+    @Test("A sheet opened again before the answer joins the read; a failure keeps the list already there")
+    func languagesReadOnce() async throws {
+        let api = MockAPIClient()
+        api.learnedVersion = ServerVersion(12)
+        api.stubbedMediaLanguages = MediaLanguageCodes(audio: ["fre"])
+        let gate = TestLatch()
+        api.mediaLanguagesGate = gate
+        let appState = AppState.forTesting(api: api)
+        let vm = MediaLibraryViewModel(itemType: .movie)
+
+        vm.loadLanguageCodes(using: appState)
+        let read = try #require(vm.languageCodesTask)
+        vm.loadLanguageCodes(using: appState)
+        gate.open()
+        await read.value
+        #expect(api.mediaLanguagesCalls.count == 1)
+        #expect(vm.languageCodes.audio == ["fre"])
+
+        api.mediaLanguagesShouldThrow = true
+        vm.loadLanguageCodes(using: appState)
+        await vm.languageCodesTask?.value
+        #expect(api.mediaLanguagesCalls.count == 2)
+        #expect(vm.languageCodes.audio == ["fre"])
+        #expect(vm.errorMessage == nil)
+    }
+
+    @Test("A library whose kinds are not known asks for no language")
+    func untypedLibraryAsksNothing() {
+        let api = MockAPIClient()
+        let vm = MediaLibraryViewModel(itemType: nil, parentId: "misc")
+        vm.loadLanguageCodes(using: AppState.forTesting(api: api))
+        #expect(vm.languageCodesTask == nil)
     }
 
     // MARK: A page opened on a genre (iPad sidebar, search tiles)

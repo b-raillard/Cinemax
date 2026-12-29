@@ -15,14 +15,40 @@ struct LibrarySortFilterState: Equatable {
     var showUnwatchedOnly: Bool = false
     /// Selected decades, stored as the starting year (e.g. 1980 → "1980s"). Empty == no decade filter.
     var selectedDecades: Set<Int> = []
+    /// A film in 4K; a series with at least one episode in 4K.
+    var show4KOnly: Bool = false
+    /// One of `LibraryFilterChoices.ratings`, itself included. `nil` == no floor.
+    var minRating: Int?
+    /// Language (`LibraryFilterChoices.Language.id`) → the server's codes for
+    /// it. The codes ride with the choice: the query must not wait for the
+    /// list, nor change with it. Several languages mean any of them; a series
+    /// passes on one episode.
+    var audioLanguages: [String: [String]] = [:]
+    var subtitleLanguages: [String: [String]] = [:]
 
-    var isFiltered: Bool { !selectedGenres.isEmpty || showUnwatchedOnly || !selectedDecades.isEmpty }
+    /// How many filters are on — the badge on « Filtres ». The rating is one.
+    var activeFilterCount: Int {
+        selectedGenres.count + selectedDecades.count + audioLanguages.count + subtitleLanguages.count
+            + (showUnwatchedOnly ? 1 : 0) + (show4KOnly ? 1 : 0) + (minRating == nil ? 0 : 1)
+    }
+
+    var isFiltered: Bool { activeFilterCount > 0 }
     var isNonDefault: Bool { sortBy != .dateCreated || sortAscending || isFiltered }
 
     /// Expands `selectedDecades` into every year covered. `nil` when no decade filter is active.
     var expandedYears: [Int]? {
         guard !selectedDecades.isEmpty else { return nil }
         return selectedDecades.sorted().flatMap { start in Array(start..<(start + 10)) }
+    }
+
+    var mediaFilter: ItemMediaFilter {
+        ItemMediaFilter(
+            years: expandedYears,
+            is4K: show4KOnly,
+            minCommunityRating: minRating.map(Double.init),
+            audioLanguages: audioLanguages.values.flatMap { $0 }.sorted(),
+            subtitleLanguages: subtitleLanguages.values.flatMap { $0 }.sorted()
+        )
     }
 }
 
@@ -170,6 +196,35 @@ final class MediaLibraryViewModel {
 
     // Sort & filter
     var sortFilter = LibrarySortFilterState()
+
+    /// The languages of the library's files, for the sheet. Empty — its two
+    /// sections absent — before Jellyfin 12.0, until the answer is in, and when
+    /// it never comes.
+    private(set) var languageCodes = MediaLanguageCodes()
+    /// The read in flight. Not observed: nothing draws it.
+    @ObservationIgnored private(set) var languageCodesTask: Task<Void, Never>?
+
+    /// Called when the sheet opens. The read is the model's, not the sheet's:
+    /// it scans every track of the library, and a sheet closed before the
+    /// answer must find it there the next time. The client caches it.
+    func loadLanguageCodes(using appState: AppState) {
+        guard languageCodesTask == nil, let itemType, itemType == .movie || itemType == .series,
+              let userId = appState.currentUserId else { return }
+        languageCodesTask = Task { [weak self, parentId] in
+            defer { self?.languageCodesTask = nil }
+            let api = appState.apiClient
+            do {
+                // The launch's own probe may have failed: unknown reads as old.
+                if api.knownServerVersion() == nil { _ = try await api.fetchServerInfo() }
+                let codes = try await api.getMediaLanguages(
+                    userId: userId, parentId: parentId, includeItemTypes: [itemType]
+                )
+                if codes != self?.languageCodes { self?.languageCodes = codes }
+            } catch {
+                logger.debug("library-languages skipped: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
 
     /// iPad: the grid (`true`) or the hero page (`false`) asked for on the page
     /// itself, until the app closes; `nil` follows the setting. The genre is
@@ -828,7 +883,6 @@ final class MediaLibraryViewModel {
     ) async throws -> (items: [BaseItemDto], total: Int) {
         let genres = currentSortFilter.selectedGenres.isEmpty ? nil : Array(currentSortFilter.selectedGenres)
         let filters: [ItemFilter]? = currentSortFilter.showUnwatchedOnly ? [.isUnplayed] : nil
-        let years = currentSortFilter.expandedYears
         let result = try await appState.apiClient.getItems(
             userId: userId,
             parentId: parentScopeID,
@@ -836,7 +890,7 @@ final class MediaLibraryViewModel {
             sortBy: [currentSortFilter.sortBy],
             sortOrder: currentSortFilter.sortAscending ? [.ascending] : [.descending],
             genres: genres,
-            years: years,
+            mediaFilter: currentSortFilter.mediaFilter,
             filters: filters,
             nameStartsWithOrGreater: anchor,
             limit: limit,

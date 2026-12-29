@@ -1734,7 +1734,6 @@ final class HomeViewModel {
             sortBy: [.dateCreated],
             sortOrder: [.descending],
             genres: [genre],
-            years: nil,
             isFavorite: nil,
             filters: nil,
             limit: 10,

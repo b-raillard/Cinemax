@@ -887,7 +887,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     func getItems(
         userId: String, parentId: String?, includeItemTypes: [BaseItemKind]?,
         sortBy: [ItemSortBy]?, sortOrder: [JellyfinAPI.SortOrder]?,
-        genres: [String]?, years: [Int]?, isFavorite: Bool?,
+        genres: [String]?, mediaFilter: ItemMediaFilter, isFavorite: Bool?,
         filters: [ItemFilter]?, nameStartsWithOrGreater: String?,
         limit: Int?, startIndex: Int?, enableTotalRecordCount: Bool,
         fieldSet: ItemFieldSet
@@ -895,6 +895,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         recordLock.withLock {
             if isFavorite == true { favoriteFetchCount += 1 }
             lastNameAnchor = nameStartsWithOrGreater
+            mediaFilters.append(mediaFilter)
             getItemsCalls.append((startIndex: startIndex, limit: limit))
             getItemsQueries.append((
                 parentId: parentId,
@@ -945,6 +946,24 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         }
         if shouldThrow { throw stubbedError }
         return stubbedGenres
+    }
+
+    /// Every `getItems` call's `mediaFilter`, in order.
+    private(set) var mediaFilters: [ItemMediaFilter] = []
+
+    var stubbedMediaLanguages = MediaLanguageCodes()
+    /// Dedicated flag, never `shouldThrow`: the list fails alone.
+    var mediaLanguagesShouldThrow = false
+    /// Holds the answer, for a sheet closed before it.
+    var mediaLanguagesGate: TestLatch?
+    private(set) var mediaLanguagesCalls: [(parentId: String?, includeItemTypes: [BaseItemKind])] = []
+    func getMediaLanguages(
+        userId: String, parentId: String?, includeItemTypes: [BaseItemKind]
+    ) async throws -> MediaLanguageCodes {
+        recordLock.withLock { mediaLanguagesCalls.append((parentId, includeItemTypes)) }
+        if let mediaLanguagesGate { await mediaLanguagesGate.wait() }
+        if mediaLanguagesShouldThrow { throw stubbedError }
+        return stubbedMediaLanguages
     }
 
     func getUserViews(userId: String) async throws -> [BaseItemDto] {
