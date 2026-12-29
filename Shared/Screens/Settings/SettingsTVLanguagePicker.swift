@@ -13,31 +13,15 @@ extension SettingsScreen {
             // Each press moves to the next language, wrapping.
             loc.languageCode = AppLanguage.next(after: loc.languageCode)
         } label: {
-            HStack(spacing: CinemaSpacing.spacing3) {
-                Image(systemName: "globe")
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(themeManager.accent)
-                    .frame(width: 24)
-
-                Text(loc.localized("settings.language"))
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(CinemaColor.onSurface)
-
-                Spacer()
-
-                HStack(spacing: CinemaSpacing.spacing2) {
-                    ForEach(AppLanguage.supported, id: \.self) { code in
-                        tvLanguageChip(code, label: loc.localized(AppLanguage.nameKey(code)))
-                    }
-                }
+            SettingsTVRow(icon: "globe", label: loc.localized("settings.language"),
+                          help: SettingsHelp.text("language", loc), stacksWhenTight: true) {
+                SettingsTVChips(
+                    options: AppLanguage.supported.map { .init(id: $0, label: loc.localized(AppLanguage.nameKey($0))) },
+                    selected: loc.languageCode
+                )
             }
-            .padding(.horizontal, CinemaSpacing.spacing4)
-            .frame(maxWidth: .infinity, minHeight: 80)
-            .tvSettingsFocusable(isFocused: isFocused, accent: themeManager.accent, animated: motionEffects, colorScheme: themeManager.darkModeEnabled ? .dark : .light)
         }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
+        .settingsTVRowButton()
         // Both chips' labels would otherwise be read with nothing saying which
         // one is on: the row reads as « Langue, Français ».
         .accessibilityElement(children: .ignore)
@@ -55,20 +39,6 @@ extension SettingsScreen {
                 break
             }
         }
-    }
-
-    func tvLanguageChip(_ code: String, label: String) -> some View {
-        let isSelected = loc.languageCode == code
-
-        return Text(label)
-            .font(.system(size: CinemaScale.pt(20), weight: isSelected ? .bold : .medium))
-            .foregroundStyle(isSelected ? themeManager.onAccent : CinemaColor.onSurfaceVariant)
-            .padding(.horizontal, CinemaSpacing.spacing4)
-            .padding(.vertical, CinemaSpacing.spacing2)
-            .background(
-                RoundedRectangle(cornerRadius: CinemaRadius.medium)
-                    .fill(isSelected ? themeManager.accent : CinemaColor.surfaceContainerHigh)
-            )
     }
 }
 

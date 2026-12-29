@@ -30,7 +30,7 @@ struct AdminSectionGroup<Content: View>: View {
             VStack(spacing: 0) {
                 content
             }
-            .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+            .settingsGroup()
 
             if let footer {
                 Text(footer)

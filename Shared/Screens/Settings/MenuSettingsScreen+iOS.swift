@@ -14,20 +14,20 @@ extension MenuSettingsScreen {
         // `.buttonStyle(.borderless)`, which is the documented SwiftUI
         // escape hatch to stop the List cell from stealing the inner tap.
         List {
-            hubSection
+            hubSection.settingsListRowBackground()
             modeSection
             if store.mode == .custom {
                 kindSection
                 if store.customKind == .library {
-                    refreshSection
+                    refreshSection.settingsListRowBackground()
                 }
-                entriesSection
-                resetSection
+                entriesSection.settingsListRowBackground()
+                resetSection.settingsListRowBackground()
             }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
-        .background(CinemaColor.surface.ignoresSafeArea())
+        .settingsPageBackground()
         // Permanent edit mode → the native ≡ drag handle is always visible
         // on the right edge of each row that has `.onMove`. Pickers and
         // action rows (no `.onMove`) stay fully interactive because edit
@@ -60,7 +60,7 @@ extension MenuSettingsScreen {
                 store.setLibraryHub(!isOn)
             } label: {
                 SettingsRowAdaptiveLayout {
-                    HStack(spacing: CinemaSpacing.spacing3) {
+                    HStack(spacing: 0) {
                         iOSRowIcon(systemName: "books.vertical.fill", color: themeManager.accent)
                         Text(label)
                             .font(CinemaFont.dynamicLabel(.large))
@@ -130,7 +130,7 @@ extension MenuSettingsScreen {
             store.setLiveTvInBar(!isOn)
         } label: {
             SettingsRowAdaptiveLayout {
-                HStack(spacing: CinemaSpacing.spacing3) {
+                HStack(spacing: 0) {
                     iOSRowIcon(systemName: "antenna.radiowaves.left.and.right", color: themeManager.accent)
                     Text(label)
                         .font(CinemaFont.dynamicLabel(.large))
@@ -275,7 +275,7 @@ extension MenuSettingsScreen {
 
     @ViewBuilder
     private func entryRow(_ entry: MenuEntry) -> some View {
-        HStack(spacing: CinemaSpacing.spacing3) {
+        HStack(spacing: 0) {
             iOSRowIcon(systemName: entryIcon(entry), color: themeManager.accent)
 
             VStack(alignment: .leading, spacing: 2) {

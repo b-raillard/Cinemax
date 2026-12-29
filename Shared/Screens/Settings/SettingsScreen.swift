@@ -103,21 +103,11 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         self == .liveTV ? loc.localized("settings.liveTv.short") : nil
     }
 
-    @MainActor func subtitle(_ loc: LocalizationManager, themeManager: ThemeManager) -> String? {
-        switch self {
-        case .appearance:
-            themeManager.darkModeEnabled ? loc.localized("settings.darkMode") : loc.localized("settings.lightMode")
-        default:
-            nil
-        }
-    }
-
-    /// The same, in one word (« Sombre » / « Clair »): what the tvOS pill
-    /// shows when `subtitle` does not fit (130 % text) — « Mode… » said nothing.
+    /// The category's current state beside its name: « Sombre » / « Clair ».
     @MainActor func shortSubtitle(_ loc: LocalizationManager, themeManager: ThemeManager) -> String? {
         switch self {
         case .appearance:
-            loc.localized(themeManager.darkModeEnabled ? "settings.darkMode.short" : "settings.lightMode.short")
+            loc.localized(themeManager.colorScheme == .dark ? "settings.darkMode.short" : "settings.lightMode.short")
         default:
             nil
         }
@@ -237,18 +227,16 @@ enum SettingsFocus: Hashable {
     case accentColor(String)
     case language(String)
     case rateApp
-    /// The landing's « Votre niveau » chip.
-    case tierChip
+    /// The landing's « À propos » row.
+    case about
 }
 
 /// The row a closed Réglages page gives the focus back to: the one that opened
 /// it. tvOS picked the first focusable instead — « Apparence », or the « ‹ »
 /// row of the page above (recette 2026-12-28).
 enum SettingsReturnFocus {
-    /// `nil` for « Votre niveau »: the landing never comes back on its chip
-    /// (Settings RULE), tvOS picks the first pill.
-    static func row(closing category: SettingsCategory) -> SettingsFocus? {
-        category == .pro ? nil : .category(category.rawValue)
+    static func row(closing category: SettingsCategory) -> SettingsFocus {
+        .category(category.rawValue)
     }
 
     static func row(closing sub: InterfaceSubcategory) -> SettingsFocus {
@@ -306,6 +294,8 @@ struct SettingsScreen: View {
     /// Whether « TV en direct » is listed (both platforms) and, on tvOS, what
     /// its page shows — read at render, so the row follows availability.
     @Environment(LiveTvStore.self) var liveTv
+    /// « En ligne » / « Hors ligne » beside « Serveur » and under the account.
+    @Environment(NetworkMonitor.self) var network
     /// Handed to the « Nouveautés » replay, whose two menu offers act on it.
     /// Optional: without it the replay shows those pages as plain pages.
     @Environment(MenuConfigStore.self) private var menuConfig: MenuConfigStore?
@@ -435,8 +425,6 @@ struct SettingsScreen: View {
     /// Drives the Motion Effects row's "the system setting overrides this" line.
     @Environment(\.accessibilityReduceMotion) var systemReduceMotion
     #if os(iOS)
-    /// A landscape iPhone shrinks the landing header (`iOSHeader`).
-    @Environment(\.verticalSizeClass) var verticalSizeClass
     /// Never read: declaring it makes the landing redraw when the text size
     /// changes. Its row titles (`CinemaFont.dynamic*`) are point sizes computed
     /// while the body runs, so without it they kept the old size while the
@@ -480,15 +468,8 @@ struct SettingsScreen: View {
     // tvOS-only stored properties
     #if os(tvOS)
     @FocusState var focusedItem: SettingsFocus?
-    /// The « Votre niveau » chip stays out of focus until a category pill has
-    /// had it — see `tvBrandPanel`. Reset each time the landing comes back.
-    @State var tierChipFocusable = false
-    /// How far the landing has scrolled (tvOS) — the brand panel moves back
-    /// down by as much, so the logo stays put while the menu scrolls.
-    @State var tvLandingScrollY: CGFloat = 0
-    /// The landing's visible height, below the tab bar (tvOS): the brand
-    /// panel's height, so the logo is centred on the screen.
-    @State var tvLandingVisibleHeight: CGFloat = 0
+    /// What the left half says, written by the focused row (`SettingsTVFrame`).
+    @State var tvGuide = SettingsTVGuide()
     @State var serverUsers: [UserDto] = []
     /// Idempotency guard for `loadServerUsers`. tvOS `.task` re-fires every
     /// time SwiftUI re-enters the view hierarchy (which happens whenever
@@ -497,7 +478,6 @@ struct SettingsScreen: View {
     /// requests (and any toast on failure) on every menu interaction.
     @State var serverUsersLoadAttempted = false
     @State var showSleepTimerPicker = false
-    @State var showLibraryLayoutPicker = false
     /// `UIApplication.alternateIconName` is not observable: a copy for
     /// `tvAppIconPicker`, refreshed on appear and after each switch (lot D).
     @State var appIconName: String?
@@ -657,14 +637,6 @@ struct SettingsScreen: View {
             iOSLayout
             #endif
         }
-        #if os(iOS)
-        // The bar stays — empty and untitled (the header below is the title)
-        // — so the account avatar `MainTabView` puts on every tab root sits
-        // here as THE SAME toolbar item, same size and place to the pixel. A
-        // hand-placed copy over a hidden bar was always a few points off
-        // (recette 2026-10-13, C-03).
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
         // The Debug « Forcer … » switches write `debug.forcedSeason` through
         // `@AppStorage`; the controller, which re-evaluates the season, follows.
         .onChange(of: debugForcedSeason) { _, id in

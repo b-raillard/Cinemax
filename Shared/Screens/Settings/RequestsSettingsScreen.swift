@@ -88,6 +88,8 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
     @State private var openedUser: OpenedSeerrUser?
     #if os(tvOS)
     @Environment(SettingsNavCoordinator.self) private var settingsNav
+    #else
+    @Environment(\.settingsInColumn) private var inColumn
     #endif
     /// The address this device's key was entered for (`nil` = no key). Read
     /// from the Keychain on appear and after each change, never per render.
@@ -187,11 +189,21 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
         // here with the state it shows.
         lifecycle(
             ScrollView(showsIndicators: false) {
-                page
-                    .padding(.horizontal, CinemaSpacing.spacing3)
-                    .padding(.bottom, CinemaSpacing.spacing8)
+                VStack(alignment: .trailing, spacing: 0) {
+                    // No navigation bar over the right column to hold it.
+                    if inColumn, showsRefresh {
+                        refreshBarButton
+                            .buttonStyle(.plain)
+                            .foregroundStyle(themeManager.accent)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    page
+                }
+                .padding(.horizontal, CinemaSpacing.spacing3)
+                .padding(.bottom, CinemaSpacing.spacing8)
             }
-            .background(CinemaColor.surface.ignoresSafeArea())
+            .settingsPageBackground()
             .navigationTitle(SettingsCategory.requests.localizedName(loc))
             .navigationBarTitleDisplayMode(.large)
             // Not awaited: while the pull's own spinner runs, the bar does not
@@ -535,7 +547,7 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
             openPage(target)
         } label: {
             rowChrome(id: id) {
-                HStack(spacing: CinemaSpacing.spacing3) {
+                HStack(spacing: Self.iconSpacing) {
                     rowIcon(target.icon, tint: themeManager.accent)
                     VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
                         Text(title)
@@ -631,8 +643,9 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
             subpageContent(target)
                 .padding(.horizontal, CinemaSpacing.spacing3)
                 .padding(.bottom, CinemaSpacing.spacing8)
+                .settingsReadableWidth()
         }
-        .background(CinemaColor.surface.ignoresSafeArea())
+        .settingsPageBackground()
         .navigationTitle(loc.localized(target.titleKey))
         .navigationBarTitleDisplayMode(.large)
         .modifier(PullToRefresh(action: isList ? { Task { await refresh() } } : nil))
@@ -1022,7 +1035,7 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
             press()
         } label: {
             rowChrome(id: id) {
-                HStack(spacing: CinemaSpacing.spacing2) {
+                HStack(spacing: Self.iconSpacing) {
                     rowIcon(isApprove ? "checkmark.circle.fill" : "xmark.circle",
                             tint: isApprove ? themeManager.accent : CinemaColor.error)
                     Text(current)
@@ -1254,7 +1267,7 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
             press()
         } label: {
             rowChrome(id: id) {
-                HStack(spacing: CinemaSpacing.spacing2) {
+                HStack(spacing: Self.iconSpacing) {
                     rowIcon(action == .resolve ? "checkmark.circle.fill" : "arrow.up.forward.app",
                             tint: themeManager.accent)
                     Text(current)
@@ -1513,7 +1526,11 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
         }
         .padding(CinemaSpacing.spacing4)
         .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(iOS)
+        .settingsGroup()
+        #else
         .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+        #endif
         // One element per line for VoiceOver, read in order.
         .accessibilityElement(children: .contain)
     }
@@ -1892,7 +1909,7 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
 
     private func infoRow(icon: String, text: String, tint: Color? = nil) -> some View {
         contentRow {
-            HStack(spacing: CinemaSpacing.spacing3) {
+            HStack(spacing: Self.iconSpacing) {
                 rowIcon(icon, tint: tint ?? themeManager.accent)
                 Text(text)
                     .font(rowLabelFont)
@@ -1903,6 +1920,13 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
         }
         .accessibilityElement(children: .combine)
     }
+
+    /// Between `rowIcon` and its label: on iOS the symbol brings its own gap.
+    #if os(tvOS)
+    private static let iconSpacing = CinemaSpacing.spacing3
+    #else
+    private static let iconSpacing: CGFloat = 0
+    #endif
 
     @ViewBuilder
     private func rowIcon(_ name: String, tint: Color) -> some View {
@@ -1924,7 +1948,7 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
     ) -> some View {
         Button(action: action) {
             rowChrome(id: id) {
-                HStack(spacing: CinemaSpacing.spacing3) {
+                HStack(spacing: Self.iconSpacing) {
                     rowIcon(icon, tint: tint ?? themeManager.accent)
                     Text(label)
                         .font(rowLabelFont)

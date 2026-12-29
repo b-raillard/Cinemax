@@ -115,9 +115,10 @@ struct PrivacySecurityScreen: View {
     private var iOSChrome: some View {
         ScrollView(showsIndicators: false) {
             sectionsBody
-                .padding(CinemaSpacing.spacing4)
+                .padding(CinemaSpacing.spacing3)
+                .settingsReadableWidth()
         }
-        .background(CinemaColor.surface.ignoresSafeArea())
+        .settingsPageBackground()
         .navigationTitle(loc.localized("settings.privacySecurity"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -199,11 +200,11 @@ struct PrivacySecurityScreen: View {
                 ForEach(Array(ParentalAgeOption.allCases.enumerated()), id: \.element.id) { index, option in
                     ageRow(option)
                     if index < ParentalAgeOption.allCases.count - 1 {
-                        rowDivider
+                        SettingsRowDivider(pastIcon: false)
                     }
                 }
             }
-            .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+            .settingsGroup()
             #endif
 
             Text(loc.localized("privacy.parentalControls.footer"))
@@ -246,7 +247,7 @@ struct PrivacySecurityScreen: View {
                         .foregroundStyle(themeManager.accent)
                 }
             }
-            .padding(.horizontal, CinemaSpacing.spacing4)
+            .padding(.horizontal, Self.rowPadding)
             #if os(tvOS)
             .frame(maxWidth: .infinity, minHeight: 80)
             .tvSettingsFocusable(
@@ -292,7 +293,7 @@ struct PrivacySecurityScreen: View {
             VStack(spacing: 0) {
                 lockRows
             }
-            .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+            .settingsGroup()
             #endif
 
             Text(loc.localized("privacy.lock.footer"))
@@ -375,7 +376,7 @@ struct PrivacySecurityScreen: View {
             action()
             Haptics.tap()
         } label: {
-            HStack(spacing: CinemaSpacing.spacing3) {
+            HStack(spacing: Self.rowSpacing) {
                 rowIcon(systemName: icon, color: themeManager.accent)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -400,7 +401,7 @@ struct PrivacySecurityScreen: View {
                         .foregroundStyle(CinemaColor.outlineVariant)
                 }
             }
-            .padding(.horizontal, CinemaSpacing.spacing4)
+            .padding(.horizontal, Self.rowPadding)
             .padding(.vertical, CinemaSpacing.spacing3)
             #if os(tvOS)
             .frame(maxWidth: .infinity, minHeight: 80)
@@ -446,7 +447,7 @@ struct PrivacySecurityScreen: View {
                 toggleSearchHistory()
             } label: {
                 searchHistoryRowContent
-                    .padding(.horizontal, CinemaSpacing.spacing4)
+                    .padding(.horizontal, Self.rowPadding)
                     .padding(.vertical, CinemaSpacing.spacing3)
                     .frame(maxWidth: .infinity, minHeight: 80)
                     .tvSettingsFocusable(
@@ -473,9 +474,9 @@ struct PrivacySecurityScreen: View {
                 toggleSearchHistory()
             } label: {
                 searchHistoryRowContent
-                    .padding(.horizontal, CinemaSpacing.spacing4)
+                    .padding(.horizontal, Self.rowPadding)
                     .padding(.vertical, CinemaSpacing.spacing3)
-                    .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+                    .settingsGroup()
             }
             .buttonStyle(.plain)
             .sensoryFeedback(.selection, trigger: saveSearchHistory)
@@ -492,7 +493,7 @@ struct PrivacySecurityScreen: View {
     }
 
     private var searchHistoryRowContent: some View {
-        HStack(spacing: CinemaSpacing.spacing3) {
+        HStack(spacing: Self.rowSpacing) {
             rowIcon(systemName: "clock.arrow.circlepath", color: themeManager.accent)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -526,7 +527,7 @@ struct PrivacySecurityScreen: View {
         NavigationLink {
             ConnectedDevicesList()
         } label: {
-            HStack(spacing: CinemaSpacing.spacing3) {
+            HStack(spacing: Self.rowSpacing) {
                 rowIcon(systemName: "laptopcomputer.and.iphone", color: themeManager.accent)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -545,7 +546,7 @@ struct PrivacySecurityScreen: View {
                     .font(.system(size: CinemaScale.pt(15), weight: .semibold))
                     .foregroundStyle(CinemaColor.outlineVariant)
             }
-            .padding(.horizontal, CinemaSpacing.spacing4)
+            .padding(.horizontal, Self.rowPadding)
             .padding(.vertical, CinemaSpacing.spacing3)
             #if os(tvOS)
             .frame(maxWidth: .infinity, minHeight: 80)
@@ -556,7 +557,7 @@ struct PrivacySecurityScreen: View {
                 colorScheme: tvFocusColorScheme
             )
             #else
-            .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+            .settingsGroup()
             #endif
         }
         .buttonStyle(.plain)
@@ -584,7 +585,7 @@ struct PrivacySecurityScreen: View {
                 rowDivider
                 clearImageCacheRow
             }
-            .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+            .settingsGroup()
             #endif
         }
     }
@@ -647,7 +648,7 @@ struct PrivacySecurityScreen: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: CinemaSpacing.spacing3) {
+            HStack(spacing: Self.rowSpacing) {
                 rowIcon(systemName: icon, color: CinemaColor.error)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -667,7 +668,7 @@ struct PrivacySecurityScreen: View {
                         .tint(CinemaColor.error)
                 }
             }
-            .padding(.horizontal, CinemaSpacing.spacing4)
+            .padding(.horizontal, Self.rowPadding)
             .padding(.vertical, CinemaSpacing.spacing3)
             #if os(tvOS)
             .frame(maxWidth: .infinity, minHeight: 80)
@@ -703,25 +704,28 @@ struct PrivacySecurityScreen: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    @ViewBuilder
+    /// The symbol, in the row's `HStack(spacing: Self.rowSpacing)`.
     private func rowIcon(systemName: String, color: Color) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: CinemaRadius.small)
-                .fill(color.opacity(0.12))
-                .frame(width: 32, height: 32)
-            Image(systemName: systemName)
-                .font(.system(size: CinemaScale.pt(14), weight: .semibold))
-                .foregroundStyle(color)
-        }
-        .padding(.trailing, CinemaSpacing.spacing2)
+        #if os(iOS)
+        iOSRowIcon(systemName: systemName, color: color)
+        #else
+        Image(systemName: systemName)
+            .font(.system(size: CinemaScale.pt(20), weight: .medium))
+            .foregroundStyle(color)
+            .frame(width: 38)
+        #endif
     }
 
-    private var rowDivider: some View {
-        Rectangle()
-            .fill(CinemaColor.surfaceContainerHighest.opacity(0.6))
-            .frame(height: 1)
-            .padding(.leading, CinemaSpacing.spacing4 + 32 + CinemaSpacing.spacing2)
-    }
+    #if os(iOS)
+    /// The symbol brings its own gap.
+    private static let rowSpacing: CGFloat = 0
+    private static let rowPadding = CinemaSpacing.spacing3
+
+    private var rowDivider: some View { iOSSettingsDivider }
+    #else
+    private static let rowSpacing = CinemaSpacing.spacing3
+    private static let rowPadding = CinemaSpacing.spacing4
+    #endif
 
     // MARK: - Actions
 

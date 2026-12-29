@@ -12,6 +12,7 @@ import JellyfinAPI
 struct ConnectedDevicesList: View {
     @Environment(AppState.self) private var appState
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(LocalizationManager.self) private var loc
     @Environment(ToastCenter.self) private var toasts
 
@@ -81,10 +82,15 @@ struct ConnectedDevicesList: View {
             .frame(maxWidth: CinemaTVLayout.formMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
             #else
-            .padding(CinemaSpacing.spacing4)
+            .padding(CinemaSpacing.spacing3)
+            .settingsReadableWidth()
             #endif
         }
+        #if os(iOS)
+        .settingsPageBackground()
+        #else
         .background(CinemaColor.surface.ignoresSafeArea())
+        #endif
         .navigationTitle(loc.localized("privacy.activeSessions"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -139,31 +145,38 @@ struct ConnectedDevicesList: View {
         #else
         deviceRowContent(device, isRevoking: isRevoking)
             .padding(CinemaSpacing.spacing4)
-            .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+            .settingsGroup()
         #endif
     }
 
     @ViewBuilder
     private func deviceRowContent(_ device: DeviceInfoDto, isRevoking: Bool) -> some View {
-        HStack(spacing: CinemaSpacing.spacing3) {
-            Image(systemName: iconName(for: device))
-                .font(.system(size: CinemaScale.pt(22), weight: .semibold))
-                .foregroundStyle(themeManager.accent)
-                .frame(width: 32)
+        // The button never breaks its word: the text wraps, and at the
+        // accessibility sizes the button goes under it.
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: CinemaSpacing.spacing3))
+            : AnyLayout(HStackLayout(spacing: CinemaSpacing.spacing3))
+        layout {
+            HStack(spacing: CinemaSpacing.spacing3) {
+                Image(systemName: iconName(for: device))
+                    .font(.system(size: CinemaScale.pt(22), weight: .semibold))
+                    .foregroundStyle(themeManager.accent)
+                    .frame(width: 32)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.name ?? device.appName ?? "Device")
-                    .font(CinemaFont.label(.large))
-                    .foregroundStyle(CinemaColor.onSurface)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(device.name ?? device.appName ?? "Device")
+                        .font(CinemaFont.label(.large))
+                        .foregroundStyle(CinemaColor.onSurface)
+                        .lineLimit(1)
 
-                Text(subtitle(for: device))
-                    .font(CinemaFont.label(.medium))
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
-                    .lineLimit(1)
+                    Text(subtitle(for: device))
+                        .font(CinemaFont.label(.medium))
+                        .foregroundStyle(CinemaColor.onSurfaceVariant)
+                        .lineLimit(3)
+                }
+
+                Spacer(minLength: 0)
             }
-
-            Spacer()
 
             if isRevoking {
                 ProgressView()
@@ -187,6 +200,9 @@ struct ConnectedDevicesList: View {
         Text(loc.localized("privacy.sessions.signOut"))
             .font(CinemaFont.label(.medium))
             .foregroundStyle(CinemaColor.error)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: false)
             .padding(.horizontal, CinemaSpacing.spacing3)
             .padding(.vertical, CinemaSpacing.spacing2)
             .background(
@@ -228,7 +244,7 @@ struct ConnectedDevicesList: View {
         .focusEffectDisabled()
         .focused($focusedItem, equals: .current)
         #else
-        .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+        .settingsGroup()
         #endif
     }
 

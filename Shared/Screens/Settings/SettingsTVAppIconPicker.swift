@@ -16,40 +16,20 @@ extension SettingsScreen {
     }
 
     private var tvAppIconEntryRow: some View {
-        let isFocused = focusedItem == SettingsReturnFocus.appIconRow
         let current = AppIconCatalogue.choice(alternateName: appIconName) ?? AppIconCatalogue.primary
 
         return Button {
             showsAppIconPage = true
         } label: {
-            HStack(spacing: CinemaSpacing.spacing3) {
-                Image(systemName: "app.badge")
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(themeManager.accent)
-                    .frame(width: 24)
-
-                Text(loc.localized("settings.appIcon.title"))
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(CinemaColor.onSurface)
-
-                Spacer()
-
-                TVAppIconThumbnail(choice: current, width: 80)
-                Text(loc.localized(current.labelKey))
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: CinemaScale.pt(18), weight: .semibold))
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
+            SettingsTVRow(icon: "app.badge", label: loc.localized("settings.appIcon.title"),
+                          help: SettingsHelp.text("appIcon", loc), chevron: "chevron.right") {
+                HStack(spacing: CinemaSpacing.spacing3) {
+                    TVAppIconThumbnail(choice: current, width: 80)
+                    SettingsTVValueText(loc.localized(current.labelKey))
+                }
             }
-            .padding(.horizontal, CinemaSpacing.spacing4)
-            .padding(.vertical, CinemaSpacing.spacing2)
-            .frame(maxWidth: .infinity, minHeight: 80)
-            .tvSettingsFocusable(isFocused: isFocused, accent: themeManager.accent, animated: motionEffects, colorScheme: themeManager.darkModeEnabled ? .dark : .light)
         }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
+        .settingsTVRowButton()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(loc.localized("settings.appIcon.title"))
         .accessibilityValue(loc.localized(current.labelKey))
