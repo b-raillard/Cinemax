@@ -86,16 +86,24 @@ enum HeroTextTone: Equatable, Sendable {
     /// Nuke serves it from its caches — and resolves the tone. Nil when the
     /// image cannot be had or measured.
     nonisolated static func measure(url: URL, heroSize: CGSize) async -> Self? {
-        await measure(url: url) { sampleRect(imageSize: $0, heroSize: heroSize) }
+        guard let mean = await average(url: url, sample: { sampleRect(imageSize: $0, heroSize: heroSize) }) else { return nil }
+        return resolve(red: mean.x, green: mean.y, blue: mean.z)
     }
 
-    /// `sample`: the part of the source image (its size in, a unit rectangle
-    /// out) that lies under the text — the Apple TV's Home hero has its own.
-    nonisolated static func measure(url: URL, sample: @Sendable (CGSize) -> CGRect?) async -> Self? {
+    /// The mean colour of a part of the image at `url`, nil when it cannot be
+    /// had. `sample`: that part (the image's size in, a unit rectangle out) —
+    /// the Apple TV's heroes have their own.
+    nonisolated static func average(url: URL, sample: @Sendable (CGSize) -> CGRect?) async -> SIMD3<Double>? {
         guard let image = try? await ImagePipeline.shared.image(for: ImageRequest(url: url)),
               let cgImage = image.cgImage else { return nil }
+        guard let unit = sample(CGSize(width: cgImage.width, height: cgImage.height)) else { return nil }
+        return average(cgImage, over: unit)
+    }
+
+    /// The mean colour of the opaque part of `image` in `unit` (unit square,
+    /// origin top-left) as red, green, blue; nil when there is next to nothing in it.
+    nonisolated static func average(_ cgImage: CGImage, over unit: CGRect) -> SIMD3<Double>? {
         let size = CGSize(width: cgImage.width, height: cgImage.height)
-        guard let unit = sample(size) else { return nil }
         // Core Image's origin is bottom-left.
         let extent = CGRect(
             x: unit.minX * size.width,
@@ -111,7 +119,10 @@ enum HeroTextTone: Equatable, Sendable {
         context.render(output, toBitmap: &pixel, rowBytes: 4,
                        bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
                        format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
-        return resolve(red: Double(pixel[0]) / 255, green: Double(pixel[1]) / 255, blue: Double(pixel[2]) / 255)
+        // Premultiplied: each pixel counts for what it covers.
+        let alpha = Double(pixel[3])
+        guard alpha >= 4 else { return nil }
+        return SIMD3(min(1, Double(pixel[0]) / alpha), min(1, Double(pixel[1]) / alpha), min(1, Double(pixel[2]) / alpha))
     }
 }
 

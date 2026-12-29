@@ -417,6 +417,8 @@ targets:
     platform: tvOS
     sources:
       - path: TopShelf/CinemaxTopShelf
+      # When a logo gives way to the written name: the app's heroes' rule too.
+      - path: Shared/DesignSystem/Components/LogoLegibility.swift
       # The widget's copy, shared by source — see the file.
       - path: Widgets/CinemaxWidget/ExtensionServerTrust.swift
       # The widget's LAN probe and the definition of « local » it reads, shared

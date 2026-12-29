@@ -126,37 +126,14 @@ enum ShelfPictureRenderer {
     }
 
     /// A logo too close to what is behind it would vanish: the name is written
-    /// instead. Read on a small copy, each pixel counting for what it covers.
+    /// instead. By its mean, and for a mark LIGHTER than its ground: the shade
+    /// always darkens it here.
     private static func isLegible(_ logo: CGImage, over background: Double) -> Bool {
-        let side = 48
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
-            guard let context = CGContext(
-                data: bytes.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { return false }
-            context.draw(logo, in: CGRect(x: 0, y: 0, width: side, height: side))
-            return true
-        }
-        guard drawn else { return false }
-        var light = 0.0, cover = 0.0
-        for index in stride(from: 0, to: pixels.count, by: 4) {
-            let alpha = Double(pixels[index + 3])
-            guard alpha > 0 else { continue }
-            light += alpha * luminance(
-                red: Double(pixels[index]) / alpha, green: Double(pixels[index + 1]) / alpha, blue: Double(pixels[index + 2]) / alpha
-            )
-            cover += alpha
-        }
-        return cover > 0 && contrast(light / cover, over: background) >= 2.5
+        guard let mark = LogoLegibility.measure(logo) else { return false }
+        return contrast(mark.mean, over: background) >= LogoLegibility.minimumContrast
     }
 
-    /// WCAG's relative luminance and contrast, for a light mark on a darker one.
-    static func luminance(red: Double, green: Double, blue: Double) -> Double {
-        func linear(_ value: Double) -> Double { value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
-        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
-    }
-
+    /// WCAG's contrast, for a light mark on a darker one.
     static func contrast(_ light: Double, over dark: Double) -> Double {
         (light + 0.05) / (dark + 0.05)
     }
@@ -299,7 +276,7 @@ private final class MappedBitmap {
         for y in stride(from: area.minY, to: area.maxY, by: 8) {
             for x in stride(from: area.minX, to: area.maxX, by: 8) {
                 let pixel = pixels + Int(y * scale) * context.bytesPerRow + Int(x * scale) * 4
-                total += ShelfPictureRenderer.luminance(
+                total += LogoLegibility.luminance(
                     red: Double(pixel[2]) / 255, green: Double(pixel[1]) / 255, blue: Double(pixel[0]) / 255
                 )
                 count += 1
