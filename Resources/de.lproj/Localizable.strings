@@ -2153,3 +2153,6 @@
 "sidebar.genres" = "Genres";
 /* iPad fiche */
 "detail.play.a11y.episode" = "%1$@, Staffel %2$d, Folge %3$d";
+// iPad: the « Tout afficher » grid of Films and Séries
+"library.genres.all" = "Alle";
+"library.overview" = "Übersicht";

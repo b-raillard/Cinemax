@@ -23,10 +23,50 @@ struct LibraryHeroSection: View {
     /// heroes and while the probe is still in flight; the hero then behaves
     /// exactly as before.
     var heroPlay: MediaLibraryViewModel.HeroPlay?
+    /// The iPad's hero, from the top edge of the screen (`TabletHero`), with
+    /// « Tout afficher » on its right.
+    var tablet: TabletLayout?
+    var onShowAll: () -> Void = {}
 
     var body: some View {
         // Layout-bound — see `CinemaDynamicType`.
-        heroBody.layoutBoundDynamicType()
+        Group {
+            if let tablet {
+                tabletHero(tablet)
+            } else {
+                heroBody
+            }
+        }
+        .layoutBoundDynamicType()
+    }
+
+    private func tabletHero(_ layout: TabletLayout) -> some View {
+        TabletHero(
+            title: item.name ?? "", logoURL: item.titleLogo?.url(appState.imageBuilder), backdropURL: backdropURL,
+            overview: item.overview, height: layout.libraryHeroHeight(textScale: themeManager.uiScale), layout: layout,
+            logoHeight: 82, bottomPadding: 26
+        ) {
+            EmptyView()
+        } meta: {
+            HStack(spacing: 8) {
+                if let rating = item.officialRating {
+                    RatingBadge(rating: rating)
+                }
+                heroMetadataText
+            }
+        } stateLine: {
+            EmptyView()
+        } buttons: {
+            if let id = item.id {
+                heroActionButtons(id: id)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            LibraryShowAllButton(showsLabel: layout.labelsShowAll, action: onShowAll)
+                .environment(\.colorScheme, .dark)
+                .padding(.trailing, heroPadding)
+                .padding(.bottom, 26)
+        }
     }
 
     @ViewBuilder

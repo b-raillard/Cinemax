@@ -78,6 +78,7 @@ extension JellyfinAPIClient {
             let params = Paths.GetResumeItemsParameters(
                 userID: userId,
                 limit: ContentRatingClassifier.queryLimit(shown: limit, maxAge: maxAge),
+                fields: Self.heroFields,
                 mediaTypes: [.video],
                 enableUserData: true,
                 // The logo's tag (the series', for an episode): the first of
@@ -92,6 +93,17 @@ extension JellyfinAPIClient {
             notifyIfUnauthorized(error)
             throw error
         }
+    }
+
+    /// What Home's hero writes beyond the default fields, asked with the two
+    /// lists that feed it (never a request of its own): the synopsis, which
+    /// only the iPad's hero shows.
+    private static var heroFields: [ItemFields]? {
+        #if os(iOS)
+        [.overview]
+        #else
+        nil
+        #endif
     }
 
     /// Series that have just received episodes, most recent first.
@@ -114,6 +126,7 @@ extension JellyfinAPIClient {
             guard let client = getClient() else { throw JellyfinError.notConnected }
             let params = Paths.GetLatestMediaParameters(
                 userID: userId,
+                fields: Self.heroFields,
                 includeItemTypes: [.episode],
                 enableImages: true,
                 imageTypeLimit: 1,

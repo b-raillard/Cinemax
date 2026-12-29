@@ -45,6 +45,20 @@ enum LibrarySortOption {
     }
 }
 
+/// Which of its two pages a library shows: the hero and its genre rows, or the
+/// grid of every title.
+enum LibraryPageMode {
+    /// - `isNarrowed`: a filter (iOS: or a sort) the hero page cannot show.
+    /// - `chosen`: what was asked on the page itself, on iPad
+    ///   (`MediaLibraryViewModel.showsEveryTitle`). It outweighs the setting,
+    ///   and only where the page has the buttons that undo it (`hasSwitch`).
+    nonisolated static func showsGrid(setting: String, isNarrowed: Bool, chosen: Bool?, hasSwitch: Bool) -> Bool {
+        if isNarrowed { return true }
+        if hasSwitch, let chosen { return chosen }
+        return LibraryBrowseLayout(rawValue: setting) == .grid
+    }
+}
+
 // MARK: - Deferred refresh
 
 /// The two refresh tiers a library page answers (Settings RULE « two-tier
@@ -141,9 +155,31 @@ final class MediaLibraryViewModel {
     /// screen shows its skeleton only before that — see `performLoad`.
     private(set) var hasPresentedContent = false
     var errorMessage: String?
+    /// The page opened on a filter — a genre of the iPad sidebar, a search
+    /// tile — so its hero, genre rows and collections were not asked for: the
+    /// grid shows none of them. `loadOverviewIfNeeded` fetches them when the
+    /// hero page comes up.
+    private(set) var isOverviewPending = false
 
     // Sort & filter
     var sortFilter = LibrarySortFilterState()
+
+    /// iPad: the grid (`true`) or the hero page (`false`) asked for on the page
+    /// itself, until the app closes; `nil` follows the setting. The genre is
+    /// not in it — `sortFilter` alone says that.
+    private(set) var showsEveryTitle: Bool?
+
+    /// The grid, on one genre or (`nil`) on all of them. The other filters stay.
+    func showEveryTitle(genre: String?) {
+        showsEveryTitle = true
+        sortFilter.selectedGenres = genre.map { [$0] } ?? []
+    }
+
+    /// The hero page: nothing on it can show a filter or a sort, so both go.
+    func showOverview() {
+        showsEveryTitle = false
+        sortFilter = LibrarySortFilterState()
+    }
 
     /// A refresh noted while the page was hidden — `MediaLibraryScreen` runs it
     /// on its next `.onAppear`. Not observed: nothing draws it.
@@ -206,6 +242,29 @@ final class MediaLibraryViewModel {
         await loadTask?.value
     }
 
+    /// The hero page is up: loads what a page opened on a filter left out (see
+    /// `isOverviewPending`), behind the skeleton. A no-op on every other page.
+    func loadOverviewIfNeeded(using appState: AppState, loc: LocalizationManager) async {
+        guard isOverviewPending, !sortFilter.isFiltered else { return }
+        // A load already out may have started under the filter, and so leave
+        // the overview out too: let it land, then look again. Once, not until
+        // it works — a load that fails leaves `isOverviewPending` up.
+        if let inFlight = loadTask {
+            await inFlight.value
+            guard isOverviewPending, !sortFilter.isFiltered else { return }
+        }
+        if loadTask == nil {
+            isLoading = true
+            hasPresentedContent = false
+            loadTask = Task { [weak self] in
+                guard let self else { return }
+                await self.performLoad(using: appState, loc: loc)
+                self.loadTask = nil
+            }
+        }
+        await loadTask?.value
+    }
+
     /// User-driven reload (pull-to-refresh, Retry, catalogue refresh). Bypasses
     /// the `hasLoaded` latch and supersedes any background initial load.
     func reload(using appState: AppState, loc: LocalizationManager) async {
@@ -256,7 +315,7 @@ final class MediaLibraryViewModel {
             // Unchanged for a *failed* load (the error screen owns the state
             // either way), but skipped for a superseded one: a newer reload has
             // already drained us and is about to fetch this itself.
-            if !Task.isCancelled, self.sortFilter.isFiltered {
+            if !Task.isCancelled, self.sortFilter.isFiltered || self.showsEveryTitle == true {
                 await self.applyFilter(using: appState)
             }
             // Safe to clear unconditionally: a successor only registers after
@@ -280,6 +339,22 @@ final class MediaLibraryViewModel {
         errorMessage = nil
 
         let typeFilter: [BaseItemKind]? = itemType.map { [$0] }
+
+        // Opened on a filter, with no hero to keep fresh: the grid shows the
+        // genre list only, so the ~10 other requests wait for the hero page.
+        // On `isFiltered`, the one state that shows the grid on every platform.
+        if sortFilter.isFiltered, heroItem == nil {
+            do {
+                genres = try await appState.apiClient.getGenres(
+                    userId: userId, parentId: parentId, includeItemTypes: typeFilter
+                )
+            } catch {
+                return failLoad(error, loc: loc)
+            }
+            isOverviewPending = true
+            finishLoad(using: appState)
+            return true
+        }
 
         do {
             // The hero query already returns the full `totalCount` (Jellyfin's
@@ -365,23 +440,33 @@ final class MediaLibraryViewModel {
             // under it until the rows landed and pushed it down the page — the
             // slide the owner saw on every tab change (2026-11-20). The rows
             // land with the hero anyway (146 ms against 144 on the LAN).
-            isLoading = false
-            hasPresentedContent = true
-            // The server answered: the account too, if the launch never got it.
-            appState.ensureCurrentUserKnown()
+            isOverviewPending = false
+            finishLoad(using: appState)
         } catch {
-            if Self.isCancellation(error) {
-                logger.debug("Library load cancelled — leaving state for the superseding load")
-                return false
-            }
-            logger.error("Library load failed: \(error.localizedDescription, privacy: .public)")
-            errorMessage = loc.userFacingMessage(for: error)
-            isLoading = false
-            hasPresentedContent = true
-            return false
+            return failLoad(error, loc: loc)
         }
 
         return true
+    }
+
+    private func finishLoad(using appState: AppState) {
+        isLoading = false
+        hasPresentedContent = true
+        // The server answered: the account too, if the launch never got it.
+        appState.ensureCurrentUserKnown()
+    }
+
+    /// Always `false`, `performLoad`'s answer for a load that did not finish.
+    private func failLoad(_ error: Error, loc: LocalizationManager) -> Bool {
+        if Self.isCancellation(error) {
+            logger.debug("Library load cancelled — leaving state for the superseding load")
+            return false
+        }
+        logger.error("Library load failed: \(error.localizedDescription, privacy: .public)")
+        errorMessage = loc.userFacingMessage(for: error)
+        isLoading = false
+        hasPresentedContent = true
+        return false
     }
 
     /// True for errors that only mean "this load was cancelled" (tab switch, a
@@ -463,7 +548,8 @@ final class MediaLibraryViewModel {
     /// explicit refresh paths don't come through here: they go through
     /// `reload(using:)` → `performLoad` → `fetchGenreItems`, which is ungated.
     func reloadGenreItems(using appState: AppState) async {
-        guard !genres.isEmpty, let userId = appState.currentUserId else { return }
+        // The overview, when it loads, brings the rows with it.
+        guard !isOverviewPending, !genres.isEmpty, let userId = appState.currentUserId else { return }
         guard appliedGenreSortFilter != sortFilter else { return }
         try? await fetchGenreItems(using: appState, userId: userId, genres: genres)
     }
