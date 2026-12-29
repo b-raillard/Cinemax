@@ -16,8 +16,10 @@ extension View {
         #endif
     }
 
-    /// The same for a card with no shared menu of its own: `card` is the key it
-    /// gave `CardActionPresenter.startFromRemote`.
+    /// The same for a picture that is none of the app's cards: `card` is the key
+    /// given to `CardActionPresenter.startFromRemote`. Around a `PosterCard`, a
+    /// `WideCard` or a `LibraryPosterCard`, which draw the veil themselves,
+    /// `cardOpeningHost` alone.
     func cardOpeningVeil(for card: some Hashable, cornerRadius: CGFloat = CinemaRadius.large) -> some View {
         cardOpeningVeil(cornerRadius: cornerRadius).cardOpeningHost(card)
     }
