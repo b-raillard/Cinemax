@@ -683,6 +683,11 @@ struct MediaLibraryScreen: View {
 
                     if viewModel.filteredLoader.items.isEmpty && viewModel.filteredLoader.isLoadingMore {
                         filteredLoadingState
+                    } else if viewModel.filteredLoader.items.isEmpty, let failure = viewModel.filteredFailure {
+                        serverError(failure)
+                            #if os(tvOS)
+                            .focusSection()
+                            #endif
                     } else if viewModel.filteredLoader.items.isEmpty {
                         filteredEmptyState
                             #if os(tvOS)
@@ -1052,17 +1057,20 @@ struct MediaLibraryScreen: View {
 
     private func errorView(_ failure: any Error) -> some View {
         // Scrolls when the text is too large for the page; centred otherwise.
-        ScrollView {
-            ServerErrorView(failure: failure, reconnector: reconnector) {
-                // `reload` (not `loadInitial`) — `loadInitial` latches `hasLoaded`
-                // on success and is a no-op once attempted, so Retry must go through
-                // the reload path that always re-fetches.
-                await viewModel.reload(using: appState, loc: loc)
-                return viewModel.loadFailure == nil
-            }
+        ScrollView { serverError(failure) }
+            .defaultScrollAnchor(.center, for: .alignment)
+            .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// The whole page's, or the filtered grid's alone.
+    private func serverError(_ failure: any Error) -> some View {
+        ServerErrorView(failure: failure, reconnector: reconnector) {
+            // `reload` (not `loadInitial`) — `loadInitial` latches `hasLoaded`
+            // on success and is a no-op once attempted, so Retry must go through
+            // the reload path that always re-fetches.
+            await viewModel.reload(using: appState, loc: loc)
+            return viewModel.loadFailure == nil && viewModel.filteredFailure == nil
         }
-        .defaultScrollAnchor(.center, for: .alignment)
-        .scrollBounceBehavior(.basedOnSize)
     }
 
     // MARK: - Empty States

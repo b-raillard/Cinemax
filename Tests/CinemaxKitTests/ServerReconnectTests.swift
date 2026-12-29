@@ -290,6 +290,29 @@ struct ReconnectFailureKindTests {
         #expect(vm.loadFailure == nil)
     }
 
+    /// The page loaded, then the server went away: the grid of a filter that got
+    /// no answer must not say that nothing matches it.
+    @Test func filteredGrid() async {
+        let api = MockAPIClient()
+        let appState = AppState.forTesting(api: api)
+        let vm = MediaLibraryViewModel(itemType: .movie)
+        await vm.reload(using: appState, loc: LocalizationManager())
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        vm.sortFilter.show4KOnly = true
+        await vm.applyFilter(using: appState)
+        #expect(vm.filteredLoader.items.isEmpty)
+        #expect(vm.filteredFailure.flatMap { ServerOutage($0) } == .unreachable)
+        #expect(vm.loadFailure == nil, "the hero and the rows stay as they are")
+
+        // Back: the same filter, still on, and a real answer — empty or not.
+        api.shouldThrow = false
+        await vm.reload(using: appState, loc: LocalizationManager())
+        #expect(vm.sortFilter.show4KOnly)
+        #expect(vm.filteredFailure == nil)
+        #expect(vm.filteredLoader.hasLoadedAll)
+    }
+
     @Test func detail() async {
         let api = MockAPIClient()
         api.shouldThrow = true

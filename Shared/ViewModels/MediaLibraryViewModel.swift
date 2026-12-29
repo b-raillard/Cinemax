@@ -193,6 +193,9 @@ final class MediaLibraryViewModel {
     /// The error behind `errorMessage`: the error page tries again by itself
     /// when the server was not there (`ServerErrorView`).
     private(set) var loadFailure: (any Error)?
+    /// Why the grid's first page is missing. An unanswered filter is not one
+    /// that matched nothing: the grid says the server's error instead.
+    private(set) var filteredFailure: (any Error)?
     /// The page opened on a filter — a genre of the iPad sidebar, a search
     /// tile — so its hero, genre rows and collections were not asked for: the
     /// grid shows none of them. `loadOverviewIfNeeded` fetches them when the
@@ -918,12 +921,22 @@ final class MediaLibraryViewModel {
         let typeFilter: [BaseItemKind]? = itemType.map { [$0] }
         let parentScopeID = parentId
         let anchor = letterAnchor
+        filteredFailure = nil
         await filteredLoader.loadMore { startIndex in
-            try await self.fetchFilteredPage(
-                using: appState, userId: userId, sortFilter: currentSortFilter,
-                typeFilter: typeFilter, parentScopeID: parentScopeID,
-                anchor: anchor, startIndex: startIndex, limit: self.filteredLoader.pageSize
-            )
+            do {
+                return try await self.fetchFilteredPage(
+                    using: appState, userId: userId, sortFilter: currentSortFilter,
+                    typeFilter: typeFilter, parentScopeID: parentScopeID,
+                    anchor: anchor, startIndex: startIndex, limit: self.filteredLoader.pageSize
+                )
+            } catch {
+                // Not for a page asked under a filter or a letter since left.
+                if startIndex == 0, currentSortFilter == self.sortFilter, anchor == self.letterAnchor,
+                   !Self.isCancellation(error) {
+                    self.filteredFailure = error
+                }
+                throw error
+            }
         }
         // Only an unanchored page can speak for the whole set.
         if anchor == nil { unanchoredTotal = filteredLoader.totalCount }
