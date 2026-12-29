@@ -2361,10 +2361,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     #if os(tvOS)
     /// The skip button and the next-up card stand above the times and the bar
-    /// while the HUD is up, and back in the corner with it: there they covered
-    /// the end of the bar, the remaining time, the last buttons and the
-    /// chapters. Tied to the time label, so an expanding chapter row takes
-    /// them along.
+    /// while the HUD is up, and back in the corner with it: there the card
+    /// covered the end of the bar, the remaining time and the last button, and
+    /// the skip button stood on the buttons' row. Tied to the time label, so
+    /// an expanding chapter row takes them along.
     private func placeCornerPrompts(over duration: TimeInterval) {
         let lifts = [skipLift, nextUpCardLift].compactMap { $0 }
         guard lifts.contains(where: { $0.isActive != controlsVisible }) else { return }
