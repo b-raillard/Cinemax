@@ -779,19 +779,24 @@ struct AppNavigation: View {
             ))
     }
 
+    /// The launch « Qui regarde ? » is over: a profile chosen or kept, or an
+    /// inbound link that closed the picker with everything else over the tabs
+    /// (`MainTabView`; UIKit's dismissal says nothing to the picker).
+    private func finishLaunchPicker() {
+        showWhoIsWatching = false
+        // Whoever is watching now: the held arrival check runs (a
+        // profile kept; a switch also runs its own, the seen set
+        // keeps them from announcing twice).
+        releaseArrivals()
+        // …and the reel, for the account chosen (M4).
+        decidePendingWhatsNew()
+        appState.reraiseHeldIntentSearch()
+    }
+
     #if os(tvOS)
     /// The launch « Qui regarde ? » cover, its environment re-injected by hand.
     private var whoIsWatchingLaunchScreen: some View {
-        WhoIsWatchingScreen(mode: .launch) {
-            showWhoIsWatching = false
-            // Whoever is watching now: the held arrival check runs (a
-            // profile kept; a switch also runs its own, the seen set
-            // keeps them from announcing twice).
-            releaseArrivals()
-            // …and the reel, for the account chosen (M4).
-            decidePendingWhatsNew()
-            appState.reraiseHeldIntentSearch()
-        }
+        WhoIsWatchingScreen(mode: .launch, onFinished: finishLaunchPicker)
             .environment(appState)
             .environment(themeManager)
             .environment(loc)
@@ -1166,7 +1171,7 @@ struct AppNavigation: View {
                     LoginScreen()
                         .id(appState.serverURL)
                 } else {
-                    MainTabView()
+                    MainTabView(onLaunchPickerClosed: finishLaunchPicker)
                 }
             }
             // The NEAR ambiance plane (big bats, a rare lit pumpkin) over the
