@@ -2148,3 +2148,10 @@
 "player.episodes.loading" = "Folgen werden geladen …";
 "player.episodes.empty" = "Keine abspielbaren Folgen in dieser Staffel";
 "player.episodes.failed" = "Die Folgen konnten nicht geladen werden";
+
+/* Search — genre tiles, no result */
+"search.genres.title" = "Nach Genre stöbern";
+"search.otherTitles" = "Weitere Titel";
+"search.noTitle" = "Kein Titel für „%@“";
+"search.noTitle.hintGenres" = "Prüfe die Schreibweise oder wähle ein Genre.";
+"search.noTitle.hint" = "Prüfe die Schreibweise.";

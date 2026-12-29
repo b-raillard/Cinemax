@@ -233,11 +233,16 @@ extension JellyfinAPIClient {
             case .card: params.fields = [.childCount]
             case .cardWithProviderIds: params.fields = [.childCount, .providerIDs]
             case .cardWithMatchFields: params.fields = [.childCount, .tags, .genres, .originalTitle]
+            case .genreArtwork: params.fields = [.genres]
             }
-            params.enableUserData = true
+            params.enableUserData = fieldSet != .genreArtwork
             // The heroes read `.detail`: they draw the logo in place of the
             // title. The rows and grids (`.card…`) never do.
-            params.enableImageTypes = fieldSet == .detail ? [.primary, .backdrop, .thumb, .logo] : [.primary, .backdrop, .thumb]
+            params.enableImageTypes = switch fieldSet {
+            case .detail: [.primary, .backdrop, .thumb, .logo]
+            case .genreArtwork: [.backdrop]
+            default: [.primary, .backdrop, .thumb]
+            }
             params.imageTypeLimit = 1
             params.enableTotalRecordCount = enableTotalRecordCount
             let response = try await client.send(Paths.getItems(parameters: params))

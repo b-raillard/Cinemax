@@ -18,17 +18,27 @@ struct SearchScreen: View {
     #endif
     #if os(iOS)
     @Environment(\.motionEffectsEnabled) private var motionEffects
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @FocusState private var searchFieldFocused: Bool
-    /// Height of the idle state's scroll viewport (see `resultContent`).
-    @State private var idleViewportHeight: CGFloat = 0
+    /// The page's real size: what the columns are counted from.
+    @State private var pageSize: CGSize = .zero
     #else
     @Environment(TVBackCoordinator.self) private var tvBack: TVBackCoordinator?
-    @State private var scrollPosition = ScrollPosition(edge: .top)
+    /// The focus is in the page, not on the keyboard — see `isFirstFocusReserved`.
+    @State private var holdsIdleFocus = false
+    @State private var focusRelock: Task<Void, Never>?
     #endif
+    @FocusState private var idleFocus: SearchIdleFocus?
+    @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var viewModel = SearchViewModel()
     @AppStorage(SettingsKey.searchSaveHistory) private var saveSearchHistory: Bool = SettingsKey.Default.searchSaveHistory
+    /// Part of the genre tiles' key: a new limit drops the tiles at once.
+    @AppStorage(SettingsKey.privacyMaxContentAge) private var maxContentAge: Int = SettingsKey.Default.privacyMaxContentAge
+    /// Bumped when the catalogue changed: the tiles are asked again.
+    @State private var genreRefresh = 0
+    @State private var genreDestination: GenreDestination?
 
-    // Surprise Me state — two buttons (movie + series) in the empty state.
+    // Surprise Me state — two buttons (movie + series).
     @State private var surpriseDestination: SurpriseDestination?
     @State private var isPickingSurpriseMovie = false
     @State private var isPickingSurpriseSeries = false
@@ -51,6 +61,22 @@ struct SearchScreen: View {
         let itemType: BaseItemKind
     }
 
+    private struct GenreDestination: Identifiable, Hashable {
+        let genre: String
+        let opensSeries: Bool
+        var id: String { genre }
+
+        init(tile: SearchGenreTile) {
+            genre = tile.genre
+            opensSeries = tile.opensSeries
+        }
+    }
+
+    private struct GenreLoad: Hashable {
+        let key: SearchViewModel.GenreWallKey
+        let refresh: Int
+    }
+
     /// Runs a search term raised by an App Intent, exactly once.
     ///
     /// Writing `searchText` also updates the visible field, so the user can see
@@ -64,63 +90,49 @@ struct SearchScreen: View {
         viewModel.search(using: appState)
     }
 
-    private var columns: [GridItem] {
-        #if os(tvOS)
-        CinemaTVLayout.posterGridColumns
-        #else
-        AdaptiveLayout.posterGridColumns(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
-        #endif
-    }
-
     var body: some View {
         ZStack {
             CinemaColor.surface.ignoresSafeArea()
 
-            #if os(tvOS)
-            // `.searchable` (below) is the system's search page on tvOS: its
-            // own field and inline keyboard, which take the remote's dictation,
-            // above this content (docs/rules/search.md, « tvOS dictation »).
-            // The chips stay outside `resultContent`: a chip pressed keeps the
-            // focus while the loader replaces the results.
+            // One ScrollView for every state. iOS: the chips scroll with the
+            // large title (owner's iPhone, 2026-11-11). tvOS: `.searchable`
+            // (below) is the system's search page — its own field and inline
+            // keyboard, which take the remote's dictation, above this content
+            // (docs/rules/search.md, « tvOS dictation »).
             ScrollView {
-                VStack(spacing: 0) {
-                    filterChips
-                    resultContent
-                }
-                .frame(maxWidth: .infinity)
+                content
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, contentVerticalPadding)
             }
-            .scrollClipDisabled()
             .scrollPosition($scrollPosition)
-            // A recent search picked low in the page takes its chip away: the
-            // focus goes back to the keyboard, which scrolls with the page and
-            // stayed cut by the offset the chip had asked for.
+            // A new query is read from the top. tvOS: a recent search picked low
+            // in the page takes its chip away: the focus goes back to the
+            // keyboard, which scrolls with the page and stayed cut by the offset
+            // the chip had asked for.
             .onChange(of: viewModel.searchText) { scrollPosition.scrollTo(edge: .top) }
+            #if os(tvOS)
+            .scrollClipDisabled()
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top > 24
             } action: { _, isScrolled in
                 tvBack?.searchPageIsScrolled = isScrolled
             }
             #else
-            // iOS: native `.searchable()` is the iOS 26 HIG-compliant pattern.
-            // The search field lives in the navigation bar (auto-presented by
-            // `Tab(role: .search)`) and integrates with system dictation,
-            // Spotlight, and keyboard. Voice search is exposed as a leading
-            // toolbar button. The body renders results / empty / listening states.
-            VStack(spacing: 0) {
-                // Above the results only where nothing scrolls: in the grid
-                // they ride INSIDE its ScrollView (`SearchResultsGrid.chips`).
-                // A row pinned above a scroll view stayed put while the large
-                // title and the search field followed the scroll, and the two
-                // overlapped (owner's iPhone, 2026-11-11).
-                if !showsResultsGrid {
-                    filterChips
-                }
-                resultContent
-            }
+            .scrollBounceBehavior(.basedOnSize)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
             #endif
         }
         .navigationDestination(item: $surpriseDestination) { dest in
             MediaDetailScreen(itemId: dest.id, itemType: dest.itemType)
+        }
+        // A genre tile. Same reason: the tiles sit in a lazy grid.
+        .navigationDestination(item: $genreDestination) { genreScreen($0) }
+        .task(id: GenreLoad(key: genreKey, refresh: genreRefresh)) {
+            await viewModel.loadGenres(for: genreKey, using: appState)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .cinemaxShouldRefreshCatalogue)) { _ in
+            viewModel.invalidateGenres()
+            genreRefresh += 1
         }
         // "Go to series" from an episode result card's context menu. Hoisted
         // to the screen root, same reason as `surpriseDestination` above.
@@ -227,27 +239,43 @@ struct SearchScreen: View {
 
     /// Result-type scope chips. Shown once a search is under way so the user can
     /// narrow (or re-widen) results without retyping; changing scope re-runs the
-    /// current query via `viewModel.search`.
+    /// current query via `viewModel.search`. Not under « no title » when there is
+    /// nothing to filter — but always there to widen a narrowed search again.
     @ViewBuilder
     private var filterChips: some View {
-        if viewModel.hasSearched || !viewModel.results.isEmpty {
+        if viewModel.hasSearched, !hasNoMatches || viewModel.scope != .all || seerrFollowsResults {
             HStack(spacing: CinemaSpacing.spacing2) {
                 ForEach(SearchScope.allCases) { scope in
                     filterChip(scope)
                 }
                 Spacer(minLength: 0)
-                // How many matches the chips are narrowing. The screen said
-                // nothing at all until now: a grid that stops after two rows is
-                // indistinguishable from one still loading.
-                if !viewModel.results.isEmpty {
-                    Text(loc.searchResultCount(viewModel.results.count))
-                        .font(CinemaFont.label(.medium))
-                        .foregroundStyle(CinemaColor.onSurfaceVariant)
-                        .accessibilityLabel(loc.searchResultCount(viewModel.results.count))
-                }
+                #if os(iOS)
+                resultCount
+                #endif
             }
             .padding(.horizontal, gridPadding)
-            .padding(.bottom, CinemaSpacing.spacing3)
+            #if os(tvOS)
+            .focusSection()
+            #endif
+        }
+    }
+
+    /// How many matches the chips are narrowing — a grid that stops after two
+    /// rows is indistinguishable from one still loading. A spinner stands beside
+    /// it while the next search runs under these results.
+    private var resultCount: some View {
+        HStack(spacing: CinemaSpacing.spacing2) {
+            if viewModel.isSearching {
+                ProgressView()
+                    .controlSize(.small)
+            }
+            if !viewModel.results.isEmpty {
+                Text(loc.searchResultCount(viewModel.results.count))
+                    .font(CinemaFont.label(.medium))
+                    .foregroundStyle(CinemaColor.onSurfaceVariant)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
         }
     }
 
@@ -261,6 +289,7 @@ struct SearchScreen: View {
             Text(loc.localized(scope.localizationKey))
                 .font(CinemaFont.label(.medium))
                 .foregroundStyle(isSelected ? themeManager.onAccentContainer : CinemaColor.onSurfaceVariant)
+                .lineLimit(1)
                 .padding(.horizontal, CinemaSpacing.spacing3)
                 .padding(.vertical, CinemaSpacing.spacing2)
                 .background(
@@ -268,156 +297,258 @@ struct SearchScreen: View {
                     in: Capsule()
                 )
         }
-        #if os(tvOS)
-        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
-        #else
-        .buttonStyle(.plain)
-        #endif
+        .searchChipStyle(accent: themeManager.accent)
         .accessibilityLabel(loc.localized(scope.localizationKey))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
-    // MARK: - Results
+    // MARK: - Content
 
-    /// Whether `resultContent` draws the scrolling results grid — the branch
-    /// order below, read once.
-    private var showsResultsGrid: Bool {
-        !(viewModel.isSearching
-          || (viewModel.searchFailed && viewModel.hasSearched)
-          || (hasNoMatches && viewModel.hasSearched && !seerrFollowsResults)
-          || (hasNoMatches && !viewModel.hasSearched))
+    private var phase: SearchPhase {
+        SearchPhase.make(
+            isSearching: viewModel.isSearching, hasSearched: viewModel.hasSearched, searchFailed: viewModel.searchFailed)
     }
 
-    /// What the chips show, for the grid's `==`: the selected scope and the
-    /// count beside them.
+    /// What the chips and the count show, for the results' `==`.
     private var chipsKey: String {
-        "\(viewModel.scope)-\(viewModel.results.count)-\(viewModel.hasSearched)"
+        "\(viewModel.scope)-\(viewModel.results.count)-\(viewModel.hasSearched)-\(viewModel.isSearching)-\(seerrFollowsResults)"
     }
 
+    /// Everything under the search field, in the page's one ScrollView.
     @ViewBuilder
-    private var resultContent: some View {
-        if viewModel.isSearching {
-            Spacer()
-            LoadingStateView()
-            Spacer()
-        } else if viewModel.searchFailed && viewModel.hasSearched {
-            // Distinct from "no results": the fetch never reached the server, so
-            // offer a retry rather than implying the library has no matches.
-            Spacer()
-            ErrorStateView(
-                message: loc.localized("search.error.network"),
-                retryTitle: loc.localized("action.retry"),
-                illustration: .offline
-            ) {
-                viewModel.search(using: appState)
-            }
-            Spacer()
-        // Person matches alone are a result: typing an actor's name that matches
-        // no title is the primary use case for the row, so both collections have
-        // to be empty before this reads as "nothing found". With a Seerr part to
-        // follow, the grid draws the same empty state above it (scrollable).
-        } else if hasNoMatches && viewModel.hasSearched && !seerrFollowsResults {
-            Spacer()
-            EmptyStateView(
-                systemImage: "magnifyingglass",
-                illustration: .noResults,
-                title: loc.localized("search.noResults")
-            )
-            Spacer()
-        } else if hasNoMatches && !viewModel.hasSearched {
-            #if os(iOS)
-            // Scrolls on iOS, centred while it fits: with search history shown,
-            // the stacked « surprise » pills of a long language (German) went
-            // under the tab bar and nothing scrolled (recette 2026-10-08, M1-17).
-            ScrollView {
-                idleContent
-                    .frame(maxWidth: .infinity, minHeight: idleViewportHeight)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { idleViewportHeight = $0 }
-            #else
+    private var content: some View {
+        switch phase {
+        case .idle:
             idleContent
-                .padding(.vertical, CinemaSpacing.spacing6)
-            #endif
-        } else {
-            SearchResultsGrid(
-                results: viewModel.results,
-                people: viewModel.personResults,
-                imageBuilder: appState.imageBuilder,
-                columns: columns,
-                gridPadding: gridPadding,
-                gridSpacing: gridSpacing,
-                headerTitle: loc.localized("search.topMatches"),
-                peopleTitle: loc.localized("search.people"),
-                noResultsTitle: hasNoMatches ? loc.localized("search.noResults") : nil,
-                seerrSection: viewModel.seerrSection(for: seerrVisible ? seerr.snapshot() : nil),
-                missingTitle: loc.localized("seerr.missing.title"),
-                missingCardWidth: missingCardWidth,
-                showsSeerrPrompt: seerrPromptVisible,
-                isSigningInToSeerr: isSigningInToSeerr,
-                onGoToSeries: { seriesDestination = SeriesDestination(id: $0) },
-                onRequest: { missing in
-                    Task { await seerrRequests.request(missing, session: seerr, loc: loc, toasts: toasts) }
-                },
-                onSeerrSignIn: { Task { await signInToSeerr() } },
-                onSeerrLater: dismissSeerrPrompt,
-                chipsKey: chipsKey,
-                chips: chipsInGrid
-            )
-            // Without this the `Equatable` conformance is inert — SwiftUI only
-            // consults a custom `==` when the view is wrapped in `.equatable()`.
-            .equatable()
-            // Card → fiche zoom (iOS). The results are de-duplicated by id, so
-            // one surface is enough here.
-            .cardZoomScope(zoomNamespace, surface: "search.results")
+        case .loading:
+            VStack(spacing: CinemaSpacing.spacing4) {
+                filterChips
+                centred { LoadingStateView() }
+            }
+        case .failed:
+            // Distinct from "no title": the fetch never reached the server, so
+            // offer a retry rather than implying the library has no matches.
+            VStack(spacing: CinemaSpacing.spacing4) {
+                filterChips
+                centred {
+                    ErrorStateView(
+                        message: loc.localized("search.error.network"),
+                        retryTitle: loc.localized("action.retry"),
+                        illustration: .offline
+                    ) {
+                        viewModel.search(using: appState)
+                    }
+                }
+            }
+        case .results:
+            results
         }
     }
 
-    /// iOS: the chips inside the grid's ScrollView. tvOS keeps them in its own
-    /// page ScrollView, above `resultContent`.
-    private var chipsInGrid: AnyView {
+    /// Centred in what is left of the page.
+    private func centred(@ViewBuilder _ view: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: CinemaSpacing.spacing6)
+            view()
+            Spacer(minLength: CinemaSpacing.spacing6)
+        }
+        .frame(maxWidth: .infinity)
         #if os(iOS)
-        AnyView(filterChips)
-        #else
-        AnyView(EmptyView())
+        .frame(minHeight: max(0, pageSize.height - 160))
         #endif
     }
 
-    /// Nothing typed yet: the invitation, past queries, the « surprise » pills.
+    private var results: some View {
+        SearchResultsView(
+            results: viewModel.results,
+            people: viewModel.personResults,
+            imageBuilder: appState.imageBuilder,
+            columns: posterColumns,
+            isCompact: isCompact,
+            gridPadding: gridPadding,
+            gridSpacing: gridSpacing,
+            // Person matches alone are a result: typing an actor's name that
+            // matches no title is the primary use case for the row.
+            noMatch: hasNoMatches
+                ? .init(query: viewModel.searchedQuery, isBeforeSeerr: seerrFollowsResults) : nil,
+            genres: hasNoMatches ? genreTiles ?? [] : [],
+            genreColumns: genreColumns,
+            seerrSection: viewModel.seerrSection(for: seerrVisible ? seerr.snapshot() : nil),
+            missingCardWidth: missingCardWidth,
+            showsSeerrPrompt: seerrPromptVisible,
+            isSigningInToSeerr: isSigningInToSeerr,
+            onGoToSeries: { seriesDestination = SeriesDestination(id: $0) },
+            onRequest: { missing in
+                Task { await seerrRequests.request(missing, session: seerr, loc: loc, toasts: toasts) }
+            },
+            onSeerrSignIn: { Task { await signInToSeerr() } },
+            onSeerrLater: dismissSeerrPrompt,
+            onOpenGenre: { genreDestination = GenreDestination(tile: $0) },
+            chipsKey: chipsKey,
+            chips: AnyView(filterChips),
+            count: AnyView(resultCount)
+        )
+        // Without this the `Equatable` conformance is inert — SwiftUI only
+        // consults a custom `==` when the view is wrapped in `.equatable()`.
+        .equatable()
+        // Card → fiche zoom (iOS). The results are de-duplicated by id, so
+        // one surface is enough here.
+        .cardZoomScope(zoomNamespace, surface: "search.results")
+    }
+
+    // MARK: - Before typing
+
     private var idleContent: some View {
-        VStack(spacing: CinemaSpacing.spacing4) {
-            if showsIdleInvitation {
-                EmptyStateView(
-                    systemImage: "sparkle.magnifyingglass",
-                    title: loc.localized("search.searchLibrary")
-                )
-            }
-
-            // Past queries as one-tap chips (gated on the Privacy toggle).
+        VStack(alignment: .leading, spacing: idleSpacing) {
+            #if os(tvOS)
             if showsRecentSearches {
-                recentSearchesSection
+                HStack(spacing: CinemaSpacing.spacing4) {
+                    recentsRow
+                    surpriseButtons
+                        .padding(.trailing, gridPadding)
+                }
+                .focusSection()
             }
-
-            // "Not sure what to watch?" → two pills for a random movie or series.
-            surpriseMePills
+            if showsGenres {
+                VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
+                    HStack {
+                        SearchSectionTitle(text: loc.localized("search.genres.title"))
+                        // No recent search: their place is taken, not left empty.
+                        if !showsRecentSearches {
+                            Spacer()
+                            surpriseButtons
+                        }
+                    }
+                    .focusSection()
+                    genreGrid
+                        .focusSection()
+                }
+                .padding(.horizontal, gridPadding)
+            } else if !showsRecentSearches {
+                VStack(spacing: CinemaSpacing.spacing4) {
+                    invitation
+                    surpriseButtons
+                }
+                .frame(maxWidth: .infinity)
+            }
+            #else
+            if showsRecentSearches {
+                recentsRow
+            }
+            if showsGenres {
+                VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
+                    SearchSectionTitle(text: loc.localized("search.genres.title"))
+                    genreGrid
+                }
+                .padding(.horizontal, gridPadding)
+            } else {
+                invitation
+            }
+            VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
+                SearchSectionTitle(text: loc.localized("search.surpriseMePrompt"))
+                surpriseButtons
+            }
+            .padding(.horizontal, gridPadding)
+            .padding(.bottom, CinemaSpacing.spacing4)
+            #endif
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(tvOS)
+        .onChange(of: idleFocus) { _, focus in
+            // Out of the page: the chips that must not take the first Down are
+            // locked again — a moment later, `nil` also being what the focus
+            // reads between two controls.
+            focusRelock?.cancel()
+            if focus != nil {
+                holdsIdleFocus = true
+            } else {
+                focusRelock = Task {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    if !Task.isCancelled { holdsIdleFocus = false }
+                }
+            }
+        }
+        #endif
+    }
+
+    /// Neither tiles nor recent searches to show (a server that did not answer,
+    /// a library without genres): the invitation of before.
+    private var invitation: some View {
+        EmptyStateView(
+            systemImage: "sparkle.magnifyingglass",
+            title: loc.localized("search.searchLibrary")
+        )
+    }
+
+    private var recentsRow: some View {
+        SearchRecentsRow(
+            terms: viewModel.recentSearches,
+            horizontalPadding: gridPadding,
+            isClearDisabled: isFirstFocusReserved,
+            focus: $idleFocus,
+            // The `.onChange(of: searchText)` path runs the search.
+            onPick: { viewModel.searchText = $0 },
+            onClear: { viewModel.clearRecentSearches() }
+        )
+    }
+
+    private var genreGrid: some View {
+        SearchGenreGrid(
+            tiles: genreTiles, columns: genreColumns, imageBuilder: appState.imageBuilder, focus: $idleFocus
+        ) {
+            genreDestination = GenreDestination(tile: $0)
+        }
+    }
+
+    private var surpriseButtons: some View {
+        SearchSurpriseButtons(
+            isPickingMovie: isPickingSurpriseMovie,
+            isPickingSeries: isPickingSurpriseSeries,
+            isDisabled: isFirstFocusReserved,
+            focus: $idleFocus,
+            onMovie: { Task { await performSurprise(type: .movie) } },
+            onSeries: { Task { await performSurprise(type: .series) } }
+        )
+    }
+
+    /// tvOS: Down from the keyboard lands on a recent search, or on a genre —
+    /// not on « Effacer » nor on a surprise that happens to be nearer the key.
+    /// They can take the focus once it is in the page.
+    private var isFirstFocusReserved: Bool {
+        #if os(tvOS)
+        !holdsIdleFocus && (showsRecentSearches || !(genreTiles ?? []).isEmpty)
+        #else
+        false
+        #endif
     }
 
     private var showsRecentSearches: Bool {
         saveSearchHistory && !viewModel.recentSearches.isEmpty
     }
 
-    /// tvOS: the system field already says what to do, and under its keyboard
-    /// the invitation pushed the recent searches off the screen — the page then
-    /// scrolled by a few points and the account avatar covered the field's icon.
-    private var showsIdleInvitation: Bool {
-        #if os(tvOS)
-        !showsRecentSearches
-        #else
-        true
-        #endif
+    // MARK: Genres
+
+    private var genreKey: SearchViewModel.GenreWallKey {
+        .init(accountKey: appState.activeAccountKey ?? appState.activeServerId, maxContentAge: maxContentAge)
+    }
+
+    private var genreTiles: [SearchGenreTile]? {
+        viewModel.genreTiles(for: genreKey)
+    }
+
+    /// Placeholders while they load; no section at all when there is none.
+    private var showsGenres: Bool {
+        genreTiles?.isEmpty != true
+    }
+
+    /// The library page a genre opens: the one its « Tout voir » leads to, on
+    /// the type holding most of the genre's titles. Marked as pushed HERE: the
+    /// same page is a tab's root (`tvPushedScreen`).
+    private func genreScreen(_ destination: GenreDestination) -> some View {
+        let model = MediaLibraryViewModel(itemType: destination.opensSeries ? .series : .movie)
+        model.sortFilter.selectedGenres = [destination.genre]
+        return MediaLibraryScreen(viewModel: model, overrideTitle: destination.genre)
+            .tvPushedScreen()
     }
 
     // MARK: - Seerr (« Pas encore dans ta bibliothèque »)
@@ -483,157 +614,7 @@ struct SearchScreen: View {
         dismissedSeerrPrompts.insert(account)
     }
 
-    // MARK: - Recent Searches
-
-    /// Wrapping chip cloud of past queries + a trailing "clear" chip. A chip
-    /// tap re-runs the query by writing `searchText` (the existing `.onChange`
-    /// debounce path picks it up — no separate search trigger needed).
-    private var recentSearchesSection: some View {
-        VStack(spacing: CinemaSpacing.spacing2) {
-            Text(loc.localized("search.recent"))
-                .font(CinemaFont.dynamicLabel(.medium))
-                .foregroundStyle(CinemaColor.onSurfaceVariant)
-
-            FlowLayout(spacing: CinemaSpacing.spacing2) {
-                ForEach(viewModel.recentSearches, id: \.self) { term in
-                    recentSearchChip(term)
-                }
-
-                Button {
-                    viewModel.clearRecentSearches()
-                } label: {
-                    HStack(spacing: CinemaSpacing.spacing1) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: CinemaScale.pt(11), weight: .semibold))
-                        Text(loc.localized("search.recent.clear"))
-                            .font(CinemaFont.label(.medium))
-                    }
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
-                    .padding(.horizontal, CinemaSpacing.spacing3)
-                    .padding(.vertical, CinemaSpacing.spacing2)
-                    .background(CinemaColor.surfaceContainer)
-                    .clipShape(Capsule())
-                }
-                #if os(tvOS)
-                .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
-                .focusEffectDisabled()
-                .hoverEffectDisabled()
-                #else
-                .buttonStyle(.plain)
-                #endif
-                .accessibilityLabel(loc.localized("accessibility.clearRecentSearches"))
-            }
-            .frame(maxWidth: recentSearchesMaxWidth)
-        }
-        .padding(.horizontal, gridPadding)
-    }
-
-    private func recentSearchChip(_ term: String) -> some View {
-        Button {
-            viewModel.searchText = term
-        } label: {
-            HStack(spacing: CinemaSpacing.spacing1) {
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: CinemaScale.pt(12)))
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
-                Text(term)
-                    .font(CinemaFont.label(.medium))
-                    .foregroundStyle(CinemaColor.onSurface)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, CinemaSpacing.spacing3)
-            .padding(.vertical, CinemaSpacing.spacing2)
-            .background(CinemaColor.surfaceContainerHigh)
-            .clipShape(Capsule())
-        }
-        #if os(tvOS)
-        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
-        #else
-        .buttonStyle(.plain)
-        #endif
-        .accessibilityLabel(String(format: loc.localized("accessibility.searchAgainFor"), term))
-    }
-
-    private var recentSearchesMaxWidth: CGFloat {
-        #if os(tvOS)
-        800
-        #else
-        420
-        #endif
-    }
-
     // MARK: - Surprise Me
-
-    private var surpriseMePills: some View {
-        VStack(spacing: CinemaSpacing.spacing2) {
-            Text(loc.localized("search.surpriseMePrompt"))
-                .font(CinemaFont.dynamicLabel(.medium))
-                .foregroundStyle(CinemaColor.onSurfaceVariant)
-
-            // Side by side when both fit, stacked otherwise: the German labels
-            // are single words (« Überraschungsfilm ») and the pair needs ≈ 440 pt,
-            // wider than any iPhone — squeezed, each broke mid-word over two
-            // lines (recette 2026-10-02).
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: CinemaSpacing.spacing3) { surprisePillPair }
-                VStack(spacing: CinemaSpacing.spacing3) { surprisePillPair }
-            }
-        }
-        .padding(.top, CinemaSpacing.spacing4)
-    }
-
-    @ViewBuilder
-    private var surprisePillPair: some View {
-        surprisePill(
-            label: loc.localized("search.surprise.movie"),
-            icon: "film.fill",
-            isLoading: isPickingSurpriseMovie
-        ) {
-            await performSurprise(type: .movie)
-        }
-        surprisePill(
-            label: loc.localized("search.surprise.series"),
-            icon: "tv.fill",
-            isLoading: isPickingSurpriseSeries
-        ) {
-            await performSurprise(type: .series)
-        }
-    }
-
-    @ViewBuilder
-    private func surprisePill(label: String, icon: String, isLoading: Bool, action: @escaping () async -> Void) -> some View {
-        Button {
-            Task { await action() }
-        } label: {
-            HStack(spacing: CinemaSpacing.spacing2) {
-                if isLoading {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Image(systemName: icon)
-                        .font(.system(size: surpriseIconSize, weight: .semibold))
-                }
-                Text(label)
-                    .font(.system(size: surpriseLabelSize, weight: .semibold))
-            }
-            // Accent CTA: saturated `accentContainer` + its contrast-checked
-            // label, like every other accent CTA (`CinemaButton(style: .accent)`).
-            .foregroundStyle(themeManager.onAccentContainer)
-            .padding(.horizontal, CinemaSpacing.spacing4)
-            .padding(.vertical, CinemaSpacing.spacing3)
-            .background(themeManager.accentContainer)
-            .clipShape(Capsule())
-        }
-        #if os(tvOS)
-        .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .accent))
-        #else
-        .buttonStyle(.plain)
-        #endif
-        .disabled(isLoading)
-        .accessibilityLabel(label)
-    }
 
     private func performSurprise(type: BaseItemKind) async {
         if type == .movie { isPickingSurpriseMovie = true }
@@ -660,23 +641,47 @@ struct SearchScreen: View {
         surpriseDestination = SurpriseDestination(id: id, itemType: item.type ?? type)
     }
 
-    private var surpriseIconSize: CGFloat {
-        #if os(tvOS)
-        CinemaScale.pt(24)
-        #else
-        16
-        #endif
-    }
-
-    private var surpriseLabelSize: CGFloat {
-        #if os(tvOS)
-        CinemaScale.pt(22)
-        #else
-        15
-        #endif
-    }
-
     // MARK: - Sizing
+
+    private var isCompact: Bool {
+        #if os(tvOS)
+        false
+        #else
+        AdaptiveLayout.form(horizontalSizeClass: sizeClass) == .compact
+        #endif
+    }
+
+    private var posterColumns: Int {
+        #if os(tvOS)
+        CinemaTVLayout.gridColumnCount
+        #else
+        isCompact ? 3 : SearchLayout.posterColumns(contentWidth: pageSize.width - 2 * gridPadding, spacing: gridSpacing)
+        #endif
+    }
+
+    private var genreColumns: Int {
+        #if os(tvOS)
+        5
+        #else
+        SearchLayout.genreColumns(width: pageSize.width, oneColumn: dynamicTypeSize.isAccessibilitySize)
+        #endif
+    }
+
+    private var idleSpacing: CGFloat {
+        #if os(tvOS)
+        CinemaSpacing.spacing4
+        #else
+        CinemaSpacing.spacing5
+        #endif
+    }
+
+    private var contentVerticalPadding: CGFloat {
+        #if os(tvOS)
+        0
+        #else
+        CinemaSpacing.spacing2
+        #endif
+    }
 
     private var gridPadding: CGFloat {
         #if os(tvOS)
@@ -692,376 +697,5 @@ struct SearchScreen: View {
         #else
         16
         #endif
-    }
-}
-
-// MARK: - Results Grid
-
-/// LazyVGrid of search results. Kept as a standalone `View` so SwiftUI's
-/// diff can skip re-rendering the grid when parent state (surprise-me flags,
-/// pulsing, etc.) changes but the results array itself hasn't.
-/// Equatable so a keystroke that leaves the result set unchanged doesn't rebuild
-/// every visible card.
-///
-/// Without this, the `onGoToSeries` closure below made both this view and
-/// `SearchResultCard` permanently un-skippable: SwiftUI treats a function-typed
-/// stored property as unconditionally unequal, so "same value ⇒ skip `body`"
-/// could never fire again. `SearchScreen.body` re-evaluates on every keystroke
-/// (it reads `searchText`), which meant every visible card re-ran its body — a
-/// poster URL build plus, before the menu was split into its own views, an
-/// entire context-menu tree. The `==` ignores the closure, exactly as
-/// `MediaDetailSimilarSection` and `PlayActionButtonsSection` do.
-private struct SearchResultsGrid: View, Equatable {
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        // SwiftUI diffs on the main actor — `assumeIsolated` lets us read the
-        // non-Sendable `BaseItemDto` payload here (escape hatch #4).
-        MainActor.assumeIsolated {
-            guard lhs.columns.count == rhs.columns.count,
-                  lhs.gridPadding == rhs.gridPadding,
-                  lhs.gridSpacing == rhs.gridSpacing,
-                  lhs.headerTitle == rhs.headerTitle,
-                  lhs.peopleTitle == rhs.peopleTitle,
-                  // The Seerr part: every stored value joins, or the section
-                  // never re-renders behind `.equatable()`.
-                  lhs.noResultsTitle == rhs.noResultsTitle,
-                  lhs.seerrSection == rhs.seerrSection,
-                  lhs.missingTitle == rhs.missingTitle,
-                  lhs.missingCardWidth == rhs.missingCardWidth,
-                  lhs.showsSeerrPrompt == rhs.showsSeerrPrompt,
-                  lhs.isSigningInToSeerr == rhs.isSigningInToSeerr,
-                  lhs.results.count == rhs.results.count,
-                  lhs.chipsKey == rhs.chipsKey,
-                  lhs.people.count == rhs.people.count else { return false }
-            // Must be at least as fine-grained as `SearchResultCard.==`. The grid
-            // is the OUTER `.equatable()`: if it compares equal its body is
-            // skipped, the cards are never re-created, and the card's own `==` is
-            // never consulted — so a results array differing only in userData
-            // would leave every card holding a stale DTO, and its context menu
-            // offering "mark as watched" on an already-watched item.
-            for (a, b) in zip(lhs.results, rhs.results) {
-                if a.id != b.id || a.name != b.name
-                    || a.primaryImageTagValue != b.primaryImageTagValue
-                    || a.userData?.isPlayed != b.userData?.isPlayed
-                    || a.userData?.isFavorite != b.userData?.isFavorite { return false }
-            }
-            for (a, b) in zip(lhs.people, rhs.people) {
-                if a.id != b.id || a.name != b.name { return false }
-            }
-            return true
-        }
-    }
-
-    let results: [BaseItemDto]
-    /// Person matches. Empty ⇒ no row at all: an orphan "People" heading over
-    /// nothing is a visual bug, and most searches target a title.
-    let people: [BaseItemDto]
-    let imageBuilder: ImageURLBuilder
-    let columns: [GridItem]
-    let gridPadding: CGFloat
-    let gridSpacing: CGFloat
-    let headerTitle: String
-    let peopleTitle: String
-    /// « Aucun résultat » drawn at the top when nothing matched and a Seerr
-    /// part follows (`nil` otherwise — the screen's own empty state applies).
-    let noResultsTitle: String?
-    /// Already gated by the screen (`.hidden` where Seerr does not apply).
-    let seerrSection: MissingSection<SeerrMissingTitle>
-    let missingTitle: String
-    let missingCardWidth: CGFloat
-    /// The invitation to sign in to Seerr, in place of the section.
-    let showsSeerrPrompt: Bool
-    let isSigningInToSeerr: Bool
-    /// Passed down to `SearchResultCard`, which invokes it to bubble the
-    /// event up to `SearchScreen`'s screen-level destination — see the
-    /// "Go to series" state above.
-    let onGoToSeries: (String) -> Void
-    let onRequest: (SeerrMissingTitle) -> Void
-    let onSeerrSignIn: () -> Void
-    let onSeerrLater: () -> Void
-    /// The scope chips, first in the ScrollView so they scroll with the large
-    /// title (iOS); `chipsKey` is what `==` compares for them.
-    let chipsKey: String
-    let chips: AnyView
-
-    var body: some View {
-        ScrollView {
-            // A plain VStack: it holds a handful of children, and a lazy stack
-            // around the lazy grid and rows is what blanked a tab for good
-            // (root CLAUDE.md, lazy-container RULE).
-            VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
-                chips
-                // Compact (owner 2026-11-21, variant B): the full-size empty
-                // state pushed the titles to request below the fold — and said
-                // the opposite of them. A 64 pt illustration, tight margins.
-                if let noResultsTitle {
-                    VStack(spacing: CinemaSpacing.spacing2) {
-                        CinemaIllustrationView(kind: .noResults, baseSize: 64)
-                        Text(noResultsTitle)
-                            .font(CinemaFont.dynamicHeadline(.small))
-                            .foregroundStyle(CinemaColor.onSurface)
-                            .multilineTextAlignment(.center)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, CinemaSpacing.spacing2)
-                }
-
-                // Inside the grid's own ScrollView, so the row scrolls away with
-                // the results instead of staying pinned above them.
-                if !people.isEmpty {
-                    SearchPersonRow(
-                        people: people,
-                        imageBuilder: imageBuilder,
-                        title: peopleTitle,
-                        horizontalPadding: gridPadding
-                    )
-                }
-
-                // Symmetrical to the person row: a person-only match must not
-                // leave a "Top matches" heading standing over an empty grid.
-                if !results.isEmpty {
-                    Text(headerTitle)
-                        .font(CinemaFont.label(.large))
-                        .foregroundStyle(CinemaColor.onSurfaceVariant)
-                        .padding(.horizontal, gridPadding)
-                        .accessibilityAddTraits(.isHeader)
-
-                    LazyVGrid(columns: columns, spacing: gridSpacing) {
-                        ForEach(results, id: \.id) { item in
-                            SearchResultCard(item: item, imageBuilder: imageBuilder, onGoToSeries: onGoToSeries)
-                                .equatable()
-                        }
-                    }
-                    .padding(.horizontal, gridPadding)
-                }
-
-                // AFTER everything the library owns, never above it: nothing
-                // already on screen moves when Seerr answers.
-                if showsSeerrPrompt {
-                    SeerrSearchPromptCard(
-                        isSigningIn: isSigningInToSeerr, onSignIn: onSeerrSignIn, onLater: onSeerrLater)
-                        .padding(.horizontal, gridPadding)
-                        .padding(.top, CinemaSpacing.spacing2)
-                } else {
-                    MissingTitlesRow(
-                        title: missingTitle, count: nil, section: seerrSection,
-                        headerAction: nil, cardWidth: missingCardWidth
-                    ) { missing in
-                        MissingTitleButton(missing: missing, onRequest: onRequest)
-                    }
-                    .padding(.top, CinemaSpacing.spacing2)
-                }
-
-                Spacer(minLength: 80)
-            }
-        }
-    }
-}
-
-/// « Il te manque un titre ? » — the one browse place allowed to name Seerr
-/// (spec, Naming Seerr). tvOS: the two buttons are one focus row.
-private struct SeerrSearchPromptCard: View {
-    let isSigningIn: Bool
-    let onSignIn: () -> Void
-    let onLater: () -> Void
-
-    @Environment(LocalizationManager.self) private var loc
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    #endif
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
-            Text(loc.localized("seerr.searchPrompt.title"))
-                .font(CinemaFont.headline(.small))
-                .foregroundStyle(CinemaColor.onSurface)
-                .accessibilityAddTraits(.isHeader)
-            Text(loc.localized("seerr.searchPrompt.body"))
-                .font(CinemaFont.dynamicBody)
-                .foregroundStyle(CinemaColor.onSurfaceVariant)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: CinemaSpacing.spacing3) {
-                CinemaButton(title: loc.localized("seerr.settings.signIn"), style: .accent, isLoading: isSigningIn) {
-                    onSignIn()
-                }
-                .disabled(isSigningIn)
-                CinemaButton(title: loc.localized("seerr.searchPrompt.later"), style: .ghost) {
-                    onLater()
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            #if os(tvOS)
-            .focusSection()
-            #endif
-        }
-        .padding(CinemaSpacing.spacing4)
-        .frame(maxWidth: maxWidth, alignment: .leading)
-        .glassPanel()
-    }
-
-    /// The prose measure: capped on a wide iPad and on tvOS, the full
-    /// column on an iPhone.
-    private var maxWidth: CGFloat {
-        #if os(tvOS)
-        CinemaTVLayout.readingMaxWidth
-        #else
-        AdaptiveLayout.readingMaxWidth(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass)) ?? .infinity
-        #endif
-    }
-}
-
-/// Horizontal row of person matches, above the poster grid.
-///
-/// Hand-rolled rather than reusing `ContentRow`, historically because that
-/// component hardcoded `spacing6` horizontal padding while this screen's grid
-/// uses `gridPadding`, so the row sat visibly out of line with the posters
-/// underneath it. `ContentRow` now takes the tvOS page margin itself, so the
-/// two agree — this stays hand-rolled only because it takes its padding as a
-/// parameter and needs no header affordances.
-private struct SearchPersonRow: View {
-    let people: [BaseItemDto]
-    let imageBuilder: ImageURLBuilder
-    let title: String
-    let horizontalPadding: CGFloat
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
-            // Matches the grid's own "Top matches" heading, not ContentRow's
-            // larger one — the two sit in the same visual context.
-            Text(title)
-                .font(CinemaFont.label(.large))
-                .foregroundStyle(CinemaColor.onSurfaceVariant)
-                .padding(.horizontal, horizontalPadding)
-                .accessibilityAddTraits(.isHeader)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: CinemaSpacing.spacing3) {
-                    ForEach(people, id: \.id) { person in
-                        personLink(person)
-                    }
-                }
-                .padding(.horizontal, horizontalPadding)
-                #if os(tvOS)
-                .padding(.vertical, CinemaSpacing.spacing2)
-                #endif
-            }
-            // The focused portrait scales to 1.06 on tvOS — without this the
-            // edge card is clipped by the scroll view's bounds.
-            #if os(tvOS)
-            .scrollClipDisabled()
-            #endif
-        }
-    }
-
-    @ViewBuilder
-    private func personLink(_ person: BaseItemDto) -> some View {
-        if let id = person.id {
-            // Plain `NavigationLink` (not `navigationDestination(item:)`) — a
-            // lazy stack silently ignores the modifier form.
-            NavigationLink {
-                PersonDetailScreen(personId: id, personName: person.name ?? "")
-            } label: {
-                CastCircle(
-                    name: person.name ?? "",
-                    imageURL: imageBuilder.imageURL(
-                        itemId: id, imageType: .primary, maxWidth: 200,
-                        tag: person.primaryImageTagValue
-                    )
-                )
-            }
-            #if os(tvOS)
-            .buttonStyle(CinemaTVCardButtonStyle())
-            #else
-            .buttonStyle(.plain)
-            #endif
-            .accessibilityLabel(person.name ?? "")
-        }
-    }
-}
-
-/// Equatable for the same reason as `SearchResultsGrid` — see the note there.
-private struct SearchResultCard: View, Equatable {
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        MainActor.assumeIsolated {
-            lhs.item.id == rhs.item.id
-                && lhs.item.name == rhs.item.name
-                && lhs.item.type == rhs.item.type
-                && lhs.item.productionYear == rhs.item.productionYear
-                && lhs.item.primaryImageTagValue == rhs.item.primaryImageTagValue
-                && lhs.item.userData?.isPlayed == rhs.item.userData?.isPlayed
-                && lhs.item.userData?.isFavorite == rhs.item.userData?.isFavorite
-        }
-    }
-
-    let item: BaseItemDto
-    let imageBuilder: ImageURLBuilder
-    /// Passed down from `SearchResultsGrid`; invoked here to bubble the
-    /// event up to `SearchScreen` — see `mediaCardContextMenu`'s
-    /// "Go to series" contract.
-    let onGoToSeries: (String) -> Void
-
-    /// Published by `SearchScreen` on the grid — see `CardZoom`.
-    @Environment(\.cardZoomScope) private var zoomScope
-    @Environment(LocalizationManager.self) private var loc
-
-    var body: some View {
-        let subtitle = Self.subtitle(for: item, loc: loc)
-        let zoom = zoomScope?.zoom(for: item.id)
-        // One value feeds both the overlay and VoiceOver, so the card
-        // cannot announce a state it does not draw.
-        let status = MediaCardStatus.make(
-            positionTicks: item.userData?.playbackPositionTicks,
-            runtimeTicks: item.runTimeTicks,
-            isPlayed: item.userData?.isPlayed
-        )
-
-        NavigationLink {
-            DeferredView {
-                if let id = item.id {
-                    MediaDetailScreen(itemId: id, itemType: item.type ?? .movie)
-                }
-            }
-            .cardZoomDestination(zoom)
-        } label: {
-            PosterCard(
-                title: item.name ?? "",
-                imageURL: item.id.map {
-                    imageBuilder.posterURL(itemId: $0, tag: item.primaryImageTagValue)
-                },
-                subtitle: subtitle,
-                status: status,
-                zoomSource: zoom
-            )
-        }
-        #if os(tvOS)
-        .buttonStyle(CinemaTVCardButtonStyle())
-        #else
-        .buttonStyle(.plain)
-        #endif
-        .accessibilityLabel(
-            [item.name, subtitle.isEmpty ? nil : subtitle]
-                .compactMap { $0 }
-                .joined(separator: ", ")
-        )
-        .mediaCardStatusAccessibility(status)
-        // Long-press / long-press-select watched + favorite actions, on the
-        // NavigationLink (the focusable button) not its label — see
-        // `mediaCardContextMenu`.
-        .mediaCardContextMenu(
-            item: item,
-            artwork: .poster,
-            onGoToSeries: onGoToSeries
-        )
-    }
-
-    private static func subtitle(for item: BaseItemDto, loc: LocalizationManager) -> String {
-        var parts: [String] = []
-        if let year = item.productionYear { parts.append(String(year)) }
-        if item.type == .episode, let seriesName = item.seriesName {
-            parts.append(seriesName)
-        } else if let type = item.type, let kind = loc.itemKind(type) {
-            parts.append(kind)
-        }
-        return parts.joined(separator: " · ")
     }
 }
