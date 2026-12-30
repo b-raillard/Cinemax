@@ -31,6 +31,8 @@ private struct ServerAbsenceSignModifier: ViewModifier {
     @Environment(\.motionEffectsEnabled) private var motionEnabled
     @State private var shown: ServerAbsence.Sign?
     @State private var isVisible = false
+    @State private var page = UUID()
+    @State private var frame: CGRect?
     #if os(tvOS)
     /// The capsule would stand on the cards that come up under it.
     @State private var isScrolled = false
@@ -58,6 +60,9 @@ private struct ServerAbsenceSignModifier: ViewModifier {
                 catchUp()
             }
             .onDisappear { isVisible = false }
+            // The season's near decor leaves this place free: the sign is read
+            // in front of it.
+            .onChange(of: isVisible && shown != nil ? frame : nil) { ServerAbsence.shared.placeSign($1, by: page) }
             .onChange(of: ServerAbsence.shared.returns) { catchUp() }
     }
 
@@ -76,7 +81,7 @@ private struct ServerAbsenceSignModifier: ViewModifier {
 
     @ViewBuilder private var band: some View {
         if let shown {
-            ServerAbsenceSign(sign: shown)
+            ServerAbsenceSign(sign: shown, frame: $frame)
                 #if os(tvOS)
                 .opacity(isScrolled ? 0 : 1)
                 .animation(.easeInOut(duration: 0.25), value: isScrolled)
@@ -91,6 +96,8 @@ private struct ServerAbsenceSignModifier: ViewModifier {
 /// still lands on « Lecture » — which leaves with the menu as the page scrolls.
 struct ServerAbsenceSign: View {
     let sign: ServerAbsence.Sign
+    /// Where it stands on the screen.
+    @Binding var frame: CGRect?
 
     @Environment(LocalizationManager.self) private var loc
     @Environment(ToastCenter.self) private var toasts
@@ -100,6 +107,7 @@ struct ServerAbsenceSign: View {
     @Environment(\.tvTabID) private var tabID
     #else
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.colorScheme) private var colorScheme
     #endif
 
     private var isBack: Bool { sign == .back }
@@ -118,15 +126,13 @@ struct ServerAbsenceSign: View {
             #if os(tvOS)
             // The glass alone is lost on a plain dark picture.
             .background(CinemaColor.onSurface.opacity(0.12), in: RoundedRectangle(cornerRadius: cornerRadius))
+            #else
+            // Light: the accent on the glass alone read 3:1 over a dark picture.
+            .background(CinemaColor.surface.opacity(colorScheme == .light ? 0.7 : 0), in: RoundedRectangle(cornerRadius: cornerRadius))
             #endif
             .glassPanel(cornerRadius: cornerRadius)
             .accessibilityElement(children: .contain)
-            // The season's near decor leaves this place free: the sign is read
-            // in front of it.
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-                ServerAbsence.shared.signFrame = $0
-            }
-            .onDisappear { ServerAbsence.shared.signFrame = nil }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
             #if os(iOS)
             .frame(maxWidth: 560)
             .padding(.horizontal, CinemaSpacing.spacing3)

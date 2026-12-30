@@ -213,6 +213,20 @@ struct ServerAbsenceTests {
         func ended() async -> Bool { await eventually { self.hasEnded } }
     }
 
+    /// Films shown, then the Home it replaces gone: the decor still stays out of
+    /// the sign on screen.
+    @Test func aPageThatLeavesKeepsTheOtherSignsPlace() {
+        let absence = Bench().absence
+        let home = UUID(), films = UUID()
+        let place = CGRect(x: 1500, y: 260, width: 390, height: 94)
+        absence.placeSign(CGRect(x: 1500, y: 160, width: 390, height: 94), by: home)
+        absence.placeSign(place, by: films)
+        absence.placeSign(nil, by: home)
+        #expect(absence.signFrame == place)
+        absence.placeSign(nil, by: films)
+        #expect(absence.signFrame == nil)
+    }
+
     // MARK: Up
 
     @Test("A failed request says nothing by itself: the test must fail too")

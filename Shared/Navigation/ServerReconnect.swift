@@ -89,7 +89,16 @@ final class ServerAbsence {
     static func refusalKey(isOffline: Bool) -> String { isOffline ? "outage.toast.offline" : "outage.toast" }
 
     /// Where the sign stands on screen: the season's near decor stays out.
-    var signFrame: CGRect?
+    private(set) var signFrame: CGRect?
+    @ObservationIgnored private var signPage: UUID?
+
+    /// `nil`: this page shows the sign no more. A page that leaves speaks after
+    /// the one that takes its place, and takes away its own sign only.
+    func placeSign(_ frame: CGRect?, by page: UUID) {
+        guard frame != nil || signPage == page else { return }
+        signPage = page
+        if signFrame != frame { signFrame = frame }
+    }
 
     /// Nobody answers.
     private(set) var isAway = false
