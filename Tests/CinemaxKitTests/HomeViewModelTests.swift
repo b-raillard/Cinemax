@@ -1251,6 +1251,31 @@ struct HomeSnapshotTests {
         #expect(saved, "a clean phase 1 becomes the next cold start's snapshot")
     }
 
+    @Test("Leaving Home during its very first load does not empty it for good")
+    func leavingDuringTheFirstLoad() async {
+        let api = MockAPIClient()
+        api.stubbedResumeItems = [makeSnapshotItem("film")]
+        let gate = TestLatch()
+        api.resumeGate = gate
+        let vm = HomeViewModel(defaults: .isolatedForTesting(), snapshotStore: makeStore())
+        let appState = makeAppState(api: api)
+
+        // The page's `.task`, which SwiftUI cancels on a tab switch.
+        let page = Task { await vm.loadInitial(using: appState) }
+        let asked = await eventually { api.getResumeItemsCallCount == 1 }
+        #expect(asked)
+        page.cancel()
+        gate.open()
+        await page.value
+
+        // Back on the page: the same load, never a second one.
+        await vm.loadInitial(using: appState)
+        #expect(vm.resumeItems.map(\.id) == ["film"])
+        #expect(vm.heroItem?.id == "film")
+        #expect(vm.loadFailure == nil)
+        #expect(api.getResumeItemsCallCount == 1)
+    }
+
     @Test("A phase 1 failing everywhere drops the snapshot for the error state")
     func totalFailureDropsSnapshot() async {
         let store = makeStore()

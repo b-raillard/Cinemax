@@ -449,11 +449,22 @@ final class HomeViewModel {
         syncPlayGroups = []
     }
 
-    /// First load — no-op if content is already loaded (screen remount).
+    /// First load — no-op if content is already loaded (screen remount), and
+    /// JOINED when it is still running. It belongs to the view model, never to
+    /// the page's `.task`: SwiftUI cancels that one on a tab switch, and the
+    /// load, already counted as done, left « Votre bibliothèque est vide » for
+    /// good (same shape as `MediaLibraryViewModel.loadInitial`).
     func loadInitial(using appState: AppState) async {
-        guard !hasLoaded else { return }
-        await load(using: appState)
+        if !hasLoaded, initialLoad == nil {
+            initialLoad = Task {
+                await self.load(using: appState)
+                self.initialLoad = nil
+            }
+        }
+        await initialLoad?.value
     }
+
+    @ObservationIgnored private var initialLoad: Task<Void, Never>?
 
     /// Re-runs the full home load (equivalent to calling `load` again). Exposed
     /// for pull-to-refresh and `.cinemaxShouldRefreshCatalogue` — bypasses the

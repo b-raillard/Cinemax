@@ -862,6 +862,8 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     func getResumeItems(userId: String, limit: Int) async throws -> [BaseItemDto] {
         recordLock.withLock { getResumeItemsCallCount += 1 }
         if let resumeGate { await resumeGate.wait() }
+        // As `URLSession`: a caller that left while it waited gets nothing.
+        if Task.isCancelled { throw URLError(.cancelled) }
         if shouldThrow { throw stubbedError }
         return stubbedResumeItems
     }
