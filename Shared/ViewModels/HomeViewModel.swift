@@ -386,7 +386,7 @@ final class HomeViewModel {
     /// otherwise left on screen — tappable, pointing at ids this server does
     /// not have — for as long as the new load took, and for good when it
     /// failed (`loadFailure` only replaces an EMPTY Home).
-    private var scope = ContentScopeKeeper()
+    private var loads = ContentLoads()
 
     /// Whether a pass started under `generation` may still write. A newer
     /// `load` supersedes it, and so does cancellation: when a superseded load
@@ -541,7 +541,8 @@ final class HomeViewModel {
         hasLoaded = true
         loadGeneration += 1
         let generation = loadGeneration
-        if scope.enter(ContentScope(appState, defaults: defaults)) {
+        let pass = loads.begin(ContentScope(appState, defaults: defaults))
+        if pass.replacesAnother {
             clearContent()
             // That scope's own last known Home may be painted.
             loadFailure = nil
@@ -747,6 +748,13 @@ final class HomeViewModel {
             guard generation == loadGeneration else { return }
         } else {
             snapshotRead?.cancel()
+        }
+        // Its cap or its account changed meanwhile: nothing of it is shown,
+        // and the page loads again when next seen.
+        if loads.verdict(of: pass, now: ContentScope(appState, defaults: defaults)) == .clear {
+            clearContent()
+            hasLoaded = false
+            return
         }
         // Phase 1 replaces the snapshot WHOLESALE: a rail whose fetch failed
         // goes back to empty, exactly as it would have without a snapshot, so

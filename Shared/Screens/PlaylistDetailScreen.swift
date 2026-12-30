@@ -1130,21 +1130,15 @@ final class PlaylistDetailViewModel {
     private(set) var state: State = .loading
     private(set) var items: [BaseItemDto] = []
     var isLoaded: Bool { state == .loaded || state == .empty }
-    @ObservationIgnored private var loadGeneration = 0
-    @ObservationIgnored private var scope = ContentScopeKeeper()
+    @ObservationIgnored private var loads = ContentLoads()
 
     func load(playlistId: String, using appState: AppState) async {
         guard let userId = appState.currentUserId else {
             state = .failed
             return
         }
-        loadGeneration += 1
-        let generation = loadGeneration
-        let asked = ContentScope(appState)
-        if scope.enter(asked) {
-            items = []
-            state = .loading
-        }
+        let pass = loads.begin(ContentScope(appState))
+        if pass.replacesAnother { forget() }
         // A reload keeps what is on screen (the page reloads after an add);
         // only a first load, or a retry after a failure, shows the spinner.
         switch state {
@@ -1153,22 +1147,27 @@ final class PlaylistDetailViewModel {
         }
         do {
             let answer = try await appState.apiClient.getPlaylistItems(playlistId: playlistId, userId: userId)
-            guard generation == loadGeneration else { return }
-            // Read for another account or age cap: the next attach asks again.
-            guard asked.isStillCurrent(appState) else {
-                items = []
-                state = .loading
-                return
+            switch loads.verdict(of: pass, now: ContentScope(appState)) {
+            case .show:
+                items = answer
+                state = items.isEmpty ? .empty : .loaded
+            case .clear: forget()
+            case .keep, .drop, .fail: break
             }
-            items = answer
-            state = items.isEmpty ? .empty : .loaded
         } catch {
-            guard generation == loadGeneration else { return }
             logger.error("Playlist load failed: \(error.localizedDescription, privacy: .public)")
-            // Nobody there: the entries stay, under the sign that says so.
-            if isLoaded, ServerOutage(error) != nil { return }
-            state = .failed
+            switch loads.verdict(of: pass, failure: error, hasContent: isLoaded, now: ContentScope(appState)) {
+            case .fail: state = .failed
+            case .clear: forget()
+            case .keep, .drop, .show: break
+            }
         }
+    }
+
+    /// Read for another account or age cap: the next attach asks again.
+    private func forget() {
+        items = []
+        state = .loading
     }
 
     /// What a removal actually did. `nil` used to mean both "removed" and

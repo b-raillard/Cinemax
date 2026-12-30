@@ -4,6 +4,74 @@ import JellyfinAPI
 
 // MARK: - Person Detail
 
+@MainActor @Observable
+final class PersonDetailViewModel {
+    private(set) var person: BaseItemDto?
+    private(set) var movies: [BaseItemDto] = []
+    private(set) var series: [BaseItemDto] = []
+    private(set) var isLoading = true
+    private(set) var errorMessage: String?
+    @ObservationIgnored private var hasLoaded = false
+    @ObservationIgnored private var loads = ContentLoads()
+
+    func load(
+        personId: String, force: Bool, seerr seerrModel: PersonDetailSeerrModel,
+        using appState: AppState, loc: LocalizationManager
+    ) async {
+        // Seen again under another account or age cap: read again.
+        if hasLoaded && !force && loads.current == ContentScope(appState) { return }
+        hasLoaded = true
+        guard let userId = appState.currentUserId else { return }
+        let pass = loads.begin(ContentScope(appState))
+        if pass.replacesAnother { clearContent() }
+        isLoading = true
+        errorMessage = nil
+        seerrModel.reset()
+        let withProviderIds: Bool
+        do {
+            async let personTask = appState.apiClient.getItem(userId: userId, itemId: personId)
+            async let filmographyTask = seerrModel.filmography(
+                personId: personId, userId: userId, using: appState.apiClient)
+            let answer = try? await personTask
+            let filmography = try await filmographyTask
+            guard settle(loads.verdict(of: pass, now: ContentScope(appState))) else { return }
+            if let answer { person = answer }
+            withProviderIds = filmography.withProviderIds
+            movies = filmography.items.filter { $0.type == .movie }
+            series = filmography.items.filter { $0.type == .series }
+        } catch {
+            // Jellyfin decides what is « in the library »: no answer, no Seerr.
+            let hasContent = !movies.isEmpty || !series.isEmpty
+            let verdict = loads.verdict(of: pass, failure: error, hasContent: hasContent, now: ContentScope(appState))
+            guard settle(verdict) else { return }
+            if verdict == .fail { errorMessage = loc.userFacingMessage(for: error) }
+            isLoading = false
+            return
+        }
+        isLoading = false
+        // Once the owned filmography is on screen, a side task of its own.
+        seerrModel.load(
+            tmdbId: person.flatMap(SeerrMissing.tmdbId(of:)),
+            owned: SeerrMissing.ownedTmdbIds(movies + series),
+            fetchedProviderIds: withProviderIds)
+    }
+
+    /// `false`: the page is not this load's to write.
+    private func settle(_ verdict: ContentLoads.Verdict) -> Bool {
+        if verdict == .clear {
+            clearContent()
+            hasLoaded = false
+        }
+        return verdict != .clear && verdict != .drop
+    }
+
+    private func clearContent() {
+        person = nil
+        movies = []
+        series = []
+    }
+}
+
 /// Person page reached from the cast carousel: portrait + bio + filmography
 /// (persons are Jellyfin items, so the bio comes from a regular `getItem` and
 /// the filmography from `getPersonItems`). Shared iOS/tvOS — the layout is a
@@ -23,13 +91,7 @@ struct PersonDetailScreen: View {
     @Environment(ProFeatureAccess.self) private var proAccess: ProFeatureAccess?
 
     @State private var seerrModel = PersonDetailSeerrModel()
-    @State private var person: BaseItemDto?
-    @State private var movies: [BaseItemDto] = []
-    @State private var series: [BaseItemDto] = []
-    @State private var isLoading = true
-    @State private var errorMessage: String?
-    @State private var hasLoaded = false
-    @State private var scope = ContentScopeKeeper()
+    @State private var viewModel = PersonDetailViewModel()
     /// Card → fiche zoom (iOS) — see `CardZoom`.
     @Namespace private var zoomNamespace
     #if os(tvOS)
@@ -73,14 +135,14 @@ struct PersonDetailScreen: View {
                         #endif
                         .padding(.horizontal, pagePadding)
                 }
-                if let errorMessage {
+                if let errorMessage = viewModel.errorMessage {
                     ErrorStateView(
                         message: errorMessage,
                         retryTitle: loc.localized("action.retry")
                     ) {
                         Task { await load(force: true) }
                     }
-                } else if isLoading && movies.isEmpty && series.isEmpty {
+                } else if viewModel.isLoading && movies.isEmpty && series.isEmpty {
                     LoadingStateView()
                         .frame(maxWidth: .infinity)
                 } else {
@@ -232,50 +294,12 @@ struct PersonDetailScreen: View {
         }
     }
 
+    private var person: BaseItemDto? { viewModel.person }
+    private var movies: [BaseItemDto] { viewModel.movies }
+    private var series: [BaseItemDto] { viewModel.series }
+
     private func load(force: Bool) async {
-        let asked = ContentScope(appState)
-        // Seen again under another account or age cap: read again.
-        if hasLoaded && !force && scope.current == asked { return }
-        hasLoaded = true
-        guard let userId = appState.currentUserId else { return }
-        if scope.enter(asked) {
-            person = nil
-            movies = []
-            series = []
-        }
-        isLoading = true
-        errorMessage = nil
-        seerrModel.reset()
-        let withProviderIds: Bool
-        do {
-            async let personTask = appState.apiClient.getItem(userId: userId, itemId: personId)
-            async let filmographyTask = seerrModel.filmography(
-                personId: personId, userId: userId, using: appState.apiClient)
-            if let answer = try? await personTask { person = answer }
-            let filmography = try await filmographyTask
-            guard asked.isStillCurrent(appState) else {
-                person = nil
-                hasLoaded = false
-                return
-            }
-            withProviderIds = filmography.withProviderIds
-            movies = filmography.items.filter { $0.type == .movie }
-            series = filmography.items.filter { $0.type == .series }
-        } catch {
-            // Jellyfin decides what is « in the library »: no answer, no Seerr.
-            // Nobody there: the titles stay, under the sign that says so.
-            if movies.isEmpty && series.isEmpty || ServerOutage(error) == nil {
-                errorMessage = loc.userFacingMessage(for: error)
-            }
-            isLoading = false
-            return
-        }
-        isLoading = false
-        // Once the owned filmography is on screen, a side task of its own.
-        seerrModel.load(
-            tmdbId: person.flatMap(SeerrMissing.tmdbId(of:)),
-            owned: SeerrMissing.ownedTmdbIds(movies + series),
-            fetchedProviderIds: withProviderIds)
+        await viewModel.load(personId: personId, force: force, seerr: seerrModel, using: appState, loc: loc)
     }
 
     // MARK: - Missing titles (Seerr)

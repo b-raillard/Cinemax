@@ -660,6 +660,31 @@ struct ReconnectFailureKindTests {
         #expect(vm.loadFailure != nil)
     }
 
+    @Test("The cap changes while a fiche's failing request is out: its rows do not stay")
+    func detailCappedMeanwhile() async {
+        let api = MockAPIClient()
+        api.getItemHandler = { _ in
+            await api.listGate?.wait()
+            if api.shouldThrow { throw api.stubbedError }
+            return BaseItemDto(id: "movie-1", name: "Film", officialRating: "G", type: .movie)
+        }
+        let appState = AppState.forTesting(api: api)
+        let vm = MediaDetailViewModel(itemId: "movie-1", itemType: .movie)
+        let defaults = UserDefaults.isolatedForTesting()
+        vm.defaults = defaults
+        let loc = LocalizationManager()
+        await vm.load(using: appState, loc: loc)
+        api.holdLists()
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        let late = Task { await vm.load(using: appState, loc: loc) }
+        #expect(await eventually { vm.isLoading })
+        defaults.set(10, forKey: SettingsKey.privacyMaxContentAge)
+        api.listGate?.open()
+        await late.value
+        #expect(vm.loadFailure != nil)
+    }
+
     @Test("Films stays when nobody answers, its grid and its place too; not under another age cap")
     func libraryKeptUnderItsCap() async {
         let api = MockAPIClient()
@@ -775,27 +800,91 @@ struct KeptPagesTests {
         #expect(vm.items.isEmpty)
     }
 
-    /// Asked without a cap, answered once a child has the device.
-    @Test("An answer asked for under another age cap is dropped")
-    func lateAnswer() async {
-        let latch = TestLatch()
-        let titles = api.stubbedItems
-        nonisolated(unsafe) var hasAsked = false
-        api.getItemsHandler = { _ in
-            hasAsked = true
-            await latch.wait()
-            return (titles, titles.count)
+    /// Asked without a cap, answered once a child has the device: neither the
+    /// answer nor, when nobody answered, the old content may stay.
+    private func checkLate(load: @escaping @MainActor () async -> Void, shown: @MainActor () -> Int) async {
+        for isAway in [false, true] {
+            api.shouldThrow = false
+            appState.settingsDefaults.set(0, forKey: SettingsKey.privacyMaxContentAge)
+            await load()
+            #expect(shown() == 3)
+            api.holdLists()
+            let late = Task { await load() }
+            #expect(await eventually { api.isHeldAtGate })
+            appState.settingsDefaults.set(10, forKey: SettingsKey.privacyMaxContentAge)
+            api.shouldThrow = isAway
+            api.stubbedError = URLError(.cannotConnectToHost)
+            api.listGate?.open()
+            api.listGate = nil
+            await late.value
+            #expect(shown() == 0, "\(isAway ? "nobody answered" : "a late answer")")
         }
-        let vm = FolderBrowseViewModel()
-        let load = Task { await vm.load(source: .collections, using: appState) }
-        #expect(await eventually { hasAsked })
-        appState.settingsDefaults.set(10, forKey: SettingsKey.privacyMaxContentAge)
-        latch.open()
-        await load.value
-        #expect(!vm.isLoaded)
-        api.getItemsHandler = nil
-        await vm.loadIfNeeded(source: .collections, using: appState)
-        #expect(vm.isLoaded, "the next attach asks again")
+    }
+
+    @Test func person() async {
+        api.stubbedPersonItems = api.stubbedItems
+        let vm = PersonDetailViewModel()
+        let seerr = PersonDetailSeerrModel()
+        let loc = LocalizationManager()
+        await check {
+            await vm.load(personId: "p", force: true, seerr: seerr, using: appState, loc: loc)
+        } shown: { vm.errorMessage == nil ? vm.movies.count : 0 }
+    }
+
+    @Test("A page that answers late, for another age cap")
+    func lateAnswers() async {
+        let folder = FolderBrowseViewModel()
+        await checkLate { await folder.load(source: .collections, using: appState) } shown: {
+            if case .loaded(let folders) = folder.state { folders.count } else { 0 }
+        }
+        await folder.loadIfNeeded(source: .collections, using: appState)
+        api.shouldThrow = false
+        await folder.loadIfNeeded(source: .collections, using: appState)
+        #expect(folder.isLoaded, "asked again when next seen")
+
+        api.stubbedPlaylistItems = api.stubbedItems
+        let playlist = PlaylistDetailViewModel()
+        await checkLate { await playlist.load(playlistId: "p", using: appState) } shown: {
+            playlist.isLoaded ? playlist.items.count : 0
+        }
+    }
+
+    @Test func lateSeason() async {
+        api.stubbedTaggedItems = api.stubbedItems
+        let vm = SeasonCollectionViewModel()
+        await checkLate { await vm.load(SeasonalThemeCatalogue.halloween.row!, using: appState) } shown: { vm.items.count }
+    }
+
+    @Test func latePerson() async {
+        api.stubbedPersonItems = api.stubbedItems
+        let vm = PersonDetailViewModel()
+        let seerr = PersonDetailSeerrModel()
+        let loc = LocalizationManager()
+        await checkLate {
+            await vm.load(personId: "p", force: true, seerr: seerr, using: appState, loc: loc)
+        } shown: { vm.movies.count }
+    }
+
+    @Test func lateGrids() async {
+        let favourites = FavoritesViewModel()
+        await checkLate { await favourites.load(using: appState) } shown: { favourites.loader.items.count }
+        let history = WatchedHistoryViewModel()
+        await checkLate { await history.load(using: appState) } shown: { history.loader.items.count }
+    }
+
+    @Test func lateLibrary() async {
+        api.stubbedTotalCount = 3
+        let vm = MediaLibraryViewModel(itemType: .movie)
+        let loc = LocalizationManager()
+        await checkLate { await vm.reload(using: appState, loc: loc) } shown: {
+            vm.hasPresentedContent || vm.heroItem != nil ? vm.totalCount : 0
+        }
+    }
+
+    @Test func lateHome() async {
+        api.stubbedLatestItems = api.stubbedItems
+        let vm = HomeViewModel(defaults: appState.settingsDefaults)
+        await checkLate { await vm.load(using: appState) } shown: { vm.latestItems.count }
     }
 
     @Test("Back to the first page: the list stays until it answers, the newest call wins")
@@ -837,8 +926,8 @@ struct ContentScopeTests {
     @Test func anotherAccountOrCapEmptiesThePage() {
         let appState = AppState.forTesting(api: MockAPIClient())
         let defaults = UserDefaults.isolatedForTesting()
-        var keeper = ContentScopeKeeper()
-        func leavesAnother() -> Bool { keeper.enter(ContentScope(appState, defaults: defaults)) }
+        var loads = ContentLoads()
+        func leavesAnother() -> Bool { loads.begin(ContentScope(appState, defaults: defaults)).replacesAnother }
         #expect(!leavesAnother(), "nothing was on screen")
         #expect(!leavesAnother())
         defaults.set(10, forKey: SettingsKey.privacyMaxContentAge)
@@ -846,5 +935,26 @@ struct ContentScopeTests {
         #expect(!leavesAnother())
         appState.currentUserId = "another"
         #expect(leavesAnother())
+    }
+
+    @Test func whatALoadEndsOn() {
+        let appState = AppState.forTesting(api: MockAPIClient())
+        let defaults = UserDefaults.isolatedForTesting()
+        let asked = ContentScope(appState, defaults: defaults)
+        defaults.set(10, forKey: SettingsKey.privacyMaxContentAge)
+        let capped = ContentScope(appState, defaults: defaults)
+        let nobody = URLError(.cannotConnectToHost), refusal = APIError.unacceptableStatusCode(500)
+        var loads = ContentLoads()
+        let old = loads.begin(asked)
+        #expect(loads.verdict(of: old, now: asked) == .show)
+        #expect(loads.verdict(of: old, failure: nobody, now: asked) == .keep)
+        #expect(loads.verdict(of: old, failure: nobody, hasContent: false, now: asked) == .fail)
+        #expect(loads.verdict(of: old, failure: refusal, now: asked) == .fail)
+        #expect(loads.verdict(of: old, now: capped) == .clear)
+        #expect(loads.verdict(of: old, failure: nobody, now: capped) == .clear)
+        let newest = loads.begin(asked)
+        #expect(loads.verdict(of: old, now: asked) == .drop)
+        #expect(loads.verdict(of: old, failure: nobody, now: capped) == .drop)
+        #expect(loads.verdict(of: newest, now: asked) == .show)
     }
 }

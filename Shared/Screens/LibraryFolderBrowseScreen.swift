@@ -345,7 +345,6 @@ final class FolderBrowseViewModel {
 
     private(set) var state: State = .loading
     var isLoaded: Bool { if case .loaded = state { true } else { false } }
-    @ObservationIgnored private var scope = ContentScopeKeeper()
     /// Rename / delete / create — raised here, hosted by the screen's
     /// `.playlistManagement`, outside the grid (a dialog attached to a grid
     /// cell dies when the cell is recycled). On the model so the
@@ -355,7 +354,7 @@ final class FolderBrowseViewModel {
     /// Three callers can overlap (`.task`, pull-to-refresh, and the
     /// `.cinemaxPlaylistsChanged` reload): only the newest load may write, or
     /// a slower, older answer could bring back a playlist just deleted.
-    @ObservationIgnored private var loadGeneration = 0
+    @ObservationIgnored private var loads = ContentLoads()
     /// Whether the next `loadIfNeeded` must fetch: true until a load starts,
     /// again after a failure or `markStale()`. Not observed: nothing draws it.
     @ObservationIgnored private var isStale = true
@@ -384,8 +383,7 @@ final class FolderBrowseViewModel {
     }
 
     func load(source: LibraryFolderBrowseScreen.Source, using appState: AppState) async {
-        loadGeneration += 1
-        let generation = loadGeneration
+        let pass = loads.begin(ContentScope(appState))
         // Cleared before the first await, so a second `loadIfNeeded` arriving
         // meanwhile does not start a parallel load.
         isStale = false
@@ -394,8 +392,7 @@ final class FolderBrowseViewModel {
             isStale = true
             return
         }
-        let asked = ContentScope(appState)
-        if scope.enter(asked) || !isLoaded { state = .loading }
+        if pass.replacesAnother || !isLoaded { state = .loading }
         do {
             let folders: [BaseItemDto]
             switch source {
@@ -424,26 +421,29 @@ final class FolderBrowseViewModel {
                     fieldSet: .card
                 ).items
             }
-            guard generation == loadGeneration else { return }
-            guard asked.isStillCurrent(appState) else {
-                // Read for another account or age cap: the next attach asks.
-                state = .loading
-                isStale = true
-                return
+            switch loads.verdict(of: pass, now: ContentScope(appState)) {
+            case .show: state = folders.isEmpty ? .empty : .loaded(folders)
+            case .clear: return forget()
+            case .keep, .drop, .fail: return
             }
-            state = folders.isEmpty ? .empty : .loaded(folders)
             // The server answered: the account too, if the launch never got it.
             appState.ensureCurrentUserKnown()
         } catch {
-            guard generation == loadGeneration else { return }
+            let verdict = loads.verdict(of: pass, failure: error, hasContent: isLoaded, now: ContentScope(appState))
+            if verdict == .drop { return }
             isStale = true // the next attach retries
+            if verdict == .clear { return forget() }
             // A read cut short because its page left is not a failure: the
             // error state with « Réessayer » stayed on screen after a pick
             // from the iPad sidebar's menu (2026-12-01). The next attach loads.
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
-            // Nobody there: the folders stay, under the sign that says so.
-            if isLoaded, ServerOutage(error) != nil { return }
-            state = .failed(error)
+            if verdict == .fail { state = .failed(error) }
         }
+    }
+
+    /// Read for another account or age cap: the next attach asks again.
+    private func forget() {
+        state = .loading
+        isStale = true
     }
 }

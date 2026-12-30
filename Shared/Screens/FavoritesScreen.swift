@@ -20,7 +20,7 @@ final class FavoritesViewModel {
     var loadFailed = false
 
     private var hasLoaded = false
-    @ObservationIgnored private var scope = ContentScopeKeeper()
+    @ObservationIgnored private var loads = ContentLoads()
 
     /// First load — no-op once content is loaded (screen reappearance).
     func loadInitial(using appState: AppState) async {
@@ -35,11 +35,20 @@ final class FavoritesViewModel {
         guard let userId = appState.currentUserId else { return }
         hasLoaded = true
         isLoading = true
-        if scope.enter(ContentScope(appState)) { loader.reset() }
-        // Nobody there: the list stays, under the sign that says so.
-        await loader.reload(keepsOn: { ServerOutage($0) != nil }, fetch: { startIndex in
+        let pass = loads.begin(ContentScope(appState))
+        if pass.replacesAnother { loader.reset() }
+        await loader.reload(keepsOn: {
+            self.loads.verdict(of: pass, failure: $0, now: ContentScope(appState)) == .keep
+        }, fetch: { startIndex in
             try await self.page(using: appState, userId: userId, startIndex: startIndex, limit: self.loader.pageSize)
         })
+        switch loads.verdict(of: pass, now: ContentScope(appState)) {
+        case .drop: return
+        case .clear:
+            loader.reset()
+            hasLoaded = false
+        case .show, .keep, .fail: break
+        }
         isLoading = false
     }
 

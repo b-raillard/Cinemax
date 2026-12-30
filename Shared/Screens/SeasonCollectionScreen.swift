@@ -6,26 +6,28 @@ import JellyfinAPI
 final class SeasonCollectionViewModel {
     private(set) var items: [BaseItemDto] = []
     private(set) var isLoading = true
-    @ObservationIgnored private var scope = ContentScopeKeeper()
-    @ObservationIgnored private var loadGeneration = 0
+    @ObservationIgnored private var loads = ContentLoads()
 
     func load(_ row: SeasonRow, using appState: AppState) async {
         guard let userId = appState.currentUserId else { return }
-        loadGeneration += 1
-        let generation = loadGeneration
-        let asked = ContentScope(appState)
-        if scope.enter(asked) { items = [] }
+        let pass = loads.begin(ContentScope(appState))
+        if pass.replacesAnother { items = [] }
         isLoading = true
-        let answer: [BaseItemDto]
         do {
-            answer = try await SeasonRowLoader.items(
+            let answer = try await SeasonRowLoader.items(
                 for: row, limit: SeasonRowLoader.fullLimit, userId: userId, appState: appState)
+            finish(loads.verdict(of: pass, now: ContentScope(appState)), with: answer)
         } catch {
-            // Nobody there: the titles stay, under the sign that says so.
-            answer = ServerOutage(error) != nil ? items : []
+            finish(loads.verdict(of: pass, failure: error, now: ContentScope(appState)), with: [])
         }
-        guard generation == loadGeneration else { return }
-        items = asked.isStillCurrent(appState) ? answer : []
+    }
+
+    private func finish(_ verdict: ContentLoads.Verdict, with answer: [BaseItemDto]) {
+        switch verdict {
+        case .drop: return
+        case .keep: break
+        case .show, .clear, .fail: items = verdict == .show ? answer : []
+        }
         isLoading = false
     }
 }

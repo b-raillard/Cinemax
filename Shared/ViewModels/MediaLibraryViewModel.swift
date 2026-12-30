@@ -195,7 +195,7 @@ final class MediaLibraryViewModel {
     private(set) var hasPresentedContent = false
     /// The last load failed because the server was not there.
     @ObservationIgnored private var foundNobody = false
-    @ObservationIgnored private var scope = ContentScopeKeeper()
+    @ObservationIgnored private var loads = ContentLoads()
     var errorMessage: String?
     /// The error behind `errorMessage`: the error page tries again by itself
     /// when the server was not there (`ServerErrorView`).
@@ -433,7 +433,8 @@ final class MediaLibraryViewModel {
         errorMessage = nil
         loadFailure = nil
         foundNobody = false
-        if scope.enter(ContentScope(appState)) { clearContent() }
+        let pass = loads.begin(ContentScope(appState))
+        if pass.replacesAnother { clearContent() }
         // Known to be away: its last page at once, not after a silent
         // server's whole timeout.
         if ServerAbsence.shared.isAway { await showSnapshot(using: appState) }
@@ -449,7 +450,7 @@ final class MediaLibraryViewModel {
                     userId: userId, parentId: parentId, includeItemTypes: typeFilter
                 )
             } catch {
-                return failLoad(error, loc: loc)
+                return failLoad(error, of: pass, using: appState, loc: loc)
             }
             isOverviewPending = true
             finishLoad(using: appState)
@@ -506,6 +507,12 @@ final class MediaLibraryViewModel {
 
             let heroData = try await heroResult
 
+            // Its cap or its account changed meanwhile: nothing of it is
+            // shown, and the page loads again when next seen.
+            if loads.verdict(of: pass, now: ContentScope(appState)) == .clear {
+                clearContent()
+                return false
+            }
             totalCount = heroData.totalCount
             heroItem = heroData.items.first
             // A new hero invalidates the previous one's navigation immediately,
@@ -552,7 +559,7 @@ final class MediaLibraryViewModel {
         } catch {
             // Nobody there, and nothing on screen: the last page known.
             if ServerOutage(error) != nil { await showSnapshot(using: appState) }
-            return failLoad(error, loc: loc)
+            return failLoad(error, of: pass, using: appState, loc: loc)
         }
 
         return true
@@ -584,7 +591,7 @@ final class MediaLibraryViewModel {
     /// Keeps the page for the next outage, once its collections row has
     /// answered too — a load with a hole in it keeps the last good one.
     private func saveSnapshot(after collectionsRow: Task<Bool, Never>, using appState: AppState, userId: String) {
-        guard let serverId = appState.activeServerId, let loaded = scope.current, !sortFilter.isFiltered else { return }
+        guard let serverId = appState.activeServerId, let loaded = loads.current, !sortFilter.isFiltered else { return }
         var snapshot = LibrarySnapshot(heroItem: heroItem, totalCount: totalCount, genres: genres, itemsByGenre: itemsByGenre)
         snapshotSave = Task { [snapshotStore, itemType, parentId, weak self] in
             guard await collectionsRow.value, let self, loaded == ContentScope(appState) else { return }
@@ -616,18 +623,23 @@ final class MediaLibraryViewModel {
     }
 
     /// Always `false`, `performLoad`'s answer for a load that did not finish.
-    private func failLoad(_ error: Error, loc: LocalizationManager) -> Bool {
+    private func failLoad(
+        _ error: Error, of pass: ContentLoads.Pass, using appState: AppState, loc: LocalizationManager
+    ) -> Bool {
         if Self.isCancellation(error) {
             logger.debug("Library load cancelled — leaving state for the superseding load")
             return false
         }
         logger.error("Library load failed: \(error.localizedDescription, privacy: .public)")
         foundNobody = ServerOutage(error) != nil
-        // Nobody there, and a page on screen: it stays as it was, under the
-        // sign that says so (`ServerAbsence`).
-        if foundNobody, hasPresentedContent {
+        switch loads.verdict(of: pass, failure: error, hasContent: hasPresentedContent, now: ContentScope(appState)) {
+        case .keep:
             isLoading = false
             return false
+        case .clear:
+            clearContent()
+            return false
+        case .show, .drop, .fail: break
         }
         if isShowingSnapshot { clearContent() }
         errorMessage = loc.userFacingMessage(for: error)

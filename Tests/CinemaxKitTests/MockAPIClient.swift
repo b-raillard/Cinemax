@@ -907,6 +907,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
                 tags: nil, filters: filters, fieldSet: fieldSet
             ))
         }
+        await passGate()
         if shouldThrow || (genreItemsShouldThrow && genres != nil) { throw stubbedError }
         if let handler = getItemsHandler {
             return try await handler(startIndex)
@@ -937,6 +938,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
                 tags: tags, filters: nil, fieldSet: fieldSet
             ))
         }
+        await passGate()
         if shouldThrow { throw stubbedError }
         return stubbedTaggedItems
     }
@@ -1045,6 +1047,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     private(set) var moveCalls: [(entryId: String, newIndex: Int)] = []
     var shouldFailPlaylistMove = false
     func getPlaylistItems(playlistId: String, userId: String) async throws -> [BaseItemDto] {
+        await passGate()
         if shouldThrow { throw stubbedError }
         return stubbedPlaylistItems
     }
@@ -1285,8 +1288,22 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
             personItemsProviderIdFlags.append(includeProviderIds)
             personItemsLimits.append(limit)
         }
-        return []
+        await passGate()
+        if shouldThrow { throw stubbedError }
+        return stubbedPersonItems
     }
+    var stubbedPersonItems: [BaseItemDto] = []
+
+    /// Holds the lists' answers: what changes on the device while a request is
+    /// out. A failure waits there too, and is decided once let through.
+    var listGate: TestLatch?
+    private(set) var isHeldAtGate = false
+    private func passGate() async {
+        guard let listGate else { return }
+        isHeldAtGate = true
+        await listGate.wait()
+    }
+    func holdLists() { isHeldAtGate = false; listGate = TestLatch() }
     /// Answers `getCollections` when set (a movie's « Fait partie de »): the
     /// BoxSets containing `containingItemId`. Unset ⇒ none.
     var getCollectionsHandler: (@Sendable (_ itemId: String, _ tmdbCollectionId: String?) async throws -> [BaseItemDto])?

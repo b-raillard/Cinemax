@@ -604,7 +604,7 @@ final class MediaDetailViewModel {
             // of any other were read without it.
             if hasLoaded, ServerOutage(error) != nil {
                 updateAgeRestriction()
-                if isAgeRestricted || loadedScope == asked {
+                if isAgeRestricted || loadedScope == ContentScope(appState, defaults: defaults) {
                     isLoading = false
                     return
                 }
