@@ -1130,6 +1130,7 @@ final class PlaylistDetailViewModel {
     private(set) var state: State = .loading
     private(set) var items: [BaseItemDto] = []
     var isLoaded: Bool { state == .loaded || state == .empty }
+    @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var scope = ContentScopeKeeper()
 
     func load(playlistId: String, using appState: AppState) async {
@@ -1137,7 +1138,10 @@ final class PlaylistDetailViewModel {
             state = .failed
             return
         }
-        if scope.enter(ContentScope(appState)) {
+        loadGeneration += 1
+        let generation = loadGeneration
+        let asked = ContentScope(appState)
+        if scope.enter(asked) {
             items = []
             state = .loading
         }
@@ -1148,9 +1152,18 @@ final class PlaylistDetailViewModel {
         case .loading, .failed: state = .loading
         }
         do {
-            items = try await appState.apiClient.getPlaylistItems(playlistId: playlistId, userId: userId)
+            let answer = try await appState.apiClient.getPlaylistItems(playlistId: playlistId, userId: userId)
+            guard generation == loadGeneration else { return }
+            // Read for another account or age cap: the next attach asks again.
+            guard asked.isStillCurrent(appState) else {
+                items = []
+                state = .loading
+                return
+            }
+            items = answer
             state = items.isEmpty ? .empty : .loaded
         } catch {
+            guard generation == loadGeneration else { return }
             logger.error("Playlist load failed: \(error.localizedDescription, privacy: .public)")
             // Nobody there: the entries stay, under the sign that says so.
             if isLoaded, ServerOutage(error) != nil { return }

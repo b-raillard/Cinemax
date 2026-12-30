@@ -2,6 +2,34 @@ import SwiftUI
 import CinemaxKit
 import JellyfinAPI
 
+@MainActor @Observable
+final class SeasonCollectionViewModel {
+    private(set) var items: [BaseItemDto] = []
+    private(set) var isLoading = true
+    @ObservationIgnored private var scope = ContentScopeKeeper()
+    @ObservationIgnored private var loadGeneration = 0
+
+    func load(_ row: SeasonRow, using appState: AppState) async {
+        guard let userId = appState.currentUserId else { return }
+        loadGeneration += 1
+        let generation = loadGeneration
+        let asked = ContentScope(appState)
+        if scope.enter(asked) { items = [] }
+        isLoading = true
+        let answer: [BaseItemDto]
+        do {
+            answer = try await SeasonRowLoader.items(
+                for: row, limit: SeasonRowLoader.fullLimit, userId: userId, appState: appState)
+        } catch {
+            // Nobody there: the titles stay, under the sign that says so.
+            answer = ServerOutage(error) != nil ? items : []
+        }
+        guard generation == loadGeneration else { return }
+        items = asked.isStillCurrent(appState) ? answer : []
+        isLoading = false
+    }
+}
+
 /// Every title of the season's Home row (« Tout voir »), films and series
 /// together, in the row's order. Pushed onto Home's stack; the list is small
 /// enough to load in one go (`SeasonRowLoader.fullLimit`).
@@ -15,14 +43,12 @@ struct SeasonCollectionScreen: View {
     #if !os(tvOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
-    @State private var items: [BaseItemDto] = []
-    @State private var isLoading = true
-    @State private var scope = ContentScopeKeeper()
+    @State private var viewModel = SeasonCollectionViewModel()
 
     var body: some View {
         ZStack {
             SeasonalBackdrop().ignoresSafeArea()
-            content.serverAbsenceSign(hasContent: !items.isEmpty)
+            content.serverAbsenceSign(hasContent: !viewModel.items.isEmpty)
         }
         #if os(iOS)
         .navigationTitle(title)
@@ -41,9 +67,9 @@ struct SeasonCollectionScreen: View {
 
     @ViewBuilder
     private var content: some View {
-        if isLoading && items.isEmpty {
+        if viewModel.isLoading && viewModel.items.isEmpty {
             LoadingStateView()
-        } else if items.isEmpty {
+        } else if viewModel.items.isEmpty {
             ErrorStateView(message: loc.localized("error.generic"), retryTitle: loc.localized("action.retry")) {
                 Task { await load() }
             }
@@ -66,7 +92,7 @@ struct SeasonCollectionScreen: View {
                 .padding(.top, CinemaSpacing.spacing5)
 
             LazyVGrid(columns: columns, spacing: gridSpacing) {
-                ForEach(items, id: \.id) { item in
+                ForEach(viewModel.items, id: \.id) { item in
                     LibraryPosterCard(item: item, itemType: item.type ?? .movie)
                 }
             }
@@ -83,15 +109,7 @@ struct SeasonCollectionScreen: View {
         #endif
     }
 
-    private func load() async {
-        guard let userId = appState.currentUserId else { return }
-        isLoading = true
-        if scope.enter(ContentScope(appState)) { items = [] }
-        let found = await SeasonRowLoader.items(for: row, limit: SeasonRowLoader.fullLimit, userId: userId, appState: appState)
-        // Empty is how the loader says it failed: the titles stay.
-        if !found.isEmpty { items = found }
-        isLoading = false
-    }
+    private func load() async { await viewModel.load(row, using: appState) }
 
     private var columns: [GridItem] {
         #if os(tvOS)

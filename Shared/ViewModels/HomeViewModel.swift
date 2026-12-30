@@ -1637,7 +1637,7 @@ final class HomeViewModel {
             if isCurrent(generation) { seasonRowItems = [] }
             return
         }
-        let items = await SeasonRowLoader.items(for: row, limit: SeasonRowLoader.rowLimit, userId: userId, appState: appState)
+        let items = (try? await SeasonRowLoader.items(for: row, limit: SeasonRowLoader.rowLimit, userId: userId, appState: appState)) ?? []
         // Two season-row fetches share a generation (a switch toggled while
         // the first load's is in flight): the older one landing last must not
         // overwrite the row the newer config asked for.

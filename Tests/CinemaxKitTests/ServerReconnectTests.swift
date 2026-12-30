@@ -759,6 +759,45 @@ struct KeptPagesTests {
         await check { await vm.load(playlistId: "p", using: appState) } shown: { vm.isLoaded ? vm.items.count : 0 }
     }
 
+    @Test("« Tout voir » of the season: gone titles go, an away server keeps them")
+    func season() async {
+        let row = SeasonalThemeCatalogue.halloween.row!
+        api.stubbedTaggedItems = api.stubbedItems
+        let vm = SeasonCollectionViewModel()
+        await check { await vm.load(row, using: appState) } shown: { vm.items.count }
+
+        api.shouldThrow = false
+        await vm.load(row, using: appState)
+        #expect(vm.items.count == 3)
+        // An answer, and it is « nothing »: not a failure.
+        api.stubbedTaggedItems = []
+        await vm.load(row, using: appState)
+        #expect(vm.items.isEmpty)
+    }
+
+    /// Asked without a cap, answered once a child has the device.
+    @Test("An answer asked for under another age cap is dropped")
+    func lateAnswer() async {
+        let latch = TestLatch()
+        let titles = api.stubbedItems
+        nonisolated(unsafe) var hasAsked = false
+        api.getItemsHandler = { _ in
+            hasAsked = true
+            await latch.wait()
+            return (titles, titles.count)
+        }
+        let vm = FolderBrowseViewModel()
+        let load = Task { await vm.load(source: .collections, using: appState) }
+        #expect(await eventually { hasAsked })
+        appState.settingsDefaults.set(10, forKey: SettingsKey.privacyMaxContentAge)
+        latch.open()
+        await load.value
+        #expect(!vm.isLoaded)
+        api.getItemsHandler = nil
+        await vm.loadIfNeeded(source: .collections, using: appState)
+        #expect(vm.isLoaded, "the next attach asks again")
+    }
+
     @Test("Back to the first page: the list stays until it answers, the newest call wins")
     func loaderReload() async {
         let loader = PaginatedLoader<Int>(pageSize: 2) { String($0) }

@@ -16,6 +16,12 @@ struct ContentScope: Equatable {
         account = "\(appState.activeServerId ?? "-")|\(appState.currentUserId ?? "-")"
         maxContentAge = (defaults ?? appState.settingsDefaults).integer(forKey: SettingsKey.privacyMaxContentAge)
     }
+
+    /// Whether an answer asked for under this scope may still be shown.
+    @MainActor
+    func isStillCurrent(_ appState: AppState, defaults: UserDefaults? = nil) -> Bool {
+        self == Self(appState, defaults: defaults)
+    }
 }
 
 /// The scope a page's content belongs to.

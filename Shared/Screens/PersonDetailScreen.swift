@@ -233,10 +233,12 @@ struct PersonDetailScreen: View {
     }
 
     private func load(force: Bool) async {
-        if hasLoaded && !force { return }
+        let asked = ContentScope(appState)
+        // Seen again under another account or age cap: read again.
+        if hasLoaded && !force && scope.current == asked { return }
         hasLoaded = true
         guard let userId = appState.currentUserId else { return }
-        if scope.enter(ContentScope(appState)) {
+        if scope.enter(asked) {
             person = nil
             movies = []
             series = []
@@ -251,6 +253,11 @@ struct PersonDetailScreen: View {
                 personId: personId, userId: userId, using: appState.apiClient)
             if let answer = try? await personTask { person = answer }
             let filmography = try await filmographyTask
+            guard asked.isStillCurrent(appState) else {
+                person = nil
+                hasLoaded = false
+                return
+            }
             withProviderIds = filmography.withProviderIds
             movies = filmography.items.filter { $0.type == .movie }
             series = filmography.items.filter { $0.type == .series }

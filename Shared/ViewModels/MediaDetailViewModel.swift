@@ -522,6 +522,7 @@ final class MediaDetailViewModel {
         guard let userId = appState.currentUserId else { return }
         loadGeneration += 1
         let generation = loadGeneration
+        let asked = ContentScope(appState, defaults: defaults)
         isLoading = true
         // Nothing else ever cleared it, so after one failure the error screen
         // stood for good: Retry re-ran the load, the load succeeded, and the
@@ -603,7 +604,7 @@ final class MediaDetailViewModel {
             // of any other were read without it.
             if hasLoaded, ServerOutage(error) != nil {
                 updateAgeRestriction()
-                if isAgeRestricted || loadedScope == ContentScope(appState, defaults: defaults) {
+                if isAgeRestricted || loadedScope == asked {
                     isLoading = false
                     return
                 }
@@ -662,7 +663,7 @@ final class MediaDetailViewModel {
         #endif
 
         hasLoaded = errorMessage == nil
-        loadedScope = hasLoaded ? ContentScope(appState, defaults: defaults) : nil
+        loadedScope = hasLoaded ? asked : nil
         isLoading = false
     }
 

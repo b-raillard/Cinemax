@@ -394,7 +394,8 @@ final class FolderBrowseViewModel {
             isStale = true
             return
         }
-        if scope.enter(ContentScope(appState)) || !isLoaded { state = .loading }
+        let asked = ContentScope(appState)
+        if scope.enter(asked) || !isLoaded { state = .loading }
         do {
             let folders: [BaseItemDto]
             switch source {
@@ -424,6 +425,12 @@ final class FolderBrowseViewModel {
                 ).items
             }
             guard generation == loadGeneration else { return }
+            guard asked.isStillCurrent(appState) else {
+                // Read for another account or age cap: the next attach asks.
+                state = .loading
+                isStale = true
+                return
+            }
             state = folders.isEmpty ? .empty : .loaded(folders)
             // The server answered: the account too, if the launch never got it.
             appState.ensureCurrentUserKnown()
