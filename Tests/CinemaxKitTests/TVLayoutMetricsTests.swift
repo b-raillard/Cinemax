@@ -31,6 +31,22 @@ struct TVLayoutMetricsTests {
         #expect(TVTopBarFocus.avatarBox.midY == drawn.midY)
     }
 
+    @Test("the hero's buttons and its controls each come to the other's line, and only then")
+    func heroReach() {
+        let height = CinemaTVLayout.homeHeroHeight
+        // At rest: Up from any card finds the buttons, the controls cover nothing.
+        #expect(TVHeroReach.buttons(controlsFocused: false, heroHeight: height) == TVHeroReach())
+        #expect(TVHeroReach.controls(infoFocused: false, heroHeight: height) == TVHeroReach())
+        // From a control: Left finds the buttons, which stop short of the controls.
+        let buttons = TVHeroReach.buttons(controlsFocused: true, heroHeight: height)
+        #expect(buttons.up == height)
+        #expect(buttons.width < CinemaTVLayout.contentWidth)
+        // From « Plus d'infos »: Right finds the controls, which stop short of the row.
+        let controls = TVHeroReach.controls(infoFocused: true, heroHeight: height)
+        #expect(controls.down > 0 && controls.down < height)
+        #expect(controls.width == .infinity)
+    }
+
     @Test("the poster grid is the documented 7 columns × 32 pt gutter")
     func gridShape() {
         #expect(CinemaTVLayout.gridColumnCount == 7)

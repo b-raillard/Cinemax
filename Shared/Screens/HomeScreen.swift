@@ -1189,7 +1189,7 @@ struct HomeScreen: View {
         let elsewhere = elsewhereEntry(for: item)
         return TVHeroBlock(
             title: item.heroTitle, logoURL: heroLogoURL(item), rating: item.officialRating, overview: heroOverview(item),
-            height: heroHeight, playFocused: $heroPlayFocused
+            height: heroHeight, landsOn: $heroPlayFocused
         ) {
             if let elsewhere {
                 elsewherePill(elsewhere, scale: 1.6, onHero: true)

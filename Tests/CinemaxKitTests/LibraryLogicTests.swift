@@ -553,6 +553,7 @@ struct MediaLibraryViewModelTests {
         #expect(vm.heroItem != nil)
         #expect(vm.totalCount == 42)
         #expect(Set(vm.itemsByGenre.keys) == ["Action", "Drama"])
+        #expect(vm.firstShownGenre == vm.genres.first)
         #expect(api.getItemsQueries.count == 3)
 
         await vm.loadOverviewIfNeeded(using: appState, loc: LocalizationManager())
@@ -570,6 +571,10 @@ struct MediaLibraryViewModelTests {
         vm.sortFilter.sortAscending.toggle()
         await vm.reloadGenreItems(using: appState)
         #expect(api.getItemsQueries.count == 5)
+
+        // An empty genre draws no row: the next one is the first shown.
+        vm.itemsByGenre[vm.genres[0]] = []
+        #expect(vm.firstShownGenre == vm.genres[1])
     }
 
     @Test("The filter removed while a refresh made under it is still out: the overview loads after it")

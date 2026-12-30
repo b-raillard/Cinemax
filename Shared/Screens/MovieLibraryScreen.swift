@@ -82,6 +82,7 @@ struct MediaLibraryScreen: View {
     #if os(tvOS)
     /// The hub's pinned pill row, between the tab bar and this page.
     @Environment(\.heroTopInset) private var heroTopInset
+    @FocusState private var heroHasFocus: Bool
     /// How far the page has scrolled, for the hub's backdrop — see `browseView`.
     @State private var heroScroll = HomeHeroScroll()
     #endif
@@ -444,82 +445,110 @@ struct MediaLibraryScreen: View {
                 }
             }
             .onTVTabEntry { proxy.scrollTo("library.top", anchor: .top) }
+            // Up from the first row shows the hero whole, the menu above it:
+            // the focus alone scrolls just enough for the button.
+            .onChange(of: heroHasFocus) {
+                guard heroHasFocus else { return }
+                withAnimation(CinemaMotion.gated(.smooth(duration: 0.35), enabled: motionEnabled)) {
+                    proxy.scrollTo("library.top", anchor: .top)
+                }
+            }
             .tvReportsPageScroll(!inHub)
         }
     }
     #endif
 
     /// Vertical stack shared by iOS and tvOS browse views. On tvOS the count,
-    /// the sort and « Filtres » close the hero's button row (the compact top
+    /// the sort and « Filtres » stand at the hero's top right (the compact top
     /// bar stands in when there is no hero); iOS uses the navigation toolbar.
-    @ViewBuilder
     private var browseStack: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            #if os(tvOS)
-            Color.clear.frame(height: 0).id("library.top")
-            // In the hub, the pinned pill row above the page stands in for it.
-            if !inHub, viewModel.heroItem == nil {
-                tvTopBar
-                    .padding(.bottom, CinemaSpacing.spacing4)
-            }
-            if let hero = viewModel.heroItem {
-                LibraryTVHero(item: hero, itemType: displayKind, heroPlay: viewModel.heroPlay, height: heroHeight) {
-                    if !inHub {
-                        LibraryTVSortFilterControls(viewModel: viewModel)
-                    }
-                }
-                .padding(.bottom, CinemaSpacing.spacing6)
-                .contentReveal(step: 0)
-            }
-            #else
-            if let hero = viewModel.heroItem {
-                LibraryHeroSection(item: hero, itemType: displayKind, heroPlay: viewModel.heroPlay, tablet: tablet, topInset: phoneTopInset) {
-                    viewModel.showEveryTitle(genre: nil)
-                }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { phoneHeroHeight = $0 }
-                .padding(.bottom, heroGap)
-                .contentReveal(step: 0)
-            }
-            #endif
-
-            ForEach(viewModel.genres.prefix(viewModel.genreLoadLimit), id: \.self) { genre in
-                if let items = viewModel.itemsByGenre[genre], !items.isEmpty {
-                    #if os(iOS)
-                    LibraryGenreRow(
-                        genre: genre,
-                        items: items,
-                        itemType: displayKind,
-                        onViewAll: { openGenre(genre) },
-                        onAdminAction: { item, dest in
-                            adminPushIntent = AdminMenuPushIntent(item: item, destination: dest)
-                        },
-                        cardWidth: tablet == nil ? nil : TabletLayout.posterCardWidth
-                    )
-                    .cardZoomScope(zoomNamespace, surface: "library.genre.\(genre)")
-                    .padding(.bottom, CinemaSpacing.spacing6)
-                    .contentReveal(step: 1)
-                    #else
-                    LibraryGenreRow(genre: genre, items: items, itemType: displayKind) {
-                        viewModel.sortFilter.selectedGenres = [genre]
-                    }
-                    .padding(.bottom, CinemaSpacing.spacing6)
-                    .contentReveal(step: 1)
-                    #endif
-                }
-            }
-
-            if !viewModel.collections.isEmpty {
-                libraryCollectionsRow
-                    .padding(.bottom, CinemaSpacing.spacing6)
-            }
-
-            if !viewModel.genres.isEmpty {
-                browseGenresSection
-                    .padding(.bottom, CinemaSpacing.spacing6)
-            }
-
-            Spacer(minLength: 80)
+        #if os(tvOS)
+        // The hero is out of the lazy stack, which dropped it once scrolled
+        // away: rebuilt after its focus section had narrowed (`TVHeroReach`),
+        // it sent Up from a card to « Plus d'infos » (2026-12-30).
+        VStack(alignment: .leading, spacing: 0) {
+            browseHead
+            LazyVStack(alignment: .leading, spacing: 0) { browseRows }
         }
+        #else
+        LazyVStack(alignment: .leading, spacing: 0) {
+            browseHead
+            browseRows
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private var browseHead: some View {
+        #if os(tvOS)
+        Color.clear.frame(height: 0).id("library.top")
+        // In the hub, the pinned pill row above the page stands in for it.
+        if !inHub, viewModel.heroItem == nil {
+            tvTopBar
+                .padding(.bottom, CinemaSpacing.spacing4)
+        }
+        if let hero = viewModel.heroItem {
+            LibraryTVHero(item: hero, itemType: displayKind, heroPlay: viewModel.heroPlay, height: heroHeight) {
+                if !inHub {
+                    LibraryTVSortFilterControls(viewModel: viewModel)
+                }
+            }
+            .focused($heroHasFocus)
+            .padding(.bottom, CinemaSpacing.spacing6)
+            .contentReveal(step: 0)
+        }
+        #else
+        if let hero = viewModel.heroItem {
+            LibraryHeroSection(item: hero, itemType: displayKind, heroPlay: viewModel.heroPlay, tablet: tablet, topInset: phoneTopInset) {
+                viewModel.showEveryTitle(genre: nil)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { phoneHeroHeight = $0 }
+            .padding(.bottom, heroGap)
+            .contentReveal(step: 0)
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private var browseRows: some View {
+        ForEach(viewModel.genres.prefix(viewModel.genreLoadLimit), id: \.self) { genre in
+            if let items = viewModel.itemsByGenre[genre], !items.isEmpty {
+                #if os(iOS)
+                LibraryGenreRow(
+                    genre: genre,
+                    items: items,
+                    itemType: displayKind,
+                    onViewAll: { openGenre(genre) },
+                    onAdminAction: { item, dest in
+                        adminPushIntent = AdminMenuPushIntent(item: item, destination: dest)
+                    },
+                    cardWidth: tablet == nil ? nil : TabletLayout.posterCardWidth
+                )
+                .cardZoomScope(zoomNamespace, surface: "library.genre.\(genre)")
+                .padding(.bottom, CinemaSpacing.spacing6)
+                .contentReveal(step: 1)
+                #else
+                LibraryGenreRow(genre: genre, items: items, itemType: displayKind) {
+                    viewModel.sortFilter.selectedGenres = [genre]
+                }
+                .focusSection(if: !inHub && genre == viewModel.firstShownGenre)
+                .padding(.bottom, CinemaSpacing.spacing6)
+                .contentReveal(step: 1)
+                #endif
+            }
+        }
+
+        if !viewModel.collections.isEmpty {
+            libraryCollectionsRow
+                .padding(.bottom, CinemaSpacing.spacing6)
+        }
+
+        if !viewModel.genres.isEmpty {
+            browseGenresSection
+                .padding(.bottom, CinemaSpacing.spacing6)
+        }
+
+        Spacer(minLength: 80)
     }
 
     /// A genre's « Tout voir » or its tile: the grid on that genre. On iPad the
@@ -1269,8 +1298,19 @@ private struct LibraryTVItemCount: View {
     }
 }
 
+private extension View {
+    /// The first row under the hero: too short to stand under the sort and
+    /// « Filtres », at the right, it was skipped for the next one (2026-12-30).
+    /// It alone: Down to a row not built yet lost the column when every row was
+    /// a section.
+    @ViewBuilder
+    func focusSection(if isFirst: Bool) -> some View {
+        if isFirst { focusSection() } else { self }
+    }
+}
+
 /// The count, the sort pill and « Filtres » of a media library page — at
-/// the end of the hero's button row, of `MediaLibraryScreen`'s top bar (which
+/// the top right of the hero, at the end of `MediaLibraryScreen`'s top bar (which
 /// keeps the count under its title, `showsCount: false`) and of the « Bibliothèque » hub's pill row,
 /// where they act on the open rubrique's kept model. Both buttons raise the
 /// model's `isSortFilterPresented`; the sheet presents from the screen.

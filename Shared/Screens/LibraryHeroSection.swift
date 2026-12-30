@@ -151,8 +151,9 @@ extension BaseItemDto {
 #if os(tvOS)
 /// The hero of Films and Séries on Apple TV: Home's (`TVHeroBlock`, over the
 /// full-screen backdrop of `homeHeroStage`). `controls` — count, sort and
-/// « Filtres » — close the button row, on its line: the page has no title bar
-/// above its hero, so Up from the hero goes straight to the menu.
+/// « Filtres » — stand at its top right, under the menu (owner, 2026-12-30).
+/// Right from « Plus d'infos » reaches them, Left comes back to it; Up from the
+/// hero's buttons still goes straight to the menu, Down from it to « Lecture ».
 struct LibraryTVHero<Controls: View>: View {
     let item: BaseItemDto
     let itemType: BaseItemKind
@@ -165,11 +166,38 @@ struct LibraryTVHero<Controls: View>: View {
     @Environment(AppState.self) private var appState
     @Environment(LocalizationManager.self) private var loc
     @FocusState private var playFocused: Bool
+    @FocusState private var infoFocused: Bool
+    /// One of the controls has the focus.
+    @FocusState private var controlsFocused: Bool
+    /// The controls are out of reach from the menu: they stand between it and
+    /// « Lecture », and Down took them when the page's tab is above them.
+    @State private var menuHasFocus = true
 
     var body: some View {
+        block
+            // After the hero for VoiceOver.
+            .overlay(alignment: .topTrailing) {
+                controls
+                    .focused($controlsFocused)
+                    .focusSection(reaching: .controls(infoFocused: infoFocused, heroHeight: height))
+                    .disabled(menuHasFocus)
+                    .homeHeroTone()
+                    .padding(.top, CinemaSpacing.spacing3)
+                    // Beside the title, whatever its length: the count gives way.
+                    .padding(.leading, CinemaTVLayout.homeHeroTextMaxWidth + CinemaSpacing.spacing4)
+                    .padding(.trailing, CinemaTVLayout.pagePadding)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { note in
+                if let inMenu = TVTopBarFocus.isInTopBar(note), inMenu != menuHasFocus { menuHasFocus = inMenu }
+            }
+    }
+
+    private var block: some View {
         TVHeroBlock(
             title: item.name ?? "", logoURL: item.titleLogo?.url(appState.imageBuilder),
-            rating: item.officialRating, overview: item.overview, height: height, playFocused: $playFocused
+            rating: item.officialRating, overview: item.overview, height: height,
+            landsOn: controlsFocused ? $infoFocused : $playFocused,
+            reach: .buttons(controlsFocused: controlsFocused, heroHeight: height)
         ) {
         } meta: {
             Text(item.libraryHeroMetadata(itemType, loc))
@@ -180,8 +208,6 @@ struct LibraryTVHero<Controls: View>: View {
                     playButton(id)
                     moreInfoLink(id)
                 }
-                Spacer(minLength: CinemaSpacing.spacing4)
-                controls
             }
         }
     }
@@ -213,6 +239,7 @@ struct LibraryTVHero<Controls: View>: View {
             HeroInfoLabel(fontSize: CinemaTVLayout.ctaLabelFontSize)
         }
         .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
+        .focused($infoFocused)
         .fixedSize()
         .accessibilityLabel(String(format: loc.localized("accessibility.moreInfoAbout"), item.name ?? ""))
     }

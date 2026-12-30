@@ -150,6 +150,10 @@ final class MediaLibraryViewModel {
     // Genre rows
     var genres: [String] = []
     var itemsByGenre: [String: [BaseItemDto]] = [:]
+    /// The first genre whose row is drawn: an empty one is left out.
+    var firstShownGenre: String? {
+        genres.prefix(genreLoadLimit).first { itemsByGenre[$0]?.isEmpty == false }
+    }
 
     /// The collections (BoxSets) whose members live in THIS library, for the
     /// browse layout's « Collections » row. Empty on 10.x and while the

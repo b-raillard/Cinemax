@@ -462,8 +462,10 @@ struct TVHeroBlock<Pill: View, Meta: View, StateLine: View, Buttons: View>: View
     let rating: String?
     let overview: String?
     let height: CGFloat
-    /// The main button (« Lecture »): entering the hero lands on it.
-    let playFocused: FocusState<Bool>.Binding
+    /// The button that entering the hero lands on: the main one (« Lecture »).
+    let landsOn: FocusState<Bool>.Binding
+    /// See `LibraryTVHero`, whose controls stand above the buttons' line.
+    var reach = TVHeroReach()
     @ViewBuilder let pill: Pill
     @ViewBuilder let meta: Meta
     @ViewBuilder let stateLine: StateLine
@@ -496,9 +498,9 @@ struct TVHeroBlock<Pill: View, Meta: View, StateLine: View, Buttons: View>: View
                 // Full width, so Up from ANY card of the row below reaches it:
                 // only the first card sat under the buttons, the others'
                 // beam found nothing and Up did nothing (user, 2026-10-25).
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .defaultFocus(playFocused, true, priority: .userInitiated)
-                .focusSection()
+                .frame(maxWidth: reach.width, alignment: .leading)
+                .defaultFocus(landsOn, true, priority: .userInitiated)
+                .focusSection(reaching: reach)
         }
         .padding(.horizontal, CinemaTVLayout.pagePadding)
         .padding(.bottom, CinemaTVLayout.homeHeroButtonsBottom)
@@ -548,6 +550,35 @@ struct TVHeroBlock<Pill: View, Meta: View, StateLine: View, Buttons: View>: View
     }
 
     private static var metaFontSize: CGFloat { CinemaScale.pt(20) }
+}
+
+/// How far a focus section spreads past what it draws. Two groups of buttons on
+/// two lines, one at each end of the hero, have no focus route between them:
+/// while the focus is on one, the other's section comes to its line.
+struct TVHeroReach: Equatable {
+    var width: CGFloat = .infinity
+    var up: CGFloat = 0
+    var down: CGFloat = 0
+
+    /// The hero's buttons, full width but while a control has the focus: Left
+    /// finds them, and Down from the control passes beside them to the row.
+    static func buttons(controlsFocused: Bool, heroHeight: CGFloat) -> Self {
+        controlsFocused ? Self(width: CinemaTVLayout.homeHeroTextMaxWidth, up: heroHeight) : Self()
+    }
+
+    /// The controls: down to « Plus d'infos »' line while it has the focus.
+    static func controls(infoFocused: Bool, heroHeight: CGFloat) -> Self {
+        infoFocused ? Self(down: heroHeight - CinemaTVLayout.homeHeroButtonsBottom) : Self()
+    }
+}
+
+extension View {
+    /// A focus section over `reach`; the layout does not move.
+    func focusSection(reaching reach: TVHeroReach) -> some View {
+        padding(.top, reach.up).padding(.bottom, reach.down)
+            .focusSection()
+            .padding(.top, -reach.up).padding(.bottom, -reach.down)
+    }
 }
 
 extension EnvironmentValues {
