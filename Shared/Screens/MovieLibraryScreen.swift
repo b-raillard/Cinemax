@@ -817,12 +817,12 @@ struct MediaLibraryScreen: View {
         .id("library.top")
     }
 
-    /// Nothing listed yet, and nothing said either. Not only while a page is on
-    /// its way: the grid draws once before it asks for its first one, and
-    /// « Aucun résultat » flashed.
     private var awaitsFirstPage: Bool {
         let loader = viewModel.filteredLoader
-        return loader.items.isEmpty && (loader.isLoadingMore || (!loader.hasLoadedAll && viewModel.filteredFailure == nil))
+        return LibraryGridPolicy.awaitsFirstPage(
+            isEmpty: loader.items.isEmpty, isLoading: loader.isLoadingMore,
+            hasLoadedAll: loader.hasLoadedAll, hasFailed: viewModel.filteredFailure != nil
+        )
     }
 
     // MARK: - tvOS Compact Top Bar

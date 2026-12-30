@@ -330,3 +330,13 @@ extension View {
         modifier(ContentRevealModifier(step: step))
     }
 }
+
+/// When the grid shows placeholder cells rather than « Aucun résultat ».
+enum LibraryGridPolicy {
+    /// Nothing listed yet, and nothing said either. Not only while a page is on
+    /// its way: the grid draws once before it asks for its first one, and
+    /// « Aucun résultat » flashed.
+    static func awaitsFirstPage(isEmpty: Bool, isLoading: Bool, hasLoadedAll: Bool, hasFailed: Bool) -> Bool {
+        isEmpty && (isLoading || (!hasLoadedAll && !hasFailed))
+    }
+}

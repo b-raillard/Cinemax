@@ -17,6 +17,19 @@ struct PagePlaceholderTests {
         #expect(HomeSkeletonRows.rows(showsResume: false, hasSeasonRow: true, showsNextUp: false) == [.season, .poster])
     }
 
+    @Test("the grid sketches its first page until the server has answered, never instead of « Aucun résultat »")
+    func gridFirstPage() {
+        typealias Policy = LibraryGridPolicy
+        #expect(Policy.awaitsFirstPage(isEmpty: true, isLoading: true, hasLoadedAll: false, hasFailed: false))
+        // Drawn once before the page is asked for.
+        #expect(Policy.awaitsFirstPage(isEmpty: true, isLoading: false, hasLoadedAll: false, hasFailed: false))
+        // A retry after a failure.
+        #expect(Policy.awaitsFirstPage(isEmpty: true, isLoading: true, hasLoadedAll: false, hasFailed: true))
+        #expect(!Policy.awaitsFirstPage(isEmpty: true, isLoading: false, hasLoadedAll: false, hasFailed: true))
+        #expect(!Policy.awaitsFirstPage(isEmpty: true, isLoading: false, hasLoadedAll: true, hasFailed: false))
+        #expect(!Policy.awaitsFirstPage(isEmpty: false, isLoading: true, hasLoadedAll: false, hasFailed: false))
+    }
+
     @Test("a card takes the same place as a placeholder", arguments: [false, true])
     func posterCard(tight: Bool) {
         let card = PosterCard(title: "Un titre sur deux lignes, bien trop long pour une seule", imageURL: nil,
