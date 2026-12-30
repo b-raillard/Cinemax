@@ -177,7 +177,10 @@ struct LibrarySortFilterSheet: View {
                 .focusSection()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .glassPanel(cornerRadius: 0)
+            // To the screen's edges: the content sits on the page column, which
+            // is the safe area's own edge, and a panel stopping there had its
+            // text flush against its side.
+            .background { Color.clear.glassPanel(cornerRadius: 0).ignoresSafeArea() }
         }
         .tvCoverColorScheme()
     }

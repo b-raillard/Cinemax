@@ -121,7 +121,7 @@ struct LiveTvHeroSection: View {
         }
         .padding(.top, contentSpacing)
         .padding(.horizontal, heroPadding)
-        .padding(.bottom, heroPadding + CinemaSpacing.spacing6)
+        .padding(.bottom, textBottomPadding)
         .frame(maxWidth: .infinity, alignment: .bottomLeading)
         .heroAdaptiveText(backdropURL: imageURL, topExtension: topInset)
     }
@@ -366,6 +366,14 @@ struct LiveTvHeroSection: View {
         CinemaTVLayout.pagePadding
         #else
         AdaptiveLayout.horizontalPadding(for: form)
+        #endif
+    }
+
+    private var textBottomPadding: CGFloat {
+        #if os(tvOS)
+        CinemaTVLayout.liveHeroButtonsBottom
+        #else
+        heroPadding + CinemaSpacing.spacing6
         #endif
     }
 

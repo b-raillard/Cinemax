@@ -74,8 +74,6 @@ extension View {
 // MARK: - Measures and colours
 
 enum SettingsTVMetrics {
-    /// Inside the 80 pt overscan margin: the tile starts at 104, under the avatar.
-    static let pageInset: CGFloat = 24
     static let explanationWidth: CGFloat = 720
     static let listWidth: CGFloat = 876
     static let rowHeight: CGFloat = 80

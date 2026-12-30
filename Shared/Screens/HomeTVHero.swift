@@ -132,9 +132,7 @@ enum HomeHeroGeometry {
     }
 
     /// Where the text column starts, from the screen's leading edge.
-    nonisolated static var textLeading: CGFloat {
-        (CinemaTVLayout.screenSize.width - CinemaTVLayout.contentWidth) / 2 + CinemaTVLayout.pagePadding
-    }
+    nonisolated static var textLeading: CGFloat { CinemaTVLayout.screenPagePadding }
 
     /// The part of the SOURCE image (unit square, origin top-left) under the
     /// text, or under the first `width` points of it. The image fills the

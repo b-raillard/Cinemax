@@ -57,7 +57,7 @@ struct SeerrRequestTVFiche: View {
                     cast
                     facts
                 }
-                .padding(.horizontal, CinemaTVLayout.pagePadding)
+                .padding(.horizontal, CinemaTVLayout.screenPagePadding)
                 .padding(.bottom, CinemaSpacing.spacing20)
             }
         }
@@ -98,7 +98,7 @@ struct SeerrRequestTVFiche: View {
             summary
         }
         .frame(maxWidth: CinemaTVLayout.readingMaxWidth, alignment: .leading)
-        .padding(.horizontal, CinemaTVLayout.pagePadding)
+        .padding(.horizontal, CinemaTVLayout.screenPagePadding)
         .padding(.top, SeerrTVFicheLayout.heroTopPadding)
         .padding(.bottom, CinemaSpacing.spacing10)
         .frame(maxWidth: .infinity, minHeight: SeerrTVFicheLayout.heroMinHeight, alignment: .bottomLeading)

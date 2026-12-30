@@ -397,6 +397,7 @@ struct LiveTvScreen: View {
             #endif
             #if os(tvOS)
             .scrollClipDisabled()
+            .tvReportsPageScroll()
             // Not on a pop: the page closes on the tile that opened it.
             .onTVTabEntry {
                 proxy.scrollTo(scrollTopID, anchor: .top)

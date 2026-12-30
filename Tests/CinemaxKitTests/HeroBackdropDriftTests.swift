@@ -179,7 +179,7 @@ struct HomeTVHeroTests {
         let rect = try #require(HomeHeroGeometry.sampleRect(imageSize: CGSize(width: 3840, height: 2160), heroHeight: height))
         let top = HomeHeroGeometry.lightTop(heroHeight: height)
         // Back to the screen, where the light window shows the image `top` lower.
-        #expect(abs(rect.minX * 1920 - 192) < 0.01)
+        #expect(abs(rect.minX * 1920 - CinemaTVLayout.screenPagePadding) < 0.01)
         #expect(abs(rect.width * 1920 - CinemaTVLayout.homeHeroTextMaxWidth) < 0.01)
         #expect(abs(rect.minY * 1080 - top - CinemaTVLayout.tabBarInset) < 0.01)
         #expect(abs(rect.maxY * 1080 - top - (HomeHeroGeometry.lightHeight(heroHeight: height)

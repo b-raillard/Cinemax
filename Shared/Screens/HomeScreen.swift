@@ -805,6 +805,7 @@ struct HomeScreen: View {
             #endif
             #if os(tvOS)
             .scrollClipDisabled()
+            .tvReportsPageScroll()
             .modifier(HomeCardFocusKeeper(rails: cardRails, scroll: proxy, focusedCard: $focusedCard, heroFocused: $heroPlayFocused))
             // The tab bar shows on entering the tab. Not on a pop: the fiche
             // closes on the card that opened it.
@@ -956,7 +957,7 @@ struct HomeScreen: View {
             .buttonStyle(.plain)
             #endif
             // The page margin `ContentRow` uses, so a failed row's title stays in
-            // the column of its neighbours (it sat 80 pt left of them on tvOS).
+            // the column of its neighbours.
             .padding(.horizontal, skeletonPadding)
         }
     }

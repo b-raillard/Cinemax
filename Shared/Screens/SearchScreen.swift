@@ -23,7 +23,6 @@ struct SearchScreen: View {
     /// The page's real size: what the columns are counted from.
     @State private var pageSize: CGSize = .zero
     #else
-    @Environment(TVBackCoordinator.self) private var tvBack: TVBackCoordinator?
     @State private var focusRelock: Task<Void, Never>?
     #endif
     @FocusState private var idleFocus: SearchIdleFocus?
@@ -129,11 +128,7 @@ struct SearchScreen: View {
                 }
             }
             .scrollClipDisabled()
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top > 24
-            } action: { _, isScrolled in
-                tvBack?.searchPageIsScrolled = isScrolled
-            }
+            .tvReportsPageScroll()
             #else
             .scrollBounceBehavior(.basedOnSize)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }

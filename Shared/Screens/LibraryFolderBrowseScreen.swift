@@ -231,6 +231,7 @@ struct LibraryFolderBrowseScreen: View {
         // pinned pills, hidden by the hub's mask only, stayed a focus
         // candidate above them (sweep D1 — `MediaLibraryScreen.browseView`).
         .scrollClipDisabled(!inHub)
+        .tvReportsPageScroll(!inHub)
         #else
         // Pull-to-refresh has no gesture on a remote — the modifier is inert
         // on tvOS and only reads as if a refresh were available.

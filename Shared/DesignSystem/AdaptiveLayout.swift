@@ -136,9 +136,9 @@ enum AdaptiveLayout {
 /// tvOS renders to one canvas at one viewing distance, so these are constants
 /// rather than functions of a size class. They were previously bare literals
 /// repeated inside `#if os(tvOS)` branches across seven screens, which is how
-/// the page margin came to be 112 pt on Library, Search, Home and the detail
-/// fiche but 48 pt on Favourites and Watch History — two screens the user moves
-/// between, with visibly different card sizes and gutters.
+/// one margin came to be drawn on Library, Search, Home and the detail fiche and
+/// another on Favourites and Watch History — two screens the user moves between,
+/// with visibly different card sizes and gutters.
 ///
 /// These are raw points on purpose: `CinemaScale.factor` scales *type*, and a
 /// hero that grew with the font-size slider would push its own buttons off the
@@ -146,9 +146,17 @@ enum AdaptiveLayout {
 enum CinemaTVLayout {
     // MARK: Page rhythm
 
+    /// The margin tvOS keeps clear on each side of the screen (its safe area).
+    static let overscan: CGFloat = 80
     /// Horizontal margin for every full-page surface: grids, heroes, top bars,
-    /// in-scroll titles, and the header of any rail that sits among them.
-    static let pagePadding: CGFloat = CinemaSpacing.spacing20
+    /// in-scroll titles, and the header of any rail that sits among them. On top
+    /// of `overscan`, and nothing: content starts right on it, 80 pt from the
+    /// edge of the screen (owner's choice « C », 2026-12-30; 192 before). Never
+    /// a vertical measure.
+    static let pagePadding: CGFloat = 0
+    /// The page column from the EDGE OF THE SCREEN, for what is laid out there:
+    /// a view that ignores the safe area, a frame in window coordinates.
+    static let screenPagePadding: CGFloat = overscan + pagePadding
 
     /// The account avatar left of the top tab bar (`TVAccountAvatarButton`):
     /// its diameter, and the top inset that centres it on the native bar
@@ -169,7 +177,7 @@ enum CinemaTVLayout {
     static let tabBarInset: CGFloat = 157
 
     /// The tab's content column, inside the overscan margins.
-    static let contentWidth: CGFloat = 1760
+    static let contentWidth: CGFloat = screenSize.width - 2 * overscan
 
     /// Home's hero (owner's choice « B », 2026-12-21) at its tallest: its text
     /// and buttons take only this much, so the WHOLE first row shows below it
@@ -193,6 +201,8 @@ enum CinemaTVLayout {
     /// (the account avatar ends at `accountAvatarTop` + its 64 pt).
     static let liveHeroPlateMaxHeight: CGFloat = 300
     static let liveHeroPlateTop: CGFloat = 120
+    /// Foot of the TV hero to its buttons.
+    static let liveHeroButtonsBottom: CGFloat = 144
 
     // MARK: Cards
 
@@ -233,7 +243,7 @@ enum CinemaTVLayout {
 
     /// Every 2:3 poster grid in the app: library, search, favourites, watch
     /// history, collections.
-    static let gridColumnCount = 6
+    static let gridColumnCount = 7
     /// Horizontal gutter between grid columns. Also the vertical row spacing —
     /// a square rhythm reads as a grid rather than as stacked rows.
     static let gridGutter: CGFloat = 32

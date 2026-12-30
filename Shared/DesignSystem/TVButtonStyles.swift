@@ -27,7 +27,7 @@ enum CinemaTVFocus {
     /// Ring around a focused card. Full opacity and 3 pt so it reads
     /// unambiguously from the couch.
     static let cardRingWidth: CGFloat = 3
-    /// Growth on focus. ~8 pt on the 6-column grid poster, well inside the
+    /// Growth on focus. ~7 pt on the 7-column grid poster, well inside the
     /// 32 pt gutter, so a focused card never overlaps its neighbours — every
     /// card-bearing scroll row still needs `.scrollClipDisabled()` so the edge
     /// card is not clipped.

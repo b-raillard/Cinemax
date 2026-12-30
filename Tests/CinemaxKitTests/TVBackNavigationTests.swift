@@ -121,6 +121,23 @@ struct TVBackCoordinatorTests {
         #expect(!coordinator.canGoBack(in: "home"))
     }
 
+    @Test("a scrolled page hides the avatar on its own tab, and only speaks for itself")
+    func scrolledPagePerTab() {
+        let coordinator = TVBackCoordinator(), root = UUID(), pushed = UUID()
+        coordinator.setPageScrolled(true, root, in: "films")
+        coordinator.setPageScrolled(true, root, in: "")
+        #expect(coordinator.pageIsScrolled(in: "films"))
+        #expect(!coordinator.pageIsScrolled(in: "home"))
+        #expect(!coordinator.pageIsScrolled(in: ""))
+        // A pop: the root is back before the pushed page is gone.
+        coordinator.setPageScrolled(true, pushed, in: "films")
+        coordinator.setPageScrolled(true, root, in: "films")
+        coordinator.setPageScrolled(false, pushed, in: "films")
+        #expect(coordinator.pageIsScrolled(in: "films"))
+        coordinator.setPageScrolled(false, root, in: "films")
+        #expect(!coordinator.pageIsScrolled(in: "films"))
+    }
+
     @Test("registration is scoped to its own tab")
     func perTabScoping() {
         // The whole point: Menu on Films must never pop something on Accueil.

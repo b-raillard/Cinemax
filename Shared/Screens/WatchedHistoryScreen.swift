@@ -205,7 +205,7 @@ struct WatchedHistoryScreen: View {
             }
             .frame(width: CinemaTVLayout.ctaWidth)
         }
-        // The page margin: the title sat 56 pt left of the grid's first column.
+        // The page margin: the title stands on the grid's first column.
         .padding(.horizontal, CinemaTVLayout.pagePadding)
         .padding(.top, CinemaSpacing.spacing8)
         .padding(.bottom, CinemaSpacing.spacing5)

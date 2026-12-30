@@ -93,7 +93,7 @@ Same codebase as iPhone, but distinguished by size class + iPad-specific afforda
 
 - Top tabs in `TabView`.
 - Horizontal scroll rows must use `.scrollClipDisabled()` so the 1.06× focus scale isn't clipped at row edges.
-- Page outer padding comes from `CinemaTVLayout.pagePadding` (`spacing20`, 112) — never a literal. Every full-page surface uses it: grids, heroes, top bars, in-scroll titles, and the rails among them (`ContentRow` takes it on tvOS). All the tvOS metrics live in that enum; see the layout-token RULE in CLAUDE.md.
+- Page outer padding comes from `CinemaTVLayout.pagePadding` — never a literal. It is **0**: the content starts at the safe area's own edge, 80 pt from the screen's (owner's choice « C », 2026-12-30; 112 more before). What is laid out from the SCREEN's edge (a view that ignores the safe area) takes `screenPagePadding` (80) instead. Every full-page surface uses it: grids, heroes, top bars, in-scroll titles, and the rails among them (`ContentRow` takes it on tvOS). All the tvOS metrics live in that enum; see the layout-token RULE in CLAUDE.md.
 
 ### Focus model
 

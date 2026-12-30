@@ -248,11 +248,11 @@ struct HomeHeroLookTests {
     @Test("dark mode, light picture: white and two-tone logos stay, the others by the grey the shade makes of it")
     func darkModeLightPicture() throws {
         for width in [CGFloat(200), 700] {
-            // Dark marks: only a wide one reaches the picture's lighter part.
-            for fill in [DrawnLogo.navy, .black] {
-                #expect(look(try DrawnLogo.mark(fill), isLight: false, picture: 1, width: width).keepsLogo == (width == 700))
-            }
-            #expect(!look(try DrawnLogo.mark(DrawnLogo.gold), isLight: false, picture: 1, width: width).keepsLogo)
+            // Dark marks: only a wide black one reaches the picture's lighter
+            // part. Gold reads at the dark side alone, not over the lighter one.
+            #expect(!look(try DrawnLogo.mark(DrawnLogo.navy), isLight: false, picture: 1, width: width).keepsLogo)
+            #expect(look(try DrawnLogo.mark(.black), isLight: false, picture: 1, width: width).keepsLogo == (width == 700))
+            #expect(look(try DrawnLogo.mark(DrawnLogo.gold), isLight: false, picture: 1, width: width).keepsLogo == (width == 200))
             #expect(look(try DrawnLogo.mark(.white), isLight: false, picture: 1, width: width).keepsLogo)
             #expect(look(try DrawnLogo.mark(.white, outline: .black), isLight: false, picture: 1, width: width).keepsLogo)
             #expect(look(try DrawnLogo.mark(.black, outline: .white), isLight: false, picture: 1, width: width).keepsLogo)

@@ -123,9 +123,22 @@ final class TVBackCoordinator {
     /// every change of that flag. Locked by `subMenuStateIsObserved`.
     private var subMenus: [String: SubMenu] = [:]
 
-    /// The Search page is scrolled: the system's field moves up with it, under
-    /// the account avatar, which `MainTabView` then takes away.
-    var searchPageIsScrolled = false
+    /// The tabs whose page is scrolled: its content — or Search's field — is
+    /// then under the account avatar, on the same column, and the tab bar gone.
+    /// `MainTabView` takes the avatar away with it. By the page's own token: a
+    /// page that leaves speaks after the one that takes its place.
+    private var scrolledPages: [String: UUID] = [:]
+
+    func pageIsScrolled(in tabID: String) -> Bool { scrolledPages[tabID] != nil }
+
+    func setPageScrolled(_ isScrolled: Bool, _ page: UUID, in tabID: String) {
+        guard !tabID.isEmpty else { return }
+        if isScrolled {
+            if scrolledPages[tabID] != page { scrolledPages[tabID] = page }
+        } else if scrolledPages[tabID] == page {
+            scrolledPages[tabID] = nil
+        }
+    }
 
     /// True when this tab has something to go back to — a pushed screen, or a
     /// sub-page state that registered its own action.
@@ -335,6 +348,28 @@ private struct TVTabEntryModifier: ViewModifier {
     }
 }
 
+private struct TVPageScrollModifier: ViewModifier {
+    let reports: Bool
+    @Environment(TVBackCoordinator.self) private var coordinator: TVBackCoordinator?
+    @Environment(\.tvTabID) private var tabID
+    @State private var isScrolled = false
+    @State private var page = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                reports && geometry.contentOffset.y + geometry.contentInsets.top > 24
+            } action: { _, isScrolled in
+                self.isScrolled = isScrolled
+                coordinator?.setPageScrolled(isScrolled, page, in: tabID)
+            }
+            // Under a pushed page, or replaced by another layout, it says
+            // nothing more; back from the push it is where it was.
+            .onAppear { coordinator?.setPageScrolled(isScrolled, page, in: tabID) }
+            .onDisappear { coordinator?.setPageScrolled(false, page, in: tabID) }
+    }
+}
+
 private struct TVTabRootModifier: ViewModifier {
     let tabID: String
     @Environment(TVBackCoordinator.self) private var coordinator: TVBackCoordinator?
@@ -400,6 +435,14 @@ extension View {
     func onTVTabEntry(_ action: @escaping () -> Void) -> some View {
         modifier(TVTabEntryModifier(action: action))
     }
+
+    /// On the vertical scroll view of a tab's ROOT page: the account avatar
+    /// leaves with the tab bar as the page scrolls (`pageIsScrolled`). Not in
+    /// the « Bibliothèque » hub (`false`): its pinned pills keep the bar in
+    /// place, and the page never reaches the avatar.
+    func tvReportsPageScroll(_ reports: Bool = true) -> some View {
+        modifier(TVPageScrollModifier(reports: reports))
+    }
     #endif
 
     /// Applied by `MainTabView` to each tab's ROOT screen. No-op on iOS.
@@ -443,8 +486,8 @@ enum TVTopBarFocus {
     }
 
     /// The avatar's place, with room for its focus growth.
-    private static var avatarBox: CGRect {
-        CGRect(x: CinemaTVLayout.pagePadding, y: CinemaTVLayout.accountAvatarTop,
+    static var avatarBox: CGRect {
+        CGRect(x: CinemaTVLayout.screenPagePadding, y: CinemaTVLayout.accountAvatarTop,
                width: CinemaTVLayout.accountAvatarSize, height: CinemaTVLayout.accountAvatarSize)
             .insetBy(dx: -24, dy: -24)
     }

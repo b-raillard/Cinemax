@@ -55,6 +55,7 @@ extension SettingsScreen {
                 .frame(maxWidth: .infinity, minHeight: 720, maxHeight: .infinity, alignment: .top)
             }
             .scrollClipDisabled()
+            .tvReportsPageScroll()
             // Into the guide, which the left half alone reads: a scroll never
             // redraws the page.
             .onScrollGeometryChange(for: TVSettingsScrollMetrics.self) { geometry in
@@ -236,7 +237,7 @@ extension SettingsScreen {
             // Nine rows fit under the bar without scrolling.
             .padding(.bottom, CinemaSpacing.spacing1)
         }
-        .padding(.horizontal, SettingsTVMetrics.pageInset)
+        .padding(.horizontal, CinemaTVLayout.pagePadding)
         // Deliberately NOT a `.focusSection()`: nothing on the left takes focus.
     }
 
@@ -451,7 +452,7 @@ extension SettingsScreen {
                     EmptyView()
                 }
             }
-            .padding(.horizontal, CinemaSpacing.spacing20)
+            .padding(.horizontal, CinemaTVLayout.pagePadding)
             .padding(.vertical, CinemaSpacing.spacing8)
         }
     }

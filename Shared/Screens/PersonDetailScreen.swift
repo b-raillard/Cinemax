@@ -42,8 +42,7 @@ struct PersonDetailScreen: View {
     private let cardWidth: CGFloat = CinemaTVLayout.filmographyCardWidth
     /// The page margin, so the portrait, the biography and the filmography
     /// rails share one left edge. `ContentRow` draws its rails at the tvOS page
-    /// margin; leaving this page's own content at `spacing5` (28 pt) would set
-    /// the header 84 pt inboard of the rows under it.
+    /// margin; this page's own content sits on the same one.
     private let pagePadding: CGFloat = CinemaTVLayout.pagePadding
     #else
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -68,6 +67,9 @@ struct PersonDetailScreen: View {
                     Text(overview)
                         .font(CinemaFont.dynamicBody)
                         .foregroundStyle(CinemaColor.onSurfaceVariant)
+                        #if os(tvOS)
+                        .frame(maxWidth: CinemaTVLayout.readingMaxWidth, alignment: .leading)
+                        #endif
                         .padding(.horizontal, pagePadding)
                 }
                 if let errorMessage {

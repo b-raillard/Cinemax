@@ -444,6 +444,7 @@ struct MediaLibraryScreen: View {
                 }
             }
             .onTVTabEntry { proxy.scrollTo("library.top", anchor: .top) }
+            .tvReportsPageScroll(!inHub)
         }
     }
     #endif
@@ -752,6 +753,7 @@ struct MediaLibraryScreen: View {
             }
             #if os(tvOS)
             .onTVTabEntry { proxy.scrollTo("library.top", anchor: .top) }
+            .tvReportsPageScroll(!inHub)
             #endif
             #if os(iOS)
             .overlay(alignment: .trailing) {

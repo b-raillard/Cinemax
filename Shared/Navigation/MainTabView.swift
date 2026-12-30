@@ -476,9 +476,6 @@ struct MainTabView: View {
                 guard request == deepLinkRequest else { return }
                 appState.pendingIntentSearchQuery = query
                 searchStack &+= 1
-                // The new page starts at its top and says nothing of it: left
-                // set by the old one, the account avatar stayed hidden.
-                tvBack.searchPageIsScrolled = false
                 selectedTabID = MenuEntry.searchID
             }
         }
@@ -638,18 +635,23 @@ struct MainTabView: View {
                                     ink: UIColor(themeManager.onAccentContainer),
                                     label: settingsBadge,
                                     itemIndex: tabs.firstIndex { $0.destination == .settings }))
-        // Multi-account: the account avatar left of the bar (TV-10). Always
-        // shown (recette 2026-10-21), but focusable only while focus is in the
-        // bar: a left press from the first tab reaches it, and a page never
-        // sees it — a focusable control at the top-leading corner would take
-        // every page's initial focus (the TV-06 / TV-09 trap).
+        // Multi-account: the account avatar left of the bar (TV-10). Shown as
+        // long as the bar is (recette 2026-10-21; not over a scrolled page),
+        // but focusable only while focus is in the bar: a left press from the
+        // first tab reaches it, and a page never sees it — a focusable control
+        // at the top-leading corner would take every page's initial focus (the
+        // TV-06 / TV-09 trap).
         .overlay(alignment: .topLeading) {
-            if showsTVAccountAvatar {
-                TVAccountAvatarButton(isReachable: topBarHasFocus) { showWhoIsWatching = true }
-                    .padding(.leading, CinemaTVLayout.pagePadding)
-                    .padding(.top, CinemaTVLayout.accountAvatarTop)
-                    .ignoresSafeArea()
+            ZStack {
+                if showsTVAccountAvatar {
+                    TVAccountAvatarButton(isReachable: topBarHasFocus) { showWhoIsWatching = true }
+                        .padding(.leading, CinemaTVLayout.screenPagePadding)
+                        .padding(.top, CinemaTVLayout.accountAvatarTop)
+                        .ignoresSafeArea()
+                        .transition(.opacity)
+                }
             }
+            .animation(motionEffects ? .easeInOut(duration: 0.2) : nil, value: showsTVAccountAvatar)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { note in
             guard let inBar = TVTopBarFocus.isInTopBar(note), inBar != topBarHasFocus else { return }
@@ -698,7 +700,7 @@ struct MainTabView: View {
 
     private var showsTVAccountAvatar: Bool {
         appState.isAuthenticated && !tvBack.canGoBack(in: selectedTabID)
-            && !(selectedTabID == MenuEntry.searchID && tvBack.searchPageIsScrolled)
+            && (topBarHasFocus || !tvBack.pageIsScrolled(in: selectedTabID))
     }
     #endif
 

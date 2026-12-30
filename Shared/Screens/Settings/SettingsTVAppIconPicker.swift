@@ -99,7 +99,7 @@ extension SettingsScreen {
             // stuck on it (simulator, 2026-10-22).
             .focusSection()
         }
-        .padding(.horizontal, CinemaSpacing.spacing20)
+        .padding(.horizontal, CinemaTVLayout.pagePadding)
         .padding(.vertical, CinemaSpacing.spacing8)
         .onAppear { appIconName = AppIconSwitcher.currentName }
     }
