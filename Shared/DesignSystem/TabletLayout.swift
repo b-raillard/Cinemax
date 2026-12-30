@@ -54,8 +54,8 @@ struct TabletLayout: Equatable, Sendable {
 
     // MARK: Heroes
 
-    /// Between the hero and the first row. In light mode the hero ends on a
-    /// sharp edge, which needs air; in dark mode it melts into the page.
+    /// Between the hero and the first row, whose heading stands on the end of
+    /// the hero's picture (`HeroFade`): further down in light mode, on less of it.
     nonisolated static func heroGap(isLight: Bool) -> CGFloat { isLight ? 24 : 8 }
 
     /// Home: the first row (title, picture, name, time left) shows whole

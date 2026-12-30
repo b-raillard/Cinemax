@@ -7,9 +7,8 @@ import SwiftUI
 /// of synopsis and the buttons.
 ///
 /// The picture is shaded the same way in both themes — dark on the text's side
-/// and under the bars — and its text is always light. In dark mode it melts
-/// into the page; in light mode it ends on a sharp edge (the owner's « Clair 1 »,
-/// as on Apple TV).
+/// and under the bars — and its text is always light. It dissolves below the
+/// hero in both (`HeroFade`).
 struct TabletHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: View {
     let title: String
     let logoURL: URL?
@@ -37,9 +36,12 @@ struct TabletHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: 
         Color.clear
             .frame(maxWidth: .infinity)
             .frame(height: max(0, height - layout.topInset))
-            .overlay { picture }
-            // The season's frost on the image's edges, under the text.
-            .overlay { SeasonalHeroFrost() }
+            .overlay {
+                picture
+                    // The frost on its edges, and its end below the hero.
+                    .heroPictureEnd(topInset: layout.topInset, foot: bottomPadding)
+                    .allowsHitTesting(false)
+            }
             .overlay(alignment: .bottomLeading) {
                 text
                     .environment(\.colorScheme, .dark)
@@ -66,7 +68,7 @@ struct TabletHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: 
                     BackdropFallbackView(glyphCenter: UnitPoint(x: 0.76, y: 0.52)).environment(\.colorScheme, .dark)
                 }
             }
-            .heroBackdropBleed(topExtension: layout.topInset, shaded: false)
+            .heroBackdropBleed(topExtension: layout.topInset, runsBelow: true, shaded: false)
 
             // Measured from the text's own edge: past it, under a sidebar, the
             // shade goes on at its full strength.
@@ -77,11 +79,11 @@ struct TabletHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: 
                         .offset(x: -600)
                 }
                 .padding(.top, -layout.topInset)
+                .padding(.bottom, -below)
 
             TabletHeroShade.vertical(isLight: colorScheme == .light, statusVeil: statusVeil)
-                .heroBackdropBleed(topExtension: layout.topInset, shaded: false)
+                .heroBackdropBleed(topExtension: layout.topInset, runsBelow: true, shaded: false)
         }
-        .allowsHitTesting(false)
     }
 
     private var text: some View {
@@ -134,10 +136,13 @@ struct TabletHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: 
         }
     }
 
+    /// How far the picture runs on below the hero.
+    private var below: CGFloat { HeroFade.below(isLight: colorScheme == .light) }
+
     private var logoKey: TabletHeroLogo.Key {
         TabletHeroLogo.Key(
             logoURL: logoURL, backdropURL: backdropURL,
-            hero: CGSize(width: layout.width, height: height), logoHeight: logoHeight
+            hero: CGSize(width: layout.width, height: height), below: below, logoHeight: logoHeight
         )
     }
 }
@@ -246,7 +251,7 @@ enum TabletHeroShade {
     }
 
     /// Under the bars, then towards the page: its own colour in dark mode, a
-    /// darker picture up to the sharp edge in light mode.
+    /// darker picture down to its end in light mode.
     static func vertical(isLight: Bool, statusVeil: StatusVeil) -> some View {
         ZStack(alignment: .top) {
             if isLight {
@@ -257,13 +262,8 @@ enum TabletHeroShade {
             } else {
                 darkTop
             }
-            LinearGradient(
-                stops: [
-                    .init(color: isLight ? .clear : CinemaColor.surface.opacity(0), location: 0.42),
-                    .init(color: isLight ? .black.opacity(sideOpacity) : CinemaColor.surface, location: 1)
-                ],
-                startPoint: .top, endPoint: .bottom
-            )
+            HeroFade.shade(
+                isLight ? .black : CinemaColor.surface, from: 0, to: isLight ? sideOpacity : 1, start: 0.42, isLight: isLight)
         }
     }
 
@@ -290,6 +290,7 @@ enum TabletHeroLogo {
         let logoURL: URL?
         let backdropURL: URL?
         let hero: CGSize
+        let below: CGFloat
         let logoHeight: CGFloat
 
         nonisolated func keepsLogo() async -> Bool {
@@ -298,9 +299,9 @@ enum TabletHeroLogo {
             ) else { return false }
             var ground = SIMD3<Double>(repeating: 0.12)
             if let backdropURL {
-                let hero = hero
+                let hero = hero, below = below
                 ground = await HeroTextTone.average(url: backdropURL) {
-                    TabletHeroLogo.sampleRect(imageSize: $0, hero: hero, logoWidth: logo.width)
+                    TabletHeroLogo.sampleRect(imageSize: $0, hero: hero, below: below, logoWidth: logo.width)
                 } ?? ground
             }
             return TabletHeroLogo.keeps(logo, picture: ground, heroWidth: hero.width)
@@ -319,10 +320,11 @@ enum TabletHeroLogo {
 
     /// The part of the source picture behind the logo (unit square, origin
     /// top-left): it fills the hero, cropped at the sides or from the bottom,
-    /// and the logo stands around the hero's middle.
-    nonisolated static func sampleRect(imageSize: CGSize, hero: CGSize, logoWidth: CGFloat) -> CGRect? {
+    /// and the logo stands around the hero's middle. `below`: how far the
+    /// picture runs on under the hero.
+    nonisolated static func sampleRect(imageSize: CGSize, hero: CGSize, below: CGFloat, logoWidth: CGFloat) -> CGRect? {
         guard imageSize.width > 0, imageSize.height > 0, hero.width > 0, hero.height > 0 else { return nil }
-        let scale = max(hero.width / imageSize.width, hero.height / imageSize.height)
+        let scale = max(hero.width / imageSize.width, (hero.height + below) / imageSize.height)
         let drawn = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
         let left = (drawn.width - hero.width) / 2 + CinemaSpacing.spacing6
         return CGRect(

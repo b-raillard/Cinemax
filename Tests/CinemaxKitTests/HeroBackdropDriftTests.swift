@@ -96,12 +96,69 @@ struct HeroTextToneTests {
         #expect(abs(rect.maxY - 1) < 0.001)
     }
 
+    /// The picture runs on below the hero (`HeroFade`): the text still stands
+    /// over the hero's own lower 45 %, no longer over the picture's.
+    @Test("a picture that runs on below the hero is sampled where the text stands")
+    func pictureBelowSample() throws {
+        let image = CGSize(width: 1920, height: 1080), hero = CGSize(width: 402, height: 360)
+        let rect = try #require(HeroTextTone.sampleRect(
+            imageSize: image, heroSize: hero, topExtension: 116, bottomExtension: 60))
+        let visible = (402.0 / 536.0) / (1920.0 / 1080.0)
+        #expect(abs(rect.width - visible * 0.8) < 0.001)
+        #expect(abs(rect.minY * 536 - (116 + 360 * 0.55)) < 0.001)
+        #expect(abs(rect.maxY * 536 - (116 + 360)) < 0.001)
+    }
+
     @Test("a degenerate size samples nothing")
     func degenerate() {
         #expect(HeroTextTone.sampleRect(imageSize: .zero, heroSize: CGSize(width: 400, height: 400)) == nil)
         #expect(HeroTextTone.sampleRect(imageSize: CGSize(width: 10, height: 10), heroSize: .zero) == nil)
     }
 }
+
+#if os(iOS)
+/// The end of a hero's picture (owner's choice « Fondu long », 2026-12-30).
+@Suite("Hero fade")
+struct HeroFadeTests {
+    @Test("whole at its start, gone at its end, never coming back in between")
+    func curve() {
+        #expect(HeroFade.remaining(at: 0) == 1)
+        #expect(HeroFade.remaining(at: 1) == 0)
+        #expect(HeroFade.remaining(at: -1) == 1)
+        #expect(HeroFade.remaining(at: 2) == 0)
+        let steps = (0...50).map { HeroFade.remaining(at: Double($0) / 50) }
+        #expect(zip(steps, steps.dropFirst()).allSatisfy { $0 >= $1 })
+    }
+
+    /// The first row's « Tout voir », in the accent, starts 36 pt under an
+    /// iPad hero and 39 pt under an iPhone's (measured): a black picture in light mode, a
+    /// white one in dark mode, are the worst grounds the fade leaves there.
+    @Test("« Tout voir » reads over the end of a black and of a white picture, every accent")
+    func viewAllReads() throws {
+        // (free room under the buttons, distance to the label) — iPhone, iPad
+        // Home, iPad library; dark mode's iPad row stands 16 pt higher.
+        let places: [(foot: Double, light: Double, dark: Double)] = [(47, 39, 39), (44, 36, 20), (26, 36, 20)]
+        let halloween = try #require(SeasonalThemeCatalogue.theme(id: "halloween")).accent
+        let palettes = AccentOption.cyclingCases.map(\.palette) + [halloween]
+        for place in places {
+            for isLight in [true, false] {
+                let below = Double(HeroFade.below(isLight: isLight))
+                let distance = isLight ? place.light : place.dark
+                let left = HeroFade.remaining(at: (place.foot + distance) / (place.foot + below))
+                    * (isLight ? 1 : 1 - HeroFade.shadeShare)
+                let page = isLight ? 247.0 : 14.0, picture = isLight ? 0.0 : 255.0
+                let grey = UInt((page + (picture - page) * left).rounded())
+                let ground = AccentLabelContrast.luminance(hex: grey << 16 | grey << 8 | grey)
+                for palette in palettes {
+                    let accent = AccentLabelContrast.luminance(hex: isLight ? palette.accentLight : palette.accentDark)
+                    let ratio = AccentLabelContrast.contrast(accent, ground)
+                    #expect(ratio >= 4.5, "foot \(place.foot), light \(isLight): \(ratio)")
+                }
+            }
+        }
+    }
+}
+#endif
 
 #if os(tvOS)
 /// The Apple TV's Home hero (owner's choice « B » / « Clair 1 », 2026-12-21).

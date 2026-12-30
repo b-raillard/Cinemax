@@ -88,7 +88,7 @@ struct LiveTvHeroSection: View {
         .background {
             // Without an image the channel is drawn above the text instead
             // (`channelPlate`): the film glyph said nothing.
-            PhoneHeroPicture(url: imageURL, topInset: topInset) { BackdropFallbackView(showsGlyph: false) }
+            PhoneHeroPicture(url: imageURL, topInset: topInset, foot: textBottomPadding) { BackdropFallbackView(showsGlyph: false) }
         }
         #endif
         .overlay(alignment: .bottomLeading) {
