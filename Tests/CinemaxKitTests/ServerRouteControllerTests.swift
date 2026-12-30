@@ -112,7 +112,7 @@ struct ServerRouteControllerTests {
         #expect(refreshes.count == 1)
     }
 
-    /// A page in error tries again (`ServerReconnector`): the LAN address that
+    /// A page in error tries again (`ServerAbsence`): the LAN address that
     /// was silent at launch is taken once it answers, and left when it goes.
     @Test func retryChoosesTheAddressAgain() async {
         let api = MockAPIClient()

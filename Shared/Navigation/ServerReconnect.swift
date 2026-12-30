@@ -52,20 +52,61 @@ struct ServerReconnectSchedule: Equatable {
     }
 }
 
-/// Brings ONE page back when its server answers again. Held by the page, not
-/// by its error view (`ServerErrorView`): a reload takes that view down, and a
-/// reload that fails must find the spacing where it was.
-@MainActor
-final class ServerReconnector {
-    private(set) var schedule = ServerReconnectSchedule()
-    /// The page is reloading — asked by the viewer or by a test.
-    private(set) var isReloading = false
+/// Whether the server is there, for the whole app: the ONE outage state, the
+/// ONE wait for its return, and what every page says and does meanwhile.
+///
+/// Raised by a request that failed because nobody was there (`ServerOutage`,
+/// told by the API client: `ServerAPI.setOnServerOutcome`) AND a light test
+/// that fails too — never by a slow server, a refusal or a cancelled load.
+/// Lowered by the first test, or the first request, that gets an answer: the
+/// pages then refresh through `.cinemaxShouldRefreshCatalogue`.
+///
+/// Told where the app stands by `ServerAbsenceRunner`, mounted at the root.
+@MainActor @Observable
+final class ServerAbsence {
+    static let shared = ServerAbsence()
+
+    typealias Reload = @MainActor () async -> Bool
+
+    /// Nobody answers.
+    private(set) var isAway = false
+    /// « Serveur de retour », for a few seconds.
+    private(set) var isBack = false
+    /// The device itself has no network.
+    private(set) var isOffline = false
+    /// « Réessayer » is at work.
+    private(set) var isRetrying = false
+    /// Moves with each return, for the pages that listen to no notification.
+    private(set) var returns = 0
+
+    @ObservationIgnored private(set) var schedule = ServerReconnectSchedule()
+    /// The error pages on screen: each one's reload, `true` when it loaded.
+    @ObservationIgnored private var strandedPages: [UUID: Reload] = [:]
+    @ObservationIgnored private var situation: ServerReconnectSchedule.Situation?
+    /// Not while a player or a sign-in is using the connection.
+    @ObservationIgnored private var mayTest: @MainActor () -> Bool = { false }
+    /// Says « lecture impossible » — the root's toast.
+    @ObservationIgnored var announceRefusal: @MainActor () -> Void = {}
+
+    @ObservationIgnored private var loop: Task<Void, Never>?
     /// The wait before the next test, which « Réessayer » cuts short.
-    private var wait: Task<Void, any Error>?
+    @ObservationIgnored private var wait: Task<Void, any Error>?
+    /// The test that confirms a failed request.
+    @ObservationIgnored private(set) var confirmation: Task<Void, Never>?
+    /// The test of a press (`open`).
+    @ObservationIgnored private(set) var press: Task<Void, Never>?
+    @ObservationIgnored private var backSign: Task<Void, Never>?
+
+    /// How long a press may wait for the server's answer.
+    static let pressPatience: Duration = .milliseconds(2500)
+    private static let backDuration: Duration = .seconds(3)
 
     private let isServerReady: @MainActor () async -> Bool
     private let chooseRoute: @MainActor () async -> Void
     private let sleep: @MainActor (Duration) async throws -> Void
+    /// The two short delays, apart from the spaced wait.
+    private let pause: @MainActor (Duration) async throws -> Void
+    private let refreshPages: @MainActor (_ visiblePageIsFresh: Bool) -> Void
 
     init(
         chooseRoute: @escaping @MainActor () async -> Void = {
@@ -75,26 +116,131 @@ final class ServerReconnector {
             guard let url = ServerRouteController.shared.activeDialURL else { return false }
             return await ServerReachability.isReady(url: url)
         },
-        sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        pause: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        refreshPages: @escaping @MainActor (Bool) -> Void = { visiblePageIsFresh in
+            NotificationCenter.default.post(
+                name: .cinemaxShouldRefreshCatalogue, object: nil,
+                userInfo: [ServerAbsence.visiblePageIsFreshKey: visiblePageIsFresh])
+        }
     ) {
         self.chooseRoute = chooseRoute
         self.isServerReady = isServerReady
         self.sleep = sleep
+        self.pause = pause
+        self.refreshPages = refreshPages
     }
 
-    /// Tests the server, spaced out, and reloads the page once it answers.
-    /// Runs until cancelled: by the page leaving the screen, by the reload
-    /// taking the error view down, or by a new situation. It goes on after a
-    /// reload that failed — a failure as quick as a refusal may never have
-    /// taken the view down, and nothing else would start the wait again.
-    /// `mayTest`: not while a player or a sign-in is using the connection.
-    func keepTrying(
-        in situation: ServerReconnectSchedule.Situation,
-        mayTest: @MainActor () -> Bool,
-        reload: @escaping @MainActor () async -> Bool
-    ) async {
-        schedule.enter(situation)
-        guard situation.isInForeground else { return }
+    // MARK: Where the app stands
+
+    func enter(_ now: ServerReconnectSchedule.Situation, mayTest: @escaping @MainActor () -> Bool) {
+        self.mayTest = mayTest
+        guard now != situation else { return }
+        if let situation, situation.session != now.session { forget() }
+        situation = now
+        if isOffline != (now.reach == .offline) { isOffline.toggle() }
+        schedule.enter(now)
+        loop?.cancel()
+        loop = nil
+        updateLoop()
+    }
+
+    /// Another server, another account, signed out: what was known says nothing
+    /// about the next one.
+    private func forget() {
+        confirmation?.cancel()
+        confirmation = nil
+        press?.cancel()
+        press = nil
+        backSign?.cancel()
+        if isAway { isAway = false }
+        if isBack { isBack = false }
+    }
+
+    // MARK: What the requests say
+
+    /// A request found nobody. A test confirms before anything is said.
+    func requestFailed() {
+        guard !isAway, !isRetrying, confirmation == nil, situation?.isInForeground == true, mayTest() else { return }
+        confirmation = Task {
+            let isReady = await test()
+            guard !Task.isCancelled else { return }
+            confirmation = nil
+            guard !isReady, situation?.isInForeground == true, mayTest() else { return }
+            goAway()
+        }
+    }
+
+    /// A request got its answer.
+    func requestAnswered() {
+        guard isAway, !isRetrying else { return }
+        comeBack()
+    }
+
+    private func goAway() {
+        guard !isAway else { return }
+        backSign?.cancel()
+        if isBack { isBack = false }
+        isAway = true
+        updateLoop()
+    }
+
+    /// `visiblePageIsFresh`: the page on screen has just loaded.
+    private func comeBack(visiblePageIsFresh: Bool = false) {
+        guard isAway else { return }
+        isAway = false
+        isBack = true
+        returns &+= 1
+        schedule.startOver()
+        updateLoop()
+        backSign = Task {
+            try? await pause(Self.backDuration)
+            guard !Task.isCancelled else { return }
+            isBack = false
+        }
+        refreshPages(visiblePageIsFresh)
+    }
+
+    /// LAN or Internet, decided again at each test: the address that was in
+    /// use may not be the one that comes back.
+    private func test() async -> Bool {
+        await chooseRoute()
+        guard !Task.isCancelled else { return false }
+        return await isServerReady()
+    }
+
+    // MARK: The wait
+
+    /// An error page is on screen: it is reloaded when the server answers.
+    func strand(_ page: UUID, reload: @escaping Reload) {
+        strandedPages[page] = reload
+        updateLoop()
+    }
+
+    /// It left the screen, taken down by its reload or by the viewer.
+    func release(_ page: UUID) {
+        strandedPages[page] = nil
+        updateLoop()
+    }
+
+    private func updateLoop() {
+        guard situation?.isInForeground == true, isAway || !strandedPages.isEmpty else {
+            guard loop != nil else { return }
+            loop?.cancel()
+            loop = nil
+            // Left while waiting: back on the page, the first step again.
+            if !isRetrying, !isReloading { schedule.startOver() }
+            return
+        }
+        guard loop == nil else { return }
+        loop = Task { await keepTrying() }
+    }
+
+    /// A stranded page is loading again after a test that passed.
+    @ObservationIgnored private var isReloading = false
+
+    /// Tests the server, spaced out, for as long as somebody needs it.
+    private func keepTrying() async {
         while !Task.isCancelled {
             let delay = schedule.nextDelay()
             let wait = Task { try await sleep(delay) }
@@ -104,71 +250,119 @@ final class ServerReconnector {
             } catch {
                 // Cut short by « Réessayer »: a new wait, from the first step.
                 if wait.isCancelled, !Task.isCancelled { continue }
-                // Left while waiting: back on the page, the first step again.
-                if !isReloading { schedule.startOver() }
                 return
             }
             guard !Task.isCancelled else { return }
-            guard !isReloading, mayTest() else { continue }
-            // LAN or Internet, decided again at each test: the address that
-            // was in use may not be the one that comes back.
-            await chooseRoute()
-            guard !Task.isCancelled, await isServerReady() else { continue }
-            guard !Task.isCancelled, !isReloading, mayTest() else { continue }
-            await run(reload).value
+            guard !isRetrying, !isReloading, mayTest() else { continue }
+            let isReady = await test()
+            guard !Task.isCancelled, !isRetrying, mayTest() else { continue }
+            guard isReady else {
+                goAway()
+                continue
+            }
+            if isAway {
+                comeBack()
+            } else {
+                await reloadStrandedPages()
+            }
         }
     }
 
-    /// « Réessayer »: the address is chosen again, the page reloads, and the
-    /// spacing starts over if that fails — the wait under way included, which
-    /// a failure too quick to take the error view down would leave running.
-    func retryNow(_ reload: @escaping @MainActor () async -> Bool) {
-        guard !isReloading else { return }
-        run(startsOver: true) { [chooseRoute] in
-            await chooseRoute()
-            return await reload()
-        }
-    }
-
-    /// `reload` says whether the page loaded: if not, the spacing goes on from
-    /// where it was. On a task of its own, never the error view's: the reload
-    /// takes that view down, and would cancel itself.
-    @discardableResult
-    private func run(
-        startsOver: Bool = false, _ reload: @escaping @MainActor () async -> Bool
-    ) -> Task<Void, Never> {
+    /// On a task of its own: a reload takes its error page down, which ends
+    /// the loop that asked for it. A page that fails again finds the spacing
+    /// where it was.
+    private func reloadStrandedPages() async {
+        let reloads = Array(strandedPages.values)
         isReloading = true
-        return Task {
-            let hasLoaded = await reload()
-            if hasLoaded || startsOver { schedule.startOver() }
+        await Task {
+            var haveLoaded = true
+            for reload in reloads where await !reload() { haveLoaded = false }
+            if haveLoaded { schedule.startOver() }
             isReloading = false
-            if startsOver { wait?.cancel() }
+        }.value
+    }
+
+    /// « Réessayer »: the address is chosen again and the spacing starts over.
+    /// On an error page, `reload` is that page's; on the sign there is none,
+    /// and the server is tested.
+    func retryNow(_ reload: Reload? = nil) {
+        guard !isRetrying, !isReloading else { return }
+        isRetrying = true
+        Task {
+            let hasAnswered: Bool
+            if let reload {
+                await chooseRoute()
+                hasAnswered = await reload()
+            } else {
+                hasAnswered = await test()
+            }
+            isRetrying = false
+            schedule.startOver()
+            wait?.cancel()
+            if hasAnswered { comeBack(visiblePageIsFresh: reload != nil) }
         }
+    }
+
+    // MARK: A press
+
+    /// Opens something that needs the server — a player, a title's page. While
+    /// the server is said to be away, it is asked first: the state can be half
+    /// a minute old. No answer in a moment: the toast, and nothing opens.
+    func open(_ action: @escaping @MainActor () -> Void) {
+        guard isAway else { return action() }
+        guard press == nil else { return }
+        press = Task {
+            let isReady = isOffline ? false : await answersInTime()
+            guard !Task.isCancelled else { return }
+            press = nil
+            guard isReady || !isAway else { return refuse() }
+            comeBack()
+            action()
+        }
+    }
+
+    /// What was asked for cannot open.
+    func refuse() { announceRefusal() }
+
+    private func answersInTime() async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await self.isServerReady() }
+            group.addTask {
+                try? await self.pause(Self.pressPatience)
+                return false
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? false
+        }
+    }
+
+    // MARK: The refresh of a return
+
+    nonisolated static let visiblePageIsFreshKey = "visiblePageIsFresh"
+
+    /// Whether the page on screen may skip this refresh: it has just loaded,
+    /// and only the hidden ones are behind.
+    static func visiblePageIsFresh(_ note: Notification) -> Bool {
+        note.userInfo?[visiblePageIsFreshKey] as? Bool == true
+    }
+
+    /// Whether this refresh is that of a return: what is on screen may be
+    /// behind, the catalogue did not change.
+    static func isReturn(_ note: Notification) -> Bool {
+        note.userInfo?[visiblePageIsFreshKey] != nil
     }
 }
 
-/// The error state of a page fed by the server: `ErrorStateView`, which also
-/// comes back by itself when the reason is that the server is not there
-/// (`ServerOutage`). While it is ON SCREEN and the app in the foreground, a
-/// light test is sent, spaced out (`ServerReconnectSchedule`), and the page
-/// reloads once the server answers. Any other failure only has « Réessayer ».
-struct ServerErrorView: View {
-    let failure: any Error
-    let reconnector: ServerReconnector
-    /// Loads the page again; `true` when it loaded.
-    let reload: @MainActor () async -> Bool
-
+/// Tells `ServerAbsence` where the app stands: which session, which network,
+/// foreground or not. Mounted once, at the root; draws nothing.
+struct ServerAbsenceRunner: View {
     @Environment(AppState.self) private var appState
     @Environment(NetworkMonitor.self) private var network
     @Environment(LocalizationManager.self) private var loc
     @Environment(\.scenePhase) private var scenePhase
 
-    private var outage: ServerOutage? { ServerOutage(failure) }
-
-    /// `nil`: a failure that waiting would not mend.
-    private var situation: ServerReconnectSchedule.Situation? {
-        guard outage != nil else { return nil }
-        return ServerReconnectSchedule.Situation(
+    private var situation: ServerReconnectSchedule.Situation {
+        ServerReconnectSchedule.Situation(
             session: "\(appState.activeServerId ?? "-")|\(appState.currentUserId ?? "-")",
             reach: network.reach,
             isInForeground: scenePhase != .background
@@ -176,20 +370,51 @@ struct ServerErrorView: View {
     }
 
     var body: some View {
+        let absence = ServerAbsence.shared
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: situation, initial: true) { _, now in
+                absence.enter(now) { [appState] in
+                    appState.isAuthenticated && !appState.isSignInInFlight
+                        && !RemotePlaystateRouter.shared.hasActivePlayer
+                }
+            }
+    }
+}
+
+/// The error state of a page fed by the server: `ErrorStateView`, which also
+/// comes back by itself when the reason is that the server is not there
+/// (`ServerOutage`). While it is ON SCREEN, `ServerAbsence` reloads it once the
+/// server answers. Any other failure only has « Réessayer ».
+struct ServerErrorView: View {
+    let failure: any Error
+    /// Loads the page again; `true` when it loaded.
+    let reload: ServerAbsence.Reload
+
+    @Environment(LocalizationManager.self) private var loc
+    @State private var id = UUID()
+
+    private var isOutage: Bool { ServerOutage(failure) != nil }
+
+    var body: some View {
         ErrorStateView(
             message: loc.userFacingMessage(for: failure),
             retryTitle: loc.localized("action.retry"),
             // The cloud claims a cause: only when the server was not there.
-            illustration: outage == nil ? nil : .offline,
-            note: outage == nil ? nil : loc.localized("error.keepsTrying")
+            illustration: isOutage ? .offline : nil,
+            note: isOutage ? loc.localized("error.keepsTrying") : nil
         ) {
-            reconnector.retryNow(reload)
+            ServerAbsence.shared.retryNow(reload)
         }
-        .task(id: situation) {
-            guard let situation else { return }
-            await reconnector.keepTrying(in: situation, mayTest: {
-                !appState.isSignInInFlight && !RemotePlaystateRouter.shared.hasActivePlayer
-            }, reload: reload)
+        .onChange(of: isOutage, initial: true) { _, isOutage in
+            if isOutage {
+                ServerAbsence.shared.strand(id, reload: reload)
+            } else {
+                ServerAbsence.shared.release(id)
+            }
         }
+        .onAppear { if isOutage { ServerAbsence.shared.strand(id, reload: reload) } }
+        .onDisappear { ServerAbsence.shared.release(id) }
     }
 }

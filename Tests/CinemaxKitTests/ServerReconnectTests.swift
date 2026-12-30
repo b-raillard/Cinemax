@@ -130,12 +130,13 @@ struct ServerReconnectScheduleTests {
 }
 
 @MainActor
-@Suite("Reconnexion — la page revient seule")
-struct ServerReconnectorTests {
+@Suite("Serveur absent — l'état, l'attente et le retour")
+struct ServerAbsenceTests {
     private struct EndOfTest: Error {}
 
-    /// Everything the reconnector does, in order; its waits end at once, and
-    /// the loop with them after `waits`.
+    /// Everything the owner does, in order; its waits end at once, and the
+    /// loop with them after `waits`. Kept alive by its own closures: a loop
+    /// may still run when the test ends.
     @MainActor private final class Bench {
         var events: [String] = []
         /// What each test of the server answers; the last one stands.
@@ -147,30 +148,52 @@ struct ServerReconnectorTests {
         var onWait: ((Int) -> Void)?
         /// This wait lasts until it is cancelled; the others end at once.
         var endlessWait: Int?
+        /// Holds the tests of the server.
+        var testLatch: TestLatch?
+        /// Whether a press's patience runs out at once.
+        var isImpatient = false
         private(set) var waited: [Duration] = []
+        private(set) var hasEnded = false
+        let page = UUID()
 
-        init(answers: [Bool], loads: [Bool] = [true], waits: Int) {
+        init(answers: [Bool], loads: [Bool] = [true], waits: Int = 0) {
             self.answers = answers
             self.loads = loads
             self.waits = waits
         }
 
-        lazy var reconnector = ServerReconnector(
-            chooseRoute: { [unowned self] in events.append("route") },
-            isServerReady: { [unowned self] in
-                events.append("test")
-                return answers.count > 1 ? answers.removeFirst() : answers[0]
-            },
-            sleep: { [unowned self] delay in
-                guard waited.count < waits else { throw EndOfTest() }
-                waited.append(delay)
-                onWait?(waited.count)
-                if waited.count == endlessWait { try await untilCancelled() }
-            }
-        )
+        lazy var absence = makeAbsence()
 
-        private func untilCancelled() async throws {
-            try await Task.sleep(for: .seconds(3600))
+        private func makeAbsence() -> ServerAbsence {
+            let absence = ServerAbsence(
+                chooseRoute: { [self] in events.append("route") },
+                isServerReady: { [self] in
+                    events.append("test")
+                    await testLatch?.wait()
+                    return answers.count > 1 ? answers.removeFirst() : answers[0]
+                },
+                sleep: { [self] delay in
+                    guard waited.count < waits else {
+                        hasEnded = true
+                        throw EndOfTest()
+                    }
+                    waited.append(delay)
+                    onWait?(waited.count)
+                    if waited.count == endlessWait { try await Task.sleep(for: .seconds(3600)) }
+                },
+                pause: { [self] delay in
+                    guard delay == ServerAbsence.pressPatience, isImpatient else {
+                        return try await Task.sleep(for: .seconds(3600))
+                    }
+                },
+                refreshPages: { [self] isFresh in events.append(isFresh ? "refresh hidden" : "refresh") }
+            )
+            absence.announceRefusal = { [self] in events.append("toast") }
+            return absence
+        }
+
+        func enter(_ session: String = "A|u", reach: NetworkReach = .lanCapable, foreground: Bool = true) {
+            absence.enter(.init(session: session, reach: reach, isInForeground: foreground)) { [self] in mayTest }
         }
 
         func reload() async -> Bool {
@@ -178,35 +201,151 @@ struct ServerReconnectorTests {
             return loads.count > 1 ? loads.removeFirst() : loads[0]
         }
 
-        func keepTrying(foreground: Bool = true) async {
-            await reconnector.keepTrying(
-                in: .init(session: "A|u", reach: .lanCapable, isInForeground: foreground),
-                mayTest: { mayTest }, reload: { [self] in await reload() }
-            )
+        func strand() { absence.strand(page) { [self] in await reload() } }
+
+        /// A request that failed, and the test that confirms it.
+        func fail() async {
+            absence.requestFailed()
+            await absence.confirmation?.value
         }
+
+        func ended() async -> Bool { await eventually { self.hasEnded } }
     }
 
-    @Test("The page is reloaded only once the server answers, its address chosen again each time")
-    func reloadsOnceTheServerAnswers() async {
-        let bench = Bench(answers: [false, false, true], waits: 3)
-        await bench.keepTrying()
-        #expect(bench.waited == [.seconds(3), .seconds(5), .seconds(10)])
-        #expect(bench.events == ["route", "test", "route", "test", "route", "test", "reload"])
-        #expect(!bench.reconnector.isReloading)
+    // MARK: Up
+
+    @Test("A failed request says nothing by itself: the test must fail too")
+    func raisedByTwoWitnesses() async {
+        let slow = Bench(answers: [true])
+        slow.enter()
+        await slow.fail()
+        #expect(!slow.absence.isAway, "the server answers the test: it is only slow")
+
+        let gone = Bench(answers: [false])
+        gone.enter()
+        await gone.fail()
+        #expect(gone.absence.isAway)
+        #expect(gone.events == ["route", "test"])
+    }
+
+    @Test("Ten requests that fail together cost one test")
+    func oneTestForAll() async {
+        let bench = Bench(answers: [false])
+        bench.enter()
+        for _ in 0..<10 { bench.absence.requestFailed() }
+        await bench.absence.confirmation?.value
+        await bench.fail()
+        #expect(bench.events == ["route", "test"])
+    }
+
+    @Test("Nothing is sent nor said over a player, during a sign-in, or in the background")
+    func silentWhereItMust() async {
+        let player = Bench(answers: [false])
+        player.enter()
+        player.mayTest = false
+        await player.fail()
+        #expect(player.events.isEmpty)
+        #expect(!player.absence.isAway)
+
+        let background = Bench(answers: [false])
+        background.enter(foreground: false)
+        await background.fail()
+        #expect(background.events.isEmpty)
+    }
+
+    @Test("A player that opens during the test: its answer raises nothing")
+    func playerOpensDuringTheTest() async {
+        let bench = Bench(answers: [false])
+        bench.testLatch = TestLatch()
+        bench.enter()
+        bench.absence.requestFailed()
+        #expect(await eventually { bench.events.contains("test") })
+        bench.mayTest = false
+        bench.testLatch?.open()
+        await bench.absence.confirmation?.value
+        #expect(!bench.absence.isAway)
+    }
+
+    // MARK: Down
+
+    @Test("The server answers: « de retour », and the pages refresh once")
+    func returnsByItself() async {
+        let bench = Bench(answers: [false, false, false, true], waits: 6)
+        bench.enter()
+        await bench.fail()
+        #expect(await eventually { bench.absence.isBack })
+        #expect(!bench.absence.isAway)
+        #expect(bench.waited == [3, 5, 10].map { Duration.seconds($0) })
+        #expect(bench.events.filter { $0 == "refresh" }.count == 1)
+        #expect(bench.absence.returns == 1)
+    }
+
+    @Test("A request that gets its answer is as good as a test")
+    func returnsOnAnAnswer() async {
+        let bench = Bench(answers: [false])
+        bench.enter()
+        bench.absence.requestAnswered()
+        #expect(bench.events.isEmpty, "it was not away")
+        await bench.fail()
+        bench.absence.requestAnswered()
+        #expect(!bench.absence.isAway)
+        #expect(bench.absence.isBack)
+        #expect(bench.events.last == "refresh")
+    }
+
+    @Test("Another server, another account, signed out: nothing is known of it", arguments: ["B|u", "A|v", "-|-"])
+    func anotherSessionForgets(session: String) async {
+        let bench = Bench(answers: [false])
+        bench.enter()
+        await bench.fail()
+        bench.enter(session)
+        #expect(!bench.absence.isAway)
+        #expect(!bench.absence.isBack)
+        #expect(!bench.events.contains("refresh"))
+    }
+
+    @Test("The account changes during the test: the answer is about another one")
+    func anotherSessionDuringTheTest() async {
+        let bench = Bench(answers: [false])
+        bench.testLatch = TestLatch()
+        bench.enter()
+        bench.absence.requestFailed()
+        let confirmation = bench.absence.confirmation
+        #expect(await eventually { bench.events.contains("test") })
+        bench.enter("A|v")
+        bench.testLatch?.open()
+        await confirmation?.value
+        #expect(!bench.absence.isAway)
+    }
+
+    // MARK: The wait of an error page
+
+    @Test("An error page is reloaded once the server answers")
+    func errorPageComesBack() async {
+        let bench = Bench(answers: [true], loads: [true], waits: 1)
+        bench.enter()
+        bench.strand()
+        #expect(await bench.ended())
+        #expect(bench.events == ["route", "test", "reload"])
+        #expect(!bench.absence.isAway && !bench.absence.isBack, "it was never said to be away")
     }
 
     @Test("A server that answers the test but not the page is not hammered")
     func failedReloadsKeepSpacingOut() async {
         let bench = Bench(answers: [true], loads: [false], waits: 6)
-        await bench.keepTrying()
+        bench.enter()
+        bench.strand()
+        #expect(await bench.ended())
         #expect(bench.waited == [3, 5, 10, 20, 30, 30].map { Duration.seconds($0) })
         #expect(bench.events.filter { $0 == "reload" }.count == 6)
     }
 
     @Test("In the background: no wait, no test")
     func nothingInTheBackground() async {
-        let bench = Bench(answers: [true], waits: 3)
-        await bench.keepTrying(foreground: false)
+        let bench = Bench(answers: [false], waits: 3)
+        bench.enter(foreground: false)
+        bench.strand()
+        #expect(bench.absence.schedule.testsDone == 0)
         #expect(bench.waited.isEmpty)
         #expect(bench.events.isEmpty)
     }
@@ -216,59 +355,186 @@ struct ServerReconnectorTests {
         let bench = Bench(answers: [true], waits: 3)
         bench.mayTest = false
         bench.onWait = { [unowned bench] count in if count == 3 { bench.mayTest = true } }
-        await bench.keepTrying()
+        bench.enter()
+        bench.strand()
+        #expect(await bench.ended())
         #expect(bench.events == ["route", "test", "reload"])
     }
 
-    @Test("The page left the screen during a wait: nothing is sent, and it starts over next time")
+    @Test("The page left the screen during a wait: nothing more is sent, and it starts over next time")
     func leavingStopsEverything() async {
         let bench = Bench(answers: [false], waits: 10)
-        let task = Task { await bench.keepTrying() }
-        bench.onWait = { count in if count == 4 { task.cancel() } }
-        await task.value
-        #expect(bench.events.filter { $0 == "test" }.count == 3)
+        bench.endlessWait = 4
+        bench.enter()
+        bench.strand()
+        // Its tests failed: the server is away, and that alone keeps the wait.
+        #expect(await eventually { bench.waited.count == 4 })
+        #expect(bench.absence.isAway)
 
-        let left = Bench(answers: [false], waits: 4)
-        await left.keepTrying()
-        #expect(left.reconnector.schedule.testsDone == 0)
+        let left = Bench(answers: [true], loads: [false], waits: 10)
+        left.endlessWait = 4
+        left.enter()
+        left.strand()
+        #expect(await eventually { left.waited.count == 4 })
+        left.absence.release(left.page)
+        #expect(left.absence.schedule.testsDone == 0)
+        #expect(left.events.filter { $0 == "test" }.count == 3)
     }
 
-    @Test("« Réessayer » that fails cuts the long wait under way: the first step again")
-    func retryCutsTheWaitUnderWay() async {
-        let bench = Bench(answers: [false], loads: [false], waits: 6)
+    // MARK: « Réessayer »
+
+    @Test("On the sign, « Réessayer » tests the server and cuts the long wait: the first step again")
+    func retryOnTheSign() async {
+        let bench = Bench(answers: [false], waits: 6)
         bench.endlessWait = 5
-        let task = Task { await bench.keepTrying() }
+        bench.enter()
+        await bench.fail()
         #expect(await eventually { bench.waited.count == 5 })
-        bench.reconnector.retryNow { await bench.reload() }
+        bench.endlessWait = 6
+        bench.absence.retryNow()
         #expect(await eventually { bench.waited.count == 6 })
         #expect(bench.waited.suffix(2) == [.seconds(30), .seconds(3)])
-        task.cancel()
-        await task.value
+        #expect(bench.absence.isAway)
+        bench.answers = [true]
+        bench.absence.retryNow()
+        #expect(await eventually { bench.absence.isBack })
+        #expect(bench.events.last == "refresh")
     }
 
-    @Test("« Réessayer » chooses the address again, starts the spacing over, and never loads twice")
-    func retryNow() async {
-        let bench = Bench(answers: [false], loads: [false], waits: 4)
+    @Test("On an error page it reloads that page, never twice, and only the hidden pages are behind")
+    func retryOnAnErrorPage() async {
+        let bench = Bench(answers: [false], loads: [true])
+        bench.enter()
+        await bench.fail()
         let latch = TestLatch()
-        let reload: @MainActor () async -> Bool = {
-            await latch.wait()
-            return await bench.reload()
-        }
-        // Pressed during the fourth wait, twice.
-        bench.onWait = { [unowned bench] count in
-            guard count == 4 else { return }
-            bench.reconnector.retryNow(reload)
-            bench.reconnector.retryNow(reload)
-        }
-        await bench.keepTrying()
-        #expect(bench.reconnector.isReloading)
-        #expect(bench.events.filter { $0 == "test" }.count == 3, "no test during the reload")
-
+        let reload: ServerAbsence.Reload = { await latch.wait(); return await bench.reload() }
+        bench.absence.retryNow(reload)
+        bench.absence.retryNow(reload)
+        #expect(bench.absence.isRetrying)
+        // The page's own requests are answered meanwhile: no refresh on top.
+        bench.absence.requestAnswered()
+        #expect(bench.absence.isAway)
         latch.open()
-        #expect(await eventually { !bench.reconnector.isReloading })
+        #expect(await eventually { !bench.absence.isRetrying })
         #expect(bench.events.filter { $0 == "reload" }.count == 1)
-        #expect(bench.events.suffix(2) == ["route", "reload"])
-        #expect(bench.reconnector.schedule.testsDone == 0)
+        #expect(bench.events.suffix(2) == ["reload", "refresh hidden"])
+        #expect(!bench.absence.isAway)
+    }
+
+    // MARK: A press
+
+    @Test("The server is there: a press opens at once, with no test")
+    func pressOpens() {
+        let bench = Bench(answers: [false])
+        bench.enter()
+        var opened = 0
+        bench.absence.open { opened += 1 }
+        #expect(opened == 1)
+        #expect(bench.events.isEmpty)
+    }
+
+    @Test("Away: the press asks the server first — it is back, or the toast says it is not")
+    func pressAsksFirst() async {
+        let bench = Bench(answers: [false, false, true])
+        bench.enter()
+        await bench.fail()
+        var opened = 0
+        bench.absence.open { opened += 1 }
+        bench.absence.open { opened += 1 }
+        await bench.absence.press?.value
+        #expect(opened == 0)
+        #expect(bench.events.filter { $0 == "toast" }.count == 1, "the second press waits for the first")
+
+        bench.absence.open { opened += 1 }
+        await bench.absence.press?.value
+        #expect(opened == 1)
+        #expect(!bench.absence.isAway)
+    }
+
+    @Test("A server that keeps silent does not hold the press")
+    func pressIsBounded() async {
+        let bench = Bench(answers: [false])
+        bench.enter()
+        await bench.fail()
+        bench.isImpatient = true
+        bench.testLatch = TestLatch()
+        var opened = 0
+        bench.absence.open { opened += 1 }
+        #expect(await eventually { bench.events.last == "test" })
+        // The test ends when it is given up on, as a request does.
+        bench.testLatch?.open()
+        await bench.absence.press?.value
+        #expect(opened == 0)
+        #expect(bench.events.last == "toast")
+    }
+
+    @Test("No network at all: the press asks nobody")
+    func pressOffline() async {
+        let bench = Bench(answers: [false])
+        bench.enter(reach: .offline)
+        await bench.fail()
+        #expect(bench.absence.isOffline)
+        let tests = bench.events.filter { $0 == "test" }.count
+        bench.absence.open {}
+        await bench.absence.press?.value
+        #expect(bench.events.last == "toast")
+        #expect(bench.events.filter { $0 == "test" }.count == tests)
+    }
+}
+
+/// A client on a local stub that answers as told — the hook that feeds
+/// `ServerAbsence`, through the real `JellyfinClient`.
+@Suite("Serveur absent — ce que disent les requêtes")
+struct ServerOutcomeHookTests {
+    private final class Told: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [Bool] = []
+        func append(_ value: Bool) { lock.withLock { values.append(value) } }
+        var all: [Bool] { lock.withLock { values } }
+    }
+
+    @Test("Nobody there is told each time, an answer once, a refusal never")
+    func outcomes() {
+        let api = JellyfinAPIClient()
+        let told = Told()
+        api.setOnServerOutcome { told.append($0) }
+        api.reconnect(url: URL(string: "http://127.0.0.1:9")!, accessToken: "t")
+        let client = api.getConnection()?.client
+
+        api.noteOutcome(nil, of: client)
+        #expect(told.all.isEmpty, "nothing was wrong")
+        api.noteOutcome(URLError(.cannotConnectToHost), of: client)
+        api.noteOutcome(APIError.unacceptableStatusCode(503), of: client)
+        #expect(told.all == [false, false])
+        api.noteOutcome(APIError.unacceptableStatusCode(404), of: client)
+        api.noteOutcome(URLError(.cancelled), of: client)
+        #expect(told.all == [false, false])
+        api.noteOutcome(nil, of: client)
+        api.noteOutcome(nil, of: client)
+        #expect(told.all == [false, false, true])
+    }
+
+    @Test("A late answer of the previous server says nothing of this one")
+    func previousConnection() {
+        let api = JellyfinAPIClient()
+        let told = Told()
+        api.setOnServerOutcome { told.append($0) }
+        api.reconnect(url: URL(string: "http://127.0.0.1:9")!, accessToken: "t")
+        let previous = api.getConnection()?.client
+        api.reconnect(url: URL(string: "http://127.0.0.1:10")!, accessToken: "t")
+        api.noteOutcome(URLError(.timedOut), of: previous)
+        #expect(told.all.isEmpty)
+    }
+
+    @Test("A refused connection reaches the hook through the real client")
+    func refusedConnection() async {
+        let api = JellyfinAPIClient()
+        let told = Told()
+        api.setOnServerOutcome { told.append($0) }
+        // Port 9 (discard): nobody listens on the test machine.
+        api.reconnect(url: URL(string: "http://127.0.0.1:9")!, accessToken: "t")
+        _ = try? await api.getItem(userId: "u", itemId: "i")
+        #expect(told.all.first == false)
     }
 }
 

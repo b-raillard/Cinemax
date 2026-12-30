@@ -187,8 +187,6 @@ struct MediaDetailScreen: View {
     /// closing, a failed negotiation. A channel fiche opened WITHOUT such a
     /// request (Home « En direct ») never sets it and renders as it always did.
     @State private var channelPlaybackPending = false
-    /// Brings the error page back by itself — see `ServerErrorView`.
-    @State private var reconnector = ServerReconnector()
     /// Card → fiche zoom (iOS) for the carousels below, one surface per
     /// section since a title can sit in two of them — see `CardZoom`.
     @Namespace private var zoomNamespace
@@ -293,7 +291,14 @@ struct MediaDetailScreen: View {
         // `5306dcf` that `.task` re-ran a full `load()` on every reappearance,
         // which masked the gap; removing it (rightly, for the player pop) left
         // this hole behind.
-        .onReceive(NotificationCenter.default.publisher(for: .cinemaxShouldRefreshCatalogue)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .cinemaxShouldRefreshCatalogue)) { note in
+            // The server is back: the title itself has not changed, what was
+            // watched may have. No spinner over a fiche being read.
+            if ServerAbsence.isReturn(note), viewModel.item != nil, viewModel.loadFailure == nil {
+                Task { await viewModel.refreshAfterPlayback(using: appState) }
+                return
+            }
+            if ServerAbsence.visiblePageIsFresh(note) { return }
             Task { await viewModel.load(using: appState, loc: loc, cardActions: cardActions) }
         }
         // tvOS `.sheet` renders a cramped narrow modal — same split as every
@@ -2772,7 +2777,7 @@ struct MediaDetailScreen: View {
     private func errorView(_ failure: any Error) -> some View {
         // Scrolls when the text is too large for the page; centred otherwise.
         ScrollView {
-            ServerErrorView(failure: failure, reconnector: reconnector) {
+            ServerErrorView(failure: failure) {
                 await viewModel.load(using: appState, loc: loc, cardActions: cardActions)
                 return viewModel.loadFailure == nil
             }

@@ -483,7 +483,14 @@ extension JellyfinAPIClient {
         // a spurious timeout, but still bounded so a dead server fails the Play
         // tap in reasonable time. (Was 8s — too tight for slow self-hosts.)
         request.timeoutInterval = 20
-        let (data, urlResponse) = try await Self.playbackInfoSession.data(for: request)
+        let data: Data
+        let urlResponse: URLResponse
+        do {
+            (data, urlResponse) = try await Self.playbackInfoSession.data(for: request)
+        } catch {
+            noteOutcome(error, of: client)
+            throw error
+        }
         let httpResponse = urlResponse as? HTTPURLResponse
 
         #if DEBUG
@@ -504,6 +511,8 @@ extension JellyfinAPIClient {
             // (the old `playbackFailed("… 401")` string only worked under the
             // now-removed substring heuristic).
             if statusCode == 401 { throw JellyfinError.unauthorized }
+            // A proxy may be answering for a server that is away.
+            noteOutcome(Get.APIError.unacceptableStatusCode(statusCode), of: client)
             throw JellyfinError.playbackFailed("PlaybackInfo returned \(statusCode)")
         }
 

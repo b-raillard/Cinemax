@@ -559,6 +559,18 @@ struct AppNavigation: View {
             // A Seerr that did not answer on the last network is asked again.
             Task { await seerr.networkChanged(appState: appState) }
         }
+        appState.apiClient.setOnServerOutcome { wasThere in
+            Task { @MainActor in
+                if wasThere {
+                    ServerAbsence.shared.requestAnswered()
+                } else {
+                    ServerAbsence.shared.requestFailed()
+                }
+            }
+        }
+        ServerAbsence.shared.announceRefusal = { [toasts, loc] in
+            toasts.error(loc.localized(ServerAbsence.shared.isOffline ? "outage.toast.offline" : "outage.toast"))
+        }
         appState.prepareRoute = { [serverRoute] in serverRoute.scheduleLaunchEvaluation() }
         appState.onClientRepointed = { [serverRoute] in
             Task { await serverRoute.evaluate(.serverChange) }
@@ -1459,6 +1471,8 @@ private struct RootEnvironment: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // Inside the environment it reads.
+            .background(ServerAbsenceRunner())
             .environment(appState)
             .environment(themeManager)
             .environment(loc)

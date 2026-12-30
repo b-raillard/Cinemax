@@ -2296,3 +2296,12 @@
 /* The season question's buttons: its title already says « la saison ». */
 "detail.season.confirmWatched" = "Mark as watched";
 "detail.season.confirmUnwatched" = "Mark as unwatched";
+
+/* The server is away: the sign on the media pages, and the toast of a press. */
+"outage.title" = "Server away";
+"outage.offline.title" = "No connection";
+"outage.retrying" = "Retrying automatically";
+"outage.back" = "Server is back";
+"outage.back.detail" = "The page is updating";
+"outage.toast" = "Server away, playback is not possible right now";
+"outage.toast.offline" = "No connection, playback is not possible right now";

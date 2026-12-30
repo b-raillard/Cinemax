@@ -90,8 +90,6 @@ struct HomeScreen: View {
     /// `onDisappear` doesn't fire in some container, `isVisible` stays true and
     /// behavior falls back to today's immediate reload.
     @State private var isVisible = false
-    /// Brings the error page back by itself — see `ServerErrorView`.
-    @State private var reconnector = ServerReconnector()
     /// Non-nil while a join round-trip is in flight, so a second press on the
     /// same card can't open two sessions.
     @State private var joiningGroupId: String?
@@ -214,7 +212,11 @@ struct HomeScreen: View {
             if note.object is ServerRouteController,
                !viewModel.needsRouteReload(currentDial: appState.apiClient.currentDialURL()) { return }
             // Tier-1: full reload while visible, otherwise defer to next appear.
-            if isVisible { performFullReload() } else { pendingFullReload = true }
+            if !isVisible {
+                pendingFullReload = true
+            } else if !ServerAbsence.visiblePageIsFresh(note) {
+                performFullReload()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .cinemaxItemUserDataChanged)) { _ in
             // Tier-2: targeted rail refresh while visible, otherwise defer. This
@@ -628,7 +630,7 @@ struct HomeScreen: View {
 
     private func homeErrorState(_ failure: any Error) -> some View {
         ScrollView {
-            ServerErrorView(failure: failure, reconnector: reconnector) {
+            ServerErrorView(failure: failure) {
                 await viewModel.reload(using: appState)
                 return viewModel.loadFailure == nil
             }

@@ -597,6 +597,12 @@ final class MediaDetailViewModel {
         } catch {
             guard loadGeneration == generation else { return }
             logger.error("MediaDetail load failed: \(error.localizedDescription, privacy: .public)")
+            // The server left while the fiche was open: it stays as it was,
+            // under the sign that says so (`ServerAbsence`).
+            if hasLoaded, ServerOutage(error) != nil {
+                isLoading = false
+                return
+            }
             errorMessage = loc.userFacingMessage(for: error)
             loadFailure = error
         }

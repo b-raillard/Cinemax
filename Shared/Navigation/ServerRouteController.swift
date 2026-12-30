@@ -9,7 +9,7 @@ private let logger = Logger(subsystem: "com.cinemax", category: "Servers")
 /// carries besides the class (never an address).
 enum ServerRouteReason: String, Sendable {
     case launch, foreground, pathChange, serverChange, addressChanged
-    /// A page in error tries its server again (`ServerReconnector`).
+    /// A page in error tries its server again (`ServerAbsence`).
     case retry
 }
 
@@ -46,7 +46,7 @@ struct RouteTransports {
 /// then the probe) and after every client rebuild (`AppState.onClientRepointed`,
 /// which covers server AND account switches), once each sign-in hold is
 /// released, and before each try of a page whose server is away
-/// (`ServerReconnector`). A no-op unless a session is established and no sign-in holds the
+/// (`ServerAbsence`). A no-op unless a session is established and no sign-in holds the
 /// shared client: `setDialURL` cancels an in-flight sign-in.
 @MainActor @Observable
 final class ServerRouteController {

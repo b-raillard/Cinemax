@@ -1297,7 +1297,55 @@ struct HomeSnapshotTests {
 
         #expect(vm.resumeItems.isEmpty)
         #expect(vm.heroItem == nil)
-        #expect(vm.loadFailure != nil, "an unreachable server shows the error, not yesterday's Home")
+        #expect(vm.loadFailure != nil, "a server that answers no shows the error, not yesterday's Home")
+    }
+
+    /// Fails as fast as a refused connection does: before the disk is read.
+    @Test("Nobody there: the last known Home stays, is not saved again, and the first real answer replaces it whole")
+    func outageKeepsSnapshot() async {
+        let store = makeStore()
+        let known = HomeSnapshot(resumeItems: [makeSnapshotItem("old")], favoriteItems: [makeSnapshotItem("fav-old")])
+        store.save(known, serverId: "srv", userId: "user1", maxContentAge: 0)
+        let api = MockAPIClient()
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        api.seriesWithRecentEpisodesShouldThrow = true
+        let appState = makeAppState(api: api)
+        let vm = HomeViewModel(defaults: .isolatedForTesting(), snapshotStore: store)
+
+        await vm.load(using: appState)
+        #expect(vm.resumeItems.map(\.id) == ["old"])
+        #expect(vm.heroItem?.id == "old")
+        #expect(vm.isShowingSnapshot)
+        #expect(!vm.isLoading && !vm.isHomeEmpty)
+        #expect(vm.loadFailure != nil, "it did fail: the refresh of the return is owed")
+
+        // A second failure, then two rails that would refresh alone: no change.
+        await vm.reload(using: appState)
+        #expect(vm.favoriteItems.map(\.id) == ["fav-old"])
+        #expect(await vm.refreshAfterAbsence(using: appState))
+        store.clear(serverId: "another")
+        #expect(store.load(serverId: "srv", userId: "user1", maxContentAge: 0) == known)
+
+        api.shouldThrow = false
+        api.stubbedResumeItems = [makeSnapshotItem("new")]
+        await vm.reload(using: appState)
+        #expect(vm.resumeItems.map(\.id) == ["new"])
+        #expect(vm.favoriteItems.isEmpty, "nothing read from disk outlives the first real answer")
+        #expect(!vm.isShowingSnapshot)
+        #expect(vm.loadFailure == nil)
+    }
+
+    @Test("Nobody there and no known Home: the error page")
+    func outageWithoutSnapshot() async {
+        let api = MockAPIClient()
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        api.seriesWithRecentEpisodesShouldThrow = true
+        let vm = HomeViewModel(defaults: .isolatedForTesting(), snapshotStore: makeStore())
+        await vm.load(using: makeAppState(api: api))
+        #expect(vm.isHomeEmpty)
+        #expect(vm.loadFailure.flatMap { ServerOutage($0) } == .unreachable)
     }
 
     @Test("One rail that failed: the snapshot on disk stays, never replaced by a short one")

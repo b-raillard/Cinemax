@@ -32,6 +32,12 @@ public protocol ServerAPI: Sendable {
     /// bridge through `NotificationCenter` if it needs to mutate UI state.
     func setOnUnauthorized(_ callback: @escaping @Sendable () -> Void)
 
+    /// Installs the app-wide witness of the server's presence, told `false` by
+    /// every request of the current connection that found nobody
+    /// (`ServerOutage`), then `true` by the first one that gets an answer
+    /// again. Same rules as `setOnUnauthorized` for the callback.
+    func setOnServerOutcome(_ callback: @escaping @Sendable (_ wasThere: Bool) -> Void)
+
     /// Authoritatively re-checks whether the current access token is still
     /// valid, by hitting an authenticated endpoint (`GET /Users/Me`). This is
     /// the "confirm before logout" probe: a single ambiguous 401 from a hot
@@ -93,6 +99,9 @@ public extension ServerAPI {
     /// Default no-op so test mocks that don't care about 401 flow keep
     /// compiling without an explicit override.
     func setOnUnauthorized(_ callback: @escaping @Sendable () -> Void) {}
+
+    /// Default no-op: a mock has no connection to speak of.
+    func setOnServerOutcome(_ callback: @escaping @Sendable (_ wasThere: Bool) -> Void) {}
 
     /// Default no-op: mocks and headless conformers have no HTTP session to
     /// tag, and the app never reads the value back through the protocol.

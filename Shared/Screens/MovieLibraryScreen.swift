@@ -50,8 +50,6 @@ struct MediaLibraryScreen: View {
     /// on next appear — there, not here, so the « Bibliothèque » hub can note
     /// one on a rubrique that is not even mounted.
     @State private var isVisible = false
-    /// Brings the error page back by itself — see `ServerErrorView`.
-    @State private var reconnector = ServerReconnector()
     /// Card → fiche zoom (iOS). Owned here, handed to the cards through
     /// `cardZoomScope` with one surface per row — a film filed under two
     /// genres is two cards on this screen, see `CardZoom`.
@@ -225,7 +223,8 @@ struct MediaLibraryScreen: View {
         // grid's OWN context menu, so it must refresh in place: a full reload
         // resets the paginated loader to page 0 and yanks a deeply-scrolled
         // grid back to the top under the user's finger.
-        .onReceive(NotificationCenter.default.publisher(for: .cinemaxShouldRefreshCatalogue)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .cinemaxShouldRefreshCatalogue)) { note in
+            if isVisible, ServerAbsence.visiblePageIsFresh(note) { return }
             reloadOrDefer()
         }
         .onReceive(NotificationCenter.default.publisher(for: .cinemaxItemUserDataChanged)) { _ in
@@ -1115,7 +1114,7 @@ struct MediaLibraryScreen: View {
 
     /// The whole page's, or the filtered grid's alone.
     private func serverError(_ failure: any Error) -> some View {
-        ServerErrorView(failure: failure, reconnector: reconnector) {
+        ServerErrorView(failure: failure) {
             // `reload` (not `loadInitial`) — `loadInitial` latches `hasLoaded`
             // on success and is a no-op once attempted, so Retry must go through
             // the reload path that always re-fetches.

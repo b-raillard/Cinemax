@@ -727,11 +727,20 @@ final class HomeViewModel {
         // Superseded while phase 1 was in flight: the newer load owns every
         // slice from here on, including the loading flags.
         guard generation == loadGeneration else { return }
-        snapshotRead?.cancel()
+        // Nobody answered: the last known Home stays, under the sign that says
+        // so (`ServerAbsence`) — a refusal is quicker than the disk, so its
+        // read is waited for. Any other failure keeps the error page.
+        let foundNobody = !anySucceeded && firstError.flatMap { ServerOutage($0) } != nil
+        if foundNobody {
+            await snapshotRead?.value
+            guard generation == loadGeneration else { return }
+        } else {
+            snapshotRead?.cancel()
+        }
         // Phase 1 replaces the snapshot WHOLESALE: a rail whose fetch failed
         // goes back to empty, exactly as it would have without a snapshot, so
         // nothing read from disk outlives the first real answer.
-        if isShowingSnapshot {
+        if isShowingSnapshot, !foundNobody {
             clearPhaseOneRails()
             isShowingSnapshot = false
         }
@@ -1317,7 +1326,8 @@ final class HomeViewModel {
         // The error page has its own retry; two rails alone would replace it
         // with a Home missing everything else. A reload that failed over rows
         // still on screen is another matter: those rows are refreshed.
-        guard loadFailure == nil || !isHomeEmpty else { return true }
+        // Nor over the last known Home: the first real answer replaces it whole.
+        guard loadFailure == nil || !(isHomeEmpty || isShowingSnapshot) else { return true }
         await awaitRoute()
         let rails = HomeRailPreferences.snapshot(in: defaults)
         async let resume = refreshResume(using: appState)
