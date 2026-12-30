@@ -496,6 +496,18 @@ final class SearchViewModel {
     // Input hygiene and the whole ranking path live in `LibrarySearchRanker` so
     // this screen and the App Intents entity query score candidates identically.
 
+    /// Another account, or another age cap: what is on screen was let through
+    /// for the previous one. It goes NOW, server there or not, and the query is
+    /// asked again.
+    func audienceChanged(using appState: AppState) {
+        results = []
+        personResults = []
+        hasSearched = false
+        searchedQuery = ""
+        setSeerrSection(.hidden, snapshot: nil)
+        search(using: appState)
+    }
+
     func search(using appState: AppState) {
         searchTask?.cancel()
         let query = LibrarySearchRanker.sanitize(searchText)

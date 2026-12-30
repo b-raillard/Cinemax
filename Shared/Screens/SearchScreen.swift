@@ -149,6 +149,7 @@ struct SearchScreen: View {
             viewModel.invalidateGenres()
             genreRefresh += 1
         }
+        .onChange(of: genreKey) { viewModel.audienceChanged(using: appState) }
         // "Go to series" from an episode result card's context menu. Hoisted
         // to the screen root, same reason as `surpriseDestination` above.
         .seriesDestinationHost($seriesDestination)

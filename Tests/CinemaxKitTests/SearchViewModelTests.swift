@@ -216,6 +216,45 @@ struct SearchViewModelTests {
         #expect(vm.searchedQuery.isEmpty)
     }
 
+    @Test("A new age cap takes the results away at once, and the query is asked again")
+    func newAudienceClearsResults() async {
+        let api = MockAPIClient()
+        api.stubbedSearchResults = [makeItem(id: "18", name: "Dune")]
+        api.stubbedPersonResults = [makeItem(id: "p1", name: "Dune")]
+        let vm = SearchViewModel(defaults: .isolatedForTesting())
+        let appState = AppState.forTesting(api: api)
+        vm.searchText = "dune"
+        vm.search(using: appState)
+        await vm.searchTask?.value
+        #expect(vm.results.map(\.id) == ["18"])
+
+        api.stubbedSearchResults = [makeItem(id: "10", name: "Dune")]
+        vm.audienceChanged(using: appState)
+        #expect(vm.results.isEmpty)
+        #expect(vm.personResults.isEmpty)
+        #expect(!vm.hasSearched)
+        await vm.searchTask?.value
+        #expect(vm.results.map(\.id) == ["10"])
+    }
+
+    @Test("A new age cap while the server is away leaves none of the old results")
+    func newAudienceWithoutServer() async {
+        let api = MockAPIClient()
+        api.stubbedSearchResults = [makeItem(id: "18", name: "Dune")]
+        let vm = SearchViewModel(defaults: .isolatedForTesting())
+        let appState = AppState.forTesting(api: api)
+        vm.searchText = "dune"
+        vm.search(using: appState)
+        await vm.searchTask?.value
+
+        api.searchItemsHandler = { _ in throw URLError(.cannotConnectToHost) }
+        vm.audienceChanged(using: appState)
+        #expect(vm.results.isEmpty)
+        await vm.searchTask?.value
+        #expect(vm.results.isEmpty)
+        #expect(vm.searchFailed)
+    }
+
     @Test("API failure leaves isSearching false and results empty")
     func apiFailureClearsState() async {
         let api = MockAPIClient()
