@@ -306,6 +306,7 @@
 		46E69DC96F2BC3BADE2B84B2 /* PlaylistPreviewStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7E542D583CD76C912C09EE4 /* PlaylistPreviewStore.swift */; };
 		46F41E533A09F61A4C94EAC8 /* AccountSwitcherView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C5DA725DEAC59113CD1C8BF /* AccountSwitcherView.swift */; };
 		47242004DB5BA9497108DE62 /* HomeScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25D8CB8B2A5B48928CFF4A61 /* HomeScreen.swift */; };
+		477299AF864D1D7577073C8F /* HeroFade.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58EED3C39567A425BF798C48 /* HeroFade.swift */; };
 		477719DD3B599CC529C72C89 /* PrivacySecurityScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09B000BF38B945DD465445ED /* PrivacySecurityScreen.swift */; };
 		47AAE19354260E42C8163D70 /* AdminApiKeysScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFF999321A455C6A950736CB /* AdminApiKeysScreen.swift */; };
 		47B27E0D7F56970D99CA5F69 /* SettingsNavCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D8C4660090ABCAD7FF2FA16 /* SettingsNavCoordinator.swift */; };
@@ -892,6 +893,7 @@
 		D308055D0E471D369F947E7C /* TrackPreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5EE82258B78D30CDEEAF200 /* TrackPreference.swift */; };
 		D3097808B1EC4C5F4F4DE1A6 /* AdminDashboardViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1A9840C693FD9D46644B69 /* AdminDashboardViewModel.swift */; };
 		D3BAE11501833552BCAC705A /* SettingsAppearanceView+iOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4368B442E0B7FC8828AB76E /* SettingsAppearanceView+iOS.swift */; };
+		D3C4D16E1E200E87CD09C9E6 /* HeroFade.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58EED3C39567A425BF798C48 /* HeroFade.swift */; };
 		D4C37639B09CA0776FDBCA20 /* PlaylistAddTitlesSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FFA280B68BDAC61B004A366 /* PlaylistAddTitlesSheet.swift */; };
 		D51A34E13FB050DBAF0743C4 /* LiveTvTVPieces.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D48E2FFB70AD0FAB0359D4B /* LiveTvTVPieces.swift */; };
 		D56C57F47892F42DB662263A /* LibraryGenreScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92B56B151E7385229279FD96 /* LibraryGenreScreen.swift */; };
@@ -1307,6 +1309,7 @@
 		57EECC63BD2D9D2FDBC918B4 /* VLCStreamURL.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VLCStreamURL.swift; sourceTree = "<group>"; };
 		5819CDB3718D9D40A95FFC27 /* ProPurchasePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProPurchasePolicy.swift; sourceTree = "<group>"; };
 		58BDB8AB3BF62513D67C2E16 /* BaseItemDto+Metadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BaseItemDto+Metadata.swift"; sourceTree = "<group>"; };
+		58EED3C39567A425BF798C48 /* HeroFade.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeroFade.swift; sourceTree = "<group>"; };
 		5924D28393B1D45D118A5E89 /* SearchIdleSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchIdleSections.swift; sourceTree = "<group>"; };
 		592DF5F22CD8B9D9D263F7FD /* AdminItemMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminItemMenu.swift; sourceTree = "<group>"; };
 		596E884105AB03550288297C /* LibraryTabletGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryTabletGrid.swift; sourceTree = "<group>"; };
@@ -2591,6 +2594,7 @@
 				59CE3A78C397CC15A81F1635 /* GlassTextField.swift */,
 				89294A4325865302AB163A3C /* HeroBackdropImage.swift */,
 				AF01D2E81A8E4556311BFB9C /* HeroButtonLabels.swift */,
+				58EED3C39567A425BF798C48 /* HeroFade.swift */,
 				C17F9C483D80C8B59CF2C4CD /* HeroPlaceholder.swift */,
 				5F9F27523FAE9EC94A0D3EED /* HeroTextTone.swift */,
 				AF686CBDC53AC418388180ED /* LiveChannelTile.swift */,
@@ -3196,6 +3200,7 @@
 				D835F577D3A0BA5D93A8D881 /* Haptics.swift in Sources */,
 				283176386959EFAD7BE0E52D /* HeroBackdropImage.swift in Sources */,
 				E6512A811E23F240FA351511 /* HeroButtonLabels.swift in Sources */,
+				D3C4D16E1E200E87CD09C9E6 /* HeroFade.swift in Sources */,
 				376D0CB32A90A0FFC09DE249 /* HeroPlaceholder.swift in Sources */,
 				D5DF08D3E88719C8E3A894CA /* HeroTextTone.swift in Sources */,
 				C3BAB3EFD87FFF00E0393762 /* HiddenSynopsis.swift in Sources */,
@@ -3743,6 +3748,7 @@
 				EA8D01A984329CE0A45EBB34 /* Haptics.swift in Sources */,
 				8497BA437CDCC5ECB1BFC24D /* HeroBackdropImage.swift in Sources */,
 				6A8BFBCC8EA84B8A76F07A5C /* HeroButtonLabels.swift in Sources */,
+				477299AF864D1D7577073C8F /* HeroFade.swift in Sources */,
 				B2765FD68C356883CAD9FB7C /* HeroPlaceholder.swift in Sources */,
 				372609770477484B3BA70578 /* HeroTextTone.swift in Sources */,
 				D211D2F3216F13BEA72C3C98 /* HiddenSynopsis.swift in Sources */,

@@ -160,10 +160,10 @@ struct TabletHeroLogoTests {
     func sample() throws {
         for hero in [CGSize(width: 1210, height: 511), CGSize(width: 834, height: 701), CGSize(width: 554, height: 465)] {
             let rect = try #require(TabletHeroLogo.sampleRect(
-                imageSize: CGSize(width: 1920, height: 1080), hero: hero, logoWidth: 420))
+                imageSize: CGSize(width: 1920, height: 1080), hero: hero, below: 100, logoWidth: 420))
             #expect(CGRect(x: 0, y: 0, width: 1, height: 1).contains(rect))
         }
-        #expect(TabletHeroLogo.sampleRect(imageSize: .zero, hero: CGSize(width: 1, height: 1), logoWidth: 1) == nil)
+        #expect(TabletHeroLogo.sampleRect(imageSize: .zero, hero: CGSize(width: 1, height: 1), below: 0, logoWidth: 1) == nil)
     }
 }
 #endif

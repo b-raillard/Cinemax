@@ -26,6 +26,7 @@ struct PhoneHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: V
     var body: some View {
         let form = AdaptiveLayout.form(horizontalSizeClass: sizeClass)
         let padding = AdaptiveLayout.horizontalPadding(for: form)
+        let foot = padding + CinemaSpacing.spacing6
         // Overlays on a `Color.clear` of the hero's height — the hero RULE: they
         // cannot grow their parent, whatever the picture or the text ask for.
         Color.clear
@@ -36,7 +37,7 @@ struct PhoneHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: V
                 min(AdaptiveLayout.heroHeight(for: form), length * 0.62)
             }
             .overlay {
-                PhoneHeroPicture(url: backdropURL, topInset: topInset) { BackdropFallbackView() }
+                PhoneHeroPicture(url: backdropURL, topInset: topInset, foot: foot) { BackdropFallbackView() }
             }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -51,7 +52,7 @@ struct PhoneHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: V
                     buttons
                 }
                 .padding(.horizontal, padding)
-                .padding(.bottom, padding + CinemaSpacing.spacing6)
+                .padding(.bottom, foot)
                 // Filled and clipped to the hero: the driver does not clip, the
                 // picture clips itself, larger than it (`heroBackdropBleed`).
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -63,10 +64,13 @@ struct PhoneHero<Accessory: View, Meta: View, StateLine: View, Buttons: View>: V
 
 /// The picture layer of an iPhone hero (`PhoneHero`, the TV tab's): the backdrop
 /// or its fallback, the season's frost on its edges, and the short veil that
-/// keeps the clock readable, all from the top edge of the screen.
+/// keeps the clock readable, all from the top edge of the screen, dissolved
+/// below the hero (`HeroFade`).
 struct PhoneHeroPicture<Fallback: View>: View {
     let url: URL?
     let topInset: CGFloat
+    /// The free room under the hero's buttons (`heroPictureEnd`).
+    let foot: CGFloat
     @ViewBuilder let fallback: Fallback
 
     @Environment(\.motionEffectsEnabled) private var motionEnabled
@@ -82,17 +86,15 @@ struct PhoneHeroPicture<Fallback: View>: View {
             }
             // From the top of the screen the picture scrolls slower than the
             // page, as on the fiche.
-            .heroBackdropBleed(topExtension: topInset, parallax: motionEnabled && topInset > 0, clearInLightMode: true)
+            .heroBackdropBleed(
+                topExtension: topInset, runsBelow: true, parallax: motionEnabled && topInset > 0, clearInLightMode: true)
             if topInset > 0 {
                 PhoneHeroStatusVeil()
                     .heroBackdropBleed(topExtension: topInset, shaded: false)
             }
-            // Under the text, over the whole picture: ended at the hero's own
-            // top, its edge drew a line across the image.
-            SeasonalHeroFrost()
-                .heroBackdropBleed(topExtension: topInset, shaded: false)
         }
-        // Pulled down, the picture grows from its bottom edge: it still starts
+        .heroPictureEnd(topInset: topInset, foot: foot)
+        // Pulled down, the picture grows from the hero's bottom edge: it still starts
         // at the top of the screen, never under a band of bare page.
         .visualEffect { [topInset] view, proxy in
             view.scaleEffect(
