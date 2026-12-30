@@ -237,8 +237,13 @@ enum CinemaFont {
 
     /// Any other size, Dynamic Type-aware — the one-off label sizes of the
     /// settings screens (a category title at 18 pt semibold).
-    static func dynamicSystem(_ baseSize: CGFloat, weight: Font.Weight, relativeTo style: UIFont.TextStyle = .body) -> Font {
-        .system(size: scaledPoint(baseSize, relativeTo: style), weight: weight)
+    /// `maxGrowth`: for a surface that cannot follow it all the way
+    /// (`CinemaDynamicType.layoutBoundMaxGrowth`).
+    static func dynamicSystem(
+        _ baseSize: CGFloat, weight: Font.Weight, relativeTo style: UIFont.TextStyle = .body, maxGrowth: CGFloat = .infinity
+    ) -> Font {
+        let largest = baseSize * CinemaScale.factor * maxGrowth
+        return .system(size: min(scaledPoint(baseSize, relativeTo: style), largest), weight: weight)
     }
 
     /// Helper that combines the app's `uiScale` and the OS's Dynamic Type scaling

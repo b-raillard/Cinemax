@@ -172,13 +172,19 @@ struct ServerAbsenceSign: View {
         .padding(.vertical, 10)
     }
 
+    /// The band stands over the hero: past this size it covered the title and
+    /// the buttons.
+    private func bound(_ size: CGFloat, _ weight: Font.Weight, _ style: UIFont.TextStyle = .body) -> Font {
+        CinemaFont.dynamicSystem(size, weight: weight, relativeTo: style, maxGrowth: CinemaDynamicType.layoutBoundMaxGrowth)
+    }
+
     private var text: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(loc.localized(sign.titleKey))
-                .font(CinemaFont.dynamicSystem(16, weight: .semibold))
+                .font(bound(16, .semibold))
                 .foregroundStyle(CinemaColor.onSurface)
             Text(loc.localized(isBack ? "outage.back.detail" : "outage.retrying"))
-                .font(CinemaFont.dynamicSystem(14, weight: .regular, relativeTo: .footnote))
+                .font(bound(14, .regular, .footnote))
                 .foregroundStyle(CinemaColor.onSurface.opacity(0.8))
         }
         .accessibilityElement(children: .combine)
@@ -187,7 +193,7 @@ struct ServerAbsenceSign: View {
     private var retry: some View {
         Button { ServerAbsence.shared.retryNow() } label: {
             Text(loc.localized("action.retry"))
-                .font(CinemaFont.dynamicSystem(16, weight: .semibold))
+                .font(bound(16, .semibold))
                 .foregroundStyle(themeManager.accent)
                 .lineLimit(1)
                 .fixedSize()
