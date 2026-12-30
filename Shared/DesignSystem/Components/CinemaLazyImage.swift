@@ -27,8 +27,19 @@ struct CinemaLazyImage: View {
     var fadesIn: Bool = true
 
     @Environment(\.motionEffectsEnabled) private var motionEnabled
+    @Environment(\.redactionReasons) private var redactionReasons
 
     var body: some View {
+        // A card of a page's placeholder (`asPlaceholder`): its picture is on
+        // its way, not missing.
+        if redactionReasons.contains(.placeholder) {
+            SkeletonBlock(cornerRadius: 0)
+        } else {
+            picture
+        }
+    }
+
+    private var picture: some View {
         LazyImage(url: url, transaction: Transaction(animation: fadesIn
             ? CinemaMotion.gated(CinemaMotion.imageFade, enabled: motionEnabled)
             : nil)) { state in

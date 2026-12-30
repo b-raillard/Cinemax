@@ -12,6 +12,8 @@ struct LibraryGenreColumn: View {
     let title: String?
     /// A genre's own page: no way to the hero page, Films ⇄ Séries in the title.
     let kindSwitch: LibraryKindSwitch?
+    /// The page's placeholder: its genres are not known yet.
+    var sampleGenres: [String]?
 
     @Environment(LocalizationManager.self) private var loc
 
@@ -44,7 +46,7 @@ struct LibraryGenreColumn: View {
             row(loc.localized("library.genres.all"), isSelected: viewModel.sortFilter.selectedGenres.isEmpty) {
                 viewModel.showEveryTitle(genre: nil)
             }
-            ForEach(viewModel.genres, id: \.self) { genre in
+            ForEach(sampleGenres ?? viewModel.genres, id: \.self) { genre in
                 row(genre, isSelected: viewModel.sortFilter.selectedGenres.contains(genre)) {
                     viewModel.showEveryTitle(genre: genre)
                 }
@@ -76,6 +78,8 @@ struct LibraryGenreColumn: View {
 struct LibraryGenreChips: View {
     let viewModel: MediaLibraryViewModel
     let horizontalPadding: CGFloat
+    /// See `LibraryGenreColumn`.
+    var sampleGenres: [String]?
 
     @Environment(LocalizationManager.self) private var loc
     @Environment(ThemeManager.self) private var themeManager
@@ -85,10 +89,10 @@ struct LibraryGenreChips: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    chip(loc.localized("library.genres.all"), isSelected: selected.isEmpty) {
+                    chip(loc.localized("library.genres.all"), isSelected: selected.isEmpty && sampleGenres == nil) {
                         viewModel.showEveryTitle(genre: nil)
                     }
-                    ForEach(viewModel.genres, id: \.self) { genre in
+                    ForEach(sampleGenres ?? viewModel.genres, id: \.self) { genre in
                         chip(genre, isSelected: selected.contains(genre)) {
                             viewModel.showEveryTitle(genre: genre)
                         }

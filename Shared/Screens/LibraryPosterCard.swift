@@ -100,7 +100,7 @@ private struct PosterCardContent: View {
     @Environment(ProFeatureAccess.self) private var proAccess: ProFeatureAccess?
     /// Published by the host screen (grid / genre row) — see `CardZoom`.
     @Environment(\.cardZoomScope) private var zoomScope
-    /// The iPad's library pages — see `tightTitleRows`.
+    /// The iPad's library pages — see `PosterCaption`.
     @Environment(\.tightPosterCaption) private var tightCaption
 
     let item: BaseItemDto
@@ -195,10 +195,8 @@ private struct PosterCardContent: View {
                 #endif
             }
 
-            Group {
-                if tightCaption { tightTitleRows } else { titleRows }
-            }
-            .accessibilityHidden(true)
+            PosterCaption(title: item.name ?? "", subtitle: subtitle.isEmpty ? nil : subtitle, isTight: tightCaption)
+                .accessibilityHidden(true)
         }
         #if os(tvOS)
         // Spotlight: recede while another card is focused (opt-in, default off).
@@ -206,56 +204,5 @@ private struct PosterCardContent: View {
         .animation(motionEnabled ? .easeInOut(duration: 0.2) : nil, value: isFocused)
         .animation(motionEnabled ? .easeInOut(duration: 0.2) : nil, value: dimUnfocused)
         #endif
-    }
-
-    /// The year right under the title, one line or two: both share a block that
-    /// keeps the height of the longest, so the cards of a row stay level.
-    /// `titleRows` leaves an empty line between a short title and its year.
-    private var tightTitleRows: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("M\nM").font(CinemaFont.label(.large))
-            Text("M").font(CinemaFont.label(.medium))
-        }
-        .hidden()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .topLeading) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.name ?? "")
-                    .font(CinemaFont.label(.large))
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
-                    .lineLimit(2)
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(CinemaFont.label(.medium))
-                        .foregroundStyle(CinemaColor.onSurfaceMuted)
-                        .lineLimit(1)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var titleRows: some View {
-        VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
-            Text("M\nM")
-                .font(CinemaFont.label(.large))
-                .lineLimit(2)
-                .hidden()
-                .accessibilityHidden(true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .topLeading) {
-                    Text(item.name ?? "")
-                        .font(CinemaFont.label(.large))
-                        .foregroundStyle(CinemaColor.onSurfaceVariant)
-                        .lineLimit(2)
-                }
-
-            if !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(CinemaFont.label(.medium))
-                    .foregroundStyle(CinemaColor.onSurfaceMuted)
-                    .lineLimit(1)
-            }
-        }
     }
 }

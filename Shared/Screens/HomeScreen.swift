@@ -555,18 +555,33 @@ struct HomeScreen: View {
     /// hero + continue-watching + poster rows the real content will occupy.
     private var loadingSkeleton: some View {
         MediaPageSkeleton(
-            heroHeight: heroHeight,
-            rows: [.wide, .poster],
+            rows: skeletonRows,
             posterCardWidth: posterCardWidth,
             wideCardWidth: wideCardWidth,
-            horizontalPadding: skeletonPadding,
-            fullScreenHero: fillsScreenWithHero,
-            underBars: heroUnderBars
-        )
+            heroGap: heroGap
+        ) {
+            #if os(tvOS)
+            TVHeroPlaceholder(height: heroHeight)
+            #else
+            TouchHeroPlaceholder(
+                tablet: tablet, topInset: topInset, tabletHeight: heroHeight,
+                metaFontSize: metadataFontSize, buttonFontSize: heroButtonFontSize, playWidth: playButtonWidth
+            )
+            #endif
+        }
+        #if os(tvOS)
+        .heroPlaceholderStage(heroHeight: heroHeight)
+        #endif
+        .asPlaceholder()
         #if os(iOS)
         // As over the hero to come: the title does not flash before it.
         .modifier(HeroBarTitle(title: loc.localized("tab.home"), heroHeight: tablet == nil ? 0 : nil))
         #endif
+    }
+
+    /// The rows the settings will most likely draw first.
+    private var skeletonRows: [MediaPageSkeletonRow] {
+        HomeSkeletonRows.rows(showsResume: showContinueWatching, hasSeasonRow: seasonRow != nil, showsNextUp: showNextUp)
     }
 
     private var seasonalRowTitleSize: CGFloat {
@@ -672,7 +687,7 @@ struct HomeScreen: View {
                     if let hero = viewModel.heroItem {
                         heroSection(hero)
                             .id(scrollTopID)
-                            .padding(.bottom, CinemaSpacing.spacing6)
+                            .padding(.bottom, heroGap)
                             .contentReveal(step: 0)
                     } else {
                         // Keep a sentinel when there is no hero so the
@@ -2119,42 +2134,27 @@ struct HomeScreen: View {
         #endif
     }
 
-    /// How much of the hero stands behind the status bar and the tab bar.
-    private var heroUnderBars: CGFloat {
-        #if os(tvOS)
-        0
-        #else
-        topInset
-        #endif
-    }
-
-    private var fillsScreenWithHero: Bool {
-        #if os(tvOS)
-        true
-        #else
-        false
-        #endif
-    }
-
     #if os(tvOS)
-    /// The row under the hero, in the order `content` draws them; wide cards
-    /// while nothing is known yet, like the skeleton.
+    /// The row under the hero, in the order `content` draws them; the
+    /// skeleton's own while nothing is known yet.
     private var firstRow: HomeFirstRow {
         if showWatchingNow, !viewModel.liveEntries.isEmpty { return .live }
-        if isHomeEmpty || (showContinueWatching && !viewModel.resumeItems.isEmpty) { return .wide }
+        if isHomeEmpty { return skeletonRows.first == .wide ? .wide : .poster }
+        if showContinueWatching, !viewModel.resumeItems.isEmpty { return .wide }
         if seasonRow != nil, !viewModel.seasonRowItems.isEmpty { return .poster }
         if seasonRequestRow != nil, !seasonRequests.titles(for: seerr?.snapshot()).isEmpty { return .poster }
         return showNextUp && !viewModel.nextUpItems.isEmpty ? .wide : .poster
     }
     #endif
 
-    #if os(iOS)
     /// Between the hero and the first row.
     private var heroGap: CGFloat {
+        #if os(tvOS)
+        CinemaSpacing.spacing6
+        #else
         tablet == nil ? CinemaSpacing.spacing6 : TabletLayout.heroGap(isLight: colorScheme == .light)
+        #endif
     }
-
-    #endif
 
     private var heroPadding: CGFloat {
         #if os(tvOS)

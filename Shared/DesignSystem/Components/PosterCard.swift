@@ -14,6 +14,8 @@ struct PosterCard: View {
     /// Origin of the iOS zoom into the fiche this card pushes — see
     /// `CardZoom`. `nil` keeps the default push.
     var zoomSource: CardZoom? = nil
+    /// See `PosterCaption`.
+    var tightCaption = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
@@ -46,25 +48,68 @@ struct PosterCard: View {
                 .cardZoomSource(zoomSource)
                 .cinemaFocus()
 
-            Text("M\nM")
-                .font(CinemaFont.label(.large))
-                .lineLimit(2)
-                .hidden()
-                .accessibilityHidden(true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .topLeading) {
-                    Text(title)
-                        .font(CinemaFont.label(.large))
-                        .foregroundStyle(CinemaColor.onSurfaceVariant)
-                        .lineLimit(2)
-                }
+            PosterCaption(title: title, subtitle: subtitle, isTight: tightCaption)
+        }
+    }
+}
 
-            if let subtitle {
-                Text(subtitle)
-                    .font(CinemaFont.label(.medium))
-                    .foregroundStyle(CinemaColor.onSurfaceMuted)
-                    .lineLimit(1)
+/// The title and the line under a poster, shared by `PosterCard` and the
+/// library's own card. The title always takes two lines, so the cards of a row
+/// stay level.
+struct PosterCaption: View {
+    let title: String
+    let subtitle: String?
+    /// The iPad's library pages: the year right under the title, one line or
+    /// two. The block keeps the height of the longest caption; otherwise an
+    /// empty line stands between a short title and its year.
+    var isTight = false
+
+    var body: some View {
+        if isTight {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("M\nM").font(CinemaFont.label(.large))
+                Text("M").font(CinemaFont.label(.medium))
             }
+            // In a page's placeholder too: a redacted text loses its second line.
+            .unredacted()
+            .hidden()
+            .accessibilityHidden(true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 2) {
+                    titleText
+                    subtitleText
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
+                Text("M\nM")
+                    .font(CinemaFont.label(.large))
+                    .lineLimit(2)
+                    .unredacted()
+                    .hidden()
+                    .accessibilityHidden(true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .topLeading) { titleText }
+                subtitleText
+            }
+        }
+    }
+
+    private var titleText: some View {
+        Text(title)
+            .font(CinemaFont.label(.large))
+            .foregroundStyle(CinemaColor.onSurfaceVariant)
+            .lineLimit(2)
+    }
+
+    @ViewBuilder
+    private var subtitleText: some View {
+        if let subtitle {
+            Text(subtitle)
+                .font(CinemaFont.label(.medium))
+                .foregroundStyle(CinemaColor.onSurfaceMuted)
+                .lineLimit(1)
         }
     }
 }

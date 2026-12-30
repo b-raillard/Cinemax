@@ -494,7 +494,7 @@ struct MediaLibraryScreen: View {
                 }
             }
             .focused($heroHasFocus)
-            .padding(.bottom, CinemaSpacing.spacing6)
+            .padding(.bottom, heroGap)
             .contentReveal(step: 0)
         }
         #else
@@ -617,24 +617,29 @@ struct MediaLibraryScreen: View {
     /// The grid; on iPad, beside its genre column where the page is wide enough.
     /// The column comes and goes AROUND the grid, which keeps its identity, so
     /// its place, when a rotation or the sidebar takes the column away.
-    @ViewBuilder
     private var filteredView: some View {
+        besideGenreColumn { filteredScroll }
+    }
+
+    /// `sampleGenres`: the placeholder's, whose genres are not known yet.
+    @ViewBuilder
+    private func besideGenreColumn(sampleGenres: [String]? = nil, @ViewBuilder _ grid: () -> some View) -> some View {
         #if os(iOS)
         if sizeClass == .regular {
             HStack(spacing: 0) {
                 if hasSideColumn {
-                    LibraryGenreColumn(viewModel: viewModel, title: gridTitle, kindSwitch: kindSwitch)
+                    LibraryGenreColumn(viewModel: viewModel, title: gridTitle, kindSwitch: kindSwitch, sampleGenres: sampleGenres)
                         .frame(width: TabletLayout.sideColumnWidth)
                         .padding(.leading, gridPadding - 14)
                         .padding(.trailing, 10)
                 }
-                filteredScroll
+                grid()
             }
         } else {
-            filteredScroll
+            grid()
         }
         #else
-        filteredScroll
+        grid()
         #endif
     }
 
@@ -644,7 +649,7 @@ struct MediaLibraryScreen: View {
     private var gridTitle: String? { inHub ? nil : screenTitle }
 
     @ViewBuilder
-    private var filteredHeader: some View {
+    private func filteredHeader(sampleGenres: [String]?) -> some View {
         if tablet == nil {
             Text(filteredCountLabel)
                 .font(CinemaFont.label(.large))
@@ -658,8 +663,8 @@ struct MediaLibraryScreen: View {
             )
             .padding(.leading, gridLeadingPadding)
             .padding(.trailing, gridPadding)
-            if !hasSideColumn, !viewModel.genres.isEmpty {
-                LibraryGenreChips(viewModel: viewModel, horizontalPadding: gridPadding)
+            if !hasSideColumn, sampleGenres != nil || !viewModel.genres.isEmpty {
+                LibraryGenreChips(viewModel: viewModel, horizontalPadding: gridPadding, sampleGenres: sampleGenres)
             }
         }
     }
@@ -696,23 +701,10 @@ struct MediaLibraryScreen: View {
                 // the threshold, never at 0 or 5 flicks. Nesting two lazy
                 // containers with hundreds of children is what the tab switch's
                 // `UIHostingController` re-hosting cannot survive.
-                VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
-                    #if os(tvOS)
-                    Color.clear.frame(height: 0).id("library.top")
-                    // In the hub, the pinned pill row stands in for it; the
-                    // letter strip stays with the grid it jumps through.
-                    if !inHub {
-                        tvTopBar
-                    }
-                    if shouldShowJumpBar {
-                        tvLetterStrip(proxy: proxy)
-                    }
-                    #else
-                    filteredHeader
-                    #endif
-
-                    if viewModel.filteredLoader.items.isEmpty && viewModel.filteredLoader.isLoadingMore {
-                        filteredLoadingState
+                gridColumn(proxy: proxy) {
+                    if awaitsFirstPage {
+                        gridCellsSkeleton
+                            .asPlaceholder(label: loc.localized(itemType == .series ? "library.loading.series" : "library.loading.movies"))
                     } else if viewModel.filteredLoader.items.isEmpty, let failure = viewModel.filteredFailure {
                         serverError(failure)
                             .frame(maxWidth: .infinity)
@@ -764,10 +756,7 @@ struct MediaLibraryScreen: View {
                             filteredPaginationFooter
                         }
                     }
-
-                    Spacer(minLength: 80)
                 }
-                .padding(.top, CinemaSpacing.spacing3)
             }
             #if os(tvOS)
             // Clipped in the hub, as `browseView` (sweep D1).
@@ -796,6 +785,43 @@ struct MediaLibraryScreen: View {
             }
             #endif
         }
+    }
+
+    /// What stands over the grid, then the grid — the placeholder's too, so
+    /// that a poster lands where its block stood.
+    private func gridColumn(
+        proxy: ScrollViewProxy? = nil, sampleGenres: [String]? = nil, @ViewBuilder _ grid: () -> some View
+    ) -> some View {
+        VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
+            #if os(tvOS)
+            Color.clear.frame(height: 0)
+            // In the hub, the pinned pill row stands in for it; the
+            // letter strip stays with the grid it jumps through.
+            if !inHub {
+                tvTopBar
+            }
+            if let proxy, shouldShowJumpBar {
+                tvLetterStrip(proxy: proxy)
+            }
+            #else
+            filteredHeader(sampleGenres: sampleGenres)
+            #endif
+
+            grid()
+
+            Spacer(minLength: 80)
+        }
+        .padding(.top, CinemaSpacing.spacing3)
+        // Its margin included: scrolled to, the page stands as on opening.
+        .id("library.top")
+    }
+
+    /// Nothing listed yet, and nothing said either. Not only while a page is on
+    /// its way: the grid draws once before it asks for its first one, and
+    /// « Aucun résultat » flashed.
+    private var awaitsFirstPage: Bool {
+        let loader = viewModel.filteredLoader
+        return loader.items.isEmpty && (loader.isLoadingMore || (!loader.hasLoadedAll && viewModel.filteredFailure == nil))
     }
 
     // MARK: - tvOS Compact Top Bar
@@ -1001,34 +1027,57 @@ struct MediaLibraryScreen: View {
     @ViewBuilder
     private var loadingView: some View {
         if shouldShowFilteredView {
-            MediaGridSkeleton(
-                columns: filteredColumns,
-                spacing: gridSpacing,
-                horizontalPadding: gridPadding,
-                cellCount: skeletonGridCellCount,
-                showsTitle: skeletonGridShowsTitle
-            )
-            #if os(iOS)
-            // Where the genre column will stand.
-            .padding(.leading, hasSideColumn ? TabletLayout.sideColumnWidth : 0)
-            #endif
+            gridSkeleton
         } else {
             MediaPageSkeleton(
-                heroHeight: skeletonHeroHeight,
                 rows: [.poster, .poster],
                 posterCardWidth: skeletonPosterWidth,
                 wideCardWidth: skeletonPosterWidth * 2,
-                horizontalPadding: browseGenresPadding,
-                fullScreenHero: skeletonFillsScreen,
-                underBars: heroUnderBars
-            )
+                heroGap: heroGap,
+                clips: inHub
+            ) {
+                #if os(tvOS)
+                TVHeroPlaceholder(height: heroHeight)
+                #else
+                LibraryHeroPlaceholder(tablet: tablet, topInset: phoneTopInset)
+                #endif
+            }
+            #if os(tvOS)
+            .heroPlaceholderStage(heroHeight: heroHeight)
+            #else
+            .environment(\.tightPosterCaption, tablet != nil)
+            #endif
+            .asPlaceholder()
             #if os(iOS)
             .modifier(HeroBarTitle(title: screenTitle, heroHeight: hidesBarTitle ? 0 : nil))
             #endif
         }
     }
 
-    /// Enough rows to fill the window; the skeleton clips the rest.
+    /// The page of the grid, on sample genres and cells.
+    private var gridSkeleton: some View {
+        besideGenreColumn(sampleGenres: PlaceholderSample.genres) {
+            ScrollView {
+                gridColumn(sampleGenres: PlaceholderSample.genres) { gridCellsSkeleton }
+            }
+            .scrollDisabled(true)
+            #if os(tvOS)
+            .scrollClipDisabled(!inHub)
+            #endif
+        }
+        #if os(iOS)
+        .environment(\.tightPosterCaption, tablet != nil)
+        #endif
+        .asPlaceholder()
+    }
+
+    private var gridCellsSkeleton: some View {
+        PosterGridSkeleton(columns: filteredColumns, spacing: gridSpacing, cellCount: skeletonGridCellCount)
+            .padding(.leading, gridLeadingPadding)
+            .padding(.trailing, gridPadding)
+    }
+
+    /// Enough rows to fill the window.
     private var skeletonGridCellCount: Int {
         #if os(tvOS)
         CinemaTVLayout.gridColumnCount * 3
@@ -1037,44 +1086,12 @@ struct MediaLibraryScreen: View {
         #endif
     }
 
-    private var skeletonGridShowsTitle: Bool {
-        #if os(tvOS)
-        // In the hub the pinned pill row takes the title's place.
-        !inHub
-        #else
-        tablet != nil && !hasSideColumn && !inHub
-        #endif
-    }
-
-    private var skeletonHeroHeight: CGFloat {
-        #if os(tvOS)
-        heroHeight
-        #else
-        tablet?.libraryHeroHeight(textScale: themeManager.uiScale) ?? AdaptiveLayout.heroHeight(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
-        #endif
-    }
-
-    /// How much of the hero stands behind the bars.
-    private var heroUnderBars: CGFloat {
-        #if os(tvOS)
-        0
-        #else
-        tablet?.topInset ?? phoneTopInset
-        #endif
-    }
-
-    #if os(iOS)
     /// Between the hero and the first genre.
     private var heroGap: CGFloat {
-        tablet == nil ? CinemaSpacing.spacing6 : TabletLayout.heroGap(isLight: colorScheme == .light)
-    }
-    #endif
-
-    private var skeletonFillsScreen: Bool {
         #if os(tvOS)
-        true
+        CinemaSpacing.spacing6
         #else
-        false
+        tablet == nil ? CinemaSpacing.spacing6 : TabletLayout.heroGap(isLight: colorScheme == .light)
         #endif
     }
 
@@ -1190,22 +1207,6 @@ struct MediaLibraryScreen: View {
         ) {
             viewModel.sortFilter = LibrarySortFilterState()
         }
-    }
-
-    /// Shown in place of the filtered grid on the *initial* load (items still empty,
-    /// `isLoadingMore` is true). Pairs the spinner with an explanatory label so the
-    /// UI doesn't look like a hung fetch.
-    private var filteredLoadingState: some View {
-        VStack(spacing: CinemaSpacing.spacing4) {
-            ProgressView()
-                .tint(CinemaColor.onSurfaceVariant)
-                .scaleEffect(1.3)
-            Text(loc.localized(itemType == .series ? "library.loading.series" : "library.loading.movies"))
-                .font(CinemaFont.label(.large))
-                .foregroundStyle(CinemaColor.onSurfaceVariant)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, CinemaSpacing.spacing10)
     }
 
     /// Footer row under the filtered grid when paginating additional pages. Keeps the

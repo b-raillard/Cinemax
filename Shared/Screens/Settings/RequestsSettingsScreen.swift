@@ -832,17 +832,15 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
 
     @ViewBuilder
     private func requestRowContent(_ row: SeerrRequestRow, action: RequestRowAction) -> some View {
-        let text = HStack(spacing: CinemaSpacing.spacing3) {
+        requestRowLayout {
             requestPoster(row)
-            VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
-                requestTitleText(row)
-                Text(loc.localized(SeerrMyRequestsModel.statusKey(row.request)))
-                    .font(rowDetailFont)
-                    .foregroundStyle(statusTint(row.request))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        let watch = Group {
+        } text: {
+            requestTitleText(row)
+            Text(loc.localized(SeerrMyRequestsModel.statusKey(row.request)))
+                .font(rowDetailFont)
+                .foregroundStyle(statusTint(row.request))
+                .fixedSize(horizontal: false, vertical: true)
+        } control: {
             switch action {
             case .watch:
                 Label(loc.localized("seerr.myRequests.watch"), systemImage: "play.fill")
@@ -861,17 +859,29 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
                 EmptyView()
             }
         }
+    }
+
+    /// Poster, title and status, then what pressing the row does. The
+    /// placeholder's too (`skeletonPanel`).
+    @ViewBuilder
+    private func requestRowLayout(
+        @ViewBuilder poster: () -> some View, @ViewBuilder text: () -> some View, @ViewBuilder control: () -> some View
+    ) -> some View {
+        let row = HStack(spacing: CinemaSpacing.spacing3) {
+            poster()
+            VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) { text() }
+        }
         #if os(tvOS)
         HStack(spacing: CinemaSpacing.spacing3) {
-            text.padding(.vertical, CinemaSpacing.spacing2)
+            row.padding(.vertical, CinemaSpacing.spacing2)
             Spacer(minLength: CinemaSpacing.spacing3)
-            watch
+            control()
         }
         #else
         SettingsRowAdaptiveLayout {
-            text
+            row
         } control: {
-            watch
+            control()
         }
         #endif
     }
@@ -1328,47 +1338,24 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
 
     // MARK: - Shared states
 
-    /// A list on its way: rows sketched as they will come (poster, title,
-    /// status), the shimmer Home's skeleton uses. Never focusable on tvOS —
-    /// the focus stays where it is (the « Actualiser » row, typically).
+    /// A list on its way: request rows on sample texts. Never focusable on
+    /// tvOS — the focus stays where it is (the « Actualiser » row, typically).
     private func skeletonPanel(rows: Int) -> some View {
         panel {
             ForEach(0..<rows, id: \.self) { index in
-                skeletonRow(index)
+                rowChrome(id: "seerr.skeleton") {
+                    requestRowLayout {
+                        poster(path: nil, kind: .movie)
+                    } text: {
+                        Text(PlaceholderSample.meta).font(rowLabelFont)
+                        Text(PlaceholderSample.title).font(rowDetailFont)
+                    } control: {
+                    }
+                }
                 if index < rows - 1 { divider }
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(loc.localized("seerr.settings.loading"))
-    }
-
-    @ViewBuilder
-    private func skeletonRow(_ index: Int) -> some View {
-        let widths: [CGFloat] = [0.7, 0.5, 0.62]
-        let line = widths[index % widths.count]
-        #if os(tvOS)
-        let base = CinemaScale.pt(520), lineHeight = CinemaScale.pt(20)
-        #else
-        let base = CinemaScale.pt(220), lineHeight = CinemaScale.pt(14)
-        #endif
-        let content = HStack(spacing: CinemaSpacing.spacing3) {
-            SkeletonBlock(cornerRadius: CinemaRadius.small)
-                .frame(width: requestPosterWidth, height: requestPosterWidth * 1.5)
-            VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
-                SkeletonBlock(cornerRadius: lineHeight / 2)
-                    .frame(width: base * line, height: lineHeight)
-                SkeletonBlock(cornerRadius: lineHeight / 2)
-                    .frame(width: base * 0.45, height: lineHeight * 0.8)
-            }
-            Spacer(minLength: 0)
-        }
-        #if os(tvOS)
-        content
-            .padding(.horizontal, CinemaSpacing.spacing4)
-            .padding(.vertical, CinemaSpacing.spacing2)
-        #else
-        iOSSettingsRow { content }
-        #endif
+        .asPlaceholder(label: loc.localized("seerr.settings.loading"))
     }
 
     /// A list Seerr did not serve: say so, and offer « Réessayer » (R30).

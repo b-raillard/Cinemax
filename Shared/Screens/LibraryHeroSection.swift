@@ -30,6 +30,12 @@ struct LibraryHeroSection: View {
     var topInset: CGFloat = 0
     var onShowAll: () -> Void = {}
 
+    // The placeholder (`LibraryHeroPlaceholder`) stands on the same figures.
+    fileprivate static let tabletBottomPadding: CGFloat = 26
+    fileprivate static let playWidth: CGFloat = 160
+    fileprivate static var metaFontSize: CGFloat { CinemaScale.pt(13) }
+    fileprivate static var buttonFontSize: CGFloat { CinemaScale.pt(16) }
+
     var body: some View {
         // Layout-bound — see `CinemaDynamicType`.
         Group {
@@ -52,7 +58,7 @@ struct LibraryHeroSection: View {
         TabletHero(
             title: item.name ?? "", logoURL: item.titleLogo?.url(appState.imageBuilder), backdropURL: backdropURL,
             overview: item.overview, height: layout.libraryHeroHeight(textScale: themeManager.uiScale), layout: layout,
-            logoHeight: 82, bottomPadding: 26
+            logoHeight: 82, bottomPadding: Self.tabletBottomPadding
         ) {
         } meta: {
             heroMeta
@@ -64,7 +70,7 @@ struct LibraryHeroSection: View {
             LibraryShowAllButton(showsLabel: layout.labelsShowAll, action: onShowAll)
                 .environment(\.colorScheme, .dark)
                 .padding(.trailing, heroPadding)
-                .padding(.bottom, 26)
+                .padding(.bottom, Self.tabletBottomPadding)
         }
     }
 
@@ -74,7 +80,7 @@ struct LibraryHeroSection: View {
                 RatingBadge(rating: rating)
             }
             Text(item.libraryHeroMetadata(itemType, loc))
-                .font(.system(size: CinemaScale.pt(13), weight: .medium))
+                .font(.system(size: Self.metaFontSize, weight: .medium))
         }
     }
 
@@ -99,10 +105,10 @@ struct LibraryHeroSection: View {
                     nextEpisode: heroPlay?.next,
                     episodeNavigator: heroPlay?.navigator
                 ) {
-                    HeroPlayLabel(title: loc.localized("action.play"), fontSize: CinemaScale.pt(16))
+                    HeroPlayLabel(title: loc.localized("action.play"), fontSize: Self.buttonFontSize)
                 }
                 .buttonStyle(.plain)
-                .frame(width: 160)
+                .frame(width: Self.playWidth)
                 .accessibilityLabel(String(format: loc.localized("accessibility.playItem"), item.name ?? ""))
 
                 NavigationLink {
@@ -110,7 +116,7 @@ struct LibraryHeroSection: View {
                         MediaDetailScreen(itemId: id, itemType: itemType)
                     }
                 } label: {
-                    HeroInfoLabel(fontSize: CinemaScale.pt(16))
+                    HeroInfoLabel(fontSize: Self.buttonFontSize)
                 }
                 .buttonStyle(.plain)
                 // Intrinsic width, like Home's hero.
@@ -123,6 +129,34 @@ struct LibraryHeroSection: View {
     private var heroPadding: CGFloat {
         // The page column of the rails and grid below (`ContentRow`).
         AdaptiveLayout.horizontalPadding(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
+    }
+}
+
+/// `LibraryHeroSection` before its title is known (`MediaPageSkeleton`).
+struct LibraryHeroPlaceholder: View {
+    let tablet: TabletLayout?
+    let topInset: CGFloat
+
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        TouchHeroPlaceholder(
+            tablet: tablet, topInset: topInset,
+            tabletHeight: tablet?.libraryHeroHeight(textScale: themeManager.uiScale) ?? 0,
+            tabletBottomPadding: LibraryHeroSection.tabletBottomPadding,
+            metaFontSize: LibraryHeroSection.metaFontSize, buttonFontSize: LibraryHeroSection.buttonFontSize,
+            playWidth: LibraryHeroSection.playWidth
+        )
+        .overlay(alignment: .bottomTrailing) {
+            if let tablet {
+                LibraryShowAllButton(showsLabel: tablet.labelsShowAll) {}
+                    .placeholderShape()
+                    .environment(\.colorScheme, .dark)
+                    .padding(.trailing, AdaptiveLayout.horizontalPadding(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass)))
+                    .padding(.bottom, LibraryHeroSection.tabletBottomPadding)
+            }
+        }
     }
 }
 #endif

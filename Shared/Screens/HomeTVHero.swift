@@ -156,7 +156,7 @@ enum HomeHeroGeometry {
     }
 }
 
-/// The full-screen box of the backdrop (or of its skeleton): laid out on the
+/// The full-screen box of the backdrop (or of its placeholder): laid out on the
 /// whole screen whatever it hangs from, shaded with two plain gradients — no
 /// blur, no mask, nothing that depends on the scroll position.
 struct HomeHeroBackdropFrame<Image: View>: View {
@@ -209,18 +209,6 @@ struct HomeHeroBackdropFrame<Image: View>: View {
             stops: stops.map { .init(color: color.opacity($0.opacity), location: $0.location) },
             startPoint: start, endPoint: end
         )
-    }
-}
-
-/// The hero's place in the page's skeleton, the shape of the backdrop to come.
-struct HomeHeroSkeletonBackdrop: View {
-    let heroHeight: CGFloat
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        HomeHeroBackdropFrame(shade: .resolve(isLight: colorScheme == .light, tone: .standard), heroHeight: heroHeight) {
-            SkeletonBlock(cornerRadius: 0)
-        }
     }
 }
 

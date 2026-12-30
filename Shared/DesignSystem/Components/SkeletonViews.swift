@@ -4,10 +4,10 @@ import SwiftUI
 
 extension EnvironmentValues {
     /// Shimmer phase (-1...1) shared by all `SkeletonBlock`s on a page, driven
-    /// by one `TimelineView` hoisted to `MediaPageSkeleton` instead of each
+    /// by one `TimelineView` (`asPlaceholder`) instead of each
     /// block running its own 120 Hz timeline. `nil` (the default) means no
     /// shared clock is present — `SkeletonBlock` then falls back to its own
-    /// standalone `TimelineView` so it keeps working outside `MediaPageSkeleton`.
+    /// standalone `TimelineView` so it keeps working outside a page's placeholder.
     @Entry var skeletonPhase: Double? = nil
 }
 
@@ -27,7 +27,13 @@ struct SkeletonBlock: View {
     @Environment(\.skeletonPhase) private var sharedPhase
 
     /// Sweep period in seconds.
-    fileprivate static let period: Double = 1.4
+    private static let period: Double = 1.4
+
+    /// 0…1 over each period, remapped to -1…1 so the highlight travels from
+    /// fully off-screen left to fully off-screen right, then restarts.
+    fileprivate static func phase(at date: Date) -> Double {
+        date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period * 2 - 1
+    }
 
     var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius)
@@ -35,7 +41,7 @@ struct SkeletonBlock: View {
             .overlay {
                 if motionEffects {
                     if let sharedPhase {
-                        // A `MediaPageSkeleton` ancestor already drives one
+                        // The page's placeholder already drives one
                         // shared clock — reuse its phase instead of running
                         // another per-block `TimelineView` (up to 43 of them
                         // on Library otherwise, all reading the same wall
@@ -54,13 +60,8 @@ struct SkeletonBlock: View {
                         // freezes). Deriving the phase from the timeline date
                         // can't be dropped, and all blocks sweep in sync.
                         TimelineView(.animation) { context in
-                            let t = context.date.timeIntervalSinceReferenceDate
-                            // 0…1 over each period, remapped to -1…1 so the
-                            // highlight travels from fully off-screen left to
-                            // fully off-screen right, then restarts.
-                            let phase = (t.truncatingRemainder(dividingBy: Self.period)) / Self.period * 2 - 1
                             GeometryReader { geo in
-                                shimmer(phase: phase, in: geo)
+                                shimmer(phase: Self.phase(at: context.date), in: geo)
                             }
                         }
                     }
@@ -86,207 +87,153 @@ struct SkeletonBlock: View {
     }
 }
 
-// MARK: - Page skeleton (Home / Library browse)
+// MARK: - A page's placeholder
 
-/// Full-page placeholder mirroring the hero + content-rows layout shared by
-/// `HomeScreen` and `MediaLibraryScreen`'s browse view. Sizing is injected by
-/// the caller so the skeleton matches the screen's own adaptive metrics
-/// (tvOS vs iPhone vs iPad) without duplicating them here.
-struct MediaPageSkeleton: View {
-    enum RowKind {
-        /// 16:9 wide cards (continue watching).
-        case wide
-        /// 2:3 poster cards (recently added, genre rows).
-        case poster
-    }
-
-    let heroHeight: CGFloat
-    let rows: [RowKind]
-    let posterCardWidth: CGFloat
-    let wideCardWidth: CGFloat
-    let horizontalPadding: CGFloat
-    /// tvOS Home: the hero's block fills the screen like the backdrop it
-    /// stands for (`HomeHeroBackdropFrame`), over rows laid out like
-    /// `ContentRow`'s.
-    var fullScreenHero = false
-    /// The hero starts at the top edge of the screen: what stands behind the
-    /// bars.
-    var underBars: CGFloat = 0
-
+/// Turns a page drawn with sample data into its placeholder: the REAL
+/// components, whose texts SwiftUI draws as bars (`.redacted`) and whose
+/// pictures are shimmering blocks (`CinemaLazyImage`, `BackdropFallbackView`).
+/// Nothing is measured twice, so nothing moves when the content arrives.
+///
+/// Never interactive and never focusable, so no real button goes in it
+/// (`HeroButtonsPlaceholder`). VoiceOver skips it, or reads `label`.
+private struct PlaceholderModifier: ViewModifier {
+    let label: String?
     @Environment(\.motionEffectsEnabled) private var motionEffects
 
-    var body: some View {
-        // One shared clock for every `SkeletonBlock` on the page (up to 43 on
-        // Library) instead of each block running its own `TimelineView` —
-        // they all read the same wall clock, so a single phase computed here
-        // and broadcast via `.skeletonPhase` is pixel-identical to the old
-        // per-block version. Skipped entirely when Motion Effects is off so
-        // no clock ever ticks behind static blocks.
-        if motionEffects {
-            TimelineView(.animation) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
-                let phase = (t.truncatingRemainder(dividingBy: SkeletonBlock.period)) / SkeletonBlock.period * 2 - 1
+    func body(content: Content) -> some View {
+        Group {
+            if motionEffects {
+                // One shared clock for every `SkeletonBlock` of the page: they
+                // all read the same wall clock. Each tick changes that one
+                // environment value, so only the blocks are redrawn.
+                TimelineView(.animation) { context in
+                    content.environment(\.skeletonPhase, SkeletonBlock.phase(at: context.date))
+                }
+            } else {
                 content
-                    .environment(\.skeletonPhase, phase)
             }
-        } else {
-            content
         }
+        .redacted(reason: .placeholder)
+        .disabled(true)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label ?? "")
+        .accessibilityHidden(label == nil)
+    }
+}
+
+extension View {
+    /// See `PlaceholderModifier`.
+    func asPlaceholder(label: String? = nil) -> some View {
+        modifier(PlaceholderModifier(label: label))
     }
 
-    @ViewBuilder
-    private var content: some View {
-        VStack(alignment: .leading, spacing: CinemaSpacing.spacing6) {
-            if fullScreenHero {
-                Color.clear.frame(height: heroHeight)
-            } else {
-                SkeletonBlock(cornerRadius: 0)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: heroHeight)
-                    .padding(.top, -underBars)
-            }
-
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, kind in
-                rowSkeleton(kind)
-            }
-
-            Spacer(minLength: 0)
+    /// A control in a placeholder: the shape and the size of the real one, in
+    /// the tone SwiftUI gives a redacted text.
+    func placeholderShape(cornerRadius: CGFloat = CinemaRadius.large) -> some View {
+        // Measured whole: a redacted symbol is wider than itself.
+        unredacted().hidden().overlay {
+            RoundedRectangle(cornerRadius: cornerRadius).fill(CinemaColor.onSurface.opacity(0.14))
         }
-        // Static sketch — never scrollable, never interactive.
-        .allowsHitTesting(false)
-        // `minWidth: 0` on purpose: the rows are ten fixed cards, far wider
-        // than the screen, and a frame with only a maximum reports its
-        // CONTENT's width. The skeleton then widened the screen's root stack,
-        // which pushed everything pinned to that stack's corners (the season's
-        // boughs) off-screen — and they slid back in from the sides when the
-        // skeleton left (owner's recording, 2026-11-20).
-        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-        // Home on tvOS: the rows run to the screen's edges, like the real ones.
-        .clipShape(Rectangle().inset(by: fullScreenHero || underBars > 0 ? -max(CinemaSpacing.spacing20, underBars) : 0))
+    }
+}
+
+/// What a placeholder's texts are measured on; never read by anyone.
+enum PlaceholderSample {
+    static let title = "Lorem ipsum"
+    static let meta = "2026 · 1h 52m · Lorem"
+    static let year = "2026"
+    static let overview = String(repeating: "Lorem ipsum dolor sit amet ", count: 8)
+    static let genres = ["Lorem", "Consectetur", "Adipiscing", "Dolore", "Tempor", "Incididunt", "Labore", "Aliqua", "Veniam", "Nostrud"]
+}
+
+// MARK: - Page skeleton (Home / Library browse)
+
+enum MediaPageSkeletonRow: Equatable, Sendable {
+    /// 16:9 wide cards (continue watching, next up).
+    case wide
+    /// 2:3 poster cards (recently added, genre rows).
+    case poster
+}
+
+/// Home's rows before anything is known: those the settings turn on, in the
+/// page's order. What a server leaves empty cannot be foreseen.
+enum HomeSkeletonRows {
+    nonisolated static func rows(showsResume: Bool, hasSeasonRow: Bool, showsNextUp: Bool) -> [MediaPageSkeletonRow] {
+        var rows: [MediaPageSkeletonRow] = []
+        if showsResume { rows.append(.wide) }
+        if hasSeasonRow { rows.append(.poster) }
+        if showsNextUp { rows.append(.wide) }
+        rows.append(.poster)
+        return Array(rows.prefix(3))
+    }
+}
+
+/// The placeholder of a page made of a hero over rows of cards (Home, Films,
+/// Séries), drawn like the page itself: the same scroll view under the bars,
+/// the caller's hero, `ContentRow`s of `WideCard`s and `PosterCard`s.
+/// The caller ends it with `.asPlaceholder()` — on Apple TV after
+/// `homeHeroStage`, the backdrop being part of the sketch.
+struct MediaPageSkeleton<Hero: View>: View {
+    let rows: [MediaPageSkeletonRow]
+    let posterCardWidth: CGFloat
+    let wideCardWidth: CGFloat
+    /// Between the hero and the first row: the page's own.
+    var heroGap = CinemaSpacing.spacing6
+    /// Apple TV: the « Bibliothèque » hub's pages are cut under its pills.
+    var clips = false
+    @ViewBuilder let hero: Hero
+
+    @Environment(\.tightPosterCaption) private var tightCaption
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                hero.padding(.bottom, heroGap)
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, kind in
+                    row(kind).padding(.bottom, CinemaSpacing.spacing6)
+                }
+            }
+        }
+        .scrollDisabled(true)
         #if os(tvOS)
-        .background(alignment: .top) {
-            if fullScreenHero { HomeHeroSkeletonBackdrop(heroHeight: heroHeight) }
-        }
+        .scrollClipDisabled(!clips)
         #endif
     }
 
-    @ViewBuilder
-    private func rowSkeleton(_ kind: RowKind) -> some View {
-        VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
-            // Row title placeholder.
-            SkeletonBlock(cornerRadius: CinemaRadius.small)
-                .frame(width: 160, height: CinemaScale.pt(18))
-                // The height `ContentRow`'s title takes there, so that the
-                // cards land where their placeholders were.
-                .frame(height: fullScreenHero ? CinemaScale.pt(38) : nil)
-                .padding(.horizontal, horizontalPadding)
-
-            HStack(alignment: .top, spacing: CinemaSpacing.spacing3) {
-                switch kind {
-                case .wide:
-                    ForEach(0..<6, id: \.self) { _ in
-                        SkeletonBlock()
-                            .frame(width: wideCardWidth, height: wideCardWidth * 9 / 16)
-                    }
-                case .poster:
-                    ForEach(0..<10, id: \.self) { _ in
-                        VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
-                            SkeletonBlock()
-                                .frame(width: posterCardWidth, height: posterCardWidth * 3 / 2)
-                            SkeletonBlock(cornerRadius: CinemaRadius.small)
-                                .frame(width: posterCardWidth * 0.7, height: CinemaScale.pt(12))
-                        }
-                    }
-                }
+    private func row(_ kind: MediaPageSkeletonRow) -> some View {
+        ContentRow(title: PlaceholderSample.title, data: 0..<10, id: \.self) { _ in
+            switch kind {
+            case .wide:
+                WideCard(title: PlaceholderSample.title, imageURL: nil, subtitle: PlaceholderSample.year)
+                    .frame(width: wideCardWidth)
+            case .poster:
+                PosterCard(title: PlaceholderSample.title, imageURL: nil, subtitle: PlaceholderSample.year, tightCaption: tightCaption)
+                    .frame(width: posterCardWidth)
             }
-            .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, fullScreenHero ? CinemaSpacing.spacing2 : 0)
         }
     }
 }
 
 // MARK: - Grid skeleton (Library « Tout afficher »)
 
-/// Full-page placeholder mirroring `MediaLibraryScreen`'s flat grid: the count
-/// line (tvOS: the top bar's title + count) over a grid of posters. The
-/// library opens on it when the layout setting is « Tout afficher » — the
-/// hero skeleton announced a page that never came.
-struct MediaGridSkeleton: View {
-    /// The grid's own columns, so a block sits exactly where a poster lands.
+/// The posters of a grid while they load, on the grid's own columns.
+struct PosterGridSkeleton: View {
     let columns: [GridItem]
     let spacing: CGFloat
-    let horizontalPadding: CGFloat
-    /// Enough to fill the tallest window; the rest is clipped.
+    /// Enough to fill the tallest window.
     let cellCount: Int
-    /// tvOS draws the screen's title above the count.
-    var showsTitle = false
 
-    @Environment(\.motionEffectsEnabled) private var motionEffects
+    @Environment(\.tightPosterCaption) private var tightCaption
 
     var body: some View {
-        // One shared clock for every block — see `MediaPageSkeleton`.
-        if motionEffects {
-            TimelineView(.animation) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
-                let phase = (t.truncatingRemainder(dividingBy: SkeletonBlock.period)) / SkeletonBlock.period * 2 - 1
-                content
-                    .environment(\.skeletonPhase, phase)
+        LazyVGrid(columns: columns, spacing: spacing) {
+            ForEach(0..<cellCount, id: \.self) { _ in
+                PosterCard(title: PlaceholderSample.title, imageURL: nil, subtitle: PlaceholderSample.year, tightCaption: tightCaption)
             }
-        } else {
-            content
         }
     }
-
-    private var content: some View {
-        VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
-            VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
-                if showsTitle {
-                    SkeletonBlock(cornerRadius: CinemaRadius.small)
-                        .frame(width: 220, height: CinemaScale.pt(30))
-                }
-                SkeletonBlock(cornerRadius: CinemaRadius.small)
-                    .frame(width: 110, height: CinemaScale.pt(18))
-            }
-            .padding(.horizontal, horizontalPadding)
-
-            // A fixed handful of blocks, and nothing scrolls.
-            LazyVGrid(columns: columns, spacing: spacing) {
-                ForEach(0..<cellCount, id: \.self) { _ in
-                    VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
-                        SkeletonBlock()
-                            .aspectRatio(2 / 3, contentMode: .fit)
-                        // Title, then the year / rating line.
-                        SkeletonBlock(cornerRadius: CinemaRadius.small)
-                            .frame(height: CinemaScale.pt(14))
-                            .padding(.trailing, CinemaSpacing.spacing6)
-                        SkeletonBlock(cornerRadius: CinemaRadius.small)
-                            .frame(width: 44, height: CinemaScale.pt(12))
-                    }
-                }
-            }
-            .padding(.horizontal, horizontalPadding)
-
-            Spacer(minLength: 0)
-        }
-        .padding(.top, CinemaSpacing.spacing3)
-        .allowsHitTesting(false)
-        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-        .clipped()
-    }
 }
-
-#if DEBUG
-#Preview("MediaPageSkeleton") {
-    MediaPageSkeleton(
-        heroHeight: 360,
-        rows: [.wide, .poster],
-        posterCardWidth: 140,
-        wideCardWidth: 280,
-        horizontalPadding: CinemaSpacing.spacing3
-    )
-    .background(CinemaColor.surface)
-}
-#endif
 
 // MARK: - Content reveal after a skeleton
 
