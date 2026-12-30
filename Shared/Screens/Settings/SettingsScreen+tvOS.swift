@@ -50,6 +50,7 @@ extension SettingsScreen {
                             .tvBackAction { closeAboutPage() }
                     } else {
                         tvLandingPage
+                            .watchesServer()
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 720, maxHeight: .infinity, alignment: .top)
@@ -739,6 +740,7 @@ extension SettingsScreen {
         .padding(.horizontal, SettingsTVMetrics.rowPadding)
         .padding(.bottom, CinemaSpacing.spacing2)
         .accessibilityElement(children: .combine)
+        .watchesServer()
 
         tvActionRow(focus: .refreshConnection, icon: "arrow.clockwise", label: loc.localized("settings.refreshConnection"),
                     help: SettingsHelp.text("refreshConnection", loc)) {

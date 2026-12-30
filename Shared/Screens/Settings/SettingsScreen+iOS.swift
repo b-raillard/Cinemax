@@ -38,7 +38,7 @@ extension SettingsScreen {
                     case .account:
                         iOSAccountDetail
                     case .server:
-                        iOSServerDetail
+                        iOSServerDetail.watchesServer()
                     case .interface:
                         IOSInterfacePage { iOSInterfaceSubDetailView(for: $0) }
                     case .playback:

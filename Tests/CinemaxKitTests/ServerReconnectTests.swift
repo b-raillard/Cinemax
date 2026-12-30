@@ -396,6 +396,127 @@ struct ServerAbsenceTests {
         #expect(left.events.filter { $0 == "test" }.count == 3)
     }
 
+    // MARK: A page that shows the state
+
+    @Test("Réglages opens: a test at once, then one every 30 s; the server is there and nothing changes")
+    func watchedAndThere() async {
+        let bench = Bench(answers: [true], waits: 3)
+        bench.enter()
+        bench.absence.watch(bench.page)
+        #expect(await bench.ended())
+        #expect(bench.events == ["test", "test", "test", "test"])
+        #expect(bench.waited == Array(repeating: ServerAbsence.watchInterval, count: 3))
+        #expect(bench.absence.sign == nil)
+        #expect(bench.absence.returns == 0)
+    }
+
+    @Test("One failed test, then an answer: slow, not away")
+    func watchedAndSlow() async {
+        let bench = Bench(answers: [false, true], waits: 1)
+        bench.endlessWait = 1
+        bench.enter()
+        bench.absence.watch(bench.page)
+        #expect(await eventually { bench.waited.count == 1 })
+        await bench.absence.confirmation?.value
+        #expect(bench.events == ["test", "route", "test"])
+        #expect(!bench.absence.isAway)
+    }
+
+    @Test("Two failed tests: away. Its wait then does the asking, and the return is said once")
+    func watchedAndGone() async {
+        let bench = Bench(answers: [false, false, false, true], waits: 3)
+        bench.endlessWait = 1
+        bench.enter()
+        bench.absence.watch(bench.page)
+        #expect(await eventually { bench.absence.isBack })
+        #expect(bench.waited == [ServerAbsence.watchInterval, .seconds(3), .seconds(5)])
+        #expect(bench.events == ["test", "route", "test", "route", "test", "route", "test", "refresh"])
+    }
+
+    @Test("Away already: the page adds no test of its own")
+    func watchedWhileAway() async {
+        let bench = Bench(answers: [false], waits: 3)
+        bench.endlessWait = 1
+        bench.enter()
+        await bench.fail()
+        #expect(await eventually { bench.waited.count == 1 })
+        bench.absence.watch(bench.page)
+        #expect(await bench.ended())
+        // Its failed request, then the wait for the return: none at 30 s.
+        #expect(bench.events == ["route", "test"])
+    }
+
+    @Test("Two pages on screen, one wait; it stops with the last of them, and starts again with a test")
+    func oneWatchForTwoPages() async {
+        let bench = Bench(answers: [true], waits: 5)
+        bench.endlessWait = 1
+        let list = UUID()
+        bench.enter()
+        bench.absence.watch(list)
+        bench.absence.watch(bench.page)
+        #expect(await eventually { bench.waited.count == 1 })
+        bench.absence.unwatch(list)
+        #expect(bench.absence.watching != nil)
+        bench.absence.unwatch(bench.page)
+        #expect(bench.absence.watching == nil)
+        #expect(bench.events == ["test"])
+
+        bench.endlessWait = 2
+        bench.absence.watch(bench.page)
+        #expect(await eventually { bench.waited.count == 2 })
+        #expect(bench.events == ["test", "test"])
+    }
+
+    @Test("A page that leaves during its test: the answer says nothing")
+    func leavesDuringTheTest() async {
+        let bench = Bench(answers: [false])
+        bench.testLatch = TestLatch()
+        bench.enter()
+        bench.absence.watch(bench.page)
+        #expect(await eventually { bench.events == ["test"] })
+        let watching = bench.absence.watching
+        bench.absence.unwatch(bench.page)
+        bench.testLatch?.open()
+        await watching?.value
+        #expect(bench.absence.confirmation == nil)
+        #expect(!bench.absence.isAway)
+    }
+
+    @Test("Back in the foreground, or on another server: tested at once")
+    func watchedAgain() async {
+        let bench = Bench(answers: [true], waits: 9)
+        bench.endlessWait = 1
+        bench.enter()
+        bench.absence.watch(bench.page)
+        #expect(await eventually { bench.waited.count == 1 })
+        bench.enter(foreground: false)
+        #expect(bench.absence.watching == nil)
+        bench.endlessWait = 2
+        bench.enter()
+        #expect(await eventually { bench.waited.count == 2 })
+        bench.endlessWait = 3
+        bench.enter("B|u")
+        #expect(await eventually { bench.waited.count == 3 })
+        #expect(bench.events == ["test", "test", "test"])
+    }
+
+    @Test("Nothing over a player or a sign-in, nor without a network")
+    func watchesInSilence() async {
+        let player = Bench(answers: [false], waits: 3)
+        player.mayTest = false
+        player.enter()
+        player.absence.watch(player.page)
+        #expect(await player.ended())
+        #expect(player.events.isEmpty)
+
+        let offline = Bench(answers: [false], waits: 3)
+        offline.enter(reach: .offline)
+        offline.absence.watch(offline.page)
+        #expect(await offline.ended())
+        #expect(offline.events.isEmpty)
+        #expect(!offline.absence.isAway)
+    }
+
     // MARK: « Réessayer »
 
     @Test("On the sign, « Réessayer » tests the server and cuts the long wait: the first step again")

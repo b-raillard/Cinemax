@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// What Réglages says of the server in use. Read from what the app knows
-/// already, never asked for: this device's own network first, then the outage
-/// state (`ServerAbsence`).
+/// What Réglages says of the server in use: this device's own network first,
+/// then the outage state (`ServerAbsence`). A page that shows it carries
+/// `.watchesServer()`, or « En ligne » would stand until some request fails.
 enum ServerPresence: Equatable {
     case online, away, offline
 

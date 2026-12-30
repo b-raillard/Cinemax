@@ -29,6 +29,7 @@ extension SettingsScreen {
         }
         .settingsPageBackground()
         .reportsSettingsWidth()
+        .watchesServer()
         // Unseen, but it names the pushed page's back button.
         .navigationTitle(loc.localized("tab.settings"))
         .modifier(SettingsRootBar())

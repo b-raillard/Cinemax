@@ -128,7 +128,12 @@ final class ServerAbsence {
     /// The test of a press (`open`).
     @ObservationIgnored private(set) var press: Task<Bool, Never>?
     @ObservationIgnored private var backSign: Task<Void, Never>?
+    /// The pages on screen that say whether the server is there.
+    @ObservationIgnored private var watchers: Set<UUID> = []
+    @ObservationIgnored private(set) var watching: Task<Void, Never>?
 
+    /// Between two tests for a page that shows the state.
+    static let watchInterval: Duration = .seconds(30)
     /// How long a press may wait for the server's answer.
     static let pressPatience: Duration = .milliseconds(2500)
     private static let backDuration: Duration = .seconds(3)
@@ -175,6 +180,9 @@ final class ServerAbsence {
         loop?.cancel()
         loop = nil
         updateLoop()
+        watching?.cancel()
+        watching = nil
+        updateWatch()
     }
 
     /// Another server, another account, signed out: what was known says nothing
@@ -239,6 +247,45 @@ final class ServerAbsence {
         await chooseRoute()
         guard !Task.isCancelled else { return false }
         return await isServerReady()
+    }
+
+    // MARK: A page that shows the state
+
+    /// This page says whether the server is there: with nothing on it that
+    /// asks the server, only a test can prove it wrong.
+    func watch(_ page: UUID) {
+        watchers.insert(page)
+        updateWatch()
+    }
+
+    /// It left the screen.
+    func unwatch(_ page: UUID) {
+        watchers.remove(page)
+        updateWatch()
+    }
+
+    private func updateWatch() {
+        guard situation?.isInForeground == true, !watchers.isEmpty else {
+            watching?.cancel()
+            watching = nil
+            return
+        }
+        guard watching == nil else { return }
+        watching = Task { await keepWatching() }
+    }
+
+    /// Asks the address in use, at once then spaced out. A test that fails is
+    /// one witness, like any request that found nobody. While the server is
+    /// away, the wait for its return does the asking.
+    private func keepWatching() async {
+        while !Task.isCancelled {
+            if loop == nil, confirmation == nil, !isOffline, !isRetrying, mayTest() {
+                let isReady = await isServerReady()
+                guard !Task.isCancelled else { return }
+                if !isReady { requestFailed() }
+            }
+            do { try await sleep(Self.watchInterval) } catch { return }
+        }
     }
 
     // MARK: The wait
@@ -434,6 +481,22 @@ struct ServerAbsenceRunner: View {
                 guard let new, old != new else { return }
                 AccessibilityNotification.Announcement(loc.localized(new.titleKey)).post()
             }
+    }
+}
+
+extension View {
+    /// For a page that shows whether the server is there: tested now, then
+    /// every `ServerAbsence.watchInterval` while this page is on screen.
+    func watchesServer() -> some View { modifier(ServerWatch()) }
+}
+
+private struct ServerWatch: ViewModifier {
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { ServerAbsence.shared.watch(id) }
+            .onDisappear { ServerAbsence.shared.unwatch(id) }
     }
 }
 
