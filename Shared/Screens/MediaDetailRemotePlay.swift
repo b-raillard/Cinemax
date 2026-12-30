@@ -159,7 +159,7 @@ struct RemotePlaySheet: View {
     @ViewBuilder
     private var targetList: some View {
         if model.isLoading {
-            LoadingStateView()
+            LoadingStateView(isPage: false)
         } else if let error = model.errorMessage {
             ErrorStateView(message: error, retryTitle: loc.localized("action.retry")) {
                 Task { await reload() }

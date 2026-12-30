@@ -238,7 +238,7 @@ struct AddToPlaylistSheet: View {
         // list (counts, ticks), and swapping the rows for a spinner dropped
         // the tvOS focus off the row that had just been pressed.
         if model.isLoading && model.playlists.isEmpty {
-            LoadingStateView()
+            LoadingStateView(isPage: false)
         } else if let error = model.errorMessage {
             ErrorStateView(message: error, retryTitle: loc.localized("action.retry")) {
                 Task { await reload() }

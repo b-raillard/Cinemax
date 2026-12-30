@@ -200,11 +200,11 @@ These four cover every "not the happy path" surface. Use them — don't build ad
 - **File**: `Shared/DesignSystem/Components/LoadingStateView.swift`
 - **Signature**:
   ```swift
-  LoadingStateView(tint: Color = CinemaColor.onSurfaceVariant)
+  LoadingStateView(tint: Color = CinemaColor.onSurfaceVariant, isPage: Bool = true)
   ```
 - **Purpose**: Full-area spinner. Use while a screen is fetching its first payload.
-- **Anatomy**: centered `ProgressView` scaled `1.5×`.
-- **Notes**: pass `.white` (or `.onAccent`) when placed on a saturated / dark overlay.
+- **Anatomy**: centered `ProgressView` scaled `1.5×`; after 10 s, « Le serveur met du temps à répondre » under it (`SlowServerLine`).
+- **Notes**: pass `.white` (or `.onAccent`) when placed on a saturated / dark overlay; `isPage: false` for a spinner that is one piece among others.
 
 ### `EmptyStateView`
 

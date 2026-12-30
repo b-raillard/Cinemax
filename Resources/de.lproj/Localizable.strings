@@ -2305,3 +2305,6 @@
 "outage.back.detail" = "Die Seite wird aktualisiert";
 "outage.toast" = "Server nicht da, Wiedergabe derzeit nicht möglich";
 "outage.toast.offline" = "Keine Verbindung, Wiedergabe derzeit nicht möglich";
+
+/* A loading that lasts. */
+"server.slow" = "Der Server antwortet langsam";

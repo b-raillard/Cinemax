@@ -1,0 +1,75 @@
+import Foundation
+import Testing
+@testable import CinemaxKit
+@testable import Cinemax
+
+@MainActor
+@Suite("Serveur lent — quand le dire")
+struct SlowServerWaitTests {
+    /// A clock moved by hand; a wait ends at once unless it is cut.
+    @MainActor private final class Bench {
+        var now = ContinuousClock.now
+        var slept: [Duration] = []
+        /// How far each wait gets before the page leaves the screen; past them, to its end.
+        var cuts: [Duration] = []
+
+        lazy var wait = SlowServerWait(
+            now: { [self] in now },
+            sleep: { [self] duration in
+                slept.append(duration)
+                guard cuts.isEmpty else {
+                    now += cuts.removeFirst()
+                    throw CancellationError()
+                }
+                now += duration
+            }
+        )
+    }
+
+    @Test func saidAfterThePatience() async {
+        let bench = Bench()
+        #expect(!bench.wait.isLong)
+        await bench.wait.run()
+        #expect(bench.wait.isLong)
+        #expect(bench.slept == [SlowServerWait.patience])
+    }
+
+    @Test func aPageLeftAndSeenAgainGoesOnFromTheSameStart() async {
+        let bench = Bench()
+        bench.cuts = [.seconds(4)]
+        await bench.wait.run()
+        #expect(!bench.wait.isLong)
+        bench.now += .seconds(3)
+        await bench.wait.run()
+        #expect(bench.wait.isLong)
+        #expect(bench.slept == [.seconds(10), .seconds(3)])
+    }
+
+    @Test func seenAgainPastThePatienceSaysItAtOnce() async {
+        let bench = Bench()
+        bench.cuts = [.seconds(4)]
+        await bench.wait.run()
+        bench.now += .seconds(20)
+        await bench.wait.run()
+        #expect(bench.wait.isLong)
+        #expect(bench.slept.count == 1, "nothing left to wait for")
+    }
+
+    /// The page seen again: neither a second wait nor a second announcement.
+    @Test func saidOnce() async {
+        let bench = Bench()
+        await bench.wait.run()
+        await bench.wait.run()
+        #expect(bench.slept.count == 1)
+    }
+
+    /// Time away from the app is not the server's.
+    @Test func leavingTheAppCountsFromZero() async {
+        let bench = Bench()
+        await bench.wait.run()
+        bench.wait.startOver()
+        #expect(!bench.wait.isLong)
+        await bench.wait.run()
+        #expect(bench.slept == [.seconds(10), .seconds(10)])
+    }
+}

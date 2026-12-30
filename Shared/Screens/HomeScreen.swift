@@ -154,7 +154,7 @@ struct HomeScreen: View {
 
             // The season's frost, in FRONT of the hero (the backdrop's is off).
             SeasonalTopDecor().ignoresSafeArea()
-            Color.clear.allowsHitTesting(false).serverAbsenceSign(hasContent: !isHomeEmpty, overPicture: true)
+            Color.clear.allowsHitTesting(false).serverAbsenceSign(hasContent: !isHomeEmpty, overPicture: true, isWaiting: skeleton)
         }
         .animation(CinemaMotion.gated(CinemaMotion.skeletonFade, enabled: motionEffects), value: skeleton)
         #if os(iOS)

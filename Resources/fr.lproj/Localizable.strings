@@ -2307,3 +2307,6 @@
 "outage.back.detail" = "La page se met à jour";
 "outage.toast" = "Serveur absent, lecture impossible pour l'instant";
 "outage.toast.offline" = "Pas de connexion, lecture impossible pour l'instant";
+
+/* A loading that lasts. */
+"server.slow" = "Le serveur met du temps à répondre";

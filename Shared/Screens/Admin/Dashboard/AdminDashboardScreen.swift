@@ -42,7 +42,7 @@ struct AdminDashboardScreen: View {
     private var sessionsCard: some View {
         AdminSectionGroup(loc.localized("admin.dashboard.activeSessions")) {
             if viewModel.isLoading && viewModel.activeSessions.isEmpty {
-                LoadingStateView()
+                LoadingStateView(isPage: false)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, CinemaSpacing.spacing6)
             } else if viewModel.activeSessions.isEmpty {
@@ -107,7 +107,7 @@ struct AdminDashboardScreen: View {
     private var serverInfoCard: some View {
         AdminSectionGroup(loc.localized("admin.dashboard.serverInfo")) {
             if viewModel.isLoading && viewModel.systemInfo == nil {
-                LoadingStateView()
+                LoadingStateView(isPage: false)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, CinemaSpacing.spacing6)
             } else if let info = viewModel.systemInfo {

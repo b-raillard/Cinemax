@@ -82,7 +82,7 @@ struct WatchTogetherSheet: View {
                 sectionLabel(loc.localized("syncplay.existingGroups"))
 
                 if model.isLoading {
-                    LoadingStateView()
+                    LoadingStateView(isPage: false)
                 } else if let error = model.errorMessage {
                     ErrorStateView(message: error, retryTitle: loc.localized("action.retry")) {
                         Task { await model.load(api: appState.apiClient, loc: loc) }
@@ -159,7 +159,7 @@ struct WatchTogetherSheet: View {
     @ViewBuilder
     private var groupsSection: some View {
         if model.isLoading {
-            LoadingStateView()
+            LoadingStateView(isPage: false)
                 .frame(maxWidth: .infinity)
         } else if let error = model.errorMessage {
             ErrorStateView(message: error, retryTitle: loc.localized("action.retry")) {

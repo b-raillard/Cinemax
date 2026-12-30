@@ -300,20 +300,17 @@ struct LiveTvScreen: View {
             // The server said no and the user asked for the tab (spec § 9);
             // never on an unknown, which keeps the two states below.
             LiveTvAbsentState()
-        } else if channels.isEmpty {
-            if firstReadDone {
-                // `LiveTvStore` keeps no error of its own (a failed read keeps
-                // the last list), so there is nothing to map through
-                // `userFacingMessage`: the generic message, and a retry.
-                ErrorStateView(message: loc.localized("error.generic"),
-                               retryTitle: loc.localized("action.retry")) {
-                    Task { await reloadAll() }
-                }
-            } else {
-                LoadingStateView()
-            }
-        } else if !store.airingLoaded && !firstReadDone {
+        } else if !firstReadDone && (channels.isEmpty || !store.airingLoaded) {
+            // One branch for both reads: one loading (`SlowServerLine`).
             LoadingStateView()
+        } else if channels.isEmpty {
+            // `LiveTvStore` keeps no error of its own (a failed read keeps
+            // the last list), so there is nothing to map through
+            // `userFacingMessage`: the generic message, and a retry.
+            ErrorStateView(message: loc.localized("error.generic"),
+                           retryTitle: loc.localized("action.retry")) {
+                Task { await reloadAll() }
+            }
         } else {
             page(shownPage ?? LiveTvPage.build(channels: channels, airing: store.airing, now: now),
                  channels: channels)

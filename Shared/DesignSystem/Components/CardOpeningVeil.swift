@@ -61,7 +61,7 @@ private struct CardOpeningVeil: ViewModifier {
                     // Black and white in both themes: it covers a picture.
                     RoundedRectangle(cornerRadius: cornerRadius)
                         .fill(.black.opacity(0.55))
-                    LoadingStateView(tint: .white)
+                    LoadingStateView(tint: .white, isPage: false)
                 }
             }
             .allowsHitTesting(false)

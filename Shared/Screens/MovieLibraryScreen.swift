@@ -189,7 +189,8 @@ struct MediaLibraryScreen: View {
         }
         .animation(CinemaMotion.gated(CinemaMotion.skeletonFade, enabled: motionEnabled), value: skeleton)
         .serverAbsenceSign(
-            hasContent: showsContent, overPicture: !shouldShowFilteredView, below: heroControlsHeight)
+            hasContent: showsContent, overPicture: !shouldShowFilteredView, below: heroControlsHeight,
+            isWaiting: skeleton || (shouldShowFilteredView && viewModel.loadFailure == nil && awaitsFirstPage))
         #if os(iOS)
         // Lifted out of `AdminItemMenu` so SwiftUI honors it — the menu's
         // host (`LibraryPosterCard`) lives inside `LazyVGrid`/`LazyHStack`,

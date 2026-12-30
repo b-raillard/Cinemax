@@ -10,15 +10,18 @@ extension View {
     /// - `overPicture`: the page opens on a picture the sign can stand on.
     ///   Otherwise the content moves down for it.
     /// - `below`: Apple TV, what already stands at the picture's top right.
+    /// - `isWaiting`: `true` while the page draws its placeholder: once that has
+    ///   lasted, the slow server's line comes in the sign's place
+    ///   (`SlowServerLine`; a page with a spinner has it in `LoadingStateView`).
     /// - `onReturn`: for a page that does not listen to
     ///   `.cinemaxShouldRefreshCatalogue`; called once the server is back, or
     ///   when the page is next seen.
     func serverAbsenceSign(
-        hasContent: Bool = true, overPicture: Bool = false, below: CGFloat = 0,
+        hasContent: Bool = true, overPicture: Bool = false, below: CGFloat = 0, isWaiting: Bool = false,
         onReturn: (@MainActor () async -> Void)? = nil
     ) -> some View {
         modifier(ServerAbsenceSignModifier(
-            hasContent: hasContent, overPicture: overPicture, below: below, onReturn: onReturn))
+            hasContent: hasContent, overPicture: overPicture, below: below, isWaiting: isWaiting, onReturn: onReturn))
     }
 }
 
@@ -26,6 +29,7 @@ private struct ServerAbsenceSignModifier: ViewModifier {
     let hasContent: Bool
     let overPicture: Bool
     let below: CGFloat
+    let isWaiting: Bool
     let onReturn: (@MainActor () async -> Void)?
 
     @Environment(\.motionEffectsEnabled) private var motionEnabled
@@ -50,7 +54,21 @@ private struct ServerAbsenceSignModifier: ViewModifier {
             .safeAreaInset(edge: .top, spacing: 0) {
                 if !overPicture { band.frame(maxWidth: .infinity, alignment: Alignment(horizontal: side.horizontal, vertical: .center)) }
             }
-            .overlay(alignment: side) { if overPicture { band.padding(.top, below) } }
+            .overlay(alignment: side) {
+                if overPicture {
+                    Group {
+                        band
+                        slowLine
+                            #if os(tvOS)
+                            .padding(.trailing, CinemaTVLayout.pagePadding)
+                            #endif
+                    }
+                    .padding(.top, below)
+                }
+            }
+            // Over the empty cards of a grid: a band would move them, and the
+            // top belongs to its count and controls.
+            .overlay { if !overPicture { slowLine } }
             .onChange(of: sign, initial: true) { old, new in
                 guard shown != new else { return }
                 withAnimation(CinemaMotion.gated(CinemaMotion.signSlide, enabled: motionEnabled && old != new)) { shown = new }
@@ -89,6 +107,38 @@ private struct ServerAbsenceSignModifier: ViewModifier {
                 .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
+
+    @ViewBuilder private var slowLine: some View {
+        if isWaiting, shown == nil {
+            SlowServerLine()
+        }
+    }
+}
+
+/// The sign's glass, also the slow server's line's (`SlowServerLine`).
+struct SignGlass: ViewModifier {
+    let cornerRadius: CGFloat
+    #if os(iOS)
+    /// Dark: over the grey cards of a placeholder the glass alone is lost.
+    var standsOut = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var veil: Color {
+        // Light: the accent on the glass alone read 3:1 over a dark picture.
+        colorScheme == .light ? CinemaColor.surface.opacity(0.7) : CinemaColor.onSurface.opacity(standsOut ? 0.12 : 0)
+    }
+    #endif
+
+    func body(content: Content) -> some View {
+        content
+            #if os(tvOS)
+            // The glass alone is lost on a plain dark picture.
+            .background(CinemaColor.onSurface.opacity(0.12), in: RoundedRectangle(cornerRadius: cornerRadius))
+            #else
+            .background(veil, in: RoundedRectangle(cornerRadius: cornerRadius))
+            #endif
+            .glassPanel(cornerRadius: cornerRadius)
+    }
 }
 
 /// iPhone and iPad: a slim glass band under the top bar, with « Réessayer ».
@@ -107,7 +157,6 @@ struct ServerAbsenceSign: View {
     @Environment(\.tvTabID) private var tabID
     #else
     @Environment(ThemeManager.self) private var themeManager
-    @Environment(\.colorScheme) private var colorScheme
     #endif
 
     private var isBack: Bool { sign == .back }
@@ -123,14 +172,7 @@ struct ServerAbsenceSign: View {
 
     var body: some View {
         content
-            #if os(tvOS)
-            // The glass alone is lost on a plain dark picture.
-            .background(CinemaColor.onSurface.opacity(0.12), in: RoundedRectangle(cornerRadius: cornerRadius))
-            #else
-            // Light: the accent on the glass alone read 3:1 over a dark picture.
-            .background(CinemaColor.surface.opacity(colorScheme == .light ? 0.7 : 0), in: RoundedRectangle(cornerRadius: cornerRadius))
-            #endif
-            .glassPanel(cornerRadius: cornerRadius)
+            .modifier(SignGlass(cornerRadius: cornerRadius))
             .accessibilityElement(children: .contain)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
             #if os(iOS)
