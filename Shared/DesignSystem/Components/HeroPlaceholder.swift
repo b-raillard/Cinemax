@@ -16,7 +16,12 @@ struct HeroButtonsPlaceholder: View {
                 .frame(width: playWidth)
                 .placeholderShape()
             HeroInfoLabel(fontSize: fontSize)
+                #if os(tvOS)
                 .fixedSize()
+                #else
+                // Gives way to the ⓘ alone in a large text, as on Home.
+                .fixedSize(horizontal: false, vertical: true)
+                #endif
                 .placeholderShape()
         }
     }
