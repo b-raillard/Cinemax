@@ -1336,6 +1336,41 @@ struct HomeSnapshotTests {
         #expect(vm.loadFailure == nil)
     }
 
+    /// A child is handed the device while the server is away: what was read
+    /// without a cap must not stay, wherever it came from.
+    @Test("The age cap changes, then nobody answers: what another cap let through goes", arguments: [true, false])
+    func capChangeDuringAnOutage(fromDisk: Bool) async {
+        let store = makeStore()
+        store.save(HomeSnapshot(resumeItems: [makeSnapshotItem("adult")], nextUpItems: [makeSnapshotItem("adult-next")]),
+                   serverId: "srv", userId: "user1", maxContentAge: 0)
+        store.save(HomeSnapshot(resumeItems: [makeSnapshotItem("child")]),
+                   serverId: "srv", userId: "user1", maxContentAge: 10)
+        let api = MockAPIClient()
+        api.stubbedError = URLError(.cannotConnectToHost)
+        api.stubbedResumeItems = [makeSnapshotItem("adult")]
+        api.shouldThrow = fromDisk
+        api.seriesWithRecentEpisodesShouldThrow = fromDisk
+        let appState = makeAppState(api: api)
+        let defaults = UserDefaults.isolatedForTesting()
+        let vm = HomeViewModel(defaults: defaults, snapshotStore: store)
+        await vm.load(using: appState)
+        #expect(vm.resumeItems.map(\.id) == ["adult"])
+
+        api.shouldThrow = true
+        api.seriesWithRecentEpisodesShouldThrow = true
+        defaults.set(10, forKey: SettingsKey.privacyMaxContentAge)
+        await vm.reload(using: appState)
+        #expect(vm.resumeItems.map(\.id) == ["child"], "that cap's own last known Home")
+        #expect(vm.heroItem?.id == "child")
+        #expect(vm.nextUpItems.isEmpty)
+
+        // A cap that has none: the error page.
+        defaults.set(6, forKey: SettingsKey.privacyMaxContentAge)
+        await vm.reload(using: appState)
+        #expect(vm.isHomeEmpty)
+        #expect(vm.loadFailure != nil)
+    }
+
     @Test("Nobody there and no known Home: the error page")
     func outageWithoutSnapshot() async {
         let api = MockAPIClient()

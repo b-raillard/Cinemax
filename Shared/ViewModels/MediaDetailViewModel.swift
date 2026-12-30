@@ -599,9 +599,14 @@ final class MediaDetailViewModel {
             logger.error("MediaDetail load failed: \(error.localizedDescription, privacy: .public)")
             // The server left while the fiche was open: it stays as it was,
             // under the sign that says so (`ServerAbsence`).
+            // Not under another age cap: a title above it closes, and the rows
+            // of any other were read without it.
             if hasLoaded, ServerOutage(error) != nil {
-                isLoading = false
-                return
+                updateAgeRestriction()
+                if isAgeRestricted || loadedScope == ContentScope(appState, defaults: defaults) {
+                    isLoading = false
+                    return
+                }
             }
             errorMessage = loc.userFacingMessage(for: error)
             loadFailure = error
@@ -610,14 +615,7 @@ final class MediaDetailViewModel {
         guard loadGeneration == generation else { return }
         isFavorite = item?.userData?.isFavorite ?? false
         isPlayed = item?.userData?.isPlayed ?? false
-        // A channel carries no rating, so the classifier lets it through: under
-        // an active cap it is refused outright, as `getPlaybackInfo` refuses it
-        // — here, before an inbound « Lire sur… » fetches anything.
-        isAgeRestricted = !Self.passesAgeCap(item?.officialRating)
-            || PlaybackNegotiationPolicy.channelRefusedByAgeCap(
-                itemKind: item?.type,
-                hasAgeCap: UserDefaults.standard.integer(forKey: SettingsKey.privacyMaxContentAge) > 0
-            )
+        updateAgeRestriction()
         // « Titres similaires » is a side task too. It used to sit on the
         // critical path: `/Similar` is one of the costliest queries a Jellyfin
         // server answers, its row lives below the fold, and the fiche waited
@@ -664,7 +662,22 @@ final class MediaDetailViewModel {
         #endif
 
         hasLoaded = errorMessage == nil
+        loadedScope = hasLoaded ? ContentScope(appState, defaults: defaults) : nil
         isLoading = false
+    }
+
+    /// Who the fiche on screen was read for — see `ContentScope`.
+    @ObservationIgnored private var loadedScope: ContentScope?
+
+    private func updateAgeRestriction() {
+        // A channel carries no rating, so the classifier lets it through: under
+        // an active cap it is refused outright, as `getPlaybackInfo` refuses it
+        // — here, before an inbound « Lire sur… » fetches anything.
+        isAgeRestricted = !passesAgeCap(item?.officialRating)
+            || PlaybackNegotiationPolicy.channelRefusedByAgeCap(
+                itemKind: item?.type,
+                hasAgeCap: defaults.integer(forKey: SettingsKey.privacyMaxContentAge) > 0
+            )
     }
 
     /// Targeted refresh after the player dismisses (tvOS dismiss path). Unlike
@@ -1252,10 +1265,10 @@ final class MediaDetailViewModel {
 
     /// Whether a rating clears the Privacy & Security cap. Unrated passes —
     /// see `ContentRatingClassifier` for why missing data is not hidden.
-    static func passesAgeCap(_ rating: String?) -> Bool {
+    func passesAgeCap(_ rating: String?) -> Bool {
         ContentRatingClassifier.passes(
             rating: rating,
-            maxAge: UserDefaults.standard.integer(forKey: SettingsKey.privacyMaxContentAge)
+            maxAge: defaults.integer(forKey: SettingsKey.privacyMaxContentAge)
         )
     }
 

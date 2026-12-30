@@ -68,6 +68,29 @@ final class ServerAbsence {
 
     typealias Reload = @MainActor () async -> Bool
 
+    /// What the pages show (`serverAbsenceSign`).
+    enum Sign: Equatable {
+        case away, offline, back
+
+        var titleKey: String {
+            switch self {
+            case .away: "outage.title"
+            case .offline: "outage.offline.title"
+            case .back: "outage.back"
+            }
+        }
+    }
+
+    var sign: Sign? {
+        if isAway { return isOffline ? .offline : .away }
+        return isBack ? .back : nil
+    }
+
+    static func refusalKey(isOffline: Bool) -> String { isOffline ? "outage.toast.offline" : "outage.toast" }
+
+    /// Where the sign stands on screen: the season's near decor stays out.
+    var signFrame: CGRect?
+
     /// Nobody answers.
     private(set) var isAway = false
     /// « Serveur de retour », for a few seconds.
@@ -379,6 +402,12 @@ struct ServerAbsenceRunner: View {
                     appState.isAuthenticated && !appState.isSignInInFlight
                         && !RemotePlaystateRouter.shared.hasActivePlayer
                 }
+            }
+            // Once when it appears, once when the server is back: here, not in
+            // the sign, which every page on screen draws.
+            .onChange(of: absence.sign) { old, new in
+                guard let new, old != new else { return }
+                AccessibilityNotification.Announcement(loc.localized(new.titleKey)).post()
             }
     }
 }

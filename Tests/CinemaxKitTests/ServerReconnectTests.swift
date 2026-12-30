@@ -1,5 +1,6 @@
 import Foundation
 import Get
+import JellyfinAPI
 import Testing
 @testable import CinemaxKit
 @testable import Cinemax
@@ -591,5 +592,112 @@ struct ReconnectFailureKindTests {
         api.shouldThrow = false
         await vm.load(using: appState, loc: LocalizationManager())
         #expect(vm.loadFailure == nil)
+    }
+
+    /// The fiche stays through an outage — but only what it may show.
+    @Test("An open fiche stays when nobody answers; not once the age cap has moved")
+    func detailKeptUnderItsCap() async {
+        let api = MockAPIClient()
+        api.getItemHandler = { _ in
+            if api.shouldThrow { throw api.stubbedError }
+            return BaseItemDto(id: "movie-1", name: "Film", officialRating: "R", type: .movie)
+        }
+        let appState = AppState.forTesting(api: api)
+        let defaults = UserDefaults.isolatedForTesting()
+        let vm = MediaDetailViewModel(itemId: "movie-1", itemType: .movie)
+        vm.defaults = defaults
+        let loc = LocalizationManager()
+        await vm.load(using: appState, loc: loc)
+        #expect(!vm.isAgeRestricted)
+
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        await vm.load(using: appState, loc: loc)
+        #expect(vm.loadFailure == nil, "the same cap: the fiche stays")
+        #expect(vm.item?.id == "movie-1")
+        #expect(!vm.isAgeRestricted && !vm.isLoading)
+
+        defaults.set(10, forKey: SettingsKey.privacyMaxContentAge)
+        await vm.load(using: appState, loc: loc)
+        #expect(vm.isAgeRestricted, "above the new cap: closed, not playable")
+        #expect(!vm.isLoading)
+    }
+
+    /// The title itself passes; its rows were read under another cap.
+    @Test("Under another cap, a fiche whose title passes gives way to the error page")
+    func detailUnderAnotherCap() async {
+        let api = MockAPIClient()
+        api.getItemHandler = { _ in
+            if api.shouldThrow { throw api.stubbedError }
+            return BaseItemDto(id: "movie-1", name: "Film", officialRating: "G", type: .movie)
+        }
+        let appState = AppState.forTesting(api: api)
+        let defaults = UserDefaults.isolatedForTesting()
+        let vm = MediaDetailViewModel(itemId: "movie-1", itemType: .movie)
+        vm.defaults = defaults
+        let loc = LocalizationManager()
+        await vm.load(using: appState, loc: loc)
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        defaults.set(10, forKey: SettingsKey.privacyMaxContentAge)
+        await vm.load(using: appState, loc: loc)
+        #expect(!vm.isAgeRestricted)
+        #expect(vm.loadFailure != nil)
+    }
+
+    @Test("Films stays when nobody answers, its grid and its place too; not under another age cap")
+    func libraryKeptUnderItsCap() async {
+        let api = MockAPIClient()
+        api.stubbedItems = (0..<3).map { BaseItemDto(id: "m\($0)", name: "Film \($0)", type: .movie) }
+        let appState = AppState.forTesting(api: api)
+        appState.settingsDefaults = UserDefaults.isolatedForTesting()
+        let vm = MediaLibraryViewModel(itemType: .movie)
+        let loc = LocalizationManager()
+        await vm.reload(using: appState, loc: loc)
+        vm.sortFilter.show4KOnly = true
+        await vm.applyFilter(using: appState)
+        #expect(vm.hasPresentedContent)
+        #expect(!vm.filteredLoader.items.isEmpty)
+        let shown = vm.filteredLoader.items.map(\.id)
+
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        await vm.reload(using: appState, loc: loc)
+        #expect(vm.loadFailure == nil && vm.filteredFailure == nil)
+        #expect(vm.heroItem != nil)
+        #expect(vm.filteredLoader.items.map(\.id) == shown)
+        #expect(!vm.isLoading)
+
+        // A server that answers no is not away: today's error page.
+        api.stubbedError = APIError.unacceptableStatusCode(500)
+        await vm.reload(using: appState, loc: loc)
+        #expect(vm.loadFailure != nil)
+
+        api.shouldThrow = false
+        await vm.reload(using: appState, loc: loc)
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        appState.settingsDefaults.set(10, forKey: SettingsKey.privacyMaxContentAge)
+        await vm.reload(using: appState, loc: loc)
+        #expect(vm.heroItem == nil && vm.itemsByGenre.isEmpty && vm.filteredLoader.items.isEmpty)
+        #expect(vm.loadFailure != nil)
+    }
+}
+
+@MainActor
+@Suite("Contenu gardé — pour qui il a été lu")
+struct ContentScopeTests {
+    @Test func anotherAccountOrCapEmptiesThePage() {
+        let appState = AppState.forTesting(api: MockAPIClient())
+        let defaults = UserDefaults.isolatedForTesting()
+        var keeper = ContentScopeKeeper()
+        func leavesAnother() -> Bool { keeper.enter(ContentScope(appState, defaults: defaults)) }
+        #expect(!leavesAnother(), "nothing was on screen")
+        #expect(!leavesAnother())
+        defaults.set(10, forKey: SettingsKey.privacyMaxContentAge)
+        #expect(leavesAnother())
+        #expect(!leavesAnother())
+        appState.currentUserId = "another"
+        #expect(leavesAnother())
     }
 }

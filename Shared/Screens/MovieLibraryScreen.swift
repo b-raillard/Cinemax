@@ -119,6 +119,13 @@ struct MediaLibraryScreen: View {
     /// series, so the visual cost of being wrong is small.
     private var displayKind: BaseItemKind { itemType ?? .movie }
 
+    /// Something of the library is on screen — not its skeleton, nor an error,
+    /// the grid's own included.
+    private var showsContent: Bool {
+        guard viewModel.hasPresentedContent, viewModel.loadFailure == nil else { return false }
+        return !shouldShowFilteredView || viewModel.filteredFailure == nil || !viewModel.filteredLoader.items.isEmpty
+    }
+
     private var screenTitle: String {
         if let overrideTitle { return overrideTitle }
         return itemType == .series ? loc.localized("tvShows.title") : loc.localized("movies.title")
@@ -172,6 +179,7 @@ struct MediaLibraryScreen: View {
             }
         }
         .animation(CinemaMotion.gated(CinemaMotion.skeletonFade, enabled: motionEnabled), value: skeleton)
+        .serverAbsenceSign(hasContent: showsContent, overPicture: !shouldShowFilteredView)
         #if os(iOS)
         // Lifted out of `AdminItemMenu` so SwiftUI honors it — the menu's
         // host (`LibraryPosterCard`) lives inside `LazyVGrid`/`LazyHStack`,

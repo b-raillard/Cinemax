@@ -370,12 +370,12 @@ final class HomeViewModel {
     /// slower one — often the OLDER one — wrote its rails last (audit
     /// 2026-09-22, B13).
     private var loadGeneration = 0
-    /// Server + account the rails on screen belong to. A load for another
-    /// identity clears them first: rails from the previous server were
+    /// Server, account and age cap the rails on screen belong to. A load for
+    /// another scope clears them first: rails from the previous server were
     /// otherwise left on screen — tappable, pointing at ids this server does
     /// not have — for as long as the new load took, and for good when it
     /// failed (`loadFailure` only replaces an EMPTY Home).
-    private var loadedIdentity: String?
+    private var scope = ContentScopeKeeper()
 
     /// Whether a pass started under `generation` may still write. A newer
     /// `load` supersedes it, and so does cancellation: when a superseded load
@@ -530,10 +530,10 @@ final class HomeViewModel {
         hasLoaded = true
         loadGeneration += 1
         let generation = loadGeneration
-        let identity = "\(appState.activeServerId ?? "-")|\(userId)"
-        if loadedIdentity != identity {
-            if loadedIdentity != nil { clearContent() }
-            loadedIdentity = identity
+        if scope.enter(ContentScope(appState, defaults: defaults)) {
+            clearContent()
+            // That scope's own last known Home may be painted.
+            loadFailure = nil
         }
         isLoading = true
         isFullyLoaded = false

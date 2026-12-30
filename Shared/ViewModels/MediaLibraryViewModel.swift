@@ -193,6 +193,9 @@ final class MediaLibraryViewModel {
     /// comes back from an error page: without it, that load showed a black
     /// page, then the genre list sliding under the hero.
     private(set) var hasPresentedContent = false
+    /// The last load failed because the server was not there.
+    @ObservationIgnored private var foundNobody = false
+    @ObservationIgnored private var scope = ContentScopeKeeper()
     var errorMessage: String?
     /// The error behind `errorMessage`: the error page tries again by itself
     /// when the server was not there (`ServerErrorView`).
@@ -376,6 +379,7 @@ final class MediaLibraryViewModel {
         // unchanged. `performLoad` calls `fetchGenreItems` directly rather than
         // through the guarded `reloadGenreItems`, so it already bypasses the
         // guard — clearing the stamp here keeps that explicit.
+        let grid = (stamp: appliedFilterStamp, anchor: letterAnchor)
         appliedGenreSortFilter = nil
         appliedFilterStamp = nil
         letterAnchor = nil
@@ -394,7 +398,11 @@ final class MediaLibraryViewModel {
             // Unchanged for a *failed* load (the error screen owns the state
             // either way), but skipped for a superseded one: a newer reload has
             // already drained us and is about to fetch this itself.
-            if !Task.isCancelled, self.sortFilter.isFiltered || self.showsEveryTitle == true {
+            if !succeeded, self.foundNobody, !self.filteredLoader.items.isEmpty {
+                // Nobody there: the grid keeps the pages it has, and its place.
+                self.appliedFilterStamp = grid.stamp
+                self.letterAnchor = grid.anchor
+            } else if !Task.isCancelled, self.sortFilter.isFiltered || self.showsEveryTitle == true {
                 await self.applyFilter(using: appState)
             }
             // Safe to clear unconditionally: a successor only registers after
@@ -417,6 +425,8 @@ final class MediaLibraryViewModel {
         isLoading = true
         errorMessage = nil
         loadFailure = nil
+        foundNobody = false
+        if scope.enter(ContentScope(appState)) { clearContent() }
 
         let typeFilter: [BaseItemKind]? = itemType.map { [$0] }
 
@@ -536,6 +546,18 @@ final class MediaLibraryViewModel {
         appState.ensureCurrentUserKnown()
     }
 
+    /// The page as it was before any load — see `ContentScope`.
+    private func clearContent() {
+        hasPresentedContent = false
+        heroItem = nil
+        heroPlay = nil
+        totalCount = 0
+        genres = []
+        itemsByGenre = [:]
+        collections = []
+        filteredLoader.reset()
+    }
+
     /// Always `false`, `performLoad`'s answer for a load that did not finish.
     private func failLoad(_ error: Error, loc: LocalizationManager) -> Bool {
         if Self.isCancellation(error) {
@@ -543,6 +565,13 @@ final class MediaLibraryViewModel {
             return false
         }
         logger.error("Library load failed: \(error.localizedDescription, privacy: .public)")
+        foundNobody = ServerOutage(error) != nil
+        // Nobody there, and a page on screen: it stays as it was, under the
+        // sign that says so (`ServerAbsence`).
+        if foundNobody, hasPresentedContent {
+            isLoading = false
+            return false
+        }
         errorMessage = loc.userFacingMessage(for: error)
         loadFailure = error
         isLoading = false

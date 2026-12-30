@@ -235,6 +235,8 @@ struct MediaDetailScreen: View {
                 SeasonalTopDecor().ignoresSafeArea()
             }
         }
+        .serverAbsenceSign(
+            hasContent: !viewModel.isLoading && viewModel.loadFailure == nil && viewModel.item != nil, overPicture: true)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topBarInset = $0 }
         #if os(iOS)
         .onGeometryChange(for: CGSize.self) {
@@ -1728,7 +1730,7 @@ struct MediaDetailScreen: View {
         let requestedEpisode = viewModel.requestedEpisode
             ?? viewModel.episodes.first(where: { $0.id == viewModel.itemId })
         guard !viewModel.isAgeRestricted,
-              MediaDetailViewModel.passesAgeCap(requestedEpisode?.officialRating) else {
+              viewModel.passesAgeCap(requestedEpisode?.officialRating) else {
             if groupTicks != nil {
                 // A Watch Together join: the session is already a member, and
                 // the group waits for its `Ready`, which will never come — every

@@ -569,7 +569,7 @@ struct AppNavigation: View {
             }
         }
         ServerAbsence.shared.announceRefusal = { [toasts, loc] in
-            toasts.error(loc.localized(ServerAbsence.shared.isOffline ? "outage.toast.offline" : "outage.toast"))
+            toasts.error(loc.localized(ServerAbsence.refusalKey(isOffline: ServerAbsence.shared.isOffline)))
         }
         appState.prepareRoute = { [serverRoute] in serverRoute.scheduleLaunchEvaluation() }
         appState.onClientRepointed = { [serverRoute] in
