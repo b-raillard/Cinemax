@@ -83,7 +83,7 @@ struct BecauseYouWatchedRail: Equatable {
 /// show a title the new cap hides), in Caches — the system may purge it,
 /// which only costs one skeleton. No token or URL is stored: items only.
 /// Signing out of a server or removing it deletes that server's files.
-struct HomeSnapshot: Codable, Sendable, Equatable {
+struct HomeSnapshot: DiskSnapshot, Equatable {
     /// Bumped when the shape changes; an older file is ignored, not migrated.
     /// 2: an unrated episode of a series above the age cap no longer passes, and
     /// a file written before that still held it.
@@ -99,6 +99,14 @@ struct HomeSnapshot: Codable, Sendable, Equatable {
     var collections: [BaseItemDto] = []
 }
 
+/// A page's last known content, as one file of `HomeSnapshotStore`.
+protocol DiskSnapshot: Codable, Sendable {
+    /// Bumped when the shape changes; an older file is ignored, not migrated.
+    static var currentVersion: Int { get }
+    var version: Int { get }
+}
+
+/// `page`: `nil` for Home, the library for `LibrarySnapshot`.
 struct HomeSnapshotStore: Sendable {
     /// `nil` disables the store (no directory resolvable).
     let directory: URL?
@@ -119,40 +127,43 @@ struct HomeSnapshotStore: Sendable {
         String(value.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") ? $0 : "_" })
     }
 
-    func fileURL(serverId: String, userId: String, maxContentAge: Int) -> URL? {
+    func fileURL(serverId: String, userId: String, maxContentAge: Int, page: String? = nil) -> URL? {
         directory?.appendingPathComponent(
-            "\(Self.sanitize(serverId))_\(Self.sanitize(userId))_\(maxContentAge).json"
+            "\(Self.sanitize(serverId))_\(Self.sanitize(userId))_\(maxContentAge)"
+                + (page.map { "_\(Self.sanitize($0))" } ?? "") + ".json"
         )
     }
 
-    func load(serverId: String, userId: String, maxContentAge: Int) -> HomeSnapshot? {
-        guard let url = fileURL(serverId: serverId, userId: userId, maxContentAge: maxContentAge),
+    func load<Snapshot: DiskSnapshot>(
+        _ type: Snapshot.Type = HomeSnapshot.self, serverId: String, userId: String, maxContentAge: Int, page: String? = nil
+    ) -> Snapshot? {
+        guard let url = fileURL(serverId: serverId, userId: userId, maxContentAge: maxContentAge, page: page),
               let data = try? Data(contentsOf: url),
-              let snapshot = try? JSONDecoder().decode(HomeSnapshot.self, from: data),
-              snapshot.version == HomeSnapshot.currentVersion
+              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
+              snapshot.version == Snapshot.currentVersion
         else { return nil }
         return snapshot
     }
 
     /// Queues the write off the caller's thread — see `queue`.
-    func enqueueSave(_ snapshot: HomeSnapshot, serverId: String, userId: String, maxContentAge: Int) {
+    func enqueueSave(_ snapshot: some DiskSnapshot, serverId: String, userId: String, maxContentAge: Int, page: String? = nil) {
         let store = self
         Self.queue.async {
-            store.write(snapshot, serverId: serverId, userId: userId, maxContentAge: maxContentAge)
+            store.write(snapshot, serverId: serverId, userId: userId, maxContentAge: maxContentAge, page: page)
         }
     }
 
     /// Synchronous: returns once the file is written.
-    func save(_ snapshot: HomeSnapshot, serverId: String, userId: String, maxContentAge: Int) {
+    func save(_ snapshot: some DiskSnapshot, serverId: String, userId: String, maxContentAge: Int, page: String? = nil) {
         let store = self
         Self.queue.sync {
-            store.write(snapshot, serverId: serverId, userId: userId, maxContentAge: maxContentAge)
+            store.write(snapshot, serverId: serverId, userId: userId, maxContentAge: maxContentAge, page: page)
         }
     }
 
-    private func write(_ snapshot: HomeSnapshot, serverId: String, userId: String, maxContentAge: Int) {
+    private func write(_ snapshot: some DiskSnapshot, serverId: String, userId: String, maxContentAge: Int, page: String?) {
         guard let directory,
-              let url = fileURL(serverId: serverId, userId: userId, maxContentAge: maxContentAge),
+              let url = fileURL(serverId: serverId, userId: userId, maxContentAge: maxContentAge, page: page),
               let data = try? JSONEncoder().encode(snapshot)
         else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -907,7 +907,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
                 tags: nil, filters: filters, fieldSet: fieldSet
             ))
         }
-        if shouldThrow { throw stubbedError }
+        if shouldThrow || (genreItemsShouldThrow && genres != nil) { throw stubbedError }
         if let handler = getItemsHandler {
             return try await handler(startIndex)
         }
@@ -1300,9 +1300,12 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     /// stands in for a 12.0 server and records which library ids were asked.
     var stubbedLibraryCollections: [BaseItemDto] = []
     private(set) var libraryCollectionsRequestedIds: [[String]] = []
+    /// Dedicated flags, never `shouldThrow`: one row fails alone.
+    var libraryCollectionsShouldThrow = false
+    var genreItemsShouldThrow = false
     func getLibraryCollections(userId: String, libraryIds: [String]) async throws -> [BaseItemDto] {
         recordLock.withLock { libraryCollectionsRequestedIds.append(libraryIds) }
-        if shouldThrow { throw stubbedError }
+        if shouldThrow || libraryCollectionsShouldThrow { throw stubbedError }
         return libraryIds.isEmpty ? [] : stubbedLibraryCollections
     }
 

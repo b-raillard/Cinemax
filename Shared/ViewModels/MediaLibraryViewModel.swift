@@ -298,9 +298,16 @@ final class MediaLibraryViewModel {
     /// grid already shows. See its doc comment for why that is load-bearing.
     private var appliedFilterStamp: LibrarySortFilterState?
 
-    init(itemType: BaseItemKind?, parentId: String? = nil) {
+    @ObservationIgnored private let snapshotStore: HomeSnapshotStore
+    /// The page on screen came from the disk (`LibrarySnapshot`).
+    @ObservationIgnored private(set) var isShowingSnapshot = false
+    /// The save waiting for the collections row, for the tests.
+    @ObservationIgnored private(set) var snapshotSave: Task<Void, Never>?
+
+    init(itemType: BaseItemKind?, parentId: String? = nil, snapshotStore: HomeSnapshotStore = .standard) {
         self.itemType = itemType
         self.parentId = parentId
+        self.snapshotStore = snapshotStore
     }
 
     /// First load. Idempotent — safe to call from `.task` on every appearance:
@@ -427,6 +434,9 @@ final class MediaLibraryViewModel {
         loadFailure = nil
         foundNobody = false
         if scope.enter(ContentScope(appState)) { clearContent() }
+        // Known to be away: its last page at once, not after a silent
+        // server's whole timeout.
+        if ServerAbsence.shared.isAway { await showSnapshot(using: appState) }
 
         let typeFilter: [BaseItemKind]? = itemType.map { [$0] }
 
@@ -501,6 +511,10 @@ final class MediaLibraryViewModel {
             // A new hero invalidates the previous one's navigation immediately,
             // so the Play button can never carry the old series' episode.
             heroPlay = nil
+            // Nothing read from the disk outlives the first real answer.
+            let wasSnapshot = isShowingSnapshot
+            isShowingSnapshot = false
+            if wasSnapshot { collections = [] }
 
             // Side task, off the critical path: the hero paints now and gains
             // its prev/next buttons (and the end-of-series card) a beat later.
@@ -509,8 +523,8 @@ final class MediaLibraryViewModel {
             Task { [weak self] in
                 await self?.loadHeroNavigation(using: appState)
             }
-            Task { [weak self] in
-                await self?.loadCollections(using: appState, userId: userId)
+            let collectionsRow = Task { [weak self] in
+                await self?.loadCollections(using: appState, userId: userId) ?? false
             }
 
             // Genre rows are non-critical to the first paint — a failure here
@@ -520,8 +534,11 @@ final class MediaLibraryViewModel {
             // isn't marked succeeded.
             do {
                 try await genreRowsDone
+                if wasSnapshot { itemsByGenre = itemsByGenre.filter { fetchedGenres.contains($0.key) } }
+                saveSnapshot(after: collectionsRow, using: appState, userId: userId)
             } catch {
                 if Self.isCancellation(error) { return false }
+                if wasSnapshot { itemsByGenre = [:] }
                 logger.error("Library genre rows failed: \(error.localizedDescription, privacy: .public)")
             }
 
@@ -533,10 +550,49 @@ final class MediaLibraryViewModel {
             isOverviewPending = false
             finishLoad(using: appState)
         } catch {
+            // Nobody there, and nothing on screen: the last page known.
+            if ServerOutage(error) != nil { await showSnapshot(using: appState) }
             return failLoad(error, loc: loc)
         }
 
         return true
+    }
+
+    /// Paints the last known hero page of this library, when nothing is on
+    /// screen and its hero page is what was asked for.
+    private func showSnapshot(using appState: AppState) async {
+        guard !hasPresentedContent, !sortFilter.isFiltered,
+              let serverId = appState.activeServerId, let userId = appState.currentUserId else { return }
+        let asked = ContentScope(appState)
+        let store = snapshotStore
+        let page = LibrarySnapshot.page(itemType: itemType, parentId: parentId)
+        let snapshot = await Task.detached(priority: .userInitiated) {
+            store.load(
+                LibrarySnapshot.self, serverId: serverId, userId: userId, maxContentAge: asked.maxContentAge, page: page)
+        }.value
+        guard let snapshot, !Task.isCancelled, !hasPresentedContent, asked == ContentScope(appState) else { return }
+        heroItem = snapshot.heroItem
+        totalCount = snapshot.totalCount
+        genres = snapshot.genres
+        itemsByGenre = snapshot.itemsByGenre
+        collections = snapshot.collections
+        isShowingSnapshot = true
+        isOverviewPending = false
+        hasPresentedContent = true
+    }
+
+    /// Keeps the page for the next outage, once its collections row has
+    /// answered too — a load with a hole in it keeps the last good one.
+    private func saveSnapshot(after collectionsRow: Task<Bool, Never>, using appState: AppState, userId: String) {
+        guard let serverId = appState.activeServerId, let loaded = scope.current, !sortFilter.isFiltered else { return }
+        var snapshot = LibrarySnapshot(heroItem: heroItem, totalCount: totalCount, genres: genres, itemsByGenre: itemsByGenre)
+        snapshotSave = Task { [snapshotStore, itemType, parentId, weak self] in
+            guard await collectionsRow.value, let self, loaded == ContentScope(appState) else { return }
+            snapshot.collections = self.collections
+            snapshotStore.enqueueSave(
+                snapshot, serverId: serverId, userId: userId, maxContentAge: loaded.maxContentAge,
+                page: LibrarySnapshot.page(itemType: itemType, parentId: parentId))
+        }
     }
 
     private func finishLoad(using appState: AppState) {
@@ -549,6 +605,7 @@ final class MediaLibraryViewModel {
     /// The page as it was before any load — see `ContentScope`.
     private func clearContent() {
         hasPresentedContent = false
+        isShowingSnapshot = false
         heroItem = nil
         heroPlay = nil
         totalCount = 0
@@ -572,6 +629,7 @@ final class MediaLibraryViewModel {
             isLoading = false
             return false
         }
+        if isShowingSnapshot { clearContent() }
         errorMessage = loc.userFacingMessage(for: error)
         loadFailure = error
         isLoading = false
@@ -735,8 +793,9 @@ final class MediaLibraryViewModel {
     /// `getUserViews` is only spent on that second shape. Every failure mode
     /// (no session, no matching view, a failed fetch, a 10.x server) leaves
     /// the row absent; the write is equality-guarded so a refresh landing on
-    /// identical data invalidates nothing.
-    func loadCollections(using appState: AppState, userId: String) async {
+    /// identical data invalidates nothing. `false`: it could not be read.
+    @discardableResult
+    func loadCollections(using appState: AppState, userId: String) async -> Bool {
         do {
             let views: [BaseItemDto] = parentId == nil
                 ? try await appState.apiClient.getUserViews(userId: userId)
@@ -745,9 +804,11 @@ final class MediaLibraryViewModel {
             let items = try await appState.apiClient.getLibraryCollections(userId: userId, libraryIds: ids)
             if items.map(\.id) != collections.map(\.id) { collections = items }
             logger.debug("library-collections scope=\(ids.count, privacy: .public) rows=\(items.count, privacy: .public)")
+            return true
         } catch {
-            if Self.isCancellation(error) { return }
+            if Self.isCancellation(error) { return false }
             logger.debug("library-collections skipped: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 

@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import Get
 import JellyfinAPI
 import CinemaxKit
 @testable import Cinemax
@@ -1192,6 +1193,94 @@ struct HomeSnapshotTests {
         #expect(store.load(serverId: "srv", userId: "user1", maxContentAge: 12) == nil,
                 "a different cap must never read another cap's rails")
         #expect(store.load(serverId: "other", userId: "user1", maxContentAge: 0) == nil)
+    }
+
+    @Test("A library's file is its own: neither Home's nor another library's, and it goes with the server")
+    func librarySeparation() {
+        let store = makeStore()
+        let films = LibrarySnapshot.page(itemType: .movie, parentId: nil)
+        let snapshot = LibrarySnapshot(
+            heroItem: makeSnapshotItem("h"), totalCount: 12, genres: ["Drama"],
+            itemsByGenre: ["Drama": [makeSnapshotItem("d")]], collections: [makeSnapshotItem("c")])
+        store.save(snapshot, serverId: "srv", userId: "user1", maxContentAge: 0, page: films)
+        func library(_ page: String, user: String = "user1", cap: Int = 0) -> LibrarySnapshot? {
+            store.load(LibrarySnapshot.self, serverId: "srv", userId: user, maxContentAge: cap, page: page)
+        }
+        #expect(library(films) == snapshot)
+        #expect(library(LibrarySnapshot.page(itemType: .series, parentId: nil)) == nil)
+        #expect(library(LibrarySnapshot.page(itemType: .movie, parentId: "view")) == nil)
+        #expect(library(films, user: "user2") == nil)
+        #expect(library(films, cap: 10) == nil)
+        #expect(store.load(serverId: "srv", userId: "user1", maxContentAge: 0) == nil, "Home has none")
+        store.clear(serverId: "srv")
+        #expect(library(films) == nil)
+    }
+
+    private func libraryAPI(hero: String) -> MockAPIClient {
+        let api = MockAPIClient()
+        api.stubbedItems = [makeSnapshotItem(hero)]
+        api.stubbedGenres = ["Drama"]
+        return api
+    }
+
+    @Test("Films opens on its last known page when nobody answers; the first answer replaces it whole")
+    func libraryShownInAnOutage() async {
+        let store = makeStore()
+        let api = libraryAPI(hero: "old")
+        let appState = makeAppState(api: api)
+        appState.settingsDefaults = UserDefaults.isolatedForTesting()
+        let loc = LocalizationManager()
+        let first = MediaLibraryViewModel(itemType: .movie, snapshotStore: store)
+        await first.loadInitial(using: appState, loc: loc)
+        await first.snapshotSave?.value
+        store.clear(serverId: "none")   // waits for the queued save
+
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        let cold = MediaLibraryViewModel(itemType: .movie, snapshotStore: store)
+        await cold.loadInitial(using: appState, loc: loc)
+        #expect(cold.isShowingSnapshot && cold.hasPresentedContent && !cold.isLoading)
+        #expect(cold.loadFailure == nil)
+        #expect(cold.heroItem?.id == "old")
+        #expect(cold.itemsByGenre["Drama"]?.map(\.id) == ["old"])
+        #expect(cold.snapshotSave == nil, "never saved again from itself")
+
+        // Another library has none: the error page.
+        let series = MediaLibraryViewModel(itemType: .series, snapshotStore: store)
+        await series.loadInitial(using: appState, loc: loc)
+        #expect(!series.hasPresentedContent && series.loadFailure != nil)
+
+        // The server is there and refuses: not the time for an old page.
+        api.stubbedError = APIError.unacceptableStatusCode(500)
+        await cold.reload(using: appState, loc: loc)
+        #expect(cold.heroItem == nil && cold.loadFailure != nil)
+
+        api.shouldThrow = false
+        api.stubbedItems = [makeSnapshotItem("new")]
+        api.stubbedGenres = ["Comedy"]
+        await cold.reload(using: appState, loc: loc)
+        #expect(!cold.isShowingSnapshot)
+        #expect(cold.heroItem?.id == "new")
+        #expect(cold.itemsByGenre.keys.sorted() == ["Comedy"])
+    }
+
+    @Test("A page with a hole in it is not kept: a row of genre, or the collections, unanswered")
+    func partialLibraryNotSaved() async {
+        for failsOnGenre in [true, false] {
+            let store = makeStore()
+            let api = libraryAPI(hero: "h")
+            if failsOnGenre { api.genreItemsShouldThrow = true } else { api.libraryCollectionsShouldThrow = true }
+            let appState = makeAppState(api: api)
+            appState.settingsDefaults = UserDefaults.isolatedForTesting()
+            let vm = MediaLibraryViewModel(itemType: .movie, snapshotStore: store)
+            await vm.loadInitial(using: appState, loc: LocalizationManager())
+            await vm.snapshotSave?.value
+            store.clear(serverId: "none")   // waits for the queued save
+            #expect(vm.heroItem?.id == "h")
+            #expect(store.load(
+                LibrarySnapshot.self, serverId: "srv", userId: "user1", maxContentAge: 0,
+                page: LibrarySnapshot.page(itemType: .movie, parentId: nil)) == nil)
+        }
     }
 
     @Test("A snapshot of another format version is ignored")
