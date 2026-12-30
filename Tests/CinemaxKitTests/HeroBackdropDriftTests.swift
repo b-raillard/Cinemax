@@ -137,7 +137,11 @@ struct HeroFadeTests {
     func viewAllReads() throws {
         // (free room under the buttons, distance to the label) — iPhone, iPad
         // Home, iPad library; dark mode's iPad row stands 16 pt higher.
-        let places: [(foot: Double, light: Double, dark: Double)] = [(47, 39, 39), (44, 36, 20), (26, 36, 20)]
+        // Then the smallest app text (80 %), whose label starts higher.
+        let places: [(foot: Double, light: Double, dark: Double)] = [
+            (47, 39, 39), (44, 36, 20), (26, 36, 20),
+            (47, 38, 38), (44, 34, 18), (26, 34, 18)
+        ]
         let halloween = try #require(SeasonalThemeCatalogue.theme(id: "halloween")).accent
         let palettes = AccentOption.cyclingCases.map(\.palette) + [halloween]
         for place in places {
@@ -152,7 +156,7 @@ struct HeroFadeTests {
                 for palette in palettes {
                     let accent = AccentLabelContrast.luminance(hex: isLight ? palette.accentLight : palette.accentDark)
                     let ratio = AccentLabelContrast.contrast(accent, ground)
-                    #expect(ratio >= 4.5, "foot \(place.foot), light \(isLight): \(ratio)")
+                    #expect(ratio >= 4.5, "foot \(place.foot), \(distance) pt down, light \(isLight): \(ratio)")
                 }
             }
         }

@@ -10,10 +10,10 @@ import SwiftUI
 /// bleaches the picture.
 enum HeroFade {
     /// How far the picture runs on. Shorter in light mode: a dark picture is
-    /// all but gone when the heading's « Tout voir » starts, 36 to 39 pt down
-    /// (4.5:1 at the default text size, on a black one, every accent; 80 pt
-    /// left 3.2:1). A smaller app text starts higher: 4.4:1 at 80 %.
-    nonisolated static func below(isLight: Bool) -> CGFloat { isLight ? 60 : 100 }
+    /// all but gone when the heading's « Tout voir » starts, 36 to 39 pt down,
+    /// 34 to 38 with the smallest app text (4.6:1 at least on a black one,
+    /// every accent; 60 pt left 4.4:1 there, 80 pt 3.2:1).
+    nonisolated static func below(isLight: Bool) -> CGFloat { isLight ? 56 : 100 }
 
     /// The frost goes first, inside the hero: its pale haze over a picture
     /// already half gone drew a whitish band above the first row.
