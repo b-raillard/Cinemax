@@ -388,6 +388,16 @@ struct LiveTvScreen: View {
 
                     Spacer(minLength: 80)
                 }
+                #if os(tvOS)
+                .homeHeroStage(
+                    url: page.hero.flatMap { LiveTvHeroSection.imageURL($0, builder: appState.imageBuilder) },
+                    logoURL: nil, hasHero: page.hero != nil, heroHeight: CinemaTVLayout.heroHeight,
+                    // The text sits at the foot of a tall hero, the channel's
+                    // plate above it: no glyph, and the picture's tone is read
+                    // under the text.
+                    textTop: CinemaTVLayout.heroHeight * 0.55, showsGlyph: false
+                )
+                #endif
             }
             #if os(iOS)
             .refreshable { await reloadAll() }

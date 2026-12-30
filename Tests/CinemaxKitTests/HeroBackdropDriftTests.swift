@@ -186,6 +186,15 @@ struct HomeTVHeroTests {
                                               - CinemaTVLayout.homeHeroButtonsBottom)) < 0.01)
     }
 
+    @Test("a hero taller than its text (the TV tab's) is measured under the text only, down to the same foot")
+    func sampleUnderTheTextOnly() throws {
+        let size = CGSize(width: 3840, height: 2160), height = CinemaTVLayout.heroHeight
+        let whole = try #require(HomeHeroGeometry.sampleRect(imageSize: size, heroHeight: height))
+        let text = try #require(HomeHeroGeometry.sampleRect(imageSize: size, heroHeight: height, textTop: 451))
+        #expect(abs((text.minY - whole.minY) * 1080 - 451) < 0.01)
+        #expect(abs(text.maxY - whole.maxY) < 0.0001)
+    }
+
     @Test("an image of another shape is measured where the centred fill puts it, always inside itself")
     func sampleOtherShapes() throws {
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)

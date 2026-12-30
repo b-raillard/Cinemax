@@ -136,17 +136,18 @@ enum HomeHeroGeometry {
 
     /// The part of the SOURCE image (unit square, origin top-left) under the
     /// text, or under the first `width` points of it. The image fills the
-    /// screen, centred; `isLight`: in the shorter light window.
+    /// screen, centred; `isLight`: in the shorter light window; `textTop`: what
+    /// a hero taller than its text (the TV tab's) leaves above it.
     nonisolated static func sampleRect(
-        imageSize: CGSize, heroHeight: CGFloat, topInset: CGFloat = 0,
+        imageSize: CGSize, heroHeight: CGFloat, topInset: CGFloat = 0, textTop: CGFloat = 0,
         width: CGFloat = CinemaTVLayout.homeHeroTextMaxWidth, isLight: Bool = true
     ) -> CGRect? {
         guard imageSize.width > 0, imageSize.height > 0 else { return nil }
         let screen = CinemaTVLayout.screenSize
         let scale = max(screen.width / imageSize.width, screen.height / imageSize.height)
         let drawn = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
-        let zone = CGRect(x: textLeading, y: CinemaTVLayout.tabBarInset + topInset, width: width,
-                          height: heroHeight - CinemaTVLayout.homeHeroButtonsBottom)
+        let zone = CGRect(x: textLeading, y: CinemaTVLayout.tabBarInset + topInset + textTop, width: width,
+                          height: heroHeight - CinemaTVLayout.homeHeroButtonsBottom - textTop)
             .offsetBy(dx: (drawn.width - screen.width) / 2,
                       dy: (drawn.height - screen.height) / 2
                         + (isLight ? lightTop(heroHeight: heroHeight, topInset: topInset) : 0))
@@ -389,6 +390,8 @@ private struct HomeHeroStage: ViewModifier {
     let hasHero: Bool
     let heroHeight: CGFloat
     let scroll: HomeHeroScroll?
+    let textTop: CGFloat
+    let showsGlyph: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.heroTopInset) private var topInset
     @Environment(\.seasonID) private var seasonID
@@ -411,7 +414,7 @@ private struct HomeHeroStage: ViewModifier {
                         if let url {
                             HeroBackdropImage(url: url)
                         } else {
-                            BackdropFallbackView(glyphCenter: UnitPoint(x: 0.76, y: 0.4))
+                            BackdropFallbackView(showsGlyph: showsGlyph, glyphCenter: UnitPoint(x: 0.76, y: 0.4))
                         }
                     }
                     .modifier(HomeHeroFollowsScroll(scroll: scroll))
@@ -430,7 +433,7 @@ private struct HomeHeroStage: ViewModifier {
                     )
                 } picture: { logoWidth in
                     guard let url else { return .fallback(isLight: isLight) }
-                    return await Self.colours(url, key: key, logoWidth: logoWidth)
+                    return await Self.colours(url, key: key, textTop: textTop, logoWidth: logoWidth)
                 } patience: {
                     try? await Task.sleep(for: .seconds(2))
                 }
@@ -438,11 +441,11 @@ private struct HomeHeroStage: ViewModifier {
     }
 
     private nonisolated static func colours(
-        _ url: URL, key: HomeHeroLookModel.Key, logoWidth: CGFloat?
+        _ url: URL, key: HomeHeroLookModel.Key, textTop: CGFloat, logoWidth: CGFloat?
     ) async -> HomeHeroLook.Picture? {
         func zone(_ width: CGFloat) -> @Sendable (CGSize) -> CGRect? {
             { HomeHeroGeometry.sampleRect(imageSize: $0, heroHeight: key.heroHeight, topInset: key.topInset,
-                                          width: width, isLight: key.isLight) }
+                                          textTop: textTop, width: width, isLight: key.isLight) }
         }
         guard let text = await HeroTextTone.average(url: url, sample: zone(CinemaTVLayout.homeHeroTextMaxWidth)) else { return nil }
         guard let logoWidth else { return .init(underText: text, underLogo: text) }
@@ -625,9 +628,11 @@ private struct HeroSecondaryButtonEdge: ViewModifier {
 
 extension View {
     func homeHeroStage(
-        url: URL?, logoURL: URL?, hasHero: Bool, heroHeight: CGFloat, scroll: HomeHeroScroll? = nil
+        url: URL?, logoURL: URL?, hasHero: Bool, heroHeight: CGFloat, scroll: HomeHeroScroll? = nil,
+        textTop: CGFloat = 0, showsGlyph: Bool = true
     ) -> some View {
-        modifier(HomeHeroStage(url: url, logoURL: logoURL, hasHero: hasHero, heroHeight: heroHeight, scroll: scroll))
+        modifier(HomeHeroStage(url: url, logoURL: logoURL, hasHero: hasHero, heroHeight: heroHeight, scroll: scroll,
+                               textTop: textTop, showsGlyph: showsGlyph))
     }
 
     /// Feeds `scroll` from the scroll view this is put on. Nothing moves once

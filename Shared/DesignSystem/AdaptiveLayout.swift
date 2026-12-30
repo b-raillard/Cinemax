@@ -166,8 +166,8 @@ enum CinemaTVLayout {
 
     // MARK: Heroes
 
-    /// Full-bleed hero of the library browse layout and the TV tab. Home has
-    /// its own, `homeHeroHeight`.
+    /// Hero of the TV tab. Home, Films and Séries have their own,
+    /// `homeHeroHeight`.
     static let heroHeight: CGFloat = 820
 
     /// The canvas: tvOS always lays out 1920 × 1080 points.
