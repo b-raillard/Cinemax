@@ -12,9 +12,9 @@ struct PagePlaceholderTests {
     @Test("Home sketches the rows its settings turn on, in the page's order")
     func homeRows() {
         #expect(HomeSkeletonRows.rows(showsResume: true, hasSeasonRow: false, showsNextUp: true) == [.wide, .wide, .poster])
-        #expect(HomeSkeletonRows.rows(showsResume: true, hasSeasonRow: true, showsNextUp: true) == [.wide, .poster, .wide])
+        #expect(HomeSkeletonRows.rows(showsResume: true, hasSeasonRow: true, showsNextUp: true) == [.wide, .season, .wide])
         #expect(HomeSkeletonRows.rows(showsResume: false, hasSeasonRow: false, showsNextUp: false) == [.poster])
-        #expect(HomeSkeletonRows.rows(showsResume: false, hasSeasonRow: true, showsNextUp: false) == [.poster, .poster])
+        #expect(HomeSkeletonRows.rows(showsResume: false, hasSeasonRow: true, showsNextUp: false) == [.season, .poster])
     }
 
     @Test("a card takes the same place as a placeholder", arguments: [false, true])

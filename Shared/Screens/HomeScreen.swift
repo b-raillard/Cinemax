@@ -558,7 +558,8 @@ struct HomeScreen: View {
             rows: skeletonRows,
             posterCardWidth: posterCardWidth,
             wideCardWidth: wideCardWidth,
-            heroGap: heroGap
+            heroGap: heroGap,
+            seasonTitleFont: seasonalRowTitleFont
         ) {
             #if os(tvOS)
             TVHeroPlaceholder(height: heroHeight)
@@ -582,6 +583,10 @@ struct HomeScreen: View {
     /// The rows the settings will most likely draw first.
     private var skeletonRows: [MediaPageSkeletonRow] {
         HomeSkeletonRows.rows(showsResume: showContinueWatching, hasSeasonRow: seasonRow != nil, showsNextUp: showNextUp)
+    }
+
+    private var seasonalRowTitleFont: Font? {
+        SeasonalTypography.titleFont(for: activeSeason, size: CinemaScale.pt(seasonalRowTitleSize))
     }
 
     private var seasonalRowTitleSize: CGFloat {
@@ -890,7 +895,7 @@ struct HomeScreen: View {
                     title: loc.localized(row.titleKey),
                     showViewAll: true,
                     onViewAll: { seasonDestination = .requests },
-                    titleFont: SeasonalTypography.titleFont(for: activeSeason, size: CinemaScale.pt(seasonalRowTitleSize)),
+                    titleFont: seasonalRowTitleFont,
                     data: Array(titles.prefix(SeasonRequests.rowLimit)), id: \.id,
                     itemView: { missing in
                         MissingTitleButton(missing: missing, onRequest: requestSeasonTitle)
@@ -926,7 +931,7 @@ struct HomeScreen: View {
             onViewAll: { seasonDestination = .library },
             // The season's face at the size of every other rail title
             // (`AdaptiveLayout.sectionTitleFont`: 24 on iPhone, 32 elsewhere).
-            titleFont: SeasonalTypography.titleFont(for: activeSeason, size: CinemaScale.pt(seasonalRowTitleSize)),
+            titleFont: seasonalRowTitleFont,
             data: items, id: \.id,
             itemView: { item in
                 recentlyAddedCard(item, surface: "home.season")

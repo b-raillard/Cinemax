@@ -154,6 +154,8 @@ enum MediaPageSkeletonRow: Equatable, Sendable {
     case wide
     /// 2:3 poster cards (recently added, genre rows).
     case poster
+    /// Posters too, under a title in the season's face.
+    case season
 }
 
 /// Home's rows before anything is known: those the settings turn on, in the
@@ -162,7 +164,7 @@ enum HomeSkeletonRows {
     nonisolated static func rows(showsResume: Bool, hasSeasonRow: Bool, showsNextUp: Bool) -> [MediaPageSkeletonRow] {
         var rows: [MediaPageSkeletonRow] = []
         if showsResume { rows.append(.wide) }
-        if hasSeasonRow { rows.append(.poster) }
+        if hasSeasonRow { rows.append(.season) }
         if showsNextUp { rows.append(.wide) }
         rows.append(.poster)
         return Array(rows.prefix(3))
@@ -180,6 +182,8 @@ struct MediaPageSkeleton<Hero: View>: View {
     let wideCardWidth: CGFloat
     /// Between the hero and the first row: the page's own.
     var heroGap = CinemaSpacing.spacing6
+    /// The season row's title (`ContentRow.titleFont`).
+    var seasonTitleFont: Font?
     /// Apple TV: the « Bibliothèque » hub's pages are cut under its pills.
     var clips = false
     @ViewBuilder let hero: Hero
@@ -202,12 +206,14 @@ struct MediaPageSkeleton<Hero: View>: View {
     }
 
     private func row(_ kind: MediaPageSkeletonRow) -> some View {
-        ContentRow(title: PlaceholderSample.title, data: 0..<10, id: \.self) { _ in
+        ContentRow(
+            title: PlaceholderSample.title, titleFont: kind == .season ? seasonTitleFont : nil, data: 0..<10, id: \.self
+        ) { _ in
             switch kind {
             case .wide:
                 WideCard(title: PlaceholderSample.title, imageURL: nil, subtitle: PlaceholderSample.year)
                     .frame(width: wideCardWidth)
-            case .poster:
+            case .poster, .season:
                 PosterCard(title: PlaceholderSample.title, imageURL: nil, subtitle: PlaceholderSample.year, tightCaption: tightCaption)
                     .frame(width: posterCardWidth)
             }
