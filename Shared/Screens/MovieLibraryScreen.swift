@@ -794,6 +794,7 @@ struct MediaLibraryScreen: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
             #if os(tvOS)
+            // Only the gap it opens over the first line.
             Color.clear.frame(height: 0)
             // In the hub, the pinned pill row stands in for it; the
             // letter strip stays with the grid it jumps through.

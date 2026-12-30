@@ -77,6 +77,9 @@ struct TouchHeroPlaceholder: View {
             }
         }
         .layoutBoundDynamicType()
+        // « Givre »'s frost comes with the picture: it is an `Image`, which a
+        // placeholder paints grey (its texture is not `.unredacted()`).
+        .environment(\.seasonalAmbianceEnabled, false)
     }
 
     private func tabletHero(_ layout: TabletLayout) -> some View {
