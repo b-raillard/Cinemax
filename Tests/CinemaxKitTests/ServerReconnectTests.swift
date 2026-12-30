@@ -216,7 +216,7 @@ struct ServerAbsenceTests {
     /// Films shown, then the Home it replaces gone: the decor still stays out of
     /// the sign on screen.
     @Test func aPageThatLeavesKeepsTheOtherSignsPlace() {
-        let absence = Bench().absence
+        let absence = Bench(answers: [true]).absence
         let home = UUID(), films = UUID()
         let place = CGRect(x: 1500, y: 260, width: 390, height: 94)
         absence.placeSign(CGRect(x: 1500, y: 160, width: 390, height: 94), by: home)
