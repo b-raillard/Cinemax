@@ -43,8 +43,8 @@ final class VideoPlayerCoordinator {
     /// the playback ends, so should it.
     private(set) var playerDismissals: Int = 0
 
-    /// Bumped when a `play()` ends WITHOUT a player — the negotiation threw and
-    /// the error alert went up instead. Same contract as `playerDismissals`: a
+    /// Bumped when a `play()` ends WITHOUT a player — the negotiation threw, or
+    /// the server is away, and a message went up instead. Same contract as `playerDismissals`: a
     /// host-presentation signal, never a refresh hook. Its one reader is the
     /// fiche that held a spinner for an inbound channel playback.
     private(set) var playbackFailures: Int = 0
@@ -92,6 +92,10 @@ final class VideoPlayerCoordinator {
         playTask = Task { [self] in
             guard let userId = appState.currentUserId else {
                 logger.error("VideoPlayerCoordinator: not authenticated")
+                return
+            }
+            guard await ServerAbsence.shared.admits() else {
+                if self.currentGeneration == generation { self.playbackFailures &+= 1 }
                 return
             }
             do {
@@ -161,7 +165,12 @@ final class VideoPlayerCoordinator {
                 logger.error("tvOS playback error: \(error.localizedDescription)")
                 guard self.currentGeneration == generation else { return }
                 self.playbackFailures &+= 1
-                self.presentPlaybackError(loc.userFacingMessage(for: error))
+                // Nobody there: the message of a press while it is known.
+                if ServerOutage(error) != nil {
+                    ServerAbsence.shared.refuse()
+                } else {
+                    self.presentPlaybackError(loc.userFacingMessage(for: error))
+                }
             }
         }
     }

@@ -118,6 +118,7 @@ struct LibraryHeroSection: View {
                 } label: {
                     HeroInfoLabel(fontSize: Self.buttonFontSize)
                 }
+                .opensOnServer()
                 .buttonStyle(.plain)
                 // Intrinsic width, like Home's hero.
                 .fixedSize()
@@ -272,6 +273,7 @@ struct LibraryTVHero<Controls: View>: View {
         } label: {
             HeroInfoLabel(fontSize: CinemaTVLayout.ctaLabelFontSize)
         }
+        .opensOnServer()
         .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
         .focused($infoFocused)
         .fixedSize()

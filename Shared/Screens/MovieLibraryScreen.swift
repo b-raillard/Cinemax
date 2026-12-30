@@ -119,6 +119,15 @@ struct MediaLibraryScreen: View {
     /// series, so the visual cost of being wrong is small.
     private var displayKind: BaseItemKind { itemType ?? .movie }
 
+    /// Apple TV: the count, the sort and « Filtres » at the hero's top right.
+    private var heroControlsHeight: CGFloat {
+        #if os(tvOS)
+        inHub ? 0 : CinemaTVLayout.heroControlsHeight
+        #else
+        0
+        #endif
+    }
+
     /// Something of the library is on screen — not its skeleton, nor an error,
     /// the grid's own included.
     private var showsContent: Bool {
@@ -179,7 +188,8 @@ struct MediaLibraryScreen: View {
             }
         }
         .animation(CinemaMotion.gated(CinemaMotion.skeletonFade, enabled: motionEnabled), value: skeleton)
-        .serverAbsenceSign(hasContent: showsContent, overPicture: !shouldShowFilteredView)
+        .serverAbsenceSign(
+            hasContent: showsContent, overPicture: !shouldShowFilteredView, below: heroControlsHeight)
         #if os(iOS)
         // Lifted out of `AdminItemMenu` so SwiftUI honors it — the menu's
         // host (`LibraryPosterCard`) lives inside `LazyVGrid`/`LazyHStack`,
@@ -600,6 +610,7 @@ struct MediaLibraryScreen: View {
                     zoomSource: zoom
                 )
             }
+            .opensOnServer()
             #if os(tvOS)
             .buttonStyle(CinemaTVCardButtonStyle())
             #else

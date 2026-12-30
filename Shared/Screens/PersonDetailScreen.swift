@@ -29,6 +29,7 @@ struct PersonDetailScreen: View {
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var hasLoaded = false
+    @State private var scope = ContentScopeKeeper()
     /// Card → fiche zoom (iOS) — see `CardZoom`.
     @Namespace private var zoomNamespace
     #if os(tvOS)
@@ -108,6 +109,7 @@ struct PersonDetailScreen: View {
         // vertical scroll clips that growth at its own edges.
         .scrollClipDisabled()
         #endif
+        .serverAbsenceSign(hasContent: !movies.isEmpty || !series.isEmpty) { await load(force: true) }
         .background(CinemaColor.surface)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -216,6 +218,7 @@ struct PersonDetailScreen: View {
                 )
                 .frame(width: cardWidth)
             }
+            .opensOnServer()
             #if os(tvOS)
             .buttonStyle(CinemaTVCardButtonStyle())
             #else
@@ -233,6 +236,11 @@ struct PersonDetailScreen: View {
         if hasLoaded && !force { return }
         hasLoaded = true
         guard let userId = appState.currentUserId else { return }
+        if scope.enter(ContentScope(appState)) {
+            person = nil
+            movies = []
+            series = []
+        }
         isLoading = true
         errorMessage = nil
         seerrModel.reset()
@@ -241,14 +249,17 @@ struct PersonDetailScreen: View {
             async let personTask = appState.apiClient.getItem(userId: userId, itemId: personId)
             async let filmographyTask = seerrModel.filmography(
                 personId: personId, userId: userId, using: appState.apiClient)
-            person = try? await personTask
+            if let answer = try? await personTask { person = answer }
             let filmography = try await filmographyTask
             withProviderIds = filmography.withProviderIds
             movies = filmography.items.filter { $0.type == .movie }
             series = filmography.items.filter { $0.type == .series }
         } catch {
             // Jellyfin decides what is « in the library »: no answer, no Seerr.
-            errorMessage = loc.userFacingMessage(for: error)
+            // Nobody there: the titles stay, under the sign that says so.
+            if movies.isEmpty && series.isEmpty || ServerOutage(error) == nil {
+                errorMessage = loc.userFacingMessage(for: error)
+            }
             isLoading = false
             return
         }

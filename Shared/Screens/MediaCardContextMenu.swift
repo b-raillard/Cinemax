@@ -492,7 +492,7 @@ private struct CardMenuContent: View {
             // makes the entry appear, so a dead button is not possible.
             if let onGoToSeries, item.type == .episode, let seriesId = item.seriesId {
                 Button {
-                    onGoToSeries(seriesId)
+                    ServerAbsence.shared.open { onGoToSeries(seriesId) }
                 } label: {
                     Label(loc.localized("card.goToSeries"), systemImage: "rectangle.stack")
                 }

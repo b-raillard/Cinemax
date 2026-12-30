@@ -17,11 +17,12 @@ struct SeasonCollectionScreen: View {
     #endif
     @State private var items: [BaseItemDto] = []
     @State private var isLoading = true
+    @State private var scope = ContentScopeKeeper()
 
     var body: some View {
         ZStack {
             SeasonalBackdrop().ignoresSafeArea()
-            content
+            content.serverAbsenceSign(hasContent: !items.isEmpty)
         }
         #if os(iOS)
         .navigationTitle(title)
@@ -85,7 +86,10 @@ struct SeasonCollectionScreen: View {
     private func load() async {
         guard let userId = appState.currentUserId else { return }
         isLoading = true
-        items = await SeasonRowLoader.items(for: row, limit: SeasonRowLoader.fullLimit, userId: userId, appState: appState)
+        if scope.enter(ContentScope(appState)) { items = [] }
+        let found = await SeasonRowLoader.items(for: row, limit: SeasonRowLoader.fullLimit, userId: userId, appState: appState)
+        // Empty is how the loader says it failed: the titles stay.
+        if !found.isEmpty { items = found }
         isLoading = false
     }
 

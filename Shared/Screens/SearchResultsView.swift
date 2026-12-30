@@ -379,6 +379,7 @@ private struct SearchPersonRow: View {
                     )
                 )
             }
+            .opensOnServer()
             #if os(tvOS)
             .buttonStyle(CinemaTVCardButtonStyle())
             #else
@@ -516,6 +517,7 @@ private struct SearchResultCard: View, Equatable {
                 zoomSource: zoom
             )
         }
+        .opensOnServer()
         #if os(tvOS)
         .buttonStyle(CinemaTVCardButtonStyle())
         #else

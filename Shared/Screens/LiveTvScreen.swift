@@ -202,6 +202,7 @@ struct LiveTvScreen: View {
             // The season's frost, in FRONT of the hero (the backdrop's is off).
             SeasonalTopDecor().ignoresSafeArea()
         }
+        .serverAbsenceSign(hasContent: showsPage, overPicture: true) { await reloadAll() }
         #if os(iOS)
         .navigationTitle(loc.localized("tab.liveTV"))
         .navigationBarTitleDisplayMode(.inline)

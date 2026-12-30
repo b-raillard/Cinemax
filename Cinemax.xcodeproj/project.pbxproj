@@ -518,6 +518,7 @@
 		770A530A66494B92176D7AAC /* CloudKeyValueStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35DA26861069F545AD474AF1 /* CloudKeyValueStore.swift */; };
 		7716D1FC3A2C0236A06E2537 /* IdentifyScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43B577BCED94F9831A8C8171 /* IdentifyScreen.swift */; };
 		772B988430186810A828611C /* SettingsTVAppIconPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2740091E89966499460F06E3 /* SettingsTVAppIconPicker.swift */; };
+		77352D0C472D3AD1F6E85DC2 /* OpensOnServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C49860375EC473AA502DDD40 /* OpensOnServer.swift */; };
 		775886D386630AB477D44DBD /* LicensesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21750E7690B40CFD3168FACA /* LicensesView.swift */; };
 		77FD5C67D8909DACD1A55F5A /* LiveChannelListScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C2AE5640D42F42F34D8F5F1 /* LiveChannelListScreen.swift */; };
 		7885F6C774A599528CADE04B /* AdminNetworkScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55122A5776984A5A63808F80 /* AdminNetworkScreen.swift */; };
@@ -844,6 +845,7 @@
 		C52199A06EE8C89D056D9F21 /* PlaybackLanguageSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D57476C445D48D82C0F1CF1 /* PlaybackLanguageSection.swift */; };
 		C523414508DD3C47E69FF8A7 /* PlaybackNegotiationPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A152481A31210BE042474242 /* PlaybackNegotiationPolicyTests.swift */; };
 		C57AF8D68109237A53D4ED1E /* CardLabelLocalizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D584410BAFEC8C152E9D4530 /* CardLabelLocalizationTests.swift */; };
+		C5C22B8403D505B9FAA2994D /* OpensOnServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C49860375EC473AA502DDD40 /* OpensOnServer.swift */; };
 		C5C3810A18222D30E7BA422E /* LibraryHeroSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40DF377C72F0695AEC1CB0D6 /* LibraryHeroSection.swift */; };
 		C5D36C26403F925F329F9896 /* VLCStreamPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8D742BCF96212F6A06B3E40 /* VLCStreamPresenter.swift */; };
 		C5E014BA964716B3AC0B73EC /* TrackPreferenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 005946DA093587CCA437489F /* TrackPreferenceTests.swift */; };
@@ -1560,6 +1562,7 @@
 		C346F0B7AFF504DA6593370E /* HomeViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViewModel.swift; sourceTree = "<group>"; };
 		C3734234693F4D6519876963 /* MockAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockAPIClient.swift; sourceTree = "<group>"; };
 		C4368B442E0B7FC8828AB76E /* SettingsAppearanceView+iOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsAppearanceView+iOS.swift"; sourceTree = "<group>"; };
+		C49860375EC473AA502DDD40 /* OpensOnServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpensOnServer.swift; sourceTree = "<group>"; };
 		C504F76A11D707DD6676370D /* SyncPlayLeaveConfirmationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncPlayLeaveConfirmationTests.swift; sourceTree = "<group>"; };
 		C52DC8ADE969884E1EA1A8F1 /* IntentSessionProviderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntentSessionProviderTests.swift; sourceTree = "<group>"; };
 		C57D5FAC8419EF82A321A492 /* LiveTvStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTvStore.swift; sourceTree = "<group>"; };
@@ -2387,6 +2390,7 @@
 				6B77B73BC49074054163CF37 /* LocalNetworkPermission.swift */,
 				DC1B61BF8E4B4D7BFFEEDF40 /* MainTabView.swift */,
 				6E2E6BDC1B376722400F1A3C /* MenuConfig.swift */,
+				C49860375EC473AA502DDD40 /* OpensOnServer.swift */,
 				07FC69547A3D53FC6B2DA508 /* RoutedImageDataLoader.swift */,
 				3C0F4DF460465E39F701572D /* ServerReconnect.swift */,
 				7BE68E13DFB8B379C9120338 /* ServerRouteController.swift */,
@@ -3311,6 +3315,7 @@
 				2D35DBFD13AA75B6C5659366 /* OnboardingPolicy.swift in Sources */,
 				A31C6922B027F6D45868EA69 /* OnboardingScreen.swift in Sources */,
 				024A2E7E14370AB238B3BA4C /* OpeningLoader.swift in Sources */,
+				C5C22B8403D505B9FAA2994D /* OpensOnServer.swift in Sources */,
 				6FE4727653F3E306CE255EB8 /* ParentalLockController.swift in Sources */,
 				E4289CADE7FB90D276955D9E /* ParentalLockGate.swift in Sources */,
 				B829EE05B1CC9A3C80DF6D0F /* PersonDetailScreen.swift in Sources */,
@@ -3861,6 +3866,7 @@
 				3DDC7CD20CF4EE5BF2C82863 /* OnboardingPolicy.swift in Sources */,
 				4B8CB9B948D7854AFF2056AB /* OnboardingScreen.swift in Sources */,
 				2E5E94C4F8B0A4827A2C0128 /* OpeningLoader.swift in Sources */,
+				77352D0C472D3AD1F6E85DC2 /* OpensOnServer.swift in Sources */,
 				E5619300E5852AFCB9EAD9A3 /* ParentalLockController.swift in Sources */,
 				047FBEE864999B680D1AFF51 /* ParentalLockGate.swift in Sources */,
 				08D31BB8D66FC0F929D472A3 /* PersonDetailScreen.swift in Sources */,

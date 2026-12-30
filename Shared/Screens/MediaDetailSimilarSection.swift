@@ -156,6 +156,7 @@ struct MediaDetailSimilarSection: View, Equatable {
             )
             .frame(width: cardWidth)
         }
+        .opensOnServer()
         #if os(tvOS)
         .buttonStyle(CinemaTVCardButtonStyle())
         #else

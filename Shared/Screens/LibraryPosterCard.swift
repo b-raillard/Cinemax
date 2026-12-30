@@ -163,6 +163,7 @@ private struct PosterCardContent: View {
                         .cardZoomSource(zoom)
                         .cinemaFocus()
                 }
+                .opensOnServer()
                 #if os(tvOS)
                 .buttonStyle(CinemaTVCardButtonStyle())
                 .focused($isFocused)

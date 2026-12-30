@@ -117,7 +117,7 @@ final class ServerAbsence {
     /// The test that confirms a failed request.
     @ObservationIgnored private(set) var confirmation: Task<Void, Never>?
     /// The test of a press (`open`).
-    @ObservationIgnored private(set) var press: Task<Void, Never>?
+    @ObservationIgnored private(set) var press: Task<Bool, Never>?
     @ObservationIgnored private var backSign: Task<Void, Never>?
 
     /// How long a press may wait for the server's answer.
@@ -328,20 +328,36 @@ final class ServerAbsence {
 
     // MARK: A press
 
-    /// Opens something that needs the server — a player, a title's page. While
-    /// the server is said to be away, it is asked first: the state can be half
-    /// a minute old. No answer in a moment: the toast, and nothing opens.
+    /// Opens something that needs the server — a player, a title's page.
     func open(_ action: @escaping @MainActor () -> Void) {
         guard isAway else { return action() }
         guard press == nil else { return }
-        press = Task {
+        let press = askForPress()
+        Task { if await press.value { action() } }
+    }
+
+    /// Whether what was pressed may open. While the server is said to be away,
+    /// it is asked first: the state can be half a minute old. No answer in a
+    /// moment: the toast, and `false`.
+    func admits() async -> Bool {
+        guard isAway else { return true }
+        return await (press ?? askForPress()).value
+    }
+
+    private func askForPress() -> Task<Bool, Never> {
+        let task = Task {
             let isReady = isOffline ? false : await answersInTime()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return false }
             press = nil
-            guard isReady || !isAway else { return refuse() }
+            guard isReady || !isAway else {
+                refuse()
+                return false
+            }
             comeBack()
-            action()
+            return true
         }
+        press = task
+        return task
     }
 
     /// What was asked for cannot open.

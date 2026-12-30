@@ -71,7 +71,9 @@ struct LibraryFolderBrowseScreen: View {
     @State private var selection: FolderSelection?
 
     var body: some View {
-        titled(content)
+        titled(content.serverAbsenceSign(hasContent: viewModel.isLoaded) {
+            await viewModel.load(source: source, using: appState)
+        })
             #if os(iOS)
             // The hub draws it once behind its four rubriques.
             .background { if !inHub { SeasonalBackdrop().ignoresSafeArea() } }
@@ -250,12 +252,14 @@ struct LibraryFolderBrowseScreen: View {
     private func playlistCard(_ playlist: BaseItemDto) -> some View {
         PlaylistCardButton(playlist: playlist) {
             if let id = playlist.id {
-                // The RAW name — see `PlaylistDetailScreen.init`.
-                selection = FolderSelection(
-                    id: id,
-                    name: playlist.name ?? "",
-                    canManage: playlist.canDelete == true
-                )
+                ServerAbsence.shared.open {
+                    // The RAW name — see `PlaylistDetailScreen.init`.
+                    selection = FolderSelection(
+                        id: id,
+                        name: playlist.name ?? "",
+                        canManage: playlist.canDelete == true
+                    )
+                }
             }
         } onManage: { request in
             viewModel.managementRequest = request
@@ -265,7 +269,9 @@ struct LibraryFolderBrowseScreen: View {
     private func collectionCard(_ folder: BaseItemDto) -> some View {
         Button {
             if let id = folder.id {
-                selection = FolderSelection(id: id, name: folder.name ?? title, canManage: false)
+                ServerAbsence.shared.open {
+                    selection = FolderSelection(id: id, name: folder.name ?? title, canManage: false)
+                }
             }
         } label: {
             PosterCard(
@@ -338,6 +344,8 @@ final class FolderBrowseViewModel {
     }
 
     private(set) var state: State = .loading
+    var isLoaded: Bool { if case .loaded = state { true } else { false } }
+    @ObservationIgnored private var scope = ContentScopeKeeper()
     /// Rename / delete / create — raised here, hosted by the screen's
     /// `.playlistManagement`, outside the grid (a dialog attached to a grid
     /// cell dies when the cell is recycled). On the model so the
@@ -386,7 +394,7 @@ final class FolderBrowseViewModel {
             isStale = true
             return
         }
-        if case .loaded = state {} else { state = .loading }
+        if scope.enter(ContentScope(appState)) || !isLoaded { state = .loading }
         do {
             let folders: [BaseItemDto]
             switch source {
@@ -426,6 +434,8 @@ final class FolderBrowseViewModel {
             // error state with « Réessayer » stayed on screen after a pick
             // from the iPad sidebar's menu (2026-12-01). The next attach loads.
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+            // Nobody there: the folders stay, under the sign that says so.
+            if isLoaded, ServerOutage(error) != nil { return }
             state = .failed(error)
         }
     }

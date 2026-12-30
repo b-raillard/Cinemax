@@ -1281,6 +1281,7 @@ struct HomeScreen: View {
                 } label: {
                     HeroInfoLabel(fontSize: heroButtonFontSize)
                 }
+                .opensOnServer()
                 #if os(tvOS)
                 .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
                 .fixedSize()
@@ -1455,6 +1456,7 @@ struct HomeScreen: View {
                 )
                 .overlay(alignment: .topLeading) { livePill(isTogether: false) }
             }
+            .opensOnServer()
             #if os(tvOS)
             .buttonStyle(CinemaTVCardButtonStyle())
             #else
@@ -1910,6 +1912,7 @@ struct HomeScreen: View {
             #endif
             .contentShape(Rectangle())
         }
+        .opensOnServer()
         #if os(tvOS)
         .buttonStyle(TVFilterRowButtonStyle(accent: themeManager.accent))
         .focusEffectDisabled()
@@ -1992,6 +1995,7 @@ struct HomeScreen: View {
                 zoomSource: zoom
             )
         }
+        .opensOnServer()
         #if os(tvOS)
         .buttonStyle(CinemaTVCardButtonStyle())
         #else
@@ -2055,6 +2059,7 @@ struct HomeScreen: View {
                 zoomSource: zoom
             )
         }
+        .opensOnServer()
         #if os(tvOS)
         .buttonStyle(CinemaTVCardButtonStyle())
         #else
@@ -2097,6 +2102,7 @@ struct HomeScreen: View {
                 zoomSource: zoom
             )
         }
+        .opensOnServer()
         #if os(tvOS)
         .buttonStyle(CinemaTVCardButtonStyle())
         #else

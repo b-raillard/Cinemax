@@ -185,6 +185,9 @@ enum CinemaTVLayout {
     /// Its backdrop is not bound to it: the image fills the screen.
     static let homeHeroHeight: CGFloat = 476
     static let homeHeroMinHeight: CGFloat = 360
+    /// What the count, the sort and « Filtres » take at the top right of the
+    /// hero of Films and Séries, their gap below included.
+    static let heroControlsHeight: CGFloat = 96
     /// Where the first row ends at the lowest.
     static let homeFirstRowBottom: CGFloat = 1076
     /// Foot of the hero to the buttons, and the buttons to the text above.

@@ -442,14 +442,29 @@ struct ServerAbsenceTests {
         var opened = 0
         bench.absence.open { opened += 1 }
         bench.absence.open { opened += 1 }
-        await bench.absence.press?.value
+        _ = await bench.absence.press?.value
         #expect(opened == 0)
         #expect(bench.events.filter { $0 == "toast" }.count == 1, "the second press waits for the first")
 
         bench.absence.open { opened += 1 }
-        await bench.absence.press?.value
-        #expect(opened == 1)
+        _ = await bench.absence.press?.value
+        #expect(await eventually { opened == 1 })
         #expect(!bench.absence.isAway)
+    }
+
+    @Test("Two that wait for the same answer both get it, for one test and one toast")
+    func pressesShareTheAnswer() async {
+        let bench = Bench(answers: [false])
+        bench.enter()
+        #expect(await bench.absence.admits(), "the server is there: nothing is asked")
+        await bench.fail()
+        let tests = bench.events.filter { $0 == "test" }.count
+        async let first = bench.absence.admits()
+        async let second = bench.absence.admits()
+        let answers = await [first, second]
+        #expect(answers == [false, false])
+        #expect(bench.events.filter { $0 == "test" }.count == tests + 1)
+        #expect(bench.events.filter { $0 == "toast" }.count == 1)
     }
 
     @Test("A server that keeps silent does not hold the press")
@@ -464,7 +479,7 @@ struct ServerAbsenceTests {
         #expect(await eventually { bench.events.last == "test" })
         // The test ends when it is given up on, as a request does.
         bench.testLatch?.open()
-        await bench.absence.press?.value
+        _ = await bench.absence.press?.value
         #expect(opened == 0)
         #expect(bench.events.last == "toast")
     }
@@ -477,7 +492,7 @@ struct ServerAbsenceTests {
         #expect(bench.absence.isOffline)
         let tests = bench.events.filter { $0 == "test" }.count
         bench.absence.open {}
-        await bench.absence.press?.value
+        _ = await bench.absence.press?.value
         #expect(bench.events.last == "toast")
         #expect(bench.events.filter { $0 == "test" }.count == tests)
     }
@@ -681,6 +696,99 @@ struct ReconnectFailureKindTests {
         await vm.reload(using: appState, loc: loc)
         #expect(vm.heroItem == nil && vm.itemsByGenre.isEmpty && vm.filteredLoader.items.isEmpty)
         #expect(vm.loadFailure != nil)
+    }
+}
+
+/// The pages without a hero, one account and one cap at a time.
+@MainActor
+@Suite("Serveur absent — les pages gardent ce qu'elles montrent")
+struct KeptPagesTests {
+    private let api = MockAPIClient()
+    private let appState: AppState
+
+    init() {
+        api.stubbedItems = (0..<3).map { BaseItemDto(id: "m\($0)", name: "Film \($0)", type: .movie) }
+        appState = AppState.forTesting(api: api)
+        appState.settingsDefaults = UserDefaults.isolatedForTesting()
+    }
+
+    /// Loaded, then nobody there, then a refusal, then nobody there under
+    /// another cap.
+    private func check(load: @MainActor () async -> Void, shown: @MainActor () -> Int) async {
+        await load()
+        #expect(shown() == 3)
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        await load()
+        #expect(shown() == 3, "nobody there: the page stays")
+        appState.settingsDefaults.set(10, forKey: SettingsKey.privacyMaxContentAge)
+        await load()
+        #expect(shown() == 0, "read without that cap")
+
+        api.shouldThrow = false
+        await load()
+        #expect(shown() == 3)
+        api.shouldThrow = true
+        api.stubbedError = APIError.unacceptableStatusCode(500)
+        await load()
+        #expect(shown() == 0, "the server is there and refuses: the error page")
+    }
+
+    @Test func favourites() async {
+        let vm = FavoritesViewModel()
+        await check { await vm.load(using: appState) } shown: { vm.loader.items.count }
+        #expect(vm.loadFailed && !vm.isLoading)
+    }
+
+    @Test func history() async {
+        let vm = WatchedHistoryViewModel()
+        await check { await vm.load(using: appState) } shown: { vm.loader.items.count }
+        #expect(vm.loadFailed && !vm.isLoading)
+    }
+
+    @Test func collections() async {
+        let vm = FolderBrowseViewModel()
+        await check { await vm.load(source: .collections, using: appState) } shown: {
+            if case .loaded(let folders) = vm.state { folders.count } else { 0 }
+        }
+    }
+
+    @Test func playlist() async {
+        api.stubbedPlaylistItems = api.stubbedItems
+        let vm = PlaylistDetailViewModel()
+        await check { await vm.load(playlistId: "p", using: appState) } shown: { vm.isLoaded ? vm.items.count : 0 }
+    }
+
+    @Test("Back to the first page: the list stays until it answers, the newest call wins")
+    func loaderReload() async {
+        let loader = PaginatedLoader<Int>(pageSize: 2) { String($0) }
+        await loader.loadMore { _ in ([1, 2], 4) }
+        await loader.loadMore { _ in ([3, 4], 4) }
+        let latch = TestLatch()
+        var hasAsked = false
+        let old = Task {
+            await loader.reload(keepsOn: { _ in true }) { _ in
+                hasAsked = true
+                await latch.wait()
+                return ([9], 1)
+            }
+        }
+        #expect(await eventually { hasAsked })
+        #expect(loader.items == [1, 2, 3, 4])
+        await loader.reload(keepsOn: { _ in true }) { start in
+            #expect(start == 0)
+            return ([5, 6], 3)
+        }
+        latch.open()
+        await old.value
+        #expect(loader.items == [5, 6])
+        #expect(!loader.hasLoadedAll && !loader.isLoadingMore)
+        await loader.loadMore { start in
+            #expect(start == 2)
+            return ([7], 0)
+        }
+        #expect(loader.items == [5, 6, 7])
+        #expect(loader.hasLoadedAll)
     }
 }
 

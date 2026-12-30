@@ -8,47 +8,64 @@ extension View {
     /// - `hasContent`: `false` while the page shows its error or its skeleton —
     ///   the error page says it already.
     /// - `overPicture`: the page opens on a picture the sign can stand on.
-    ///   Otherwise the content moves down for it (iPhone, iPad).
+    ///   Otherwise the content moves down for it.
+    /// - `below`: Apple TV, what already stands at the picture's top right.
     /// - `onReturn`: for a page that does not listen to
-    ///   `.cinemaxShouldRefreshCatalogue`; called once the server is back,
-    ///   while the page is on screen.
+    ///   `.cinemaxShouldRefreshCatalogue`; called once the server is back, or
+    ///   when the page is next seen.
     func serverAbsenceSign(
-        hasContent: Bool = true, overPicture: Bool = false, onReturn: (@MainActor () async -> Void)? = nil
+        hasContent: Bool = true, overPicture: Bool = false, below: CGFloat = 0,
+        onReturn: (@MainActor () async -> Void)? = nil
     ) -> some View {
-        modifier(ServerAbsenceSignModifier(hasContent: hasContent, overPicture: overPicture, onReturn: onReturn))
+        modifier(ServerAbsenceSignModifier(
+            hasContent: hasContent, overPicture: overPicture, below: below, onReturn: onReturn))
     }
 }
 
 private struct ServerAbsenceSignModifier: ViewModifier {
     let hasContent: Bool
     let overPicture: Bool
+    let below: CGFloat
     let onReturn: (@MainActor () async -> Void)?
 
     @Environment(\.motionEffectsEnabled) private var motionEnabled
     @State private var shown: ServerAbsence.Sign?
     @State private var isVisible = false
+    /// The last return this page has caught up with.
+    @State private var seenReturn = ServerAbsence.shared.returns
 
     private var sign: ServerAbsence.Sign? { hasContent ? ServerAbsence.shared.sign : nil }
 
     func body(content: Content) -> some View {
         content
-            #if os(iOS)
-            .safeAreaInset(edge: .top, spacing: 0) { if !overPicture { band } }
-            .overlay(alignment: .top) { if overPicture { band } }
-            #else
-            .overlay(alignment: .topTrailing) { band }
-            #endif
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if !overPicture { band.frame(maxWidth: .infinity, alignment: Alignment(horizontal: side.horizontal, vertical: .center)) }
+            }
+            .overlay(alignment: side) { if overPicture { band.padding(.top, below) } }
             .onChange(of: sign, initial: true) { old, new in
                 guard shown != new else { return }
                 withAnimation(CinemaMotion.gated(CinemaMotion.signSlide, enabled: motionEnabled && old != new)) { shown = new }
             }
-            .onAppear { isVisible = true }
-            .onDisappear { isVisible = false }
-            .onChange(of: ServerAbsence.shared.returns) {
-                guard isVisible, let onReturn else { return }
-                Task { await onReturn() }
+            .onAppear {
+                isVisible = true
+                catchUp()
             }
+            .onDisappear { isVisible = false }
+            .onChange(of: ServerAbsence.shared.returns) { catchUp() }
     }
+
+    private func catchUp() {
+        guard isVisible, seenReturn != ServerAbsence.shared.returns else { return }
+        seenReturn = ServerAbsence.shared.returns
+        guard let onReturn else { return }
+        Task { await onReturn() }
+    }
+
+    #if os(tvOS)
+    private let side = Alignment.topTrailing
+    #else
+    private let side = Alignment.top
+    #endif
 
     @ViewBuilder private var band: some View {
         if let shown {

@@ -134,6 +134,9 @@ struct SearchScreen: View {
             .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
             #endif
         }
+        .serverAbsenceSign(hasContent: phase == .idle || phase == .results) {
+            if viewModel.searchFailed { viewModel.search(using: appState) }
+        }
         .navigationDestination(item: $surpriseDestination) { dest in
             MediaDetailScreen(itemId: dest.id, itemType: dest.itemType)
         }

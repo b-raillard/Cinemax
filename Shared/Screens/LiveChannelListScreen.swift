@@ -207,7 +207,7 @@ private struct LiveChannelListContent: View {
     var body: some View {
         ZStack {
             SeasonalBackdrop().ignoresSafeArea()
-            content
+            content.serverAbsenceSign(hasContent: !store.channels.isEmpty) { await reload() }
         }
         #if os(iOS)
         .navigationTitle(loc.localized(filter.titleKey))

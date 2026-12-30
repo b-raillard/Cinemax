@@ -210,7 +210,7 @@ final class CardActionPresenter {
 
     /// Playback: NEVER gated (RULE « playback is never paid »).
     func present(playback request: CardPlaybackRequest) {
-        playback = request
+        ServerAbsence.shared.open { self.playback = request }
     }
 
     /// « Lire sur… » SENDS a command to another device — nothing plays here —

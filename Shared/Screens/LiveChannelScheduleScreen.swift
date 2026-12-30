@@ -175,7 +175,7 @@ struct LiveChannelScheduleScreen: View {
     var body: some View {
         ZStack {
             SeasonalBackdrop().ignoresSafeArea()
-            content
+            content.serverAbsenceSign(hasContent: phase == .loaded) { await reload() }
         }
         .task { await keepFresh() }
         #if os(tvOS)

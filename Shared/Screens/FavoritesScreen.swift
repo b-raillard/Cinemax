@@ -20,6 +20,7 @@ final class FavoritesViewModel {
     var loadFailed = false
 
     private var hasLoaded = false
+    @ObservationIgnored private var scope = ContentScopeKeeper()
 
     /// First load — no-op once content is loaded (screen reappearance).
     func loadInitial(using appState: AppState) async {
@@ -28,14 +29,17 @@ final class FavoritesViewModel {
     }
 
     /// Full reload from page 0 — pull-to-refresh, and every catalogue /
-    /// favorites / userData notification. Resets the paginator first so a
-    /// stale page 2+ never survives under a changed favorites set.
+    /// favorites / userData notification. The list stays until the first
+    /// page answers.
     func load(using appState: AppState) async {
         guard let userId = appState.currentUserId else { return }
         hasLoaded = true
         isLoading = true
-        loader.reset()
-        await fetchNextPage(using: appState, userId: userId)
+        if scope.enter(ContentScope(appState)) { loader.reset() }
+        // Nobody there: the list stays, under the sign that says so.
+        await loader.reload(keepsOn: { ServerOutage($0) != nil }, fetch: { startIndex in
+            try await self.page(using: appState, userId: userId, startIndex: startIndex, limit: self.loader.pageSize)
+        })
         isLoading = false
     }
 
@@ -211,8 +215,12 @@ struct FavoritesScreen: View {
     }
     #endif
 
-    @ViewBuilder
     private var content: some View {
+        states.serverAbsenceSign(hasContent: !viewModel.loader.items.isEmpty)
+    }
+
+    @ViewBuilder
+    private var states: some View {
         if viewModel.isLoading && viewModel.loader.items.isEmpty {
             LoadingStateView()
         } else if viewModel.loadFailed && viewModel.loader.items.isEmpty {
@@ -323,6 +331,7 @@ struct FavoritesScreen: View {
                 zoomSource: zoom
             )
         }
+        .opensOnServer()
         #if os(tvOS)
         .buttonStyle(CinemaTVCardButtonStyle())
         #else

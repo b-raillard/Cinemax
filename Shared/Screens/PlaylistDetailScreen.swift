@@ -115,6 +115,9 @@ struct PlaylistDetailScreen: View {
             .environment(\.editMode, $editMode)
             .toolbar { toolbarContent }
             #endif
+            .serverAbsenceSign(hasContent: viewModel.isLoaded) {
+                await viewModel.load(playlistId: playlistId, using: appState)
+            }
             .task(id: playlistId) {
                 await viewModel.load(playlistId: playlistId, using: appState)
             }
@@ -449,6 +452,7 @@ struct PlaylistDetailScreen: View {
             PlaylistRow(item: item, imageBuilder: appState.imageBuilder)
                 .padding(.leading, indented ? CinemaSpacing.spacing4 : 0)
         }
+        .opensOnServer()
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) {
                 Task { await remove(item) }
@@ -560,6 +564,7 @@ struct PlaylistDetailScreen: View {
         } label: {
             tvRowLabel(item)
         }
+        .opensOnServer()
         // A full-width row, so the accent stroke rather than the card style —
         // scaling a row this wide visibly shifts its own content sideways.
         .buttonStyle(TVFilterRowButtonStyle(accent: themeManager.accent))
@@ -1124,11 +1129,17 @@ final class PlaylistDetailViewModel {
 
     private(set) var state: State = .loading
     private(set) var items: [BaseItemDto] = []
+    var isLoaded: Bool { state == .loaded || state == .empty }
+    @ObservationIgnored private var scope = ContentScopeKeeper()
 
     func load(playlistId: String, using appState: AppState) async {
         guard let userId = appState.currentUserId else {
             state = .failed
             return
+        }
+        if scope.enter(ContentScope(appState)) {
+            items = []
+            state = .loading
         }
         // A reload keeps what is on screen (the page reloads after an add);
         // only a first load, or a retry after a failure, shows the spinner.
@@ -1141,6 +1152,8 @@ final class PlaylistDetailViewModel {
             state = items.isEmpty ? .empty : .loaded
         } catch {
             logger.error("Playlist load failed: \(error.localizedDescription, privacy: .public)")
+            // Nobody there: the entries stay, under the sign that says so.
+            if isLoaded, ServerOutage(error) != nil { return }
             state = .failed
         }
     }
