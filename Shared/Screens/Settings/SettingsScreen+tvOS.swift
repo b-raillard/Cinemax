@@ -319,19 +319,18 @@ extension SettingsScreen {
         case .appearance: category.shortSubtitle(loc, themeManager: themeManager) ?? ""
         case .account: username
         case .requests: pendingBadgeValue
-        case .server: loc.localized(network.isOnline ? "settings.state.online" : "server.offline")
+        case .server: loc.localized(network.serverPresence.titleKey)
         default: ""
         }
     }
 
-    /// « ● En ligne » / « ● Hors ligne »: what this device knows of its own
-    /// connection (`NetworkMonitor`) — it was a fixed « Connecté ».
+    /// « ● En ligne » / « ● Absent » / « ● Hors ligne » (`ServerPresence`).
     private var tvServerState: some View {
         HStack(spacing: CinemaSpacing.spacing2) {
             Circle()
-                .fill(network.isOnline ? CinemaColor.success : CinemaColor.onSurfaceVariant)
+                .fill(network.serverPresence.color)
                 .frame(width: 12, height: 12)
-            SettingsTVValueText(loc.localized(network.isOnline ? "settings.state.online" : "server.offline"))
+            SettingsTVValueText(loc.localized(network.serverPresence.titleKey))
         }
     }
 

@@ -396,6 +396,7 @@
 		581F0BCB3F160AEBA45AAF5B /* LiveTvSetupAssistantSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFE7C4D4A01071D29EDA1F93 /* LiveTvSetupAssistantSheet.swift */; };
 		5857704184D4CEFBD2179AE2 /* PagePlaceholderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F5E247C763743EFAECC4D5B /* PagePlaceholderTests.swift */; };
 		58C2EA8BFD76178A3C136879 /* PlaybackAudioSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6C670CED5BEE59F6B8C2B69 /* PlaybackAudioSession.swift */; };
+		58CA28A897E54B5A7A7632FA /* ServerPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10E6F41D835A51C9C1F1C8D9 /* ServerPresence.swift */; };
 		594BFAE0E5378F92C85DE77E /* SeasonalThemeCatalogue.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC9B237028DF07917F35B879 /* SeasonalThemeCatalogue.swift */; };
 		59547CD7C7D1777DAE6EE6EF /* SleepTimerPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11972C2B2D6554666FFA3A7 /* SleepTimerPolicyTests.swift */; };
 		5A30CC7ED7D3855A30A2FFE4 /* AutoSkipPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30F942B639984C5E72E1D32F /* AutoSkipPolicy.swift */; };
@@ -645,6 +646,7 @@
 		96F6C9252C57597A62F3AD9C /* HomeRailGatingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C5CDD49E43CC30C9E1866A0 /* HomeRailGatingTests.swift */; };
 		97066539EC60BADE2C0466AE /* SyncPlayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BB21434207D275C5DE4B7E1 /* SyncPlayController.swift */; };
 		9736C330E491F8757AB39A83 /* MediaDetailEpisodeOverviewSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 520518BCFA8AF149838E5906 /* MediaDetailEpisodeOverviewSheet.swift */; };
+		9776901B91F075254201DA9E /* ServerPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10E6F41D835A51C9C1F1C8D9 /* ServerPresence.swift */; };
 		9778A75E28BF73B4F179042D /* ProScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AF53DB0B4A692BAD98BBAAF /* ProScreen.swift */; };
 		97AF9B841BA015AD94A9B390 /* ServerSetupScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 171E69387E1D6BAAB538ECA0 /* ServerSetupScreen.swift */; };
 		97C54391204F0533DDE4414F /* MediaDetailEpisodeMetadataLine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D70C7B71261C61B6B142FD1 /* MediaDetailEpisodeMetadataLine.swift */; };
@@ -1186,6 +1188,7 @@
 		0F6A75672C5CAEB839264C93 /* TabletLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabletLayoutTests.swift; sourceTree = "<group>"; };
 		0FD4620B55D35A09B985CA2E /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		104BFD6D305D9963A34CA4CC /* SettingsLanding+iOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsLanding+iOS.swift"; sourceTree = "<group>"; };
+		10E6F41D835A51C9C1F1C8D9 /* ServerPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerPresence.swift; sourceTree = "<group>"; };
 		111D7559C3B4164DFE2D5AB3 /* AppUpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdateChecker.swift; sourceTree = "<group>"; };
 		11C9143719533910733C49F4 /* AdminLogsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminLogsViewModel.swift; sourceTree = "<group>"; };
 		12E2BE90A95242B2849744A6 /* TrackDefaultsPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackDefaultsPolicyTests.swift; sourceTree = "<group>"; };
@@ -1941,6 +1944,7 @@
 				1D57476C445D48D82C0F1CF1 /* PlaybackLanguageSection.swift */,
 				FD0C43CA3D49096228A2EF89 /* RequestsSettingsScreen.swift */,
 				63D7DC7BAA11FED48DBD8B29 /* SeerrAccountPage.swift */,
+				10E6F41D835A51C9C1F1C8D9 /* ServerPresence.swift */,
 				C4368B442E0B7FC8828AB76E /* SettingsAppearanceView+iOS.swift */,
 				26A5904F9D8E1700A2AD8BF3 /* SettingsGroupedPieces+iOS.swift */,
 				15EB147A7F68D7BAD41C6166 /* SettingsHelp.swift */,
@@ -3422,6 +3426,7 @@
 				95D94E036EDA6AE3326386D4 /* ServerDiscoverySheet.swift in Sources */,
 				61C7BBF02E8DBC65C220B0FC /* ServerEntryEditing.swift in Sources */,
 				4B66D96B583EDB78690FD695 /* ServerHelpSheet.swift in Sources */,
+				58CA28A897E54B5A7A7632FA /* ServerPresence.swift in Sources */,
 				2E27FEC52A2A2E77DC6F4C70 /* ServerReconnect.swift in Sources */,
 				1F14E13F6D4CBFD34F182991 /* ServerRouteController.swift in Sources */,
 				97AF9B841BA015AD94A9B390 /* ServerSetupScreen.swift in Sources */,
@@ -3977,6 +3982,7 @@
 				60C9BC65C7DCC678C8D21DA4 /* ServerDiscoverySheet.swift in Sources */,
 				866086350FB5DFBF5244722D /* ServerEntryEditing.swift in Sources */,
 				4979E3EF3554A8E4DF2E07EF /* ServerHelpSheet.swift in Sources */,
+				9776901B91F075254201DA9E /* ServerPresence.swift in Sources */,
 				E4D686D72A66C5FB5EBE34B9 /* ServerReconnect.swift in Sources */,
 				1DF4E5899D53C70491875188 /* ServerRouteController.swift in Sources */,
 				91ED326A57E034CF33FCA565 /* ServerSetupScreen.swift in Sources */,

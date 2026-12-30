@@ -73,3 +73,25 @@ struct SlowServerWaitTests {
         #expect(bench.slept == [.seconds(10), .seconds(10)])
     }
 }
+
+@Suite("Réglages — l'état du serveur")
+struct ServerPresenceTests {
+    /// Without a network of its own, the device cannot speak for the server.
+    @Test(arguments: [
+        (true, false, ServerPresence.online, "settings.state.online"),
+        (true, true, .away, "settings.state.away"),
+        (false, false, .offline, "server.offline"),
+        (false, true, .offline, "server.offline")
+    ])
+    func state(isOnline: Bool, isAway: Bool, expected: ServerPresence, key: String) {
+        let presence = ServerPresence(isOnline: isOnline, isAway: isAway)
+        #expect(presence == expected)
+        #expect(presence.titleKey == key)
+    }
+
+    @Test func greenOnlyWhenThere() {
+        #expect(ServerPresence.online.color == CinemaColor.success)
+        #expect(ServerPresence.away.color != CinemaColor.success)
+        #expect(ServerPresence.offline.color != CinemaColor.success)
+    }
+}

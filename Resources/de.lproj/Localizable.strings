@@ -2306,5 +2306,6 @@
 "outage.toast" = "Server nicht da, Wiedergabe derzeit nicht möglich";
 "outage.toast.offline" = "Keine Verbindung, Wiedergabe derzeit nicht möglich";
 
-/* A loading that lasts. */
+/* A loading that lasts, and the server's state in Settings while it is away. */
 "server.slow" = "Der Server antwortet langsam";
+"settings.state.away" = "Nicht da";

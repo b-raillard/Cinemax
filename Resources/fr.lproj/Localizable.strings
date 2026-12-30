@@ -2308,5 +2308,6 @@
 "outage.toast" = "Serveur absent, lecture impossible pour l'instant";
 "outage.toast.offline" = "Pas de connexion, lecture impossible pour l'instant";
 
-/* A loading that lasts. */
+/* A loading that lasts, and the server's state in Settings while it is away. */
 "server.slow" = "Le serveur met du temps à répondre";
+"settings.state.away" = "Absent";

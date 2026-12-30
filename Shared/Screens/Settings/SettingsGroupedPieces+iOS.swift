@@ -196,8 +196,7 @@ struct SettingsStateText: View {
     }
 }
 
-/// « ● En ligne » / « ● Hors ligne »: what this device knows of its own
-/// connection (`NetworkMonitor`) — it was a fixed « En ligne ».
+/// « ● En ligne » / « ● Absent » / « ● Hors ligne » (`ServerPresence`).
 struct SettingsServerState: View {
     @Environment(NetworkMonitor.self) private var network
     @Environment(LocalizationManager.self) private var loc
@@ -205,10 +204,10 @@ struct SettingsServerState: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle()
-                .fill(network.isOnline ? CinemaColor.success : CinemaColor.onSurfaceVariant)
+                .fill(network.serverPresence.color)
                 .frame(width: 8, height: 8)
                 .accessibilityHidden(true)
-            SettingsStateText(loc.localized(network.isOnline ? "settings.state.online" : "server.offline"))
+            SettingsStateText(loc.localized(network.serverPresence.titleKey))
         }
     }
 }
@@ -219,10 +218,10 @@ struct SettingsServerBadge: View {
     @Environment(LocalizationManager.self) private var loc
 
     var body: some View {
-        if network.isOnline {
+        if network.serverPresence == .online {
             serverStatusBadge(label: loc.localized("settings.live"), fontSize: 13)
         } else {
-            SettingsStateText(loc.localized("server.offline"))
+            SettingsStateText(loc.localized(network.serverPresence.titleKey))
         }
     }
 }
@@ -285,7 +284,7 @@ struct SettingsProfileLabel: View {
     private var details: [String] {
         switch detail {
         case .server:
-            [appState.activeServerDisplayName, loc.localized(network.isOnline ? "settings.state.online" : "server.offline")]
+            [appState.activeServerDisplayName, loc.localized(network.serverPresence.titleKey)]
         case .role:
             [loc.localized(appState.isAdministrator ? "settings.role.admin" : "settings.role.user"), appState.activeServerDisplayName]
         }

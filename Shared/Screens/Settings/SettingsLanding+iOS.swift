@@ -240,7 +240,7 @@ extension SettingsScreen {
         case .pro: headerTierLook?.tier.name(loc) ?? ""
         case .appearance: category.shortSubtitle(loc, themeManager: themeManager) ?? ""
         case .requests: pendingBadgeValue
-        case .server: loc.localized(network.isOnline ? "settings.state.online" : "server.offline")
+        case .server: loc.localized(network.serverPresence.titleKey)
         default: ""
         }
     }
