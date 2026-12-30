@@ -31,6 +31,10 @@ private struct ServerAbsenceSignModifier: ViewModifier {
     @Environment(\.motionEffectsEnabled) private var motionEnabled
     @State private var shown: ServerAbsence.Sign?
     @State private var isVisible = false
+    #if os(tvOS)
+    /// The capsule would stand on the cards that come up under it.
+    @State private var isScrolled = false
+    #endif
     /// The last return this page has caught up with.
     @State private var seenReturn = ServerAbsence.shared.returns
 
@@ -38,6 +42,9 @@ private struct ServerAbsenceSignModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            #if os(tvOS)
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 24 } action: { isScrolled = $1 }
+            #endif
             .safeAreaInset(edge: .top, spacing: 0) {
                 if !overPicture { band.frame(maxWidth: .infinity, alignment: Alignment(horizontal: side.horizontal, vertical: .center)) }
             }
@@ -70,6 +77,10 @@ private struct ServerAbsenceSignModifier: ViewModifier {
     @ViewBuilder private var band: some View {
         if let shown {
             ServerAbsenceSign(sign: shown)
+                #if os(tvOS)
+                .opacity(isScrolled ? 0 : 1)
+                .animation(.easeInOut(duration: 0.25), value: isScrolled)
+                #endif
                 .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
@@ -84,6 +95,7 @@ struct ServerAbsenceSign: View {
     @Environment(LocalizationManager.self) private var loc
     @Environment(ToastCenter.self) private var toasts
     #if os(tvOS)
+    // The Home carries the sign beside its scroll view, not around it.
     @Environment(TVBackCoordinator.self) private var tvBack: TVBackCoordinator?
     @Environment(\.tvTabID) private var tabID
     #else
