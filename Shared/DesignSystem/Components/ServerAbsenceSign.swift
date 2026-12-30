@@ -103,6 +103,10 @@ struct ServerAbsenceSign: View {
 
     var body: some View {
         content
+            #if os(tvOS)
+            // The glass alone is lost on a plain dark picture.
+            .background(CinemaColor.onSurface.opacity(0.12), in: RoundedRectangle(cornerRadius: cornerRadius))
+            #endif
             .glassPanel(cornerRadius: cornerRadius)
             .accessibilityElement(children: .contain)
             // The season's near decor leaves this place free: the sign is read
