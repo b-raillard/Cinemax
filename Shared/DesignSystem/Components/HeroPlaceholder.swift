@@ -12,8 +12,12 @@ struct HeroButtonsPlaceholder: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            HeroPlayLabel(title: loc.localized("action.play"), fontSize: fontSize)
+            HeroPlayLabel(title: loc.localized("action.play"), fontSize: fontSize, minWidth: playWidth)
+                #if os(tvOS)
                 .frame(width: playWidth)
+                #else
+                .fixedSize(horizontal: true, vertical: false)
+                #endif
                 .placeholderShape()
             HeroInfoLabel(fontSize: fontSize)
                 #if os(tvOS)

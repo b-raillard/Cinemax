@@ -12,6 +12,8 @@ private let heroButtonLabelPadding = CinemaSpacing.spacing2
 struct HeroPlayLabel: View {
     let title: String
     let fontSize: CGFloat
+    /// iOS, for a button at its own width (`.fixedSize`): never narrower.
+    var minWidth: CGFloat?
     @Environment(ThemeManager.self) private var themeManager
 
     var body: some View {
@@ -28,7 +30,7 @@ struct HeroPlayLabel: View {
         #else
         .foregroundStyle(themeManager.onAccentContainer)
         #endif
-        .frame(maxWidth: .infinity)
+        .frame(minWidth: minWidth.map { $0 - 2 * CinemaSpacing.spacing4 }, maxWidth: .infinity)
         .padding(.vertical, heroButtonLabelPadding)
         .padding(.horizontal, CinemaSpacing.spacing4)
         #if os(iOS)

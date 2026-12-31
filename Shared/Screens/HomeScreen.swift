@@ -1283,18 +1283,25 @@ struct HomeScreen: View {
                     onStart: elsewhere.map { entry in { @MainActor in startHandOff(entry) } },
                     startTimeAtOpen: elsewhere.map { entry in { @MainActor in entry.startSeconds(at: Date()) } }
                 ) {
-                    HeroPlayLabel(title: playTitle, fontSize: heroButtonFontSize)
+                    HeroPlayLabel(
+                        title: playTitle, fontSize: heroButtonFontSize,
+                        minWidth: elsewhere == nil ? playButtonWidth : nil)
                 }
                 #if os(tvOS)
                 .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .accent))
                 .focused($heroPlayFocused)
                 #else
                 .buttonStyle(.plain)
+                // Its own width, « Lecture »'s being the least: in a large
+                // text « Abspielen » does not fit in it (recette 2026-12-31).
+                .fixedSize(horizontal: true, vertical: false)
                 #endif
+                #if os(tvOS)
                 // « Reprendre ici » is wider than « Lecture »:
                 // it takes its own width instead of the fixed one.
                 .frame(width: elsewhere == nil ? playButtonWidth : nil)
                 .fixedSize(horizontal: elsewhere != nil, vertical: false)
+                #endif
                 .accessibilityLabel(elsewhere == nil
                     ? String(format: loc.localized("accessibility.playItem"), spokenTitle)
                     : "\(playTitle), \(spokenTitle)")
