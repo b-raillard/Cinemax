@@ -107,6 +107,10 @@ struct PrivacySecurityScreen: View {
                     connectedDevicesLink
                     maintenanceSection
                 }
+                #if os(tvOS)
+                // On the list alone: the code pad must fit without scrolling.
+                .padding(.bottom, CinemaSpacing.spacing10)
+                #endif
             }
         }
     }
@@ -141,7 +145,6 @@ struct PrivacySecurityScreen: View {
                 ScrollView(showsIndicators: false) {
                     sectionsBody
                         .padding(.horizontal, CinemaTVLayout.pagePadding)
-                        .padding(.bottom, CinemaSpacing.spacing10)
                         .frame(maxWidth: CinemaTVLayout.formMaxWidth, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
