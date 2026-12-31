@@ -548,7 +548,7 @@ struct MainTabView: View {
             // asked for the fiche, so when the player closes the presentation
             // has no reason left to stand: it went on covering the app, tab bar
             // included, until « Terminé » was pressed.
-            MediaDetailScreen(
+            DeepLinkedPage(
                 itemId: target.itemId,
                 // Only ITS OWN modal: a fiche whose playback a newer request
                 // replaced hears that player's dismissal AFTER the newer
@@ -960,6 +960,42 @@ struct MainTabView: View {
         case .libraryHub:
             LibraryHubScreen()
         }
+    }
+}
+
+// MARK: - What a link opens
+
+/// The page of the item a link names. A link carries an id and no type: the
+/// fiche opens at once, and gives way to a playlist's own page when that is
+/// what the item turns out to be. The fiche knows nothing of playlists: no
+/// titles, no « Lecture ». Asked beside the fiche's own load, `getItem` is the
+/// SAME request (coalesced): a film or a series costs nothing more.
+private struct DeepLinkedPage: View {
+    let itemId: String
+    let onIntentPlaybackFinished: () -> Void
+    @Environment(AppState.self) private var appState
+    @State private var playlist: Playlist?
+
+    private struct Playlist {
+        let title: String
+        let canManage: Bool
+    }
+
+    var body: some View {
+        if let playlist {
+            PlaylistDetailScreen(playlistId: itemId, title: playlist.title, canManage: playlist.canManage)
+        } else {
+            MediaDetailScreen(itemId: itemId, onIntentPlaybackFinished: onIntentPlaybackFinished)
+                .task { await lookForPlaylist() }
+        }
+    }
+
+    private func lookForPlaylist() async {
+        // An inbound playback is the fiche's to start.
+        guard appState.pendingIntentPlaybackItemId != itemId, let userId = appState.currentUserId,
+              let item = try? await appState.apiClient.getItem(userId: userId, itemId: itemId),
+              item.type == .playlist else { return }
+        playlist = Playlist(title: item.name ?? "", canManage: item.canDelete == true)
     }
 }
 
