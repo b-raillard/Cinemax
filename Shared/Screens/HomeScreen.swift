@@ -1351,6 +1351,7 @@ struct HomeScreen: View {
             liveCard(entry)
                 .frame(width: wideCardWidth)
         }
+        .cardWidth(wideCardWidth)
         .edgeRecede(false)
     }
 
@@ -1627,6 +1628,7 @@ struct HomeScreen: View {
         ) { item in
             continueWatchingPlayLink(item)
         }
+        .cardWidth(wideCardWidth)
     }
 
     @ViewBuilder
@@ -1799,6 +1801,7 @@ struct HomeScreen: View {
         ) { item in
             nextUpPlayLink(item)
         }
+        .cardWidth(wideCardWidth)
     }
 
     @ViewBuilder
@@ -2057,6 +2060,7 @@ struct HomeScreen: View {
                 upcomingCard(episode)
                     .frame(width: wideCardWidth)
             }
+            .cardWidth(wideCardWidth)
             .padding(.bottom, CinemaSpacing.spacing6)
         }
     }
