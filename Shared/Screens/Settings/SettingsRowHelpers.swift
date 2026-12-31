@@ -292,7 +292,10 @@ struct UpcomingSourceCaption: View {
             // Under the label, past the icon — as the divider.
             .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : SettingsRowIcon.width + CinemaSpacing.spacing2)
             .padding(.horizontal, CinemaSpacing.spacing3)
+            // Closer to its label: the row above is taller than its text.
+            .padding(.top, -CinemaSpacing.spacing1)
             .padding(.bottom, CinemaSpacing.spacing3)
+            .allowsHitTesting(false)
     }
 }
 
