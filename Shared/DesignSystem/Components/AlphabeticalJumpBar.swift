@@ -29,6 +29,23 @@ enum AlphabeticalJump {
         guard let index = letters.firstIndex(of: letter) else { return letters[0] }
         return letters[min(max(index + offset, 0), letters.count - 1)]
     }
+
+    /// The bar's margin above « # » and below « Z ».
+    static let barMargin: CGFloat = 6
+
+    /// The height of one letter: 14 pt, less where the page is too short for
+    /// the 27 of them (an iPhone on its side), so that none stands under the
+    /// bars.
+    static func letterHeight(available: CGFloat) -> CGFloat {
+        min(14, max(0, available - 2 * barMargin) / CGFloat(letters.count))
+    }
+
+    /// The letter under a finger `y` from the bar's top.
+    static func letter(atY y: CGFloat, letterHeight: CGFloat) -> String {
+        guard letterHeight > 0 else { return letters[0] }
+        let index = Int(max(0, y - barMargin) / letterHeight)
+        return letters[min(index, letters.count - 1)]
+    }
 }
 
 #if os(iOS)
@@ -53,32 +70,35 @@ struct AlphabeticalJumpBar: View {
     @Environment(LocalizationManager.self) private var loc
 
     var body: some View {
+        GeometryReader { page in
+            bar(letterHeight: AlphabeticalJump.letterHeight(available: page.size.height))
+                .frame(maxHeight: .infinity)
+        }
+        .frame(width: 18)
+    }
+
+    private func bar(letterHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
             ForEach(Self.letters, id: \.self) { letter in
                 Text(letter)
-                    .font(.system(size: CinemaScale.pt(11), weight: .semibold))
+                    .font(.system(size: CinemaScale.pt(11) * letterHeight / 14, weight: .semibold))
                     .foregroundStyle(accent)
-                    .frame(width: 18, height: 14)
+                    .frame(width: 18, height: letterHeight)
                     .contentShape(Rectangle())
                     .onTapGesture {
                         fire(letter)
                     }
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, AlphabeticalJump.barMargin)
         .background(
             Capsule().fill(.ultraThinMaterial)
         )
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    // Use the proportion of the drag y to pick a letter — lets the user
-                    // slide their finger up/down without lifting.
-                    let totalHeight = CGFloat(Self.letters.count) * 14 + 12
-                    let clampedY = max(0, min(value.location.y, totalHeight))
-                    let index = Int(clampedY / 14)
-                    guard index >= 0 && index < Self.letters.count else { return }
-                    let letter = Self.letters[index]
+                    // Lets the user slide their finger up/down without lifting.
+                    let letter = AlphabeticalJump.letter(atY: value.location.y, letterHeight: letterHeight)
                     if letter != lastFired {
                         fire(letter)
                     }
