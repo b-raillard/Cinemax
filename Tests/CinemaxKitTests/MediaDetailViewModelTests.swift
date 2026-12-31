@@ -724,6 +724,41 @@ struct MediaDetailViewModelTests {
         #expect(vm.isPlayed == true)
     }
 
+    /// Recipe 2026-12-31, A31: a `cinemax://` link names no type, so `item` is
+    /// written before the seasons are asked for. The player closing in that
+    /// window announced its stop, and the refresh threw the rest of the load
+    /// away: a series page with no season, no episode, no similar titles.
+    @Test("a playback refresh during the first load does not cut the load short")
+    func playbackRefreshDuringTheLoadWaitsForIt() async {
+        let api = makeThreeSeasonAPI()
+        api.stubbedSimilarItems = [makeMovie(id: "similar", played: false)]
+        let seasonsAsked = TestLatch(), releaseSeasons = TestLatch()
+        let answer = api.getSeasonsHandler
+        api.getSeasonsHandler = { id in
+            seasonsAsked.open()
+            await releaseSeasons.wait()
+            return try await answer?(id) ?? []
+        }
+        let appState = AppState.forTesting(api: api)
+        // The type a link opens the page with.
+        let vm = MediaDetailViewModel(itemId: "series-1", itemType: .movie)
+
+        async let load: Void = vm.load(using: appState, loc: LocalizationManager())
+        await seasonsAsked.wait()
+        await vm.refreshAfterPlayback(using: appState)
+        #expect(vm.isLoading)
+        releaseSeasons.open()
+        await load
+        await vm.similarTask?.value
+
+        #expect(!vm.isLoading)
+        #expect(vm.seasons.count == 3)
+        #expect(!vm.episodes.isEmpty)
+        #expect(vm.similarItems.map(\.id) == ["similar"])
+        // What was watched meanwhile is still read again, once the load is done.
+        #expect(api.getNextUpCallCount == 2)
+    }
+
     @Test("selectSeason without userId short-circuits")
     func selectSeasonWithoutUserIdNoop() async {
         let api = MockAPIClient()

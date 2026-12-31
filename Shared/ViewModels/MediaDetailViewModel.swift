@@ -172,6 +172,12 @@ final class MediaDetailViewModel {
     /// pass re-checks it after each await cluster and bails (writing nothing,
     /// not even `isLoading`) once superseded.
     private var loadGeneration: Int = 0
+    /// A `load()` is running. A refresh that arrives meanwhile must not
+    /// supersede it — it re-reads only what playback moves, so the seasons, the
+    /// episodes and the side tasks would never come (a link opened over a
+    /// playing film) — and is run once the load is done (`refreshAfterLoad`).
+    @ObservationIgnored private var isLoadRunning = false
+    @ObservationIgnored private var refreshAfterLoad = false
 
     /// Two episodes marked in a row: only the last one's re-read is written.
     @ObservationIgnored private var episodeMarkGeneration = 0
@@ -524,6 +530,9 @@ final class MediaDetailViewModel {
         let generation = loadGeneration
         let asked = ContentScope(appState, defaults: defaults)
         isLoading = true
+        isLoadRunning = true
+        // Whatever moved before this load, it reads itself.
+        refreshAfterLoad = false
         // Nothing else ever cleared it, so after one failure the error screen
         // stood for good: Retry re-ran the load, the load succeeded, and the
         // body still took the `errorMessage` branch (and `hasLoaded` stayed
@@ -606,6 +615,7 @@ final class MediaDetailViewModel {
                 updateAgeRestriction()
                 if isAgeRestricted || loadedScope == ContentScope(appState, defaults: defaults) {
                     isLoading = false
+                    isLoadRunning = false
                     return
                 }
             }
@@ -665,6 +675,8 @@ final class MediaDetailViewModel {
         hasLoaded = errorMessage == nil
         loadedScope = hasLoaded ? asked : nil
         isLoading = false
+        isLoadRunning = false
+        if refreshAfterLoad { await refreshAfterPlayback(using: appState) }
     }
 
     /// Who the fiche on screen was read for — see `ContentScope`.
@@ -688,7 +700,8 @@ final class MediaDetailViewModel {
     /// episodes — fetched concurrently. Similar items and seasons are NOT
     /// re-fetched (watching doesn't change them). All fetches hit the caches
     /// `reportPlaybackStopped` just invalidated, so they return fresh data.
-    /// Shares `loadGeneration` with `load()` so the two can't interleave.
+    /// Shares `loadGeneration` with `load()` so the two can't interleave: asked
+    /// for while a load runs, it waits for its end.
     ///
     /// The movie branch goes through `fetchUserData`, which on Jellyfin ≥ 10.10
     /// reads `GET /UserItems/{id}/UserData` instead of the whole item — playback
@@ -696,6 +709,12 @@ final class MediaDetailViewModel {
     /// people, chapters and media sources we already have. Older servers fall
     /// back to `getItem` inside that helper, so this branch is version-agnostic.
     func refreshAfterPlayback(using appState: AppState) async {
+        if isLoadRunning {
+            logger.debug("MediaDetail refresh held until the load ends")
+            refreshAfterLoad = true
+            return
+        }
+        refreshAfterLoad = false
         guard let userId = appState.currentUserId, let id = item?.id else { return }
         loadGeneration += 1
         let generation = loadGeneration
@@ -771,12 +790,6 @@ final class MediaDetailViewModel {
                 isPlayed = refreshedUserData.isPlayed ?? false
             }
         }
-
-        // Defensive no-op in the normal flow (this function never flips
-        // `isLoading` true), but recovers a stranded spinner if a superseded
-        // `load()` pass were ever able to return without clearing it.
-        guard loadGeneration == generation else { return }
-        isLoading = false
     }
 
     /// A subtitle file was added to `itemId`: its tracks are read again if this
