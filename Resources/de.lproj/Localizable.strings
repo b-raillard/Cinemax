@@ -227,6 +227,7 @@
 
 "player.finishedSeries.title" = "Du hast %@ zu Ende geschaut";
 "player.finishedSeries.subtitle" = "Keine weiteren Folgen.";
+"player.finishedQueue.subtitle" = "Nichts mehr abzuspielen.";
 "player.finishedSeries.done" = "Fertig";
 
 // MARK: - Toasts
