@@ -778,8 +778,21 @@ final class MediaDetailViewModel {
             isFavorite = item?.userData?.isFavorite ?? false
             isPlayed = item?.userData?.isPlayed ?? false
         } else {
+            // A collection's films too: their checks, and where « Tout lire »
+            // starts. Only their marks — watching changes nothing else.
+            let memberIds = collectionChildren.compactMap(\.id)
+            async let membersTask: [String: UserItemDataDto]? = memberIds.isEmpty
+                ? nil : try? await apiClient.getUserData(itemIds: memberIds, userId: userId)
             let refreshedUserData = try? await apiClient.fetchUserData(itemId: id, userId: userId)
+            let membersData = await membersTask
             guard loadGeneration == generation else { return }
+            if let membersData {
+                collectionChildren = collectionChildren.map { member in
+                    var member = member
+                    if let data = member.id.flatMap({ membersData[$0] }) { member.userData = data }
+                    return member
+                }
+            }
             if let refreshedUserData {
                 // Splice onto the item we already hold rather than replacing it:
                 // `fetchUserData` returns only the userData slice on servers that
