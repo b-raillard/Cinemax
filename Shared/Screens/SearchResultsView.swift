@@ -52,6 +52,7 @@ struct SearchResultsView: View, Equatable {
                 if a.id != b.id || a.name != b.name
                     || a.primaryImageTagValue != b.primaryImageTagValue
                     || a.userData?.isPlayed != b.userData?.isPlayed
+                    || a.userData?.playbackPositionTicks != b.userData?.playbackPositionTicks
                     || a.userData?.isFavorite != b.userData?.isFavorite { return false }
             }
             for (a, b) in zip(lhs.people, rhs.people) {
@@ -461,6 +462,7 @@ private struct SearchResultCard: View, Equatable {
                 && lhs.item.productionYear == rhs.item.productionYear
                 && lhs.item.primaryImageTagValue == rhs.item.primaryImageTagValue
                 && lhs.item.userData?.isPlayed == rhs.item.userData?.isPlayed
+                && lhs.item.userData?.playbackPositionTicks == rhs.item.userData?.playbackPositionTicks
                 && lhs.item.userData?.isFavorite == rhs.item.userData?.isFavorite
                 && lhs.rowTitles == rhs.rowTitles
         }

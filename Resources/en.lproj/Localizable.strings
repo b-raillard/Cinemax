@@ -66,6 +66,7 @@
 
 "movies.title" = "Movies";
 "movies.sortFilter" = "Sort & Filter";
+"movies.sortFilter.title" = "Sort & Filter";
 "library.filter.button" = "Filters";
 "library.filter.activeCount" = "%d active filters";
 "library.filter.activeCount.one" = "%d active filter";
@@ -1480,6 +1481,7 @@
 
 /* Removing an entry from a playlist. */
 "playlist.removeItem" = "Remove from playlist";
+"playlist.removeItem.named" = "Remove “%@” from playlist";
 "playlist.removeItem.done" = "Removed from playlist";
 
 /* Managing a playlist: rename, delete (owner or administrator only — the card's menu and the page's « … »), create an empty one. */

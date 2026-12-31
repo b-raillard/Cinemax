@@ -66,6 +66,7 @@
 
 "movies.title" = "Films";
 "movies.sortFilter" = "Trier et filtrer";
+"movies.sortFilter.title" = "Trier et filtrer";
 "library.filter.button" = "Filtres";
 "library.filter.activeCount" = "%d filtres actifs";
 "library.filter.activeCount.one" = "%d filtre actif";
@@ -1482,6 +1483,7 @@
 
 /* Retirer une entrée d'une playlist. */
 "playlist.removeItem" = "Retirer de la playlist";
+"playlist.removeItem.named" = "Retirer « %@ » de la playlist";
 "playlist.removeItem.done" = "Retiré de la playlist";
 
 /* Gérer une playlist : renommer, supprimer (propriétaire ou administrateur seulement — menu de la carte et « … » de la page), en créer une vide. */
