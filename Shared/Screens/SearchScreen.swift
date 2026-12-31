@@ -1,6 +1,9 @@
 import SwiftUI
+import OSLog
 import CinemaxKit
 import JellyfinAPI
+
+private let logger = Logger(subsystem: "com.cinemax", category: "Search")
 
 // MARK: - View
 
@@ -621,10 +624,16 @@ struct SearchScreen: View {
         }
 
         let item: BaseItemDto?
-        switch type {
-        case .movie:  item = await viewModel.fetchRandomMovie(using: appState)
-        case .series: item = await viewModel.fetchRandomSeries(using: appState)
-        default:      item = nil
+        do {
+            switch type {
+            case .movie:  item = try await viewModel.fetchRandomMovie(using: appState)
+            case .series: item = try await viewModel.fetchRandomSeries(using: appState)
+            default:      item = nil
+            }
+        } catch {
+            logger.warning("Surprise pick failed: \(error.localizedDescription, privacy: .public)")
+            toasts.error(loc.localized("toast.surprise.failed"), message: loc.userFacingMessage(for: error))
+            return
         }
 
         guard let item, let id = item.id else {

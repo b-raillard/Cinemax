@@ -270,26 +270,30 @@ struct SearchViewModelTests {
     }
 
     @Test("fetchRandomMovie returns first item from API")
-    func fetchRandomMovieReturnsItem() async {
+    func fetchRandomMovieReturnsItem() async throws {
         let api = MockAPIClient()
         api.stubbedItems = [makeItem(id: "m1", name: "Arrival")]
         let vm = SearchViewModel(defaults: .isolatedForTesting())
 
-        let result = await vm.fetchRandomMovie(using: AppState.forTesting(api: api))
+        let result = try await vm.fetchRandomMovie(using: AppState.forTesting(api: api))
 
         #expect(result?.id == "m1")
     }
 
-    @Test("fetchRandomMovie returns nil on error")
-    func fetchRandomMovieNilOnError() async {
+    /// `nil` says « Votre bibliothèque est vide », which a server away is not.
+    @Test("A surprise pick that failed is an error, not an empty library")
+    func surprisePickFailureIsThrown() async throws {
         let api = MockAPIClient()
-        api.shouldThrow = true
+        let appState = AppState.forTesting(api: api)
         let vm = SearchViewModel(defaults: .isolatedForTesting())
+        #expect(try await vm.fetchRandomMovie(using: appState) == nil)
+        #expect(try await vm.fetchRandomSeries(using: appState) == nil)
 
-        let result = await vm.fetchRandomMovie(using: AppState.forTesting(api: api))
-
-        #expect(result == nil)
+        api.shouldThrow = true
+        await #expect(throws: (any Error).self) { try await vm.fetchRandomMovie(using: appState) }
+        await #expect(throws: (any Error).self) { try await vm.fetchRandomSeries(using: appState) }
     }
+
     /// The card's own menu marks it: the check mark stayed as it was.
     @Test("A mark made on a result shows on it, the search not run again")
     func marksFollowTheServer() async {
@@ -308,7 +312,6 @@ struct SearchViewModelTests {
         await vm.refreshUserData(using: AppState.forTesting(api: api))
         #expect(vm.results.count == 2)
     }
-
 }
 
 // MARK: - Seerr section

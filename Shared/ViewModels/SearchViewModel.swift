@@ -459,36 +459,29 @@ final class SearchViewModel {
     /// literal is captured locally — Swift 6 strict concurrency raises a "sending
     /// non-Sendable value" diagnostic when the array is built from a function
     /// parameter and sent across the actor boundary into the API call.
-    func fetchRandomMovie(using appState: AppState) async -> BaseItemDto? {
+    ///
+    /// `nil` is a library with nothing to pick; a failure is thrown, or the
+    /// screen would say that the library is empty while the server is away.
+    func fetchRandomMovie(using appState: AppState) async throws -> BaseItemDto? {
         guard let userId = appState.currentUserId else { return nil }
-        do {
-            let response = try await appState.apiClient.getItems(
-                userId: userId,
-                includeItemTypes: [.movie],
-                sortBy: [.random],
-                limit: 1,
-                enableTotalRecordCount: false
-            )
-            return response.items.first
-        } catch {
-            return nil
-        }
+        return try await appState.apiClient.getItems(
+            userId: userId,
+            includeItemTypes: [.movie],
+            sortBy: [.random],
+            limit: 1,
+            enableTotalRecordCount: false
+        ).items.first
     }
 
-    func fetchRandomSeries(using appState: AppState) async -> BaseItemDto? {
+    func fetchRandomSeries(using appState: AppState) async throws -> BaseItemDto? {
         guard let userId = appState.currentUserId else { return nil }
-        do {
-            let response = try await appState.apiClient.getItems(
-                userId: userId,
-                includeItemTypes: [.series],
-                sortBy: [.random],
-                limit: 1,
-                enableTotalRecordCount: false
-            )
-            return response.items.first
-        } catch {
-            return nil
-        }
+        return try await appState.apiClient.getItems(
+            userId: userId,
+            includeItemTypes: [.series],
+            sortBy: [.random],
+            limit: 1,
+            enableTotalRecordCount: false
+        ).items.first
     }
 
     // MARK: Watched marks
