@@ -752,6 +752,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// The sleep timer has just asked for a pause the engine has not confirmed:
     /// a media that runs out in between must not chain (`EpisodeEndPolicy`).
     private var sleepPausePending = false
+    /// « Toujours là ? » while it is on screen.
+    private weak var sleepPrompt: UIAlertController?
     /// The media ended under that pause: the next play press acts on the end.
     private var endHeldBySleepTimer = false
 
@@ -1369,6 +1371,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     private func enginePlay() {
         sleepPausePending = false
+        dismissSleepPrompt()
         if endHeldBySleepTimer {
             // « Continuer » over a media that ended as the timer fired.
             endHeldBySleepTimer = false
@@ -2724,7 +2727,20 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.lastMenuHandledAt = Date()
             self.closePlayer(.user)
         })
-        presentPlayerAlert(alert)
+        sleepPrompt = alert
+        presentPlayerAlert(alert, isWanted: { [weak self] in self?.sleepPrompt === alert })
+    }
+
+    /// Playback goes on without an answer (the lock screen, a headset, another
+    /// client): the question is answered, and must not stay over the film (A13).
+    private func dismissSleepPrompt() {
+        guard let prompt = sleepPrompt else { return }
+        sleepPrompt = nil
+        // Being dismissed: its own « Continuer ». Under another alert: that
+        // one is the message, and a dismissal here would take it down.
+        guard prompt.presentingViewController != nil, !prompt.isBeingDismissed,
+              prompt.presentedViewController == nil else { return }
+        prompt.dismiss(animated: true)
     }
 
     // MARK: - UI
@@ -6515,6 +6531,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.givenUpResumeSeconds = nil // the outgoing episode's
             self.didSeekToStart = (startSeconds == nil)
             self.pauseIntended = false // a paused episode does not open the next one paused
+            self.dismissSleepPrompt()
             self.hasValidTime = false
             self.lastKnownPositionMs = 0 // don't resume a retry at the old episode's position
             #if os(iOS)
