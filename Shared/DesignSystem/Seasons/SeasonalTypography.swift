@@ -8,8 +8,17 @@ enum SeasonalTypography {
     /// Dynamic Type RULE. `nil` when no season, no font, or the font failed to
     /// register (the caller keeps its system font).
     static func titleFont(for theme: SeasonalTheme?, size: CGFloat) -> Font? {
-        guard let face = theme?.titleFont, UIFont(name: face.postScriptName, size: size) != nil else { return nil }
-        return .custom(face.postScriptName, fixedSize: size * face.sizeScale)
+        guard let face = theme?.titleFont, let font = uiFont(for: face, size: size * face.sizeScale) else { return nil }
+        return face.capitalFigures ? Font(font) : .custom(face.postScriptName, fixedSize: font.pointSize)
+    }
+
+    static func uiFont(for face: SeasonFont, size: CGFloat) -> UIFont? {
+        guard let font = UIFont(name: face.postScriptName, size: size) else { return nil }
+        guard face.capitalFigures else { return font }
+        let capitals: [UIFontDescriptor.FeatureKey: Int] = [
+            .type: kCaseSensitiveLayoutType, .selector: kCaseSensitiveLayoutOnSelector
+        ]
+        return UIFont(descriptor: font.fontDescriptor.addingAttributes([.featureSettings: [capitals]]), size: size)
     }
 }
 
