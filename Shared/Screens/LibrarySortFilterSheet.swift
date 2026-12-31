@@ -70,7 +70,7 @@ struct LibrarySortFilterSheet: View {
                     .padding(.top, CinemaSpacing.spacing4)
                 }
             }
-            .navigationTitle(loc.localized("movies.sortFilter"))
+            .navigationTitle(loc.localized("movies.sortFilter.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
