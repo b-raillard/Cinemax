@@ -172,7 +172,8 @@ struct WhoIsWatchingScreen: View {
                                 needsSignIn: appState.needsSignIn(account),
                                 keepsSessions: appState.keepsAccountSessions,
                                 avatarSize: 150,
-                                isFocused: focusedTile == account.userId
+                                isFocused: focusedTile == account.userId,
+                                isOpening: flow.slowAccount == account.userId
                             )
                             // A focused tvOS button flips its label to the light
                             // trait: the name (onSurface) went dark on the dark
@@ -184,8 +185,9 @@ struct WhoIsWatchingScreen: View {
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
                         .hoverEffectDisabled()
+                        // Never disabled while one opens (`select` ignores a
+                        // second press): the tile picked would lose the focus.
                         .focused($focusedTile, equals: account.userId)
-                        .disabled(flow.isWorking)
                     }
                     Button { showAddChoice = true } label: {
                         VStack(spacing: CinemaSpacing.spacing2) {

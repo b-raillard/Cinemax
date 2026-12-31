@@ -20,10 +20,15 @@ struct AccountTile: View {
     /// tvOS: the tile has focus — a round portrait draws its own circular
     /// accent ring and grows (card focus level, `CinemaTVFocus`).
     var isFocused: Bool = false
+    /// Its session is on its way (`AccountSwitchFlow.slowAccount`).
+    var isOpening: Bool = false
 
     var body: some View {
         VStack(spacing: CinemaSpacing.spacing2) {
-            UserAvatar(userId: account.userId, name: account.username, primaryImageTag: nil, size: avatarSize)
+            // No letter under the spinner.
+            UserAvatar(userId: account.userId, name: isOpening ? "" : account.username, primaryImageTag: nil,
+                       size: avatarSize)
+                .modifier(OpeningVeil(isOpening: isOpening, cornerRadius: avatarSize / 2))
                 .overlay(alignment: .bottomTrailing) {
                     if isLocked {
                         Image(systemName: "lock.fill")
@@ -312,12 +317,14 @@ struct AccountSwitcherView: View {
                             isExpired: appState.isExpired(account),
                             needsSignIn: appState.needsSignIn(account),
                             keepsSessions: appState.keepsAccountSessions,
-                            avatarSize: 72
+                            avatarSize: 72,
+                            isOpening: flow.slowAccount == account.userId
                         )
                         .contentShape(Rectangle())
                     }
+                    // Never disabled while one opens (`select` ignores a second
+                    // press): the fade made its spinner pale.
                     .buttonStyle(.plain)
-                    .disabled(flow.isWorking)
                 }
                 Button { showAddChoice = true } label: {
                     VStack(spacing: CinemaSpacing.spacing2) {

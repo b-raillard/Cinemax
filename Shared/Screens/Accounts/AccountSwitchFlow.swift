@@ -22,6 +22,9 @@ final class AccountSwitchFlow {
     var entry: String = ""
     private(set) var message: String?
     private(set) var isWorking = false
+    /// The account picked, once opening it has lasted: its tile shows the wait
+    /// (a silent server takes ~15 s to be given up).
+    private(set) var slowAccount: String?
     /// An account whose session the server refused: the screen presents its
     /// sign-in (`UserSwitchSheet(prefilledUsername:)`).
     var reconnect: SavedAccount?
@@ -54,7 +57,15 @@ final class AccountSwitchFlow {
     ) async -> Bool {
         guard !isWorking else { return false }
         isWorking = true
-        defer { isWorking = false }
+        let sign = Task {
+            try? await Task.sleep(for: CardActionPresenter.openingDelay)
+            if !Task.isCancelled { slowAccount = account.userId }
+        }
+        defer {
+            isWorking = false
+            sign.cancel()
+            slowAccount = nil
+        }
         let result = await appState.switchAccount(to: account.userId)
         return handle(result, account: account, hasOwnCode: Self.hasOwnCode(account, appState: appState, locks: locks), toasts: toasts, loc: loc)
     }
