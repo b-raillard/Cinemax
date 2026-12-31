@@ -583,6 +583,29 @@ struct ToastWindowChromeTests {
         #expect(host.prefersStatusBarHidden)
         #expect(host.prefersHomeIndicatorAutoHidden)
     }
+
+    /// UIKit asks the TOP window alone about the status bar: above the app all
+    /// the time, this one kept the clock over the film (A32).
+    @Test("The toast window is above the app only while a toast is up")
+    func aboveTheAppOnlyWithAToast() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let known = Set(scene.windows.map(ObjectIdentifier.init))
+        let appWindow = UIWindow(windowScene: scene)
+        let toasts = ToastCenter()
+        let installer = ToastWindowInstallerView()
+        installer.toasts = toasts
+        installer.makeRoot = { _ in AnyView(EmptyView()) }
+        appWindow.addSubview(installer)
+        let overlay = try #require(scene.windows.first {
+            $0 is ToastPassthroughWindow && !known.contains(ObjectIdentifier($0))
+        })
+        defer { overlay.isHidden = true }
+        #expect(await eventually { overlay.windowLevel < .normal })
+        toasts.info("Essai", duration: 30)
+        #expect(await eventually { overlay.windowLevel > .normal })
+        toasts.dismiss()
+        #expect(await eventually { overlay.windowLevel < .normal })
+    }
 }
 #endif
 
