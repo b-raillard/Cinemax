@@ -137,7 +137,9 @@ private struct ListSwapSlideModifier<Trigger: Equatable>: ViewModifier {
         // `if motionEnabled` branch would change the stack's identity the
         // moment Reduce Motion flips, the very rebuild this avoids.
         let distance = motionEnabled ? CinemaMotion.listSwapDistance : 0
-        let startOpacity: Double = motionEnabled ? 0 : 1
+        // Never 0: tvOS takes no invisible card for the focus, so a Down pressed
+        // as the season changed passed the row for the button under it.
+        let startOpacity: Double = motionEnabled ? 0.05 : 1
         content.keyframeAnimator(initialValue: Frame(), trigger: trigger) { view, frame in
             view.offset(x: frame.offset).opacity(frame.opacity)
         } keyframes: { _ in
