@@ -52,6 +52,7 @@ extension SettingsScreen {
                 .padding(.horizontal, CinemaSpacing.spacing3)
                 .padding(.bottom, CinemaSpacing.spacing8)
             }
+            .settingsKeepsScroll(category.rawValue)
             .settingsPageBackground()
             .settingsPageTitle(category.localizedName(loc))
         }
@@ -214,6 +215,7 @@ extension SettingsScreen {
                 .padding(.horizontal, CinemaSpacing.spacing3)
                 .padding(.bottom, CinemaSpacing.spacing8)
             }
+            .settingsKeepsScroll(sub.rawValue)
             .settingsPageBackground()
             .settingsPageTitle(sub.localizedName(loc))
         }
