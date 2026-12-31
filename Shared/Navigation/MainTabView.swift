@@ -235,7 +235,9 @@ struct MainTabView: View {
                 seasonal.setCalmZone(id == MenuEntry.searchID || id == MenuEntry.settingsID)
                 stackAccounts[id] = appState.activeAccountKey
                 #if os(tvOS)
-                cancelOpening()
+                // Behind a link's page it is never the person leaving
+                // (`repairSelection`, at launch): its player still opens.
+                if deepLinkFallback == nil { cancelOpening() }
                 #endif
             }
             .onChange(of: appState.activeAccountKey) { _, account in stackAccounts[selectedTabID] = account }
