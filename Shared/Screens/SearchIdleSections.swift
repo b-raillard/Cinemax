@@ -18,6 +18,9 @@ struct SearchSectionTitle: View {
     let text: String
 
     #if os(iOS)
+    /// Never read: redraws the title when the system's text size changes
+    /// (`CinemaFont.dynamic*` is a point size computed while the body runs).
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
 
@@ -203,6 +206,9 @@ struct SearchGenreGrid: View {
 }
 
 private struct SearchGenreTileView: View {
+    /// Never read: redraws the name when the system's text size changes, as in
+    /// `SearchSectionTitle`.
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let tile: SearchGenreTile
     let ratio: CGFloat
     let imageURL: URL?
