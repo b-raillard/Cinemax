@@ -4730,7 +4730,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             playPauseButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
             for button in [subtitleButton, audioButton, speedButton] { button.accessibilityValue = nil }
         }
-        setPlayPauseIcon(playing: player.isPlaying)
+        // A re-dress keeps the glyph; the first one draws the intent, never the
+        // engine: it is still idle at an open, and its `.playing` may never be
+        // delivered (Duo, first playback of a launch — the button then showed
+        // « Lire » over a playing film, A39).
+        setPlayPauseIcon(playing: shownPlayPauseGlyph ?? !pauseIntended)
         // Last: the replays above re-show the chapters block and re-label
         // previous / next as episodes.
         applyLiveVisibility()
