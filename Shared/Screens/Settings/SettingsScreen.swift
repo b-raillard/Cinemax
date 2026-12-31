@@ -291,6 +291,7 @@ struct SettingsScreen: View {
     /// Whether « Demandes » is listed (both platforms) — read at render, so the
     /// row follows the account's Seerr configuration and age cap.
     @Environment(SeerrSession.self) var seerr
+    @Environment(UpcomingEpisodesModel.self) var upcoming: UpcomingEpisodesModel?
     /// Whether « TV en direct » is listed (both platforms) and, on tvOS, what
     /// its page shows — read at render, so the row follows availability.
     @Environment(LiveTvStore.self) var liveTv

@@ -67,7 +67,7 @@ struct HomeScreen: View {
     /// The season's films to request, shared with their « Tout voir » page.
     @State private var seasonRequests = SeasonRequestsModel()
     /// Seerr's half of « Prochainement ».
-    @State private var upcoming = UpcomingEpisodesModel()
+    @Environment(UpcomingEpisodesModel.self) private var upcoming: UpcomingEpisodesModel?
     @State private var playlistsDestination: PlaylistsDestination?
     /// One playlist, opened from a card on the rail.
     @State private var playlistDestination: PlaylistDestination?
@@ -905,6 +905,7 @@ struct HomeScreen: View {
     /// Asks Seerr only what it has not answered for hours, and nothing at all
     /// while it may not be asked — what is drawn then stays.
     private func reloadUpcoming() {
+        guard let upcoming else { return }
         guard showUpcoming, let userId = appState.currentUserId else { return upcoming.clear() }
         upcoming.seerr = seerr
         upcoming.allowsSeerr = seerrGate
@@ -2034,7 +2035,7 @@ struct HomeScreen: View {
     /// What « Prochainement » draws. Offline, the dates already known stay.
     private var drawnUpcoming: [BaseItemDto] {
         guard showUpcoming else { return [] }
-        let announced = seerrVisible(isOnline: true) ? upcoming.episodes(for: seerr?.snapshot()) : []
+        let announced = seerrVisible(isOnline: true) ? upcoming?.episodes(for: seerr?.snapshot()) ?? [] : []
         return UpcomingEpisodes.rail(server: viewModel.upcomingItems, announced: announced)
     }
 

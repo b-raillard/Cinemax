@@ -899,6 +899,155 @@ struct UpcomingEpisodesModelTests {
         #expect(b.seerr.tvCalls.count == 17)
     }
 
+    // MARK: Forced from Réglages → Debug
+
+    private func force(_ b: Bench, _ scope: UpcomingScope = .all, reconnect: @escaping @MainActor () async -> Void = {}) {
+        b.model.forceRefresh(using: b.api, userId: "A", scope: scope, reconnect: reconnect)
+    }
+
+    @Test("forced: every series is asked, due or refused or not, the account's copy only for the one write")
+    func forcedAsksEverything() async {
+        let b = await bench([series("a", tmdb: 1, unwatched: 9), series("b", tmdb: 2), series("c", tmdb: 3)], dates: [1: "2027-01-20", 2: "2027-01-21"])
+        b.seerr.fail(status: 500, for: 3)
+        await load(b)
+        #expect((reads(b), writes(b)) == (2, 1))
+        b.seerr.set("2027-01-10", for: 2)
+        b.seerr.fail(status: 200, for: 3)
+        force(b)
+        #expect(b.model.refresh == .running)
+        await b.model.settle()
+        #expect(b.model.refresh == .idle)
+        #expect(b.seerr.tvCalls.sorted() == [1, 1, 2, 2, 3, 3])
+        #expect((reads(b), writes(b)) == (3, 2), "the read a write starts with, no other")
+        #expect(account(b)[2]?.episode?.airDate == "2027-01-10")
+        #expect(account(b)[3]?.retryHours == nil)
+        // The scope chosen, and no more.
+        force(b, .followed)
+        await b.model.settle()
+        #expect(b.seerr.tvCalls.count == 7)
+    }
+
+    @Test("forced: the old rail stands until the end, whatever Home loads or is pressed meanwhile")
+    func forcedReplacesOnce() async {
+        let b = await bench([series("a", tmdb: 1), series("b", tmdb: 2)], dates: [1: "2027-01-20", 2: "2027-01-21"])
+        await load(b)
+        let before = b.model.episodes(for: b.session.snapshot())
+        b.seerr.set("2027-02-20", for: 1)
+        let latch = TestLatch()
+        b.seerr.hold(latch, from: 2)
+        force(b)
+        await eventually { b.session.nextEpisodes.count == 2 && b.seerr.tvCalls.count == 4 }
+        force(b)
+        b.model.load(using: b.api, userId: "A", scope: .all)
+        #expect(b.model.refresh == .running)
+        #expect(b.model.episodes(for: b.session.snapshot()) == before)
+        latch.open()
+        await b.model.settle()
+        #expect(b.model.refresh == .idle)
+        #expect(b.seerr.tvCalls.count == 4)
+        #expect(writes(b) == 2)
+        #expect(b.model.episodes(for: b.session.snapshot()) != before)
+    }
+
+    @Test("forced, Seerr down: the old answers stay, it says so, and the next press tries Seerr first")
+    func forcedFailure() async {
+        let b = await bench([series("a", tmdb: 1)], dates: [1: "2027-01-20"])
+        await load(b)
+        let known = b.session.nextEpisodes
+        b.seerr.goDown()
+        force(b)
+        await b.model.settle()
+        #expect(b.model.refresh == .failed)
+        #expect(b.session.isDown)
+        #expect(b.session.nextEpisodes == known)
+        #expect(shown(b) == ["a"])
+        #expect(writes(b) == 1)
+        var hasReconnected = false
+        force(b) { hasReconnected = true }
+        await b.model.settle()
+        #expect(hasReconnected)
+        #expect(b.model.refresh == .failed)
+
+        // Refused for every series: nothing new was learnt either.
+        let refused = await bench([series("a", tmdb: 1)], dates: [1: "2027-01-20"])
+        await load(refused)
+        refused.seerr.fail(status: 500)
+        force(refused)
+        await refused.model.settle()
+        #expect(refused.model.refresh == .failed)
+        #expect(shown(refused) == ["a"])
+    }
+
+    @Test("forced: the new answer wins over one dated by a clock slightly ahead, here and in the account's copy")
+    func forcedBeatsAClockAhead() async {
+        let ahead = UpcomingAccountCopy.encode([1: .init(
+            episode: .init(seasonNumber: 1, episodeNumber: 3, airDate: "2027-01-20"), askedAt: noon + 200)])
+        let b = await bench([series("a", tmdb: 1)], dates: [1: "2027-02-01"], account: ahead)
+        await load(b)
+        #expect(b.seerr.tvCalls.isEmpty)
+        force(b)
+        await b.model.settle()
+        #expect(b.session.nextEpisodes[1]?.episode?.airDate == "2027-02-01")
+        #expect(account(b)[1]?.episode?.airDate == "2027-02-01")
+    }
+
+    @Test("forced and failed: a visit to Home does not hide it, an answer from Seerr does")
+    func forcedFailureStands() async {
+        let b = await bench([series("a", tmdb: 1)], dates: [1: "2027-01-20"])
+        await load(b)
+        b.seerr.goDown()
+        force(b)
+        await b.model.settle()
+        // Seerr still down, then back with nothing due: it was asked nothing.
+        await load(b)
+        #expect(b.model.refresh == .failed)
+        b.seerr.goDown(false)
+        b.session.now = { noon + 3600 }
+        await load(b)
+        #expect(b.seerr.tvCalls.count == 1)
+        #expect(b.model.refresh == .failed)
+
+        b.session.now = { noon + 8 * day }
+        await load(b)
+        #expect(b.seerr.tvCalls.count == 2)
+        #expect(b.model.refresh == .idle)
+    }
+
+    @Test("switched off, or another scope chosen, while it runs: it no longer says it is running")
+    func forcedCutShort() async {
+        let b = await bench([series("a", tmdb: 1, unwatched: 9)], dates: [1: "2027-01-20"])
+        let latch = TestLatch()
+        b.seerr.hold(latch)
+        force(b)
+        b.model.load(using: b.api, userId: "A", scope: .followed)
+        #expect(b.model.refresh == .idle)
+        force(b)
+        b.model.clear()
+        #expect(b.model.refresh == .idle)
+        latch.open()
+    }
+
+    @Test("what the Debug row says, and when it can be pressed")
+    func refreshStatus() {
+        func status(
+            on: Bool = true, _ source: UpcomingSource = .seerr, _ refresh: UpcomingEpisodesModel.Refresh = .idle,
+            _ answers: [Int: UpcomingEpisodes.Answer] = [:]
+        ) -> UpcomingRefreshStatus {
+            .of(rowIsOn: on, source: source, scope: .all, refresh: refresh, answers: answers)
+        }
+        #expect(status(on: false) == .off)
+        #expect(status(.needsSeerr) == .notSeerr(helpKey: "settings.help.homeUpcoming.needsSeerr"))
+        #expect(status(.seerr, .running) == .running)
+        #expect(status(.seerr, .failed) == .failed)
+        #expect(status() == .none)
+        let answers: [Int: UpcomingEpisodes.Answer] = [
+            1: .init(episode: nil, askedAt: noon - day), 2: .init(episode: nil, askedAt: noon), 3: .init(episode: nil, askedAt: noon + 5, retryHours: 24)
+        ]
+        #expect(status(.seerr, .idle, answers) == .answered(2, latest: noon))
+        for idle in [status(on: false), status(.server), status(.seerr, .running)] { #expect(!idle.canRefresh) }
+        for ready in [status(.seerr, .failed), status(), status(.seerr, .idle, answers)] { #expect(ready.canRefresh) }
+    }
+
     @Test("an answer landing after the account moved is dropped")
     func staleAnswer() async {
         let b = await bench([series("a", unwatched: 9)], dates: [1: "2027-01-03"])

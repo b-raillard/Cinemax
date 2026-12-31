@@ -383,6 +383,15 @@
 "settings.debug.metricKit" = "Rapports MetricKit";
 "settings.debug.metricKit.summary" = "Plantages : %d · Blocages : %d · Métriques : %d";
 "settings.debug.metricKit.none" = "Aucun rapport reçu";
+"settings.debug.upcoming" = "Actualiser les dates de Prochainement";
+"settings.debug.upcoming.short" = "Actualiser les dates à venir";
+"settings.debug.upcoming.series" = "%d séries";
+"settings.debug.upcoming.series.one" = "%d série";
+"settings.debug.upcoming.answered" = "%1$@ · réponse du %2$@ à %3$@";
+"settings.debug.upcoming.none" = "Aucune réponse";
+"settings.debug.upcoming.running" = "Actualisation…";
+"settings.debug.upcoming.failed" = "Seerr n'a pas répondu";
+"settings.debug.upcoming.off" = "Prochainement est désactivé";
 "settings.debug.diagnostics.footer" = "Le rapport contient le journal de la session en cours et les rapports MetricKit, nettoyés des jetons d'accès. Rien ne quitte l'appareil sans votre partage. MetricKit ne livre ses rapports qu'aux versions TestFlight et App Store, au plus une fois par 24 h.";
 "settings.interface" = "Interface";
 "settings.playback" = "Lecture";

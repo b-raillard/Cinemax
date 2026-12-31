@@ -106,8 +106,11 @@ enum UpcomingEpisodes {
     static func answer(
         _ outcome: Outcome, after previous: Answer?, anyAnswered: Bool, now: Date, timeZone: TimeZone = .current
     ) -> Answer {
-        // Whole seconds, as the account's copy holds them.
-        let asked = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
+        // Whole seconds, as the account's copy holds them — and later than the
+        // answer it replaces, or that one (a clock slightly ahead, two forced
+        // passes at once) would win the merge.
+        let second = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
+        let asked = previous.map { max(second, believed($0, now: now).askedAt + 1) } ?? second
         guard case .next(let episode) = outcome else {
             return Answer(
                 episode: previous?.episode, askedAt: asked, lastAirDate: previous?.lastAirDate,
@@ -364,6 +367,59 @@ enum UpcomingSource: Equatable {
     }
 }
 
+/// What Réglages → Debug says of « Prochainement »'s answers, and whether Seerr
+/// may be asked for them all.
+enum UpcomingRefreshStatus: Equatable {
+    case off
+    /// Its dates do not come from Seerr: what the « Page d'accueil » switch says.
+    case notSeerr(helpKey: String)
+    case running
+    case failed
+    case none
+    /// Series Seerr answered for, and when it last did.
+    case answered(Int, latest: Date)
+
+    static let icon = "calendar.badge.clock"
+
+    var canRefresh: Bool {
+        switch self {
+        case .failed, .none, .answered: true
+        case .off, .notSeerr, .running: false
+        }
+    }
+
+    static func of(
+        rowIsOn: Bool, source: UpcomingSource, scope: UpcomingScope,
+        refresh: UpcomingEpisodesModel.Refresh, answers: [Int: UpcomingEpisodes.Answer]
+    ) -> Self {
+        guard rowIsOn else { return .off }
+        guard source == .seerr else { return .notSeerr(helpKey: source.helpKey(scope: scope)) }
+        switch refresh {
+        case .running: return .running
+        case .failed: return .failed
+        case .idle:
+            // A refusal is not an answer.
+            let dates = answers.values.filter { $0.retryHours == nil }.map(\.askedAt)
+            return dates.max().map { .answered(dates.count, latest: $0) } ?? .none
+        }
+    }
+
+    @MainActor
+    func text(_ loc: LocalizationManager) -> String {
+        switch self {
+        case .off: return loc.localized("settings.debug.upcoming.off")
+        case .notSeerr(let key): return loc.localized(key)
+        case .running: return loc.localized("settings.debug.upcoming.running")
+        case .failed: return loc.localized("settings.debug.upcoming.failed")
+        case .none: return loc.localized("settings.debug.upcoming.none")
+        case .answered(let count, let latest):
+            let day = latest.formatted(.dateTime.day().month(.abbreviated).locale(loc.locale))
+            let time = latest.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(loc.locale))
+            return loc.localized("settings.debug.upcoming.answered", loc.counted("settings.debug.upcoming.series", count), day, time)
+        }
+    }
+}
+
 /// Seerr's half of « Prochainement », loaded once Seerr is connected — after
 /// Home's first load, never in its way. Silent: a failure leaves the rail as
 /// it stands.
@@ -397,8 +453,14 @@ final class UpcomingEpisodesModel {
     /// would draw an order that moves.
     @ObservationIgnored private var drawn: [Int: UpcomingEpisodes.Answer] = [:]
     @ObservationIgnored private var hasUndrawnAnswers = false
-    /// Bumped by every `load`: a pass compares it with its own.
+    /// Bumped by every pass, which compares it with its own.
     @ObservationIgnored private var generation = 0
+
+    /// The pass forced from Réglages → Debug.
+    enum Refresh: Equatable { case idle, running, failed }
+    private(set) var refresh = Refresh.idle
+    /// Whose answers it asks for.
+    @ObservationIgnored private var forced: SeerrSession.Snapshot?
 
     func episodes(for current: SeerrSession.Snapshot?) -> [BaseItemDto] {
         // Read FIRST, whatever the guard says: the view must observe it.
@@ -416,24 +478,79 @@ final class UpcomingEpisodesModel {
         library = ([], [])
         drawn = [:]
         hasUndrawnAnswers = false
+        refresh = .idle
         if !episodes.isEmpty { episodes = [] }
     }
 
     /// Asks again what is due; what is on screen stays meanwhile.
     func load(using api: any LibraryAPI & UserPreferencesAPI, userId: String, scope: UpcomingScope) {
-        if scope != self.scope {
+        let isSameScope = scope == self.scope
+        if !isSameScope {
             self.scope = scope
             publish()
         }
-        guard allowsSeerr(), let seerr, let current = seerr.snapshot() else { return }
+        guard let seerr, let current = seerr.snapshot() else { return }
+        // A forced pass asks for all of it already.
+        if refresh == .running, isSameScope, forced == current { return }
+        guard allowsSeerr() else { return }
+        // A failure stands until Seerr answers: this pass may ask it nothing.
+        if refresh == .running || forced != current { refresh = .idle }
+        start { [self] pass in
+            _ = await read(using: api, userId: userId, seerr: seerr, for: current, pass: pass)
+        }
+    }
+
+    /// Réglages → Debug: every series of the scope is asked again, due or not,
+    /// without the account's copy — which gets the answers as after any pass.
+    /// `reconnect` first when Seerr was last seen down.
+    func forceRefresh(
+        using api: any LibraryAPI & UserPreferencesAPI, userId: String, scope: UpcomingScope,
+        reconnect: @escaping @MainActor () async -> Void
+    ) {
+        guard refresh != .running, let seerr, let current = seerr.snapshot() else { return }
+        self.scope = scope
+        refresh = .running
+        forced = current
+        start { [self] pass in
+            if seerr.isDown || !allowsSeerr() { await reconnect() }
+            let hasAnswered = await read(using: api, userId: userId, seerr: seerr, for: current, pass: pass, isForced: true)
+            guard generation == pass else { return }
+            refresh = hasAnswered || !seerr.isCurrent(current) ? .idle : .failed
+        }
+    }
+
+    /// The Debug row's press, both platforms; Home need not have been drawn.
+    func forceRefresh(
+        seerr: SeerrSession, appState: AppState, proAccess: ProFeatureAccess?, network: NetworkMonitor, scope: UpcomingScope
+    ) {
+        guard let userId = appState.currentUserId else { return }
+        self.seerr = seerr
+        allowsSeerr = { seerr.isVisible(proAllows: proAccess?.allows(.requests) ?? true, isOnline: network.isOnline) }
+        forceRefresh(using: appState.apiClient, userId: userId, scope: scope) { await seerr.reload(appState: appState) }
+    }
+
+    func status(
+        _ seerr: SeerrSession, proAccess: ProFeatureAccess?, rowIsOn: Bool, scope: UpcomingScope
+    ) -> UpcomingRefreshStatus {
+        .of(rowIsOn: rowIsOn, source: .of(seerr, proAccess: proAccess), scope: scope, refresh: refresh, answers: seerr.nextEpisodes)
+    }
+
+    /// The device's file, for a Debug page opened before any pass has read it
+    /// (Seerr down at launch) — behind the same gates.
+    func restoreAnswers(_ seerr: SeerrSession, proAccess: ProFeatureAccess?) {
+        if UpcomingSource.of(seerr, proAccess: proAccess) == .seerr { seerr.restoreNextEpisodes() }
+    }
+
+    /// One pass at a time: the one under way is cut short.
+    private func start(_ pass: @escaping @MainActor (Int) async -> Void) {
         let previous = task
         previous?.cancel()
         generation += 1
-        let pass = generation
+        let number = generation
         task = Task {
             // What the pass cut short had learnt is not asked again.
             await previous?.value
-            await read(using: api, userId: userId, seerr: seerr, for: current, pass: pass)
+            await pass(number)
         }
     }
 
@@ -443,11 +560,14 @@ final class UpcomingEpisodesModel {
         await sharing?.value
     }
 
+    /// `false`: Seerr left a series it was asked about without an answer, or
+    /// refused them all.
     private func read(
-        using api: any LibraryAPI & UserPreferencesAPI, userId: String, seerr: SeerrSession, for current: SeerrSession.Snapshot, pass: Int
-    ) async {
+        using api: any LibraryAPI & UserPreferencesAPI, userId: String, seerr: SeerrSession, for current: SeerrSession.Snapshot,
+        pass: Int, isForced: Bool = false
+    ) async -> Bool {
         // Seerr just failed to answer: nothing is asked, of Jellyfin either.
-        guard !seerr.isDown, let series = try? await api.getSeriesProgress(userId: userId) else { return }
+        guard !seerr.isDown, let series = try? await api.getSeriesProgress(userId: userId) else { return false }
         // The answer « Reprendre » was just drawn from (30 s cache).
         let resume = ((try? await api.getResumeItems(userId: userId, limit: 20)) ?? []).compactMap(\.seriesID)
         var asked = UpcomingEpisodes.candidates(series, scope: scope, resumeSeriesIds: Set(resume))
@@ -458,7 +578,7 @@ final class UpcomingEpisodesModel {
             asked = kept
         }
         func isStale() -> Bool { Task.isCancelled || generation != pass || !seerr.isCurrent(current) || !allowsSeerr() }
-        guard !isStale() else { return }
+        guard !isStale() else { return false }
         if snapshot != current { hasUndrawnAnswers = false }
         snapshot = current
         library = (series, Set(resume))
@@ -469,26 +589,37 @@ final class UpcomingEpisodesModel {
         if !hasUndrawnAnswers { drawn = seerr.nextEpisodes }
         publish()
 
-        func due() -> [Int] { asked.compactMap(SeerrMissing.tmdbId(of:)).filter(seerr.isNextEpisodeDue) }
-        if !due().isEmpty {
-            // Another device may have asked already.
-            let copy = await api.customPreference(
-                UpcomingAccountCopy.preferenceKey, id: UpcomingAccountCopy.preferencesId,
-                client: UpcomingAccountCopy.client, userId: userId, timeout: accountTimeout)
-            guard !isStale() else { return }
+        func wanted() -> [Int] {
+            asked.compactMap(SeerrMissing.tmdbId(of:)).filter { isForced || seerr.isNextEpisodeDue(tmdbId: $0) }
+        }
+        var ids = wanted()
+        var hasAnswered = true
+        if !ids.isEmpty {
+            if !isForced {
+                // Another device may have asked already.
+                let copy = await api.customPreference(
+                    UpcomingAccountCopy.preferenceKey, id: UpcomingAccountCopy.preferencesId,
+                    client: UpcomingAccountCopy.client, userId: userId, timeout: accountTimeout)
+                guard !isStale() else { return false }
+                hasUndrawnAnswers = true
+                seerr.rememberNextEpisodes(UpcomingAccountCopy.decode(copy))
+                ids = wanted()
+            }
             hasUndrawnAnswers = true
-            seerr.rememberNextEpisodes(UpcomingAccountCopy.decode(copy))
-            let answers = await ask(due(), seerr: seerr)
+            let answers = await ask(ids, seerr: seerr)
             // Superseded or not: what was answered stands. Signed out: nothing is kept.
-            guard seerr.isCurrent(current), allowsSeerr() else { return }
+            guard seerr.isCurrent(current), allowsSeerr() else { return false }
             seerr.rememberNextEpisodes(answers)
             seerr.saveNextEpisodes()
+            if refresh == .failed, !answers.isEmpty { refresh = .idle }
             if !answers.isEmpty { share(using: api, userId: userId, seerr: seerr, for: current) }
+            hasAnswered = answers.count == Set(ids).count && (ids.isEmpty || answers.values.contains { $0.retryHours == nil })
         }
-        guard !isStale() else { return }
+        guard !isStale() else { return false }
         hasUndrawnAnswers = false
         drawn = seerr.nextEpisodes
         publish()
+        return hasAnswered
     }
 
     /// Writes what this device knows into the account's copy, after reading it

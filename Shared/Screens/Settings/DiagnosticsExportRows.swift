@@ -95,32 +95,6 @@ struct DiagnosticsExportRows: View {
             .accessibilityElement(children: .combine)
     }
 
-    private func rowContent<Trailing: View>(
-        icon: String,
-        title: String,
-        subtitle: String,
-        @ViewBuilder trailing: () -> Trailing
-    ) -> some View {
-        iOSSettingsRow {
-            HStack(spacing: 0) {
-                iOSRowIcon(systemName: icon, color: .orange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(CinemaFont.dynamicLabel(.large))
-                        .foregroundStyle(CinemaColor.onSurface)
-                    Text(subtitle)
-                        .font(CinemaFont.dynamicLabel(.small))
-                        .foregroundStyle(CinemaColor.onSurfaceVariant)
-                }
-                Spacer()
-                trailing()
-            }
-        }
-        // A full-width row label draws nothing under its `Spacer` — without a
-        // shape only the text would take the tap (Image Patterns RULE).
-        .contentShape(Rectangle())
-    }
-
     // MARK: Actions
 
     private func prepare() {
@@ -148,6 +122,71 @@ struct DiagnosticsExportRows: View {
 
     private static func loadSummary() async -> MetricKitSummary {
         await Task.detached(priority: .utility) { DiagnosticsStore.summary() }.value
+    }
+}
+
+/// A Debug row that does something, or states something, in two lines.
+@MainActor
+private func rowContent<Trailing: View>(
+    icon: String,
+    title: String,
+    subtitle: String,
+    @ViewBuilder trailing: () -> Trailing
+) -> some View {
+    iOSSettingsRow {
+        HStack(spacing: 0) {
+            iOSRowIcon(systemName: icon, color: .orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(CinemaFont.dynamicLabel(.large))
+                    .foregroundStyle(CinemaColor.onSurface)
+                Text(subtitle)
+                    .font(CinemaFont.dynamicLabel(.small))
+                    .foregroundStyle(CinemaColor.onSurfaceVariant)
+            }
+            Spacer()
+            trailing()
+        }
+    }
+    // A full-width row label draws nothing under its `Spacer` — without a
+    // shape only the text would take the tap (Image Patterns RULE).
+    .contentShape(Rectangle())
+}
+
+/// Settings → Debug (iOS): Seerr is asked again for every date of
+/// « Prochainement ». A view of its own, as the rows above; the pass belongs to
+/// `UpcomingEpisodesModel`, so leaving the page does not stop it.
+struct UpcomingRefreshRow: View {
+    @AppStorage(SettingsKey.homeShowUpcoming) private var showUpcoming = SettingsKey.Default.homeShowUpcoming
+    @AppStorage(SettingsKey.homeUpcomingScope) private var storedScope = SettingsKey.Default.homeUpcomingScope
+    @Environment(UpcomingEpisodesModel.self) private var upcoming: UpcomingEpisodesModel?
+    @Environment(SeerrSession.self) private var seerr
+    @Environment(ProFeatureAccess.self) private var proAccess: ProFeatureAccess?
+    @Environment(NetworkMonitor.self) private var network
+    @Environment(AppState.self) private var appState
+    @Environment(LocalizationManager.self) private var loc
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// « Prochainement » alone is wider than the row at the largest sizes.
+    private var titleKey: String {
+        dynamicTypeSize.isAccessibilitySize ? "settings.debug.upcoming.short" : "settings.debug.upcoming"
+    }
+
+    var body: some View {
+        if let upcoming {
+            let scope = UpcomingScope(stored: storedScope)
+            let status = upcoming.status(seerr, proAccess: proAccess, rowIsOn: showUpcoming, scope: scope)
+            Button {
+                upcoming.forceRefresh(seerr: seerr, appState: appState, proAccess: proAccess, network: network, scope: scope)
+            } label: {
+                rowContent(icon: UpcomingRefreshStatus.icon, title: loc.localized(titleKey), subtitle: status.text(loc)) {
+                    if status == .running { ProgressView() }
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(!status.canRefresh)
+            .onAppear { upcoming.restoreAnswers(seerr, proAccess: proAccess) }
+        }
     }
 }
 #endif

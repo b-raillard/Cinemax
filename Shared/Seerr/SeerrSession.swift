@@ -174,7 +174,7 @@ final class SeerrSession {
     /// and on disk (`UpcomingAnswers`): a series is asked again when
     /// `UpcomingEpisodes.isDue` says so, not at every load. Forgotten with the
     /// account, deleted when it signs out.
-    @ObservationIgnored private(set) var nextEpisodes: [Int: UpcomingEpisodes.Answer] = [:]
+    private(set) var nextEpisodes: [Int: UpcomingEpisodes.Answer] = [:]
     @ObservationIgnored private var hasRestoredNextEpisodes = false
 
     func isNextEpisodeDue(tmdbId: Int) -> Bool {

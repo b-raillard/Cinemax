@@ -917,6 +917,15 @@
 "settings.debug.metricKit" = "MetricKit-Berichte";
 "settings.debug.metricKit.summary" = "Abstürze: %d · Hänger: %d · Metriken: %d";
 "settings.debug.metricKit.none" = "Noch kein Bericht erhalten";
+"settings.debug.upcoming" = "Termine für „Demnächst“ aktualisieren";
+"settings.debug.upcoming.short" = "Nächste Termine aktualisieren";
+"settings.debug.upcoming.series" = "%d Serien";
+"settings.debug.upcoming.series.one" = "%d Serie";
+"settings.debug.upcoming.answered" = "%1$@ · Antwort vom %2$@, %3$@";
+"settings.debug.upcoming.none" = "Noch keine Antwort";
+"settings.debug.upcoming.running" = "Wird aktualisiert …";
+"settings.debug.upcoming.failed" = "Seerr hat nicht geantwortet";
+"settings.debug.upcoming.off" = "„Demnächst“ ist ausgeschaltet";
 "settings.debug.diagnostics.footer" = "Der Bericht enthält das Protokoll der aktuellen Sitzung und die MetricKit-Berichte, bereinigt um Zugriffstokens. Nichts verlässt das Gerät, ohne dass du es teilst. MetricKit liefert seine Berichte nur an TestFlight- und App-Store-Versionen, höchstens einmal alle 24 Stunden.";
 "settings.interface" = "Oberfläche";
 "settings.playback" = "Wiedergabe";

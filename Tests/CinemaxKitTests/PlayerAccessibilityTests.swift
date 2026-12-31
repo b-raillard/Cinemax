@@ -431,7 +431,9 @@ struct PluralRuleTests {
                     // Live TV setup assistant — « N chaînes trouvées ».
                     "admin.liveTv.setup.found",
                     // Subtitle search — a result's download count.
-                    "subtitles.search.downloads"]
+                    "subtitles.search.downloads",
+                    // Debug — « Actualiser les dates de Prochainement ».
+                    "settings.debug.upcoming.series"]
         for language in AppLanguage.supported {
             let bundle = Bundle.localizedBundle(for: language)
             for key in keys {

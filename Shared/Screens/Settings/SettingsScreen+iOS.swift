@@ -310,6 +310,8 @@ extension SettingsScreen {
                     iOSSettingsDivider
                     EntitlementDebugRows()
                     iOSSettingsDivider
+                    UpcomingRefreshRow()
+                    iOSSettingsDivider
                     DiagnosticsExportRows()
                 }
                 .settingsGroup()

@@ -917,6 +917,15 @@
 "settings.debug.metricKit" = "MetricKit reports";
 "settings.debug.metricKit.summary" = "Crashes: %d · Hangs: %d · Metrics: %d";
 "settings.debug.metricKit.none" = "No report received yet";
+"settings.debug.upcoming" = "Refresh the Upcoming dates";
+"settings.debug.upcoming.short" = "Refresh upcoming dates";
+"settings.debug.upcoming.series" = "%d series";
+"settings.debug.upcoming.series.one" = "%d series";
+"settings.debug.upcoming.answered" = "%1$@ · answered %2$@ at %3$@";
+"settings.debug.upcoming.none" = "No answer yet";
+"settings.debug.upcoming.running" = "Refreshing…";
+"settings.debug.upcoming.failed" = "Seerr did not answer";
+"settings.debug.upcoming.off" = "Upcoming is turned off";
 "settings.debug.diagnostics.footer" = "The report holds this session's log and the MetricKit reports, with access tokens removed. Nothing leaves the device unless you share it. MetricKit delivers its reports to TestFlight and App Store builds only, at most once every 24 hours.";
 "settings.interface" = "Interface";
 "settings.playback" = "Playback";

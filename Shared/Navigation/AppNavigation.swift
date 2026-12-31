@@ -1416,10 +1416,13 @@ private struct SeerrRootWiring: ViewModifier {
     let themeManager: ThemeManager
     let loc: LocalizationManager
     let toasts: ToastCenter
+    /// « Prochainement »'s half: Home draws it, Réglages → Debug forces it.
+    @State private var upcoming = UpcomingEpisodesModel()
 
     func body(content: Content) -> some View {
         content
             .environment(seerr)
+            .environment(upcoming)
             // Seerr follows the tier too: refused ⇒ the session forgets its
             // identity and makes no call; granted again ⇒ it comes back.
             .onChange(of: proAccess.allows(.requests)) { _, _ in

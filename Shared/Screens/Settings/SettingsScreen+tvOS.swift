@@ -813,6 +813,18 @@ extension SettingsScreen {
             entitlements.setProTierOverride(entitlements.proTierOverride.next)
         }
         #endif
+        // Never `.disabled`, which would throw the focus off the row: a press
+        // does nothing while it cannot, and the left says why.
+        if let upcoming {
+            let scope = UpcomingScope(stored: upcomingScope)
+            let status = upcoming.status(seerr, proAccess: proAccess, rowIsOn: showUpcoming, scope: scope)
+            tvActionRow(id: "upcomingRefresh", icon: UpcomingRefreshStatus.icon, label: loc.localized("settings.debug.upcoming"),
+                        help: status.text(loc)) {
+                guard status.canRefresh else { return }
+                upcoming.forceRefresh(seerr: seerr, appState: appState, proAccess: proAccess, network: network, scope: scope)
+            }
+            .onAppear { upcoming.restoreAnswers(seerr, proAccess: proAccess) }
+        }
         // tvOS has no share sheet and no MetricKit (every MetricKit class
         // is `API_UNAVAILABLE(tvos)`), so the export is iOS-only. The row
         // stays so the limitation is stated rather than silently absent;
