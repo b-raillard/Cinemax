@@ -918,8 +918,11 @@ final class MediaDetailViewModel {
     /// ahead, the date travels without fractions and must not fall behind the
     /// ones just given. A failure changes nothing: the season is marked.
     private func dateSeasonEnd(_ episodes: [BaseItemDto], userId: String, apiClient: any APIClientProtocol) async {
-        guard let last = episodes.last, let id = last.id, last.userData?.lastPlayedDate != nil else { return }
-        try? await apiClient.markItemPlayed(itemId: id, userId: userId, datePlayed: .now.addingTimeInterval(1))
+        guard let last = episodes.last, let id = last.id,
+              let date = NextUpCorrection.markDate(
+                for: last.type, lastPlayed: last.userData?.lastPlayedDate, now: .now.addingTimeInterval(1)
+              ) else { return }
+        try? await apiClient.markItemPlayed(itemId: id, userId: userId, datePlayed: date)
     }
 
     /// The check on an iPhone / iPad episode card: the card itself says what
@@ -937,11 +940,9 @@ final class MediaDetailViewModel {
         setEpisodePlayed(id: id, played: played)
         do {
             if played {
-                // Dated when it was started before: the server would keep that
-                // day, and « next up » follows the most recent one. Otherwise
-                // the server's own clock dates it.
                 try await appState.apiClient.markItemPlayed(
-                    itemId: id, userId: userId, datePlayed: episode.userData?.lastPlayedDate == nil ? nil : .now
+                    itemId: id, userId: userId,
+                    datePlayed: NextUpCorrection.markDate(for: episode.type, lastPlayed: episode.userData?.lastPlayedDate)
                 )
             } else {
                 try await appState.apiClient.markItemUnplayed(itemId: id, userId: userId)
