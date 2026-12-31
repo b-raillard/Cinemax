@@ -170,6 +170,21 @@ final class SeerrSession {
         titleMemo[SeerrMissingTitle.id(kind: kind, tmdbId: tmdbId)] = title
     }
 
+    /// What each followed series airs next, by TMDb id (« Prochainement »):
+    /// kept hours, so that Home's reloads do not ask forty series again, and
+    /// forgotten with the account.
+    @ObservationIgnored private(set) var nextEpisodes: [Int: UpcomingEpisodes.Answer] = [:]
+
+    func hasFreshNextEpisode(tmdbId: Int) -> Bool {
+        guard let answer = nextEpisodes[tmdbId] else { return false }
+        return now().timeIntervalSince(answer.askedAt) < UpcomingEpisodes.answerLifetime
+    }
+
+    func rememberNextEpisode(_ episode: SeerrNextEpisode?, tmdbId: Int) {
+        if nextEpisodes.count >= Self.titleMemoCap { nextEpisodes.removeAll() }
+        nextEpisodes[tmdbId] = UpcomingEpisodes.Answer(episode: episode, askedAt: now())
+    }
+
     func noteUnreachable() { downUntil = now().addingTimeInterval(Self.downCooldown) }
     func noteAnswered() { if downUntil != nil { downUntil = nil } }
 
@@ -227,6 +242,7 @@ final class SeerrSession {
         downUntil = nil
         unconfiguredReadAt = nil
         titleMemo.removeAll()
+        nextEpisodes.removeAll()
     }
 
     /// The account changed (`onChange(of: activeAccountKey)`, and the head of

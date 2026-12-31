@@ -65,6 +65,8 @@ struct HomeScreen: View {
     @State private var seasonDestination: SeasonDestination?
     /// The season's films to request, shared with their « Tout voir » page.
     @State private var seasonRequests = SeasonRequestsModel()
+    /// Seerr's half of « Prochainement ».
+    @State private var upcoming = UpcomingEpisodesModel()
     @State private var playlistsDestination: PlaylistsDestination?
     /// One playlist, opened from a card on the rail.
     @State private var playlistDestination: PlaylistDestination?
@@ -188,10 +190,10 @@ struct HomeScreen: View {
         // reads it (that load fetches it); a later change — the season, or
         // its row switch — re-fetches just that row.
         //
-        // ONE `onChange` for both season rows (this body is at the
-        // type-checker's limit): the key's second half is the request row's
-        // own trigger — Seerr connects AFTER Home's first load.
-        .onChange(of: seasonRowsKey, initial: true) { old, new in
+        // ONE `onChange` for both season rows and « Prochainement » (this body
+        // is at the type-checker's limit): the key's other parts are the
+        // Seerr rows' own triggers — Seerr connects AFTER Home's first load.
+        .onChange(of: seerrRowsKey, initial: true) { old, new in
             viewModel.setSeasonRow(seasonRow)
             // Its « Tout voir » goes with the row: the destination below draws
             // nothing without a row, so switching the theme or the row off in
@@ -206,6 +208,7 @@ struct HomeScreen: View {
                 }
             }
             if old == new || old.requests != new.requests { reloadSeasonRequests() }
+            if old == new || old.upcoming != new.upcoming { reloadUpcoming() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .cinemaxShouldRefreshCatalogue)) { note in
             // The route owner's launch refresh: only when Home's load went out
@@ -417,6 +420,7 @@ struct HomeScreen: View {
     /// the deferred-on-appear path. `inPlaceOfRefresh`: a lighter refresh was
     /// due and this reload stands for it — due again if the reload falls short.
     private func performFullReload(inPlaceOfRefresh owed: Bool = false) {
+        reloadUpcoming()
         Task {
             prefetcher.reset()
             await viewModel.reload(using: appState)
@@ -453,20 +457,25 @@ struct HomeScreen: View {
         var id: String { rawValue }
     }
 
-    /// What the two season rows depend on, as ONE `onChange` value.
-    private struct SeasonRowsKey: Equatable {
+    /// What the two season rows and « Prochainement » depend on, as ONE
+    /// `onChange` value.
+    private struct SeerrRowsKey: Equatable {
         /// The season and its row switch — the library row's trigger.
         let library: String
         /// Whether the request row applies, and for which Seerr account.
         let requests: String
+        /// « Prochainement »: its switch, and the Seerr account it may ask.
+        let upcoming: String
     }
 
-    private var seasonRowsKey: SeasonRowsKey {
+    private var seerrRowsKey: SeerrRowsKey {
         // No row (out of season, switch off, Seerr not visible): the account is not read.
         let account = seasonRequestRow == nil ? nil : seerr?.snapshot()
-        return SeasonRowsKey(
+        let upcomingAccount = showUpcoming && seerrVisible ? seerr?.snapshot() : nil
+        return SeerrRowsKey(
             library: "\(seasonID ?? "")-\(showSeasonRow)",
-            requests: "\(seasonRequestRow?.titleKey ?? "")-\(account?.accountKey ?? "")-\(account?.generation ?? 0)"
+            requests: "\(seasonRequestRow?.titleKey ?? "")-\(account?.accountKey ?? "")-\(account?.generation ?? 0)",
+            upcoming: "\(showUpcoming)-\(upcomingAccount?.accountKey ?? "")-\(upcomingAccount?.generation ?? 0)"
         )
     }
 
@@ -530,24 +539,21 @@ struct HomeScreen: View {
             item.id.map { builder.posterURL(itemId: $0, tag: item.primaryImageTagValue) }
         })
 
-        // 16:9 backdrops — continue watching + next up (cards request maxWidth 600).
-        prefetcher.prefetch((viewModel.resumeItems + viewModel.nextUpItems).map { item in
+        // 16:9 backdrops — continue watching, next up, « Prochainement » (cards request maxWidth 600).
+        prefetcher.prefetch((viewModel.resumeItems + viewModel.nextUpItems + drawnUpcoming).map { item in
             item.backdropItemID.map { builder.imageURL(itemId: $0, imageType: .backdrop, maxWidth: 600, tag: item.backdropImageTagValue) }
         })
 
-        // The newer rails draw the same 2:3 poster at the same width and were
-        // simply never added here, so their cards downloaded on first scroll
-        // while every older row was already warm. « Prochainement » cards open
-        // the SERIES and show its poster like any other card. Playlists are
+        // The collections rail draws the same 2:3 poster at the same width and
+        // was simply never added here, so its cards downloaded on first scroll
+        // while every older row was already warm. Playlists are
         // NOT here any more: their cover is no longer the server's own image
         // but a stack of their first entries' posters, which the card fetches
         // itself (`PlaylistPreviewStore`) — warming the server mosaic would
         // download images nothing draws.
-        prefetcher.prefetch(
-            (viewModel.collections + viewModel.upcomingItems).map { item in
-                item.id.map { builder.posterURL(itemId: $0, tag: item.primaryImageTagValue) }
-            }
-        )
+        prefetcher.prefetch(viewModel.collections.map { item in
+            item.id.map { builder.posterURL(itemId: $0, tag: item.primaryImageTagValue) }
+        })
     }
 
     /// True when there's no hero, no resume items, no recently added items, and no genre rows.
@@ -770,10 +776,7 @@ struct HomeScreen: View {
                             .padding(.bottom, CinemaSpacing.spacing6)
                     }
 
-                    if showUpcoming, !viewModel.upcomingItems.isEmpty {
-                        upcomingRow
-                            .padding(.bottom, CinemaSpacing.spacing6)
-                    }
+                    upcomingRow
 
                     // « Parce que vous avez vu … » — just above the genre rows:
                     // both are discovery, and it fills in during phase 2 like
@@ -809,17 +812,20 @@ struct HomeScreen: View {
             .refreshable {
                 PlaylistPreviewStore.shared.invalidate()
                 // A Seerr that did not answer at launch is never asked again
-                // until the next foreground: in season, the pull asks it, or
-                // the request row stayed away (recette 2026-11-21, SR-4).
+                // until the next foreground: when a row of this page needs it,
+                // the pull asks it, or the row stayed away (recette
+                // 2026-11-21, SR-4).
                 // Its own task: `.refreshable` cancels its own soon after the
                 // pull, which would cancel the probe. NOT awaited: a Seerr
                 // that does not answer held the pull for its whole timeout
                 // before Home even started (owner, 2026-11-22). Coming back,
-                // it moves `seasonRowsKey`, whose `onChange` loads the row.
-                if activeSeason?.requestRow != nil, !seerrVisible, let seerr {
+                // it moves `seerrRowsKey`, whose `onChange` loads the row.
+                if activeSeason?.requestRow != nil || (showUpcoming && seerr?.config?.isEnabled == true),
+                   !seerrVisible, let seerr {
                     Task { await seerr.reload(appState: appState) }
                 }
                 reloadSeasonRequests()
+                reloadUpcoming()
                 await viewModel.reload(using: appState)
             }
             .modifier(HeroBarTitle(
@@ -863,13 +869,23 @@ struct HomeScreen: View {
     // MARK: - Season request row (« À demander pour Noël »)
 
     /// Seerr shows its browse surfaces to this account right now.
-    private var seerrVisible: Bool {
+    private var seerrVisible: Bool { seerrVisible(isOnline: network?.isOnline ?? false) }
+
+    private func seerrVisible(isOnline: Bool) -> Bool {
         guard let seerr, seerrRequests != nil else { return false }
         // Read FIRST: `isVisible` tests the (unobserved) account before them,
         // and Home is drawn before Seerr has one — it must redraw on connect.
         _ = seerr.connection
         _ = seerr.config
-        return seerr.isVisible(proAllows: proAccess.allows(.requests), isOnline: network?.isOnline ?? false)
+        return seerr.isVisible(proAllows: proAccess.allows(.requests), isOnline: isOnline)
+    }
+
+    /// The same, asked again by a load under way.
+    private var seerrGate: @MainActor () -> Bool {
+        { [seerr, seerrRequests, proAccess, network] in
+            guard let seerr, seerrRequests != nil else { return false }
+            return seerr.isVisible(proAllows: proAccess.allows(.requests), isOnline: network?.isOnline ?? false)
+        }
     }
 
     /// The row's configuration behind ALL its gates; `nil` asks nothing.
@@ -880,11 +896,17 @@ struct HomeScreen: View {
 
     private func reloadSeasonRequests() {
         seasonRequests.seerr = seerr
-        seasonRequests.allowsSeerr = { [seerr, seerrRequests, proAccess, network] in
-            guard let seerr, seerrRequests != nil else { return false }
-            return seerr.isVisible(proAllows: proAccess.allows(.requests), isOnline: network?.isOnline ?? false)
-        }
+        seasonRequests.allowsSeerr = seerrGate
         seasonRequests.load(seasonRequestRow)
+    }
+
+    /// Asks Seerr only what it has not answered for hours, and nothing at all
+    /// while it may not be asked — what is drawn then stays.
+    private func reloadUpcoming() {
+        guard showUpcoming, let userId = appState.currentUserId else { return upcoming.clear() }
+        upcoming.seerr = seerr
+        upcoming.allowsSeerr = seerrGate
+        upcoming.load(using: appState.apiClient, userId: userId)
     }
 
     /// Drawn only once it holds cards — no skeleton: the row is decorative,
@@ -2007,35 +2029,38 @@ struct HomeScreen: View {
         // cards have the playlist's own rename / delete menu instead).
     }
 
-    /// Episodes the server expects to air soon.
+    /// What « Prochainement » draws. Offline, the dates already known stay.
+    private var drawnUpcoming: [BaseItemDto] {
+        guard showUpcoming else { return [] }
+        let announced = seerrVisible(isOnline: true) ? upcoming.episodes(for: seerr?.snapshot()) : []
+        return UpcomingEpisodes.rail(server: viewModel.upcomingItems, announced: announced)
+    }
+
+    /// The next episode of the series the user follows.
     ///
     /// A calendar, not a queue: none of this exists yet, so the cards carry no
     /// Play, no progress and no context menu — only the series, the episode and
     /// the date. They still open the series fiche, which is the one useful
     /// thing to do with a title you are waiting for.
+    @ViewBuilder
     private var upcomingRow: some View {
-        ContentRow(
-            title: loc.localized("home.upcoming"),
-            data: viewModel.upcomingItems,
-            id: \.id
-        ) { episode in
-            upcomingCard(episode)
-                .frame(width: wideCardWidth)
+        let episodes = drawnUpcoming
+        if !episodes.isEmpty {
+            ContentRow(
+                title: loc.localized("home.upcoming"),
+                data: episodes,
+                id: \.id
+            ) { episode in
+                upcomingCard(episode)
+                    .frame(width: wideCardWidth)
+            }
+            .padding(.bottom, CinemaSpacing.spacing6)
         }
     }
 
     @ViewBuilder
     private func upcomingCard(_ episode: BaseItemDto) -> some View {
-        let subtitle: String = {
-            guard let date = episode.premiereDate else { return episode.name ?? "" }
-            return String(
-                format: loc.localized("home.upcoming.airs"),
-                date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(loc.locale))
-            )
-        }()
-
-        // Keyed on the EPISODE (the card), not the series it opens: two
-        // upcoming episodes of one show are two cards on this rail.
+        let label = UpcomingEpisodeLabel(episode, loc: loc)
         let zoom = CardZoom(zoomNamespace, surface: "home.upcoming", itemId: episode.id)
         NavigationLink {
             DeferredView {
@@ -2055,9 +2080,12 @@ struct HomeScreen: View {
                         maxWidth: 600, tag: episode.backdropImageTagValue
                     )
                 },
-                subtitle: subtitle,
+                subtitle: label.subtitles.first,
+                shorterSubtitles: Array(label.subtitles.dropFirst()),
                 zoomSource: zoom
             )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label.spoken)
         }
         .opensOnServer()
         #if os(tvOS)

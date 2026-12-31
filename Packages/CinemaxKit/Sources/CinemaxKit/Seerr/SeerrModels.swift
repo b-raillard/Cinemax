@@ -472,6 +472,20 @@ public struct SeerrSeason: Sendable, Equatable, Decodable {
     }
 }
 
+/// The next episode TMDb announces for a series.
+public struct SeerrNextEpisode: Sendable, Equatable, Decodable {
+    public let seasonNumber: Int
+    public let episodeNumber: Int
+    /// `yyyy-MM-dd`, the ORIGINAL country's day; nil = announced, not dated.
+    public let airDate: String?
+
+    public init(seasonNumber: Int, episodeNumber: Int, airDate: String?) {
+        self.seasonNumber = seasonNumber
+        self.episodeNumber = episodeNumber
+        self.airDate = airDate
+    }
+}
+
 public struct SeerrTVDetails: Sendable, Equatable, Decodable {
     public let tmdbId: Int
     public let name: String
@@ -481,10 +495,12 @@ public struct SeerrTVDetails: Sendable, Equatable, Decodable {
     public let posterPath: String?
     /// TMDb's episode lengths in minutes (often several, often none).
     public let episodeRunTime: [Int]
+    /// Absent once the series is over, or while nothing is announced.
+    public let nextEpisodeToAir: SeerrNextEpisode?
 
     public init(
         tmdbId: Int, name: String, seasons: [SeerrSeason], mediaInfo: SeerrMediaInfo? = nil,
-        posterPath: String? = nil, episodeRunTime: [Int] = []
+        posterPath: String? = nil, episodeRunTime: [Int] = [], nextEpisodeToAir: SeerrNextEpisode? = nil
     ) {
         self.tmdbId = tmdbId
         self.name = name
@@ -492,9 +508,12 @@ public struct SeerrTVDetails: Sendable, Equatable, Decodable {
         self.mediaInfo = mediaInfo
         self.posterPath = posterPath
         self.episodeRunTime = episodeRunTime
+        self.nextEpisodeToAir = nextEpisodeToAir
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, seasons, mediaInfo, posterPath, episodeRunTime }
+    private enum CodingKeys: String, CodingKey {
+        case id, name, seasons, mediaInfo, posterPath, episodeRunTime, nextEpisodeToAir
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -504,6 +523,7 @@ public struct SeerrTVDetails: Sendable, Equatable, Decodable {
         mediaInfo = try c.decodeIfPresent(SeerrMediaInfo.self, forKey: .mediaInfo)
         posterPath = try c.decodeIfPresent(String.self, forKey: .posterPath)
         episodeRunTime = (try? c.decodeIfPresent([Int].self, forKey: .episodeRunTime)) ?? []
+        nextEpisodeToAir = try? c.decodeIfPresent(SeerrNextEpisode.self, forKey: .nextEpisodeToAir)
     }
 }
 

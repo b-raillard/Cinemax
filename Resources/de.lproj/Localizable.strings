@@ -2202,7 +2202,9 @@
 "settings.help.homeFavorites" = "Die Titel, die du als Favoriten markiert hast.";
 "settings.help.homePlaylists" = "Deine Playlists.";
 "settings.help.homeCollections" = "Die Sammlungen des Servers, etwa Filmreihen.";
-"settings.help.homeUpcoming" = "Kommende Folgen deiner Serien mit Datum.";
+"settings.help.homeUpcoming" = "Die nächste Folge der Serien, die du verfolgst, mit Datum.";
+"settings.help.homeUpcoming.needsSeerr" = "Benötigt Seerr, um die nächsten Termine zu kennen.";
+"settings.help.homeUpcoming.server" = "Die von deinem Server angekündigten Folgen.";
 "settings.help.homeBecauseYouWatched" = "Titel, die gesehenen Titeln ähneln.";
 "settings.help.homeGenreRows" = "Eine Reihe pro Genre am Ende der Startseite.";
 "settings.help.homeWatchingNow" = "Was gerade auf dem Server angesehen wird.";

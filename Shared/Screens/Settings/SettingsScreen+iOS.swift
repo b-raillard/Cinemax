@@ -226,7 +226,9 @@ extension SettingsScreen {
         let split = (rows.firstIndex { $0.id == "homeGenreRows" } ?? rows.count - 1) + 1
         let after = Array(rows[split...])
         return VStack(spacing: 0) {
-            iOSToggleRowsJoined(Array(rows[..<split]), accent: themeManager.accent, animated: motionEffects, loc: loc)
+            iOSToggleRowsJoined(Array(rows[..<split]), accent: themeManager.accent, animated: motionEffects, loc: loc) { row in
+                if row.id == "homeUpcoming" { UpcomingSourceCaption() }
+            }
             if showGenreRows {
                 iOSSettingsDivider
                 NavigationLink {

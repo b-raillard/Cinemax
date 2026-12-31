@@ -330,6 +330,9 @@ public protocol LibraryAPI: Sendable {
     /// mocks need not stub a rail they don't exercise — the `SyncPlayAPI`
     /// pattern.
     func getUpcomingEpisodes(userId: String, limit: Int) async throws -> [BaseItemDto]
+    /// Every series of the library with what says whether the user follows it:
+    /// its status, TMDb id, favourite mark and episode counts (all / unwatched).
+    func getSeriesProgress(userId: String) async throws -> [BaseItemDto]
     /// `items` without what the age cap hides, an episode judged on its series'
     /// rating too — for a list that is not one of these queries (« En direct »:
     /// what other people watch). Throws when a series' rating could not be read. The
@@ -1067,6 +1070,7 @@ public extension LibraryAPI {
         try await getSimilarItems(itemId: itemId, userId: userId, limit: limit)
     }
     func getUpcomingEpisodes(userId: String, limit: Int) async throws -> [BaseItemDto] { [] }
+    func getSeriesProgress(userId: String) async throws -> [BaseItemDto] { [] }
     func getLocalTrailers(itemId: String, userId: String) async throws -> [BaseItemDto] { [] }
     func titlesPassingAgeCap(_ items: [BaseItemDto], userId: String) async throws -> [BaseItemDto] { items }
 

@@ -255,7 +255,10 @@ func iOSToggleRow(
 /// this keeps the helper compatible with mixed-row sections.
 @MainActor
 @ViewBuilder
-func iOSToggleRowsJoined(_ rows: [SettingsToggleRow], accent: Color, animated: Bool, loc: LocalizationManager) -> some View {
+func iOSToggleRowsJoined<Caption: View>(
+    _ rows: [SettingsToggleRow], accent: Color, animated: Bool, loc: LocalizationManager,
+    @ViewBuilder caption: @escaping (SettingsToggleRow) -> Caption = { _ in EmptyView() }
+) -> some View {
     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
         iOSToggleRow(
             icon: row.icon,
@@ -265,9 +268,31 @@ func iOSToggleRowsJoined(_ rows: [SettingsToggleRow], accent: Color, animated: B
             animated: animated,
             loc: loc
         )
+        caption(row)
         if index < rows.count - 1 {
             iOSSettingsDivider
         }
+    }
+}
+
+/// Under « Prochainement »: where its dates come from, as things stand now.
+/// A view of its own: a pushed page does not follow what its parent reads.
+struct UpcomingSourceCaption: View {
+    @Environment(SeerrSession.self) private var seerr
+    @Environment(ProFeatureAccess.self) private var proAccess: ProFeatureAccess?
+    @Environment(LocalizationManager.self) private var loc
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        Text(loc.localized(UpcomingSource.of(seerr, proAccess: proAccess).helpKey))
+            .font(CinemaFont.dynamicLabel(.small))
+            .foregroundStyle(CinemaColor.onSurfaceVariant)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Under the label, past the icon — as the divider.
+            .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : SettingsRowIcon.width + CinemaSpacing.spacing2)
+            .padding(.horizontal, CinemaSpacing.spacing3)
+            .padding(.bottom, CinemaSpacing.spacing3)
     }
 }
 

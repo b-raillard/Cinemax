@@ -117,7 +117,7 @@ struct SettingsHelpTests {
         "4k", "autoPlayNext", "autoSkipIntro", "autoSkipCredits", "autoSkipRecap", "remoteControl",
         "audioLanguage", "subtitleLanguage", "subtitleMode",
         "homeContinueWatching", "homeNextUp", "homeRecentlyAdded", "homeFavorites", "homePlaylists", "homeCollections",
-        "homeUpcoming", "homeBecauseYouWatched", "homeGenreRows", "homeWatchingNow",
+        "homeUpcoming", "homeUpcoming.needsSeerr", "homeUpcoming.server", "homeBecauseYouWatched", "homeGenreRows", "homeWatchingNow",
         "detailQualityBadges", "detailTrailerButton", "detailHideSpoilers",
         "liveTvFavourites", "liveTvSources",
         "profiles", "switchAccount", "profile", "favorites", "watchedHistory", "privacySecurity", "quickConnect", "logout",

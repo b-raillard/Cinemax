@@ -600,7 +600,11 @@ extension SettingsScreen {
             case .menu:
                 MenuSettingsScreen()
             case .homePage:
-                tvToggleRows(homePageToggleRows)
+                ForEach(homePageToggleRows) { row in
+                    // Where its dates come from, as things stand now.
+                    tvToggleRow(row, help: row.id == "homeUpcoming"
+                        ? loc.localized(UpcomingSource.of(seerr, proAccess: proAccess).helpKey) : nil)
+                }
                 if showGenreRows { TVHomeGenrePickerView() }
             case .library:
                 tvLibraryLayoutRow

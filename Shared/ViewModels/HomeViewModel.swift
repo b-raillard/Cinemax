@@ -696,7 +696,7 @@ final class HomeViewModel {
             if rails.upcoming {
                 group.addTask {
                     do {
-                        return .upcoming(try await appState.apiClient.getUpcomingEpisodes(userId: userId, limit: 20))
+                        return .upcoming(try await appState.apiClient.getUpcomingEpisodes(userId: userId, limit: UpcomingEpisodes.serverLimit))
                     } catch {
                         logger.warning("Home upcoming fetch failed: \(error.localizedDescription, privacy: .public)")
                         return .failed(error)
@@ -1143,7 +1143,7 @@ final class HomeViewModel {
     /// `refreshPlaylists`, for the rail-enabled path.
     private func refreshUpcoming(using appState: AppState) async {
         guard let userId = appState.currentUserId else { return }
-        if let items = try? await appState.apiClient.getUpcomingEpisodes(userId: userId, limit: 20) {
+        if let items = try? await appState.apiClient.getUpcomingEpisodes(userId: userId, limit: UpcomingEpisodes.serverLimit) {
             upcomingItems = items
         }
     }

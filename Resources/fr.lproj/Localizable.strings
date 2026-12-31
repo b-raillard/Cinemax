@@ -2204,7 +2204,9 @@
 "settings.help.homeFavorites" = "Les titres que vous avez mis en favoris.";
 "settings.help.homePlaylists" = "Vos playlists.";
 "settings.help.homeCollections" = "Les collections du serveur, comme les sagas.";
-"settings.help.homeUpcoming" = "Les prochains épisodes de vos séries, avec leur date.";
+"settings.help.homeUpcoming" = "Le prochain épisode des séries que vous suivez, avec sa date.";
+"settings.help.homeUpcoming.needsSeerr" = "Nécessite Seerr pour connaître les prochaines dates.";
+"settings.help.homeUpcoming.server" = "Les épisodes à venir annoncés par votre serveur.";
 "settings.help.homeBecauseYouWatched" = "Des titres proches de ceux que vous avez vus.";
 "settings.help.homeGenreRows" = "Une rangée par genre, en bas de l'accueil.";
 "settings.help.homeWatchingNow" = "Ce qui se regarde en ce moment sur le serveur.";

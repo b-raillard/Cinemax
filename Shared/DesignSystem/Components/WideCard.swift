@@ -5,6 +5,9 @@ struct WideCard: View {
     let imageURL: URL?
     var progress: Double? = nil
     var subtitle: String? = nil
+    /// Shorter ways to say `subtitle`, longest first, for a card where it does
+    /// not fit on its line — a date must never end in « … ».
+    var shorterSubtitles: [String] = []
     /// Glyph drawn when there is no image to draw. `play.rectangle` reads as
     /// "a video whose artwork is missing", which is right for a media card and
     /// wrong for a Watch Together session — a group carries no item, so having
@@ -62,9 +65,17 @@ struct WideCard: View {
 
             // Both lines are text, so a text token — `outline` / `outlineVariant`
             // are stroke colours (the detail line read ~1.4:1 in light mode).
-            textLine(subtitle, font: CinemaFont.label(.medium), color: CinemaColor.onSurfaceMuted)
-                // « 12 min restantes » rolls when the card comes back from the player.
-                .rollingNumber(subtitle)
+            if let subtitle, !shorterSubtitles.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    ForEach([subtitle] + shorterSubtitles, id: \.self) {
+                        textLine($0, font: CinemaFont.label(.medium), color: CinemaColor.onSurfaceMuted)
+                    }
+                }
+            } else {
+                textLine(subtitle, font: CinemaFont.label(.medium), color: CinemaColor.onSurfaceMuted)
+                    // « 12 min restantes » rolls when the card comes back from the player.
+                    .rollingNumber(subtitle)
+            }
             textLine(detail, font: CinemaFont.label(.small), color: CinemaColor.onSurfaceMuted)
         }
     }

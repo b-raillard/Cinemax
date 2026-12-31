@@ -821,6 +821,32 @@ extension JellyfinAPIClient {
         }
     }
 
+    /// The whole list, read on the device: `seriesStatus` cannot narrow it —
+    /// 10.11.0 answers NOTHING to `seriesStatus=Continuing` (nor to any other
+    /// value) while the same items come back with `Status: Continuing`
+    /// (measured 2026-12-31). ~0.8 KB a series, one request.
+    public func getSeriesProgress(userId: String) async throws -> [BaseItemDto] {
+        do {
+            guard let client = getClient() else { throw JellyfinError.notConnected }
+            var params = Paths.GetItemsParameters(
+                userID: userId,
+                maxOfficialRating: ContentRatingClassifier.maxOfficialRatingCode(forAge: getMaxContentAge()),
+                isRecursive: true,
+                // Without it no `RecursiveItemCount` comes back.
+                fields: [.providerIDs, .recursiveItemCount],
+                includeItemTypes: [.series]
+            )
+            params.enableUserData = true
+            params.enableImageTypes = [.backdrop]
+            params.imageTypeLimit = 1
+            params.enableTotalRecordCount = false
+            return try await client.send(Paths.getItems(parameters: params)).value.items ?? []
+        } catch {
+            notifyIfUnauthorized(error)
+            throw error
+        }
+    }
+
     /// Trailers the SERVER holds for an item — files sitting next to the film,
     /// or extras the provider fetched.
     ///

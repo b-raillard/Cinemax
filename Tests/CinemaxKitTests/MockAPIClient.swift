@@ -1027,6 +1027,16 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         return stubbedUpcomingItems
     }
 
+    /// The library's series, for what « Prochainement » follows.
+    var stubbedSeriesProgress: [BaseItemDto] = []
+    private(set) var getSeriesProgressCallCount = 0
+
+    func getSeriesProgress(userId: String) async throws -> [BaseItemDto] {
+        recordLock.withLock { getSeriesProgressCallCount += 1 }
+        if shouldThrow { throw stubbedError }
+        return stubbedSeriesProgress
+    }
+
     private(set) var getPlaylistsCallCount = 0
     /// Holds `getPlaylists` open until opened; a caller cancelled meanwhile
     /// then throws, as a cancelled `URLSession` read does.
