@@ -1492,7 +1492,7 @@ struct LibraryTVSortFilterControls: View {
             .background(isActive ? themeManager.accentContainer : CinemaColor.surfaceContainerHigh)
             .clipShape(Capsule())
         }
-        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent(onDarkImage: onDarkImage)))
+        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent(onDarkImage: onDarkImage), ringOutside: isActive))
         .focusEffectDisabled()
         .hoverEffectDisabled()
     }

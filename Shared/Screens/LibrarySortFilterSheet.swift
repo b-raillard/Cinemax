@@ -288,7 +288,7 @@ struct LibrarySortFilterSheet: View {
             .clipShape(Capsule())
         }
         #if os(tvOS)
-        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
+        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent, ringOutside: isSelected))
         .focusEffectDisabled()
         .hoverEffectDisabled()
         #else
@@ -485,7 +485,7 @@ struct LibrarySortFilterSheet: View {
 
         #if os(tvOS)
         button
-            .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
+            .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent, ringOutside: isSelected))
             .focusEffectDisabled()
             .hoverEffectDisabled()
         #else

@@ -1028,7 +1028,7 @@ struct TVHomeGenrePickerView: View {
             .settingsTVNote(.init(icon: "square.grid.2x2", title: loc.localized("settings.homePage.genreRows"),
                                   text: SettingsHelp.text("genres", loc)))
         }
-        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
+        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent, ringOutside: isSelected))
         .focusEffectDisabled()
         .hoverEffectDisabled()
     }
