@@ -1480,6 +1480,7 @@
 
 /* Removing an entry from a playlist. */
 "playlist.removeItem" = "Aus Playlist entfernen";
+"playlist.removeItem.named" = "„%@“ aus Playlist entfernen";
 "playlist.removeItem.done" = "Aus Playlist entfernt";
 
 /* Managing a playlist: rename, delete (owner or administrator only — the card's menu and the page's « … »), create an empty one. */

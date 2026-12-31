@@ -398,8 +398,11 @@ struct PlaylistDetailScreen: View {
                         // `.borderless` keeps the button reachable inside the
                         // List row (see `MenuSettingsScreen+iOS`).
                         .buttonStyle(.borderless)
-                        .accessibilityLabel(loc.localized("playlist.removeItem"))
+                        .accessibilityLabel(loc.localized("playlist.removeItem.named", item.spokenCardLabel(localize: loc.localized)))
+                        // Read first: the system names the ≡ handle after the
+                        // first label of the row.
                         PlaylistRow(item: item, imageBuilder: appState.imageBuilder, showsStatus: false)
+                            .accessibilitySortPriority(1)
                     }
                     .listRowBackground(CinemaColor.surfaceContainerLow)
                 }
