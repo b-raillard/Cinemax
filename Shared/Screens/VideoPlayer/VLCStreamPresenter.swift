@@ -6474,6 +6474,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 if vlcInfo.isLive || vlcInfo.isChannel { await self.releaseUnseenSession(vlcInfo) }
                 return
             }
+            // Again: a menu or « Épisodes » opened DURING the negotiation (the
+            // second press of a double-click lands on the button the panel
+            // handed the focus back to) was built on the outgoing episode (A23).
+            self.closeOptionPanelForMediaChange()
             self.itemId = ref.id
             self.onScreenTitle = ref.title
             // The heading channel is the one on screen from here on.
