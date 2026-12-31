@@ -428,11 +428,11 @@ struct AccountAvatarToolbarButton: View {
 
     var body: some View {
         Button { showSwitcher = true } label: {
-            UserAvatar(userId: appState.currentUserId, name: appState.currentUser?.name,
+            UserAvatar(userId: appState.currentUserId, name: appState.activeAccountName,
                        primaryImageTag: appState.currentUser?.primaryImageTag, size: 30)
         }
         .accessibilityLabel(loc.localized("accessibility.accounts.switcher"))
-        .accessibilityValue(Text(appState.currentUser?.name ?? ""))
+        .accessibilityValue(Text(appState.activeAccountName ?? ""))
         .popover(isPresented: $showSwitcher) {
             // Presentations don't inherit the root's injected @Observables.
             AccountSwitcherView()

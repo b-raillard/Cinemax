@@ -287,6 +287,17 @@ struct MultiAccountAppStateTests {
         #expect(Set(app.activeAccounts.map(\.userId)) == ["A", "B"])
     }
 
+    @Test("Serveur pas encore joint : le compte porte le nom gardé sur l'appareil")
+    func rememberedNameUntilTheServerAnswers() async {
+        let app = makeState(api: MockAPIClient(), servers: [household()])
+        #expect(app.currentUser == nil)
+        #expect(app.activeAccountName == "Alice")
+        app.currentUserId = "B"
+        #expect(app.activeAccountName == "Bob")
+        app.currentUserId = "inconnu"
+        #expect(app.activeAccountName == nil)
+    }
+
     @Test("Une bascule qui dure se montre sur le compte choisi, puis s'éteint")
     func slowSwitchShows() async {
         let api = MockAPIClient()

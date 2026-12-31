@@ -623,7 +623,7 @@ struct TVAccountAvatarButton: View {
 
     var body: some View {
         Button(action: action) {
-            UserAvatar(userId: appState.currentUserId, name: appState.currentUser?.name,
+            UserAvatar(userId: appState.currentUserId, name: appState.activeAccountName,
                        primaryImageTag: appState.currentUser?.primaryImageTag, size: CinemaTVLayout.accountAvatarSize)
                 .overlay {
                     // Set off the disk by a gap: a photo-less avatar is filled
@@ -645,7 +645,7 @@ struct TVAccountAvatarButton: View {
         // Out of the focus engine while focus is in a page.
         .disabled(!isReachable)
         .accessibilityLabel(loc.localized("accessibility.accounts.switcher"))
-        .accessibilityValue(Text(appState.currentUser?.name ?? ""))
+        .accessibilityValue(Text(appState.activeAccountName ?? ""))
     }
 }
 #endif
