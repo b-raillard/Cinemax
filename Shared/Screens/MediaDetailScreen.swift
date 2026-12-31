@@ -2240,6 +2240,8 @@ struct MediaDetailScreen: View {
         Image(systemName: systemImage)
             .font(.system(size: min(CinemaScale.pt(22), 24), weight: .semibold))
             .foregroundStyle(active ? themeManager.accent : CinemaColor.onSurface)
+            // `checkmark.circle` gives its button the « Selected » trait.
+            .accessibilityHidden(true)
     }
 
     /// One secondary action: a tappable 44pt glass icon chip. `active` paints
@@ -2753,6 +2755,7 @@ struct MediaDetailScreen: View {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle")
                     .font(.system(size: CinemaScale.pt(13), weight: .semibold))
+                    .accessibilityHidden(true)
                 // « Marquer la saison » where the whole label would wrap (German
                 // on an iPhone): the question that follows says which mark.
                 ViewThatFits(in: .horizontal) {

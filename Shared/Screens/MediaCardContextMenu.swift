@@ -501,16 +501,24 @@ private struct CardMenuContent: View {
             Button {
                 Task { await toggleWatched(isPlayed: isPlayed) }
             } label: {
-                Label(
-                    loc.localized(isPlayed ? "detail.watched.remove" : "detail.watched.add"),
-                    systemImage: isPlayed ? "checkmark.circle.fill" : "checkmark.circle"
-                )
+                Label {
+                    Text(loc.localized(isPlayed ? "detail.watched.remove" : "detail.watched.add"))
+                } icon: {
+                    // The symbol gives its entry the « Selected » trait. Never
+                    // hidden: in a menu that takes the whole entry away.
+                    Image(systemName: isPlayed ? "checkmark.circle.fill" : "checkmark.circle")
+                        .accessibilityRemoveTraits(.isSelected)
+                }
             }
             if let markUpToHere = episode?.markUpToHere {
                 Button {
                     markUpToHere()
                 } label: {
-                    Label(loc.localized("detail.markUpTo"), systemImage: "checkmark.rectangle.stack")
+                    Label {
+                        Text(loc.localized("detail.markUpTo"))
+                    } icon: {
+                        Image(systemName: "checkmark.rectangle.stack").accessibilityRemoveTraits(.isSelected)
+                    }
                 }
             }
             if let searchSubtitles = episode?.searchSubtitles() {
