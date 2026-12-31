@@ -55,7 +55,7 @@ extension JellyfinAPIClient: RemoteControlAPI {
         guard let client = getClient() else { throw JellyfinError.notConnected }
         let params = Paths.GetSessionsParameters(
             controllableByUserID: userId,
-            activeWithinSeconds: 300
+            activeWithinSeconds: RemotePlayTarget.activityWindow(for: getServerVersion())
         )
         do {
             let response = try await client.send(Paths.getSessions(parameters: params))

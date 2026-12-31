@@ -86,6 +86,14 @@ struct RemotePlayTargetTests {
         #expect(out.isEmpty)
     }
 
+    @Test("no time limit where the server itself lets go of the devices that left")
+    func activityWindow() {
+        #expect(RemotePlayTarget.activityWindow(for: ServerVersion(12, 0)) == 0)
+        #expect(RemotePlayTarget.activityWindow(for: ServerVersion(12, 4)) == 0)
+        #expect(RemotePlayTarget.activityWindow(for: ServerVersion(10, 11, 11)) == 300)
+        #expect(RemotePlayTarget.activityWindow(for: nil) == 300)
+    }
+
     @Test("drops a session with no id — it can't be addressed")
     func dropsMissingId() {
         let out = RemotePlayTarget.resolve(
