@@ -894,6 +894,7 @@ final class MediaDetailViewModel {
         do {
             if played {
                 try await appState.apiClient.markItemPlayed(itemId: seasonId, userId: userId)
+                await dateSeasonEnd(previous.episodes, userId: userId, apiClient: appState.apiClient)
             } else {
                 try await appState.apiClient.markItemUnplayed(itemId: seasonId, userId: userId)
             }
@@ -907,6 +908,18 @@ final class MediaDetailViewModel {
             nextUpEpisodes = previous.nextUpEpisodes
             toast.error(loc.userFacingMessage(for: error))
         }
+    }
+
+    /// The season was watched to its END today. Marked without a date, an
+    /// episode keeps the one it carries (started or watched long ago), so
+    /// « next up » — the one after the most recent — came back into the season.
+    /// Never a date on the season itself: the server would give it to every
+    /// episode, over the day each was really watched (10.11 and 12.4). A second
+    /// ahead, the date travels without fractions and must not fall behind the
+    /// ones just given. A failure changes nothing: the season is marked.
+    private func dateSeasonEnd(_ episodes: [BaseItemDto], userId: String, apiClient: any APIClientProtocol) async {
+        guard let last = episodes.last, let id = last.id, last.userData?.lastPlayedDate != nil else { return }
+        try? await apiClient.markItemPlayed(itemId: id, userId: userId, datePlayed: .now.addingTimeInterval(1))
     }
 
     /// The check on an iPhone / iPad episode card: the card itself says what
@@ -924,7 +937,12 @@ final class MediaDetailViewModel {
         setEpisodePlayed(id: id, played: played)
         do {
             if played {
-                try await appState.apiClient.markItemPlayed(itemId: id, userId: userId)
+                // Dated when it was started before: the server would keep that
+                // day, and « next up » follows the most recent one. Otherwise
+                // the server's own clock dates it.
+                try await appState.apiClient.markItemPlayed(
+                    itemId: id, userId: userId, datePlayed: episode.userData?.lastPlayedDate == nil ? nil : .now
+                )
             } else {
                 try await appState.apiClient.markItemUnplayed(itemId: id, userId: userId)
             }
