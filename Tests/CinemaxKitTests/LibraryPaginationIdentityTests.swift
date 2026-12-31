@@ -184,10 +184,14 @@ struct LibraryLetterAnchorTests {
     }
 
     /// Grille filtrée chargée sur une page, prête à recevoir un appui.
-    private func loadedGrid(_ api: MockAPIClient) async -> (MediaLibraryViewModel, AppState) {
+    private func loadedGrid(_ api: MockAPIClient, byName: Bool = false) async -> (MediaLibraryViewModel, AppState) {
         let appState = AppState.forTesting(api: api)
         let vm = MediaLibraryViewModel(itemType: .movie)
         vm.sortFilter.showUnwatchedOnly = true
+        if byName {
+            vm.sortFilter.sortBy = .sortName
+            vm.sortFilter.sortAscending = true
+        }
         await vm.applyFilter(using: appState)
         return (vm, appState)
     }
@@ -229,6 +233,57 @@ struct LibraryLetterAnchorTests {
         #expect(moved)
         #expect(vm.letterAnchor == nil)
         #expect(api.lastNameAnchor == nil)
+    }
+
+    /// Une bibliothèque dont le dernier titre commence par « T ».
+    private func endingWith(_ last: String, filedUnderT: Bool = true) -> MockAPIClient {
+        let api = makeAPI()
+        api.getItemsHandler = { [weak api] _ in
+            var item = BaseItemDto()
+            item.name = last
+            if api?.getItemsQueries.last?.sortOrder == [.descending] {
+                item.id = "last"
+                return (items: [item], totalCount: 503)
+            }
+            switch api?.lastNameAnchor {
+            case "Z": return (items: [], totalCount: 0)
+            case "T": return filedUnderT ? (items: [item], totalCount: 12) : (items: [], totalCount: 0)
+            default:
+                item.id = "first"
+                return (items: [item], totalCount: 503)
+            }
+        }
+        return api
+    }
+
+    /// Toucher « Z » alors que rien ne va plus loin que « T » affichait
+    /// « Aucun résultat… ajuster vos filtres », sans aucun filtre.
+    @Test("Une lettre au-delà du dernier titre mène à la dernière lettre qui en a")
+    func letterPastTheEndLandsOnTheLastOne() async {
+        let api = endingWith("Tarzan")
+        let (vm, appState) = await loadedGrid(api, byName: true)
+
+        let moved = await vm.anchorGrid(atLetter: "Z", using: appState)
+
+        #expect(moved)
+        #expect(vm.letterAnchor == "T")
+        #expect(!vm.filteredLoader.items.isEmpty)
+        #expect(vm.displayedTotalCount == 503)
+
+        await vm.loadMoreFiltered(using: appState)
+        #expect(api.lastNameAnchor == "T", "la suite part de la même lettre")
+    }
+
+    /// « The Tarzan », ou un titre de tri choisi à la main : le nom ne dit pas
+    /// toujours où le serveur range le titre.
+    @Test("Un dernier titre rangé sous une autre lettre ramène au début")
+    func lastTitleFiledElsewhere() async {
+        let (vm, appState) = await loadedGrid(endingWith("Tarzan", filedUnderT: false), byName: true)
+
+        await vm.anchorGrid(atLetter: "Z", using: appState)
+
+        #expect(vm.letterAnchor == nil)
+        #expect(!vm.filteredLoader.items.isEmpty)
     }
 
     /// Le compteur en tête décrit la BIBLIOTHÈQUE, pas la tranche affichée : une

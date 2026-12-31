@@ -1,3 +1,5 @@
+import Foundation
+
 /// The alphabet both jump affordances offer.
 ///
 /// Outside the `#if` below on purpose: tvOS draws a horizontal strip of
@@ -13,6 +15,13 @@ enum AlphabeticalJump {
             .compactMap { UnicodeScalar($0).map { String(Character($0)) } })
         return list
     }()
+
+    /// The letter a title is filed under (« Étoile » → « E »), `nil` for one
+    /// that begins with a digit or a symbol.
+    static func letter(of title: String?) -> String? {
+        let first = (title ?? "").prefix(1).folding(options: .diacriticInsensitive, locale: nil).uppercased()
+        return first != "#" && letters.contains(first) ? first : nil
+    }
 
     /// The letter a VoiceOver adjust gesture lands on: one step along
     /// `letters`, clamped at both ends (swiping past Z stays on Z).
