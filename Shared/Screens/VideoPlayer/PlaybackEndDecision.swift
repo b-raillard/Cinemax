@@ -288,6 +288,24 @@ enum PlaybackRetryPolicy {
         }
         return max(clockMs, 0)
     }
+
+    /// What to do with a media that opens AFTER playback gave up, behind
+    /// « Lecture impossible » (A46, 2026-12-31).
+    enum LateOpen: Equatable { case keep, rebuild, stayGivenUp }
+
+    /// The last attempt's request timed out as the watchdog gave up; libVLC
+    /// then asks again by itself, through an access that cannot seek, and reads
+    /// the file from byte 0. A server back 1 to 30 s later answered THAT: the
+    /// alert left, the film restarted from the beginning, the resume seek did
+    /// nothing, and the reports wrote 0 over the resume point. So a late open
+    /// plays on only when it is where the viewer was: nothing held (`heldMs`,
+    /// a first open from the start) — on a stream that cannot seek, a rebuild
+    /// is still better while one is left. `canRebuild`: the budget of every
+    /// net that rebuilds, so a server that always answers late cannot loop.
+    static func lateOpen(heldMs: Int32, isSeekable: Bool, canRebuild: Bool) -> LateOpen {
+        if heldMs <= 1000, isSeekable || !canRebuild { return .keep }
+        return canRebuild ? .rebuild : .stayGivenUp
+    }
 }
 
 // MARK: - Retries at the same place

@@ -518,6 +518,21 @@ struct PlaybackRetryPolicyTests {
         #expect(PlaybackRetryPolicy.netRebuildFromMs(heldSeconds: nil, clockMs: 0) == 0)
         #expect(PlaybackRetryPolicy.netRebuildFromMs(heldSeconds: .nan, clockMs: 4_000) == 4_000)
     }
+
+    /// Recette 31/12 (A46) : serveur muet à 338 s, rendu 1 s après « Lecture
+    /// impossible » — le film repartait à 0:00 et le point de reprise tombait à 0.
+    @Test("a media that opens after the give-up never restarts a film in progress from 0")
+    func lateOpenHoldsThePosition() {
+        for seekable in [true, false] {
+            #expect(PlaybackRetryPolicy.lateOpen(heldMs: 338_299, isSeekable: seekable, canRebuild: true) == .rebuild)
+            // Budget spent: the alert stays, never the film from 0.
+            #expect(PlaybackRetryPolicy.lateOpen(heldMs: 338_299, isSeekable: seekable, canRebuild: false) == .stayGivenUp)
+        }
+        // A first open from the start that only took long: it plays.
+        #expect(PlaybackRetryPolicy.lateOpen(heldMs: 0, isSeekable: true, canRebuild: true) == .keep)
+        #expect(PlaybackRetryPolicy.lateOpen(heldMs: 0, isSeekable: false, canRebuild: false) == .keep)
+        #expect(PlaybackRetryPolicy.lateOpen(heldMs: 0, isSeekable: false, canRebuild: true) == .rebuild)
+    }
 }
 
 /// La position jugée à l'arrêt. Mesuré le 2026-09-27 (« Le Rouge et le Noir »

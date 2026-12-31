@@ -5933,6 +5933,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         guard OpeningLoaderPolicy.acceptsConfirm(liveSwapInFlight: liveSwapInFlight,
                                                  mediaSwapAwaitingPlay: mediaSwapAwaitingPlay) else { return }
         let wasOpen = mediaConfirmedOpen
+        // Behind « Lecture impossible »: what this late open may do is decided
+        // before anything below treats it as an ordinary one.
+        if playbackGaveUp, !wasOpen, !acceptsLateOpen() { return }
         #if os(tvOS)
         // A zap made with the HUD hidden: the picture is up, say which
         // channel it is. `skipHUD` sits on `view` and takes no focus, so the
@@ -9548,6 +9551,33 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         PlayerPresentation.releaseServerSession(stale, client: apiClient)
     }
 
+    /// A media given up on opened after all, behind « Lecture impossible »
+    /// (`PlaybackRetryPolicy.lateOpen`). `true`: it plays on, the alert goes
+    /// (`noteMediaOpened`). Otherwise it is stopped, and either replaced by a
+    /// fresh open at the held position — the alert leaving with it — or the
+    /// alert stays, the position still held for the reports.
+    private func acceptsLateOpen() -> Bool {
+        // Already refused: a tick still queued from the media stopped below.
+        guard lastPlayStart != nil else { return false }
+        let held = PlaybackRetryPolicy.netRebuildFromMs(
+            heldSeconds: heldPositionSeconds(holdingGivenUpResume: false), clockMs: 0
+        )
+        let action = PlaybackRetryPolicy.lateOpen(
+            heldMs: held, isSeekable: player.isSeekable, canRebuild: pictureStall.recoveriesLeft > 0
+        )
+        logger.notice("""
+            VLC late open of \(self.itemId, privacy: .public) after giving up: \(String(describing: action), privacy: .public) \
+            held=\(held, privacy: .public) seekable=\(self.player.isSeekable, privacy: .public)
+            """)
+        if action == .keep { return true }
+        // Asked first: the rebuild reads the tracks of the media stopped next.
+        // Refused, or its negotiation failing, leaves the alert as it is.
+        if action == .rebuild { _ = rebuildSpendingRecovery(from: held) }
+        lastPlayStart = nil // its stop is not another failure
+        player.stop()
+        return false
+    }
+
     /// The open watchdog already surfaced the failure alert, but libVLC then
     /// finished connecting (a stalled handshake recovered, or the IPv4 retry
     /// landed). Tear the alert down and let the video play rather than leaving
@@ -9933,6 +9963,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             if firstFrame, isLive, liveRestartTargetMs != nil, lastPlayStart == nil { return }
             if firstFrame, isLive, !liveSwapInFlight, errorAlert == nil, !noteLiveFirstTick() { return }
             hasValidTime = true; noteMediaOpened()
+            // Given up on: this clock is not the viewer's place (a late open
+            // starts at 0), and « where it failed » must survive it.
+            if playbackGaveUp { return }
             #if os(iOS)
             if firstFrame, tabletopThumbnail == nil { refreshTabletopThumbnail() }
             #endif
