@@ -108,6 +108,19 @@ struct TVLayoutMetricsTests {
         #expect(CinemaTVFocus.cardRingWidth >= CinemaTVFocus.strokeWidth)
     }
 
+    /// Recette 2026-12-31 (A25): both washed out the caption of the selected
+    /// card on a light page.
+    @Test("a selected card brightens and casts its shadow in the dark look only")
+    func lightCardKeepsItsCaptionReadable() {
+        #expect(CinemaTVFocus.cardBrightness(isDark: false) == 0)
+        #expect(CinemaTVFocus.ambientOpacity(isDark: false) == 0)
+        #expect(CinemaTVFocus.haloOffset(isDark: false) == 0)
+        // The dark look is unchanged.
+        #expect(CinemaTVFocus.cardBrightness(isDark: true) == 0.08)
+        #expect(CinemaTVFocus.ambientOpacity(isDark: true) == 0.45)
+        #expect(CinemaTVFocus.haloOffset(isDark: true) == 8)
+    }
+
     @MainActor
     @Test("type is scaled 1.4× on top of the user's size setting")
     func typeScaleCarriesTheTVMultiplier() {

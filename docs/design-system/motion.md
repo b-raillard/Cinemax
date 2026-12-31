@@ -122,7 +122,7 @@ What it does:
 
 - **iPhone**: no-op (no hover).
 - **iPad** (pointer): `.hoverEffect(motionEnabled ? .lift : .highlight)`. Pointer over the card gently scales + shadows when motion is on; when off, just dims.
-- **tvOS**: adds an accent `strokeBorder` at `CinemaTVFocus.cardRingWidth` with radius `.large`, then an accent halo over a black ambient shadow (`haloRadius`/`haloOpacity`, `ambientRadius`/`ambientOpacity`). All gated on `isFocused`. No scale — scale is applied by the button style, not the focus modifier.
+- **tvOS**: adds an accent `strokeBorder` at `CinemaTVFocus.cardRingWidth` with radius `.large`, then an accent halo over a black ambient shadow (`haloRadius`/`haloOpacity`, `ambientRadius`/`ambientOpacity`; in the light look no ambient shadow, and the halo is centred, so the caption under the artwork stays readable). All gated on `isFocused`. No scale — scale is applied by the button style, not the focus modifier.
 
 **Do not compose `.cinemaFocus()` with a scale-applying button style on the same view** — the scale comes from one place, the ring from the other, and doubling either produces a wobble.
 
