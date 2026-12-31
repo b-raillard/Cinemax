@@ -1311,6 +1311,29 @@ final class MediaDetailViewModel {
         rebuildNavigationMaps()
     }
 
+    /// Waits for the series-wide chain, `deadline` at most: for a playback
+    /// nobody pressed « Lecture » for (« Lire sur… », Siri, Watch Together),
+    /// which starts as soon as the page has loaded and hands the player its
+    /// neighbours up front — the season's own list ends the series at the end
+    /// of the season. Past the deadline that list stands. The loser is not
+    /// cancelled: it fills the 300 s cache.
+    func waitForSeriesNavigation(
+        atMost deadline: Duration = CardEpisodeNavigationResolver.probeDeadline
+    ) async {
+        guard let task = seriesNavigationTask else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let race = ProbeRace(continuation)
+            Task {
+                await task.value
+                race.resume(())
+            }
+            Task {
+                try? await Task.sleep(for: deadline)
+                race.resume(())
+            }
+        }
+    }
+
     /// Fills « Titres similaires » off the critical path. Silent on failure —
     /// no row, never an error over a fiche that loaded fine — and dropped if
     /// the screen has moved on to another item in the meantime.

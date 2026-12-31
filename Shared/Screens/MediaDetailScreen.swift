@@ -1713,6 +1713,10 @@ struct MediaDetailScreen: View {
         // (review round 2, R2-m2).
         guard !Task.isCancelled else { return }
         guard appState.pendingIntentPlaybackItemId == viewModel.itemId else { return }
+        // An episode's next one may be in the next season. Before the request
+        // is taken: a fiche closed meanwhile leaves it, as during the load.
+        await viewModel.waitForSeriesNavigation()
+        guard !Task.isCancelled, appState.pendingIntentPlaybackItemId == viewModel.itemId else { return }
         appState.pendingIntentPlaybackItemId = nil
         // Taken with the item id and cleared on EVERY path below, including the
         // early returns: a group position left behind would silently seek the

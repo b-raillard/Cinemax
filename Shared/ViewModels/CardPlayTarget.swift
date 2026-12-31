@@ -288,10 +288,11 @@ enum CardPlayTargetResolver {
 ///
 /// File-scope and generic because both card-menu resolvers need the same
 /// bound: `CardPlayTargetResolver` races the next-up probe, and
-/// `CardEpisodeNavigationResolver` races the season fetch. A second
+/// `CardEpisodeNavigationResolver` races the season fetch; the fiche bounds
+/// its wait for the series-wide chain with it too. A second
 /// hand-written `@unchecked Sendable` copy is exactly the kind of duplicate
 /// whose two halves drift.
-private final class ProbeRace<Outcome: Sendable>: @unchecked Sendable {
+final class ProbeRace<Outcome: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Outcome, Never>?
 

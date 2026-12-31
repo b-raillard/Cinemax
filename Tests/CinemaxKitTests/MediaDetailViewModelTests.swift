@@ -381,6 +381,29 @@ struct MediaDetailViewModelTests {
         #expect(vm.episodeNavigationMap["ep-s1e1"]?.next?.id == "ep-s2e1")
     }
 
+    /// Recipe 2026-12-31, A11: a playback asked for from another device started
+    /// on the season's own list, and the series « ended » with the season.
+    @Test("A playback nobody pressed waits for the series-wide chain, but not for ever")
+    func waitsForTheSeriesChain() async {
+        let api = makeThreeSeasonAPI()
+        let latch = TestLatch()
+        api.getSeriesEpisodeRefsHandler = { _ in
+            await latch.wait()
+            return [EpisodeReference(id: "ep-s1e1", name: "S1E1", season: 1),
+                    EpisodeReference(id: "ep-s2e1", name: "S2E1", season: 2)]
+        }
+        let vm = MediaDetailViewModel(itemId: "ep-s1e1", itemType: .series)
+        await vm.load(using: AppState.forTesting(api: api), loc: LocalizationManager())
+
+        // The server does not answer: the wait ends, on the season's list.
+        await vm.waitForSeriesNavigation(atMost: .milliseconds(20))
+        #expect(vm.episodeNavigationMap["ep-s1e1"]?.next == nil)
+
+        latch.open()
+        await vm.waitForSeriesNavigation(atMost: .seconds(10))
+        #expect(vm.episodeNavigationMap["ep-s1e1"]?.next?.id == "ep-s2e1")
+    }
+
     @Test("A failed next-up request is told apart from « nothing next up »")
     func failedNextUpIsNotNothingNextUp() async {
         let api = makeThreeSeasonAPI()
