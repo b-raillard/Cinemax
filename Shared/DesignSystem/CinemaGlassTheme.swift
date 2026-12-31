@@ -117,21 +117,32 @@ enum CinemaColor {
 // MARK: - Global UI Scale
 
 /// Global UI text scale. Backed by `SettingsKey.uiScale` (set via ThemeManager.uiScale).
-/// All CinemaFont methods and explicit CinemaScale.pt() calls read this at view-render time,
-/// so bumping ThemeManager._accentRevision (which happens on uiScale write) re-renders
-/// all views and they pick up the new factor automatically.
+/// All CinemaFont methods and explicit CinemaScale.pt() calls read this at view-render time.
+/// `factor` registers `revision` with Observation, so every body that computed a size is
+/// redrawn when the scale changes — a card reads no `ThemeManager`, and kept the old size
+/// beside its own row's new title (recette 2026-12-31).
 enum CinemaScale {
+    /// Counts the scale's changes; only ever moved by `invalidateFactorCache()`. Apart from
+    /// `cachedFactor`, which `factor` fills WHILE a body runs — observed, that write would
+    /// invalidate the very view reading it. Unchecked: main-actor-only access, like the cache.
+    @Observable
+    final class Revision: @unchecked Sendable {
+        fileprivate(set) var value = 0
+    }
+    private static let revision = Revision()
+
     /// Cached factor — `factor` sits on the hot path of every CinemaFont token
     /// and `pt()` call (dozens-to-hundreds of reads per body evaluation during
     /// scrolls), so don't pay a CFPreferences lookup each time. Invalidated by
-    /// `ThemeManager.uiScale`'s setter (the single writer, which also bumps
-    /// `_accentRevision` to re-render). Main-actor-render-only access.
+    /// `ThemeManager.uiScale`'s setter (the single writer).
+    /// Main-actor-render-only access.
     nonisolated(unsafe) private static var cachedFactor: CGFloat?
 
     /// Reads the persisted scale factor. Default 1.0 (= 100%).
     /// On tvOS a 1.4× base multiplier is applied on top, since base sizes
     /// are defined for iOS (~10 pt/m) but tvOS is viewed from ~3 m away.
     static var factor: CGFloat {
+        _ = revision.value
         if let cachedFactor { return cachedFactor }
         let stored = UserDefaults.standard.object(forKey: SettingsKey.uiScale) as? Double
             ?? SettingsKey.Default.uiScale
@@ -146,7 +157,10 @@ enum CinemaScale {
 
     /// Must be called after every `SettingsKey.uiScale` write
     /// (`ThemeManager.uiScale` is the only writer).
-    static func invalidateFactorCache() { cachedFactor = nil }
+    static func invalidateFactorCache() {
+        cachedFactor = nil
+        revision.value += 1
+    }
 
     /// Returns a point size multiplied by the global scale factor.
     static func pt(_ size: CGFloat) -> CGFloat { (size * factor).rounded() }
