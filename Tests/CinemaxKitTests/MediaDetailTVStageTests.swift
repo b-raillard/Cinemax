@@ -73,6 +73,21 @@ struct MediaDetailTVStageTests {
         #expect(all.filter { $0.titleLineLimit != nil } == [all.last])
     }
 
+    /// Recipe 2026-12-31, A26: no step fitted, and the title was cut on one line.
+    @MainActor
+    @Test("a long title in the season's wide capitals takes two lines at the last step, 130 % text")
+    func longSeasonalTitle() throws {
+        let face = try #require(SeasonalThemeCatalogue.theme(id: "christmas")?.titleFont)
+        let last = try #require(MediaDetailStageFit.candidates.last { $0.titleLineLimit == nil })
+        let size = 60 * 1.4 * 1.3 * last.titleScale
+        let font = try #require(UIFont(name: face.postScriptName, size: size * face.sizeScale))
+        let box = ("LE SEIGNEUR DES ANNEAUX : LES ANNEAUX DE POUVOIR" as NSString).boundingRect(
+            with: CGSize(width: CinemaTVLayout.homeHeroTextMaxWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin],
+            attributes: [.font: font, .kern: size * (face.tracking ?? 0)], context: nil)
+        #expect((box.height / font.lineHeight).rounded() == 2)
+    }
+
     @MainActor
     @Test("only a synopsis that is cut becomes a control")
     func synopsis() {

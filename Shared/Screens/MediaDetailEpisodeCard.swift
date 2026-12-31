@@ -104,6 +104,7 @@ struct MediaDetailEpisodeCard: View, Equatable {
                                     .font(.system(size: CinemaScale.pt(28), weight: .semibold))
                                     .foregroundStyle(CinemaColor.onSurface, CinemaColor.surface.opacity(0.85))
                                     .padding(10)
+                                    .accessibilityHidden(true)
                             }
                         }
                         .clipped()
@@ -132,6 +133,8 @@ struct MediaDetailEpisodeCard: View, Equatable {
                             Image(systemName: isPlayed ? "checkmark.circle.fill" : "checkmark.circle")
                                 .font(.system(size: CinemaScale.pt(18), weight: .semibold))
                                 .foregroundStyle(isPlayed ? themeManager.accent : CinemaColor.onSurfaceVariant)
+                                // The symbol alone made it « Selected », watched or not.
+                                .accessibilityHidden(true)
                         }
                         .buttonStyle(.plain)
                         .sensoryFeedback(.selection, trigger: isPlayed)

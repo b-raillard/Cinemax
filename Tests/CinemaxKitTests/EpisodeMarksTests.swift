@@ -189,6 +189,35 @@ struct EpisodeMarksViewModelTests {
         #expect(vm.nextUpEpisode?.id == "s3e1", "a failed read changes nothing")
     }
 
+    /// The server keeps the date an episode already carries unless it is sent
+    /// one, and « next up » follows the most recent date (recipe 2026-12-31, A2).
+    @Test("An episode started earlier is marked with today's date, a new one with the server's")
+    func oneMarkIsDated() async throws {
+        let (vm, api, appState) = await fiche()
+        vm.episodes[0].userData?.lastPlayedDate = nil
+        try await vm.setEpisodeWatched(vm.episodes[0], played: true, using: appState)
+        #expect(api.markPlayedDates == [nil])
+
+        vm.episodes[0].userData?.lastPlayedDate = Date(timeIntervalSince1970: 100)
+        try await vm.setEpisodeWatched(vm.episodes[0], played: true, using: appState)
+        let sent = try #require(api.markPlayedDates.compactMap { $0 }.last)
+        #expect(abs(sent.timeIntervalSinceNow) < 60)
+    }
+
+    /// A dated mark on the SEASON would replace the day every other episode was
+    /// really watched: only its last episode is dated, and only when the server
+    /// would otherwise have kept an older date.
+    @Test("A season whose last episode was started earlier: that one is dated too")
+    func seasonEndIsDated() async throws {
+        let (vm, api, appState) = await fiche()
+        vm.episodes[1].userData?.lastPlayedDate = Date(timeIntervalSince1970: 100)
+        await vm.markSeason(seasonId: "S3", played: true, using: appState, toast: ToastCenter(), loc: LocalizationManager())
+        #expect(api.markPlayedCalls == ["S3", "s3e2"])
+        #expect(api.markPlayedDates.first == .some(nil))
+        let sent = try #require(api.markPlayedDates.compactMap { $0 }.last)
+        #expect(sent > .now.addingTimeInterval(-60))
+    }
+
     @Test("A refused mark puts the episode back, its position included, and is reported")
     func refusedMark() async {
         let (vm, api, appState) = await fiche()

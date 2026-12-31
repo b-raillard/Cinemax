@@ -381,6 +381,29 @@ struct MediaDetailViewModelTests {
         #expect(vm.episodeNavigationMap["ep-s1e1"]?.next?.id == "ep-s2e1")
     }
 
+    /// Recipe 2026-12-31, A11: a playback asked for from another device started
+    /// on the season's own list, and the series « ended » with the season.
+    @Test("A playback nobody pressed waits for the series-wide chain, but not for ever")
+    func waitsForTheSeriesChain() async {
+        let api = makeThreeSeasonAPI()
+        let latch = TestLatch()
+        api.getSeriesEpisodeRefsHandler = { _ in
+            await latch.wait()
+            return [EpisodeReference(id: "ep-s1e1", name: "S1E1", season: 1),
+                    EpisodeReference(id: "ep-s2e1", name: "S2E1", season: 2)]
+        }
+        let vm = MediaDetailViewModel(itemId: "ep-s1e1", itemType: .series)
+        await vm.load(using: AppState.forTesting(api: api), loc: LocalizationManager())
+
+        // The server does not answer: the wait ends, on the season's list.
+        await vm.waitForSeriesNavigation(atMost: .milliseconds(20))
+        #expect(vm.episodeNavigationMap["ep-s1e1"]?.next == nil)
+
+        latch.open()
+        await vm.waitForSeriesNavigation(atMost: .seconds(10))
+        #expect(vm.episodeNavigationMap["ep-s1e1"]?.next?.id == "ep-s2e1")
+    }
+
     @Test("A failed next-up request is told apart from « nothing next up »")
     func failedNextUpIsNotNothingNextUp() async {
         let api = makeThreeSeasonAPI()
@@ -722,6 +745,41 @@ struct MediaDetailViewModelTests {
 
         #expect(vm.item?.id == "new")
         #expect(vm.isPlayed == true)
+    }
+
+    /// Recipe 2026-12-31, A31: a `cinemax://` link names no type, so `item` is
+    /// written before the seasons are asked for. The player closing in that
+    /// window announced its stop, and the refresh threw the rest of the load
+    /// away: a series page with no season, no episode, no similar titles.
+    @Test("a playback refresh during the first load does not cut the load short")
+    func playbackRefreshDuringTheLoadWaitsForIt() async {
+        let api = makeThreeSeasonAPI()
+        api.stubbedSimilarItems = [makeMovie(id: "similar", played: false)]
+        let seasonsAsked = TestLatch(), releaseSeasons = TestLatch()
+        let answer = api.getSeasonsHandler
+        api.getSeasonsHandler = { id in
+            seasonsAsked.open()
+            await releaseSeasons.wait()
+            return try await answer?(id) ?? []
+        }
+        let appState = AppState.forTesting(api: api)
+        // The type a link opens the page with.
+        let vm = MediaDetailViewModel(itemId: "series-1", itemType: .movie)
+
+        async let load: Void = vm.load(using: appState, loc: LocalizationManager())
+        await seasonsAsked.wait()
+        await vm.refreshAfterPlayback(using: appState)
+        #expect(vm.isLoading)
+        releaseSeasons.open()
+        await load
+        await vm.similarTask?.value
+
+        #expect(!vm.isLoading)
+        #expect(vm.seasons.count == 3)
+        #expect(!vm.episodes.isEmpty)
+        #expect(vm.similarItems.map(\.id) == ["similar"])
+        // What was watched meanwhile is still read again, once the load is done.
+        #expect(api.getNextUpCallCount == 2)
     }
 
     @Test("selectSeason without userId short-circuits")
