@@ -172,7 +172,8 @@ struct WhoIsWatchingScreen: View {
                                 needsSignIn: appState.needsSignIn(account),
                                 keepsSessions: appState.keepsAccountSessions,
                                 avatarSize: 150,
-                                isFocused: focusedTile == account.userId
+                                isFocused: focusedTile == account.userId,
+                                isOpening: flow.slowAccount == account.userId
                             )
                             // A focused tvOS button flips its label to the light
                             // trait: the name (onSurface) went dark on the dark
@@ -184,8 +185,9 @@ struct WhoIsWatchingScreen: View {
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
                         .hoverEffectDisabled()
+                        // Never disabled while one opens (`select` ignores a
+                        // second press): the tile picked would lose the focus.
                         .focused($focusedTile, equals: account.userId)
-                        .disabled(flow.isWorking)
                     }
                     Button { showAddChoice = true } label: {
                         VStack(spacing: CinemaSpacing.spacing2) {
@@ -621,7 +623,7 @@ struct TVAccountAvatarButton: View {
 
     var body: some View {
         Button(action: action) {
-            UserAvatar(userId: appState.currentUserId, name: appState.currentUser?.name,
+            UserAvatar(userId: appState.currentUserId, name: appState.activeAccountName,
                        primaryImageTag: appState.currentUser?.primaryImageTag, size: CinemaTVLayout.accountAvatarSize)
                 .overlay {
                     // Set off the disk by a gap: a photo-less avatar is filled
@@ -643,7 +645,7 @@ struct TVAccountAvatarButton: View {
         // Out of the focus engine while focus is in a page.
         .disabled(!isReachable)
         .accessibilityLabel(loc.localized("accessibility.accounts.switcher"))
-        .accessibilityValue(Text(appState.currentUser?.name ?? ""))
+        .accessibilityValue(Text(appState.activeAccountName ?? ""))
     }
 }
 #endif

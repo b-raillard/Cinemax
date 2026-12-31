@@ -139,6 +139,11 @@ final class VLCStreamPresenter: NSObject {
         )
         vc.onPlaybackStarted = onPlaybackStarted
         vc.modalPresentationStyle = .overFullScreen
+        #if os(iOS)
+        // UIKit asks an `.overFullScreen` controller nothing about the status
+        // bar without this: the clock stayed over the film (A32).
+        vc.modalPresentationCapturesStatusBarAppearance = true
+        #endif
         vc.modalTransitionStyle = .crossDissolve
         PlayerPresentation.registerPlayer(vc) { [weak vc] in vc?.finishReplacement() ?? false }
         return vc

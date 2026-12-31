@@ -114,10 +114,11 @@ final class CardActionPresenter {
         self.access = access
     }
 
-    #if os(tvOS)
-    /// How long a player may take to come before its card says so: on a fast
-    /// server nothing flashes.
+    /// How long a player — or an account (`AccountSwitchFlow`) — may take to
+    /// come before what was pressed says so: on a fast server nothing flashes.
     static let openingDelay: Duration = .milliseconds(400)
+
+    #if os(tvOS)
     /// The delay itself, for the tests.
     @ObservationIgnored var wait: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
@@ -183,6 +184,14 @@ final class CardActionPresenter {
             // Nothing is coming: the next press is a new one.
             if !isComing { remoteStart = nil }
         }
+    }
+
+    /// Gives up the card's start, still resolving what to play included — the
+    /// player's own half is `VideoPlayerCoordinator.cancelOpening()`.
+    func cancelOpening() {
+        remoteStart?.task?.cancel()
+        remoteStart = nil
+        if opening != nil { opening = nil }
     }
     #endif
 

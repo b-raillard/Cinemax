@@ -1377,11 +1377,21 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     func reportPlaybackProgress(itemId: String, mediaSourceId: String?, playSessionId: String?, positionTicks: Int?, isPaused: Bool, playMethod: CinemaxKit.PlayMethod) async {}
     func reportPlaybackStopped(itemId: String, mediaSourceId: String?, playSessionId: String?, positionTicks: Int?, liveStreamId: String?) async {}
 
+    /// Set: the negotiation waits on it, as a silent server makes it.
+    var playbackInfoGate: TestLatch?
+    private(set) var playbackInfoCallCount = 0
+    private(set) var stoppedEncodings: [String] = []
+    func stopEncoding(playSessionId: String) async {
+        recordLock.withLock { stoppedEncodings.append(playSessionId) }
+    }
+
     func getPlaybackInfo(
         itemId: String, userId: String, maxBitrate: Int,
         audioStreamIndex: Int?, subtitleStreamIndex: Int?,
         mediaSourceId: String?
     ) async throws -> PlaybackInfo {
+        recordLock.withLock { playbackInfoCallCount += 1 }
+        await playbackInfoGate?.wait()
         if shouldThrow { throw stubbedError }
         return PlaybackInfo(
             url: URL(string: "http://localhost/stream")!,

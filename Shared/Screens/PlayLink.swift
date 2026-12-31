@@ -210,6 +210,9 @@ struct PlayLink<Label: View>: View {
     #if os(tvOS)
     @Environment(VideoPlayerCoordinator.self) private var coordinator
     @Environment(AppState.self) private var appState
+    /// The playback THIS link asked for last: a title can stand in two places,
+    /// and only the one pressed shows the wait.
+    @State private var opened: UInt?
     #endif
 
     var body: some View {
@@ -223,9 +226,11 @@ struct PlayLink<Label: View>: View {
                 liveChannels: liveChannels,
                 using: appState
             )
+            opened = coordinator.currentGeneration
         } label: {
             label()
         }
+        .modifier(PlayerOpeningMark(isOpening: opened != nil && coordinator.slowOpening == opened))
         #else
         NavigationLink {
             // The destination VALUE is built with the link; its body only when

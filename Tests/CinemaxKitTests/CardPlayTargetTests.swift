@@ -321,6 +321,36 @@ struct CardRemoteStartTests {
         coordinator.play(itemId: "b", title: "B", using: .forTesting(api: MockAPIClient(), userId: nil))
         #expect(coordinator.currentGeneration != before)
     }
+
+    /// Menu, or another tab, while « Lecture » waits for a silent server.
+    @Test("Une ouverture abandonnée : ni lecteur, ni message, et la session négociée est rendue")
+    @MainActor
+    func givenUpOpening() async {
+        let api = MockAPIClient()
+        let gate = TestLatch()
+        api.playbackInfoGate = gate
+        let coordinator = VideoPlayerCoordinator()
+        coordinator.localizationManager = LocalizationManager()
+        coordinator.play(itemId: "a", title: "A", using: .forTesting(api: api, userId: "u"))
+        let pressed = coordinator.currentGeneration
+        #expect(coordinator.opening == pressed)
+        #expect(await eventually { api.playbackInfoCallCount == 1 && coordinator.slowOpening == pressed })
+        let failures = coordinator.playbackFailures
+
+        coordinator.cancelOpening()
+        #expect(coordinator.opening == nil && coordinator.slowOpening == nil)
+        #expect(coordinator.currentGeneration != pressed)
+        #expect(coordinator.playbackFailures == failures + 1, "a host waiting for the player is told")
+
+        gate.open()
+        await coordinator.openingEnded()
+        #expect(await eventually { api.stoppedEncodings == ["session1"] })
+        #expect(coordinator.playerDismissals == 0)
+
+        // Nothing on its way: nothing to give up.
+        coordinator.cancelOpening()
+        #expect(coordinator.playbackFailures == failures + 1)
+    }
     #endif
 }
 
@@ -436,6 +466,23 @@ struct CardOpeningTests {
         player.play()
         #expect(!isOpening())
         player.latch.open()
+    }
+
+    @Test("Menu pendant l'attente : la carte s'éteint, rien ne s'ouvre, et elle se laisse represser")
+    func givenUp() async {
+        delay.open()
+        let resolving = TestLatch()
+        press(resolving: resolving)
+        #expect(await eventually { isOpening() })
+        let start = presenter.remoteStartTask
+        presenter.cancelOpening()
+        #expect(!isOpening())
+        resolving.open()
+        await start?.value
+        #expect(player.plays == 0)
+        player.latch.open()
+        press()
+        #expect(await eventually { player.plays == 1 })
     }
 
     @Test("Rien à lire : la carte s'éteint et se laisse represser")

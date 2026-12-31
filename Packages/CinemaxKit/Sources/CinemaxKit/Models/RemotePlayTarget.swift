@@ -24,6 +24,19 @@ public struct RemotePlayTarget: Identifiable, Sendable, Equatable {
         self.nowPlayingTitle = nowPlayingTitle
     }
 
+    /// `activeWithinSeconds` for a list of the devices that are THERE; `0` asks
+    /// for no limit.
+    ///
+    /// An app left open is still there: a session's activity date moves with
+    /// its playback reports, never with what it reads or with its connection's
+    /// keep-alives (measured on 10.11.0 and 12.4.0), so a limit hides it after
+    /// that long. Where the server drops the devices that left, the open
+    /// connection — `isSupportsRemoteControl` — is the whole answer. Below, the
+    /// limit is the only thing that ever takes a switched-off device away.
+    public static func activityWindow(for version: ServerVersion?) -> Int {
+        version?.supports(.dropsLostConnections) == true ? 0 : 300
+    }
+
     /// Filters and orders the sessions the server returned into sendable targets.
     ///
     /// Pure on purpose — the filtering rules are exactly where a silent mistake

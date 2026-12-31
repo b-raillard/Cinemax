@@ -287,6 +287,38 @@ struct MultiAccountAppStateTests {
         #expect(Set(app.activeAccounts.map(\.userId)) == ["A", "B"])
     }
 
+    @Test("Serveur pas encore joint : le compte porte le nom gardé sur l'appareil")
+    func rememberedNameUntilTheServerAnswers() async {
+        let app = makeState(api: MockAPIClient(), servers: [household()])
+        #expect(app.currentUser == nil)
+        #expect(app.activeAccountName == "Alice")
+        app.currentUserId = "B"
+        #expect(app.activeAccountName == "Bob")
+        app.currentUserId = "inconnu"
+        #expect(app.activeAccountName == nil)
+    }
+
+    @Test("Une bascule qui dure se montre sur le compte choisi, puis s'éteint")
+    func slowSwitchShows() async {
+        let api = MockAPIClient()
+        api.stubbedValidity = .valid
+        let app = makeState(api: api, servers: [household()])
+        let gate = TestLatch()
+        app.sessionValidator = { _, _ in await gate.wait(); return .valid }
+        let flow = AccountSwitchFlow()
+        let bob = app.activeAccounts.first { $0.userId == "B" }!
+        let switching = Task {
+            await flow.select(bob, appState: app, locks: AccountLockStore(storage: InMemoryAccountLockStorage()),
+                              toasts: ToastCenter(), loc: LocalizationManager())
+        }
+        #expect(await eventually { flow.isWorking })
+        #expect(flow.slowAccount == nil, "a fast server shows nothing")
+        #expect(await eventually { flow.slowAccount == "B" })
+        gate.open()
+        #expect(await switching.value)
+        #expect(flow.slowAccount == nil && !flow.isWorking)
+    }
+
     /// Audit 2026-11-13, BUG-03: the launch refresh (or a foreground one) for
     /// Alice answers AFTER the switch to Bob and Bob's own refresh.
     @Test("Une réponse tardive du profil du compte quitté n'écrase pas celui du nouveau compte")

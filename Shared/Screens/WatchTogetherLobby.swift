@@ -313,12 +313,16 @@ struct WatchTogetherLobby: View {
         let queryUserId = LiveSessionsRow.sessionsQueryUserId(
             isAdministrator: appState.isAdministrator, currentUserId: me
         )
+        let window = RemotePlayTarget.activityWindow(for: appState.apiClient.knownServerVersion())
         let sessions = (try? await appState.apiClient.getActiveSessions(
-            activeWithinSeconds: 300, controllableByUserId: queryUserId
+            activeWithinSeconds: window, controllableByUserId: queryUserId
         )) ?? []
         invitees = sessions.compactMap { session in
             guard let id = session.id,
                   let user = session.userName,
+                  // An administrator's query is not limited to the devices one
+                  // can reach: with no time limit it lists those that left.
+                  window > 0 || session.isSupportsRemoteControl == true,
                   (session.userID ?? "") != me,
                   !controller.participants.contains(user) else { return nil }
             return InviteTarget(id: id, userName: user, deviceName: session.deviceName ?? "")

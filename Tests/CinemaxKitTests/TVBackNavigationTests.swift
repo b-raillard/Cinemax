@@ -97,6 +97,16 @@ struct TVBackPolicyTests {
         }
     }
 
+    @Test("a player on its way is given up first, before anything moves")
+    func openingPlayerFirst() {
+        for inputs in 0..<16 {
+            #expect(
+                TVBackPolicy.decide(isOpeningPlayer: true, hasBack: inputs & 1 != 0, hasSubMenu: inputs & 2 != 0,
+                                    subMenuHasFocus: inputs & 4 != 0, barHasFocus: inputs & 8 != 0) == .cancelOpening
+            )
+        }
+    }
+
     @Test("a page without a sub-menu hands the press to the system — never to Accueil")
     func noSubMenuSystem() {
         #expect(

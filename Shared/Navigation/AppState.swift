@@ -1460,6 +1460,12 @@ final class AppState {
         return ServerRegistry.accounts(of: entry)
     }
 
+    /// The active account's name: the server's, or the one remembered on this
+    /// device until the server has answered.
+    var activeAccountName: String? {
+        currentUser?.name ?? activeAccounts.first { $0.userId == currentUserId }?.username
+    }
+
     /// Whether this device keeps the session of every remembered account (Pro
     /// or founder) — a one-tap switch — or only the active one (free: every
     /// switch is a sign-in, spec 2026-10-20). THE free / Pro question of the
