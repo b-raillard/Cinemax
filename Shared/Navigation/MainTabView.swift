@@ -62,6 +62,16 @@ struct MainTabView: View {
     /// `TabView`, so they outlive a rubrique switch (`LibraryHubScreen`).
     @State private var libraryHub = LibraryHubCoordinator()
 
+    /// What a tab's `NavigationStack` is the stack OF. Another account — or
+    /// server — gets fresh stacks: the pages the one before had opened (its
+    /// administration, its private playlists) stayed open and readable under
+    /// the next one, and a pushed page has no path to empty.
+    private struct TabStackID: Hashable {
+        let account: String?
+        /// Bumped to bring one tab back to its root.
+        let restarts: Int
+    }
+
     private struct DeepLinkFallback: Identifiable, Hashable {
         let itemId: String
         /// A fresh identity PER REQUEST, never the item id: a second request
@@ -605,7 +615,11 @@ struct MainTabView: View {
                         destinationView(for: tab)
                             .tvTabRoot(tab.id)
                     }
-                    .id(tab.id == MenuEntry.searchID ? searchStack : 0)
+                    // Not Réglages: nothing is pushed there on tvOS, and the
+                    // switch itself (« Changer de compte », « Mes serveurs »)
+                    // is presented from its page.
+                    .id(TabStackID(account: tab.destination == .settings ? nil : appState.activeAccountKey,
+                                   restarts: tab.id == MenuEntry.searchID ? searchStack : 0))
                     // On the STACK, not the root screen, so pushed
                     // destinations inherit it and can register against the
                     // right tab.
@@ -754,7 +768,8 @@ struct MainTabView: View {
         .onReceive(NotificationCenter.default.publisher(for: .cinemaxPlaylistsChanged)) { _ in
             sidebarRefreshes &+= 1
         }
-        // Another account: nothing it did not open stays open.
+        // Another account: nothing it did not open stays open (`TabStackID`
+        // rebuilds the stacks; this is what they would push again).
         .onChange(of: appState.activeAccountKey) { openPlaces = [:] }
         .tint(themeManager.accentContainer)
         .sensoryFeedback(.selection, trigger: selectedTabID)
@@ -848,7 +863,7 @@ struct MainTabView: View {
                             .id(opened.id)
                     }
             }
-            .id(tab.destination == .libraryHub ? hubStack : 0)
+            .id(TabStackID(account: appState.activeAccountKey, restarts: tab.destination == .libraryHub ? hubStack : 0))
         } label: {
             Label(tab.displayTitle(loc), systemImage: tab.icon)
                 // The tab bar sets no font of its own, so it is
