@@ -43,7 +43,13 @@ final class VideoPlayerCoordinator {
     /// the playback ends, so should it.
     private(set) var playerDismissals: Int = 0
 
-    /// Bumped when a `play()` ends WITHOUT a player — the negotiation threw, or
+    /// The `play()` whose player is still on its way (its `currentGeneration`),
+    /// and the same once it has lasted `CardActionPresenter.openingDelay`: what
+    /// Menu gives up, and what the button pressed shows (`PlayLink`).
+    private(set) var opening: UInt?
+    private(set) var slowOpening: UInt?
+
+    /// Bumped when a `play()` ends WITHOUT a player — given up, or the negotiation threw, or
     /// the server is away, and a message went up instead. Same contract as `playerDismissals`: a
     /// host-presentation signal, never a refresh hook. Its one reader is the
     /// fiche that held a spinner for an inbound channel playback.
@@ -89,7 +95,16 @@ final class VideoPlayerCoordinator {
         vlcPresenter = nil
         currentGeneration &+= 1
         let generation = currentGeneration
+        opening = generation
+        // Pressed again after a wait that showed: it still shows, no blink.
+        if slowOpening != nil { slowOpening = generation }
+        // Beside the negotiation, never in its way.
+        Task {
+            try? await Task.sleep(for: CardActionPresenter.openingDelay)
+            if opening == generation { slowOpening = generation }
+        }
         playTask = Task { [self] in
+            defer { endOpening(generation) }
             guard let userId = appState.currentUserId else {
                 logger.error("VideoPlayerCoordinator: not authenticated")
                 return
@@ -175,13 +190,29 @@ final class VideoPlayerCoordinator {
         }
     }
 
-    /// A newer `play()` superseded this one after its negotiation landed: the
+    /// Gives up the player on its way — Menu, or another tab. As a newer
+    /// `play()` does: the negotiation lands, and its session is released.
+    func cancelOpening() {
+        guard let generation = opening else { return }
+        playTask?.cancel()
+        currentGeneration &+= 1
+        playbackFailures &+= 1
+        endOpening(generation)
+    }
+
+    private func endOpening(_ generation: UInt) {
+        guard opening == generation else { return }
+        opening = nil
+        slowOpening = nil
+    }
+
+    /// Given up, or a newer `play()` superseded this one, after its negotiation landed: the
     /// info was never handed to a presenter (so no reporter will ever stop
     /// it), and this is its only release — iOS's `abandonNegotiation`. A
     /// channel's live stream is closed (a one-stream tuner would refuse the
     /// next channel otherwise); a film's encoding nobody watches is stopped.
     private func releaseSupersededNegotiation(_ info: PlaybackInfo, apiClient: any PlaybackAPI) {
-        logger.notice("tvOS play: superseded during negotiation — session released")
+        logger.notice("tvOS play: superseded or given up during negotiation — session released")
         PlayerPresentation.releaseServerSession(info, client: apiClient)
     }
 

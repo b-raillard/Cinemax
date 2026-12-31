@@ -50,6 +50,8 @@ import Observation
 /// What the Menu button does, given where the user stands. Pure, so the rule
 /// the owner described is locked by tests rather than by the one call site.
 enum TVBackDecision: Equatable {
+    /// A player asked for is still on its way — give it up, and stay there.
+    case cancelOpening
     /// Something is stacked in this tab — go back one level.
     case goBack
     /// The page has a sub-menu row (the « Bibliothèque » rubrique pills) and
@@ -70,7 +72,14 @@ enum TVBackPolicy {
     ///
     /// `barHasFocus` is what keeps « bar → suspend » true on a page with a
     /// sub-menu: without it, Menu from the bar would drop back into the row.
-    static func decide(hasBack: Bool, hasSubMenu: Bool, subMenuHasFocus: Bool, barHasFocus: Bool) -> TVBackDecision {
+    ///
+    /// A player on its way comes before all of it: it would open over
+    /// whatever the press had gone back to.
+    static func decide(
+        isOpeningPlayer: Bool = false,
+        hasBack: Bool, hasSubMenu: Bool, subMenuHasFocus: Bool, barHasFocus: Bool
+    ) -> TVBackDecision {
+        if isOpeningPlayer { return .cancelOpening }
         if hasBack { return .goBack }
         if hasSubMenu, !subMenuHasFocus, !barHasFocus { return .focusSubMenu }
         return .system

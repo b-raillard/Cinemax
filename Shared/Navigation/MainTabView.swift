@@ -158,6 +158,7 @@ struct MainTabView: View {
     /// The single Menu-button decision for the whole tvOS tab layout, in the
     /// owner's order (2026-12-01, every tab alike, Accueil included):
     ///
+    /// 0. a player on its way → give it up;
     /// 1. something stacked in this tab (a pushed screen, a Settings sub-page)
     ///    → go back one level, wherever focus happens to sit — with focus
     ///    escaped onto the tab bar, tvOS's default would QUIT;
@@ -178,6 +179,7 @@ struct MainTabView: View {
     private var tvExitCommand: (() -> Void)? {
         let tab = selectedTabID
         switch TVBackPolicy.decide(
+            isOpeningPlayer: isOpeningPlayer,
             hasBack: tvBack.canGoBack(in: tab),
             hasSubMenu: tvBack.hasSubMenu(in: tab),
             subMenuHasFocus: tvBack.subMenuHasFocus(in: tab),
@@ -198,10 +200,21 @@ struct MainTabView: View {
             //   the system takes focus to the bar (the row is skipped once).
             barHasFocus: topBarHasFocus
         ) {
+        case .cancelOpening: return cancelOpening
         case .goBack: return { tvBack.goBack(in: tab) }
         case .focusSubMenu: return { tvBack.focusSubMenu(in: tab) }
         case .system: return nil
         }
+    }
+
+    /// A player is on its way: from « Lecture », or from a card still looking
+    /// for what to play.
+    private var isOpeningPlayer: Bool { playerCoordinator.opening != nil || cardActions.opening != nil }
+
+    /// The user went elsewhere: what was on its way does not open over it.
+    private func cancelOpening() {
+        cardActions.cancelOpening()
+        playerCoordinator.cancelOpening()
     }
     #endif
 
@@ -211,6 +224,9 @@ struct MainTabView: View {
             // so the near ambiance plane stays away (`SeasonalAmbianceOverlay`).
             .onChange(of: selectedTabID, initial: true) { _, id in
                 seasonal.setCalmZone(id == MenuEntry.searchID || id == MenuEntry.settingsID)
+                #if os(tvOS)
+                cancelOpening()
+                #endif
             }
             // The « Bibliothèque » tab left or (re)joined the bar: the kept
             // models are dropped either way (`LibraryHubCoordinator.reset`).
@@ -584,7 +600,7 @@ struct MainTabView: View {
         .environment(tvBack)
         .onExitCommand {
             let stack = target.id.uuidString
-            if tvBack.canGoBack(in: stack) { tvBack.goBack(in: stack) } else { deepLinkFallback = nil }
+            if isOpeningPlayer { cancelOpening() } else if tvBack.canGoBack(in: stack) { tvBack.goBack(in: stack) } else { deepLinkFallback = nil }
         }
         #endif
     }
