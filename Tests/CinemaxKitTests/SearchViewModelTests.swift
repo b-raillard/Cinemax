@@ -290,6 +290,25 @@ struct SearchViewModelTests {
 
         #expect(result == nil)
     }
+    /// The card's own menu marks it: the check mark stayed as it was.
+    @Test("A mark made on a result shows on it, the search not run again")
+    func marksFollowTheServer() async {
+        let api = MockAPIClient()
+        let vm = SearchViewModel(defaults: .isolatedForTesting())
+        vm.results = [makeItem(id: "a", name: "A"), makeItem(id: "b", name: "B")]
+        api.stubbedUserData = ["b": UserItemDataDto(isPlayed: true, key: "b")]
+
+        await vm.refreshUserData(using: AppState.forTesting(api: api))
+
+        #expect(api.getUserDataRequests == [["a", "b"]])
+        #expect(vm.results.map(\.id) == ["a", "b"])
+        #expect(vm.results.map { $0.userData?.isPlayed } == [nil, true])
+
+        api.shouldThrow = true
+        await vm.refreshUserData(using: AppState.forTesting(api: api))
+        #expect(vm.results.count == 2)
+    }
+
 }
 
 // MARK: - Seerr section

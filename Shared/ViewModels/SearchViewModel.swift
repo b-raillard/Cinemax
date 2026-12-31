@@ -491,6 +491,23 @@ final class SearchViewModel {
         }
     }
 
+    // MARK: Watched marks
+
+    /// A title's mark or position changed (`.cinemaxItemUserDataChanged`): the
+    /// results on screen take the server's, in place, the search not run again.
+    func refreshUserData(using appState: AppState) async {
+        let ids = results.compactMap(\.id)
+        guard !ids.isEmpty, let userId = appState.currentUserId,
+              let fresh = try? await appState.apiClient.getUserData(itemIds: ids, userId: userId) else { return }
+        // On the results as they are NOW: another search may have answered.
+        results = results.map { item in
+            guard let id = item.id, let data = fresh[id] else { return item }
+            var copy = item
+            copy.userData = data
+            return copy
+        }
+    }
+
     // MARK: Text search
     //
     // Input hygiene and the whole ranking path live in `LibrarySearchRanker` so
