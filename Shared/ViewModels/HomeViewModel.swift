@@ -106,7 +106,8 @@ protocol DiskSnapshot: Codable, Sendable {
     var version: Int { get }
 }
 
-/// `page`: `nil` for Home, the library for `LibrarySnapshot`.
+/// `page`: `nil` for Home, the library for `LibrarySnapshot`, a fixed name for
+/// `UpcomingAnswers`.
 struct HomeSnapshotStore: Sendable {
     /// `nil` disables the store (no directory resolvable).
     let directory: URL?
@@ -168,6 +169,12 @@ struct HomeSnapshotStore: Sendable {
         else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? data.write(to: url, options: .atomic)
+    }
+
+    /// One file. Synchronous, and ordered after every save already queued.
+    func clear(serverId: String, userId: String, maxContentAge: Int, page: String) {
+        guard let url = fileURL(serverId: serverId, userId: userId, maxContentAge: maxContentAge, page: page) else { return }
+        Self.queue.sync { try? FileManager.default.removeItem(at: url) }
     }
 
     /// Every file of one server — all its users and caps. Synchronous, and

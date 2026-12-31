@@ -227,7 +227,7 @@ extension SettingsScreen {
         let after = Array(rows[split...])
         return VStack(spacing: 0) {
             iOSToggleRowsJoined(Array(rows[..<split]), accent: themeManager.accent, animated: motionEffects, loc: loc) { row in
-                if row.id == "homeUpcoming" { UpcomingSourceCaption() }
+                if row.id == "homeUpcoming" { UpcomingRowDetails() }
             }
             if showGenreRows {
                 iOSSettingsDivider
@@ -250,20 +250,8 @@ extension SettingsScreen {
 
     var iOSLibrarySection: some View {
         VStack(spacing: 0) {
-            iOSSettingsRow {
-                // Label on its own line, the two-option control full-width
-                // below it — side-by-side gets squeezed to "Par…/Tout…" once
-                // the label + buttons can't share one row (e.g. FR @ 100%).
-                VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
-                    HStack(spacing: 0) {
-                        iOSRowIcon(systemName: "square.grid.2x2", color: themeManager.accent)
-                        Text(loc.localized("settings.libraryLayout"))
-                            .font(CinemaFont.dynamicLabel(.large))
-                            .foregroundStyle(CinemaColor.onSurface)
-                        Spacer()
-                    }
-                    libraryLayoutPicker
-                }
+            iOSChoiceRow(icon: "square.grid.2x2", label: loc.localized("settings.libraryLayout"), accent: themeManager.accent) {
+                libraryLayoutPicker
             }
         }
         .settingsGroup()

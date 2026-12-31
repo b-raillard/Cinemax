@@ -444,6 +444,7 @@ struct SettingsScreen: View {
     @AppStorage(SettingsKey.homeShowFavorites) var showFavorites: Bool = SettingsKey.Default.homeShowFavorites
     @AppStorage(SettingsKey.homeShowPlaylists) var showPlaylists: Bool = SettingsKey.Default.homeShowPlaylists
     @AppStorage(SettingsKey.homeShowUpcoming) var showUpcoming: Bool = SettingsKey.Default.homeShowUpcoming
+    @AppStorage(SettingsKey.homeUpcomingScope) var upcomingScope: String = SettingsKey.Default.homeUpcomingScope
     @AppStorage(SettingsKey.homeShowCollections) var showCollections: Bool = SettingsKey.Default.homeShowCollections
     @AppStorage(SettingsKey.homeShowBecauseYouWatched) var showBecauseYouWatched: Bool = SettingsKey.Default.homeShowBecauseYouWatched
     @AppStorage(SettingsKey.homeShowGenreRows) var showGenreRows: Bool = SettingsKey.Default.homeShowGenreRows

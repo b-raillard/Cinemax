@@ -1489,6 +1489,9 @@
 
 /* Home "Upcoming" and "Collections" rows. */
 "settings.homePage.upcoming" = "Upcoming";
+"settings.homePage.upcomingScope" = "Series announced";
+"settings.homePage.upcomingScope.all" = "All";
+"settings.homePage.upcomingScope.followed" = "Followed";
 "settings.homePage.collections" = "Collections";
 "home.upcoming" = "Upcoming";
 "home.collections" = "Collections";
@@ -2202,9 +2205,11 @@
 "settings.help.homeFavorites" = "The titles you marked as favorites.";
 "settings.help.homePlaylists" = "Your playlists.";
 "settings.help.homeCollections" = "The server's collections, such as sagas.";
-"settings.help.homeUpcoming" = "The next episode of the series you follow, with its date.";
+"settings.help.homeUpcoming" = "The next episode of the series in your library, with its date.";
+"settings.help.homeUpcoming.followed" = "The next episode of the series you have started or marked as favorites, with its date.";
 "settings.help.homeUpcoming.needsSeerr" = "Needs Seerr to know the next dates.";
 "settings.help.homeUpcoming.server" = "Upcoming episodes announced by your server.";
+"settings.help.homeUpcomingScope" = "Every series in your library, or only those started or in your favorites.";
 "settings.help.homeBecauseYouWatched" = "Titles similar to ones you have watched.";
 "settings.help.homeGenreRows" = "One row per genre, at the bottom of Home.";
 "settings.help.homeWatchingNow" = "What is being watched on the server right now.";

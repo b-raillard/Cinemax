@@ -1489,6 +1489,9 @@
 
 /* Home "Upcoming" and "Collections" rows. */
 "settings.homePage.upcoming" = "Demnächst";
+"settings.homePage.upcomingScope" = "Angezeigte Serien";
+"settings.homePage.upcomingScope.all" = "Alle";
+"settings.homePage.upcomingScope.followed" = "Verfolgte";
 "settings.homePage.collections" = "Sammlungen";
 "home.upcoming" = "Demnächst";
 "home.collections" = "Sammlungen";
@@ -2202,9 +2205,11 @@
 "settings.help.homeFavorites" = "Die Titel, die du als Favoriten markiert hast.";
 "settings.help.homePlaylists" = "Deine Playlists.";
 "settings.help.homeCollections" = "Die Sammlungen des Servers, etwa Filmreihen.";
-"settings.help.homeUpcoming" = "Die nächste Folge der Serien, die du verfolgst, mit Datum.";
+"settings.help.homeUpcoming" = "Die nächste Folge der Serien in deiner Mediathek, mit Datum.";
+"settings.help.homeUpcoming.followed" = "Die nächste Folge der Serien, die du begonnen oder als Favorit markiert hast, mit Datum.";
 "settings.help.homeUpcoming.needsSeerr" = "Benötigt Seerr, um die nächsten Termine zu kennen.";
 "settings.help.homeUpcoming.server" = "Die von deinem Server angekündigten Folgen.";
+"settings.help.homeUpcomingScope" = "Alle Serien deiner Mediathek oder nur die begonnenen und favorisierten.";
 "settings.help.homeBecauseYouWatched" = "Titel, die gesehenen Titeln ähneln.";
 "settings.help.homeGenreRows" = "Eine Reihe pro Genre am Ende der Startseite.";
 "settings.help.homeWatchingNow" = "Was gerade auf dem Server angesehen wird.";

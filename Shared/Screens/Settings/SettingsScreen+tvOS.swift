@@ -600,10 +600,18 @@ extension SettingsScreen {
             case .menu:
                 MenuSettingsScreen()
             case .homePage:
+                let source = UpcomingSource.of(seerr, proAccess: proAccess)
+                let offersScope = UpcomingScope.isOffered(rowIsOn: showUpcoming, source: source)
                 ForEach(homePageToggleRows) { row in
-                    // Where its dates come from, as things stand now.
+                    // Whose episodes, dated by whom, as things stand now.
                     tvToggleRow(row, help: row.id == "homeUpcoming"
-                        ? loc.localized(UpcomingSource.of(seerr, proAccess: proAccess).helpKey) : nil)
+                        ? loc.localized(source.helpKey(scope: UpcomingScope(stored: upcomingScope))) : nil)
+                    if row.id == "homeUpcoming", offersScope { tvUpcomingScopeRow }
+                }
+                // Seerr signed out behind the page: the row leaves, the focus
+                // goes back to its switch.
+                .onChange(of: offersScope) { _, offered in
+                    if !offered, focusedItem == .toggle(Self.upcomingScopeRowID) { focusedItem = .toggle("homeUpcoming") }
                 }
                 if showGenreRows { TVHomeGenrePickerView() }
             case .library:
@@ -614,6 +622,19 @@ extension SettingsScreen {
                 tvToggleRows(detailPageToggleRows)
             }
         }
+    }
+
+    private static let upcomingScopeRowID = "homeUpcomingScope"
+
+    /// Which series « Prochainement » announces; on iOS, `UpcomingRowDetails`.
+    private var tvUpcomingScopeRow: some View {
+        SettingsTVChoiceRow(
+            icon: UpcomingScope.icon, label: loc.localized("settings.homePage.upcomingScope"),
+            help: SettingsHelp.text("homeUpcomingScope", loc),
+            options: UpcomingScope.allCases.map { .init(id: $0, label: loc.localized($0.labelKey)) },
+            selected: UpcomingScope(stored: upcomingScope)
+        ) { upcomingScope = $0.rawValue }
+            .focused($focusedItem, equals: .toggle(Self.upcomingScopeRowID))
     }
 
     /// Library landing layout ("By genre" browse vs "Show all" flat grid); the

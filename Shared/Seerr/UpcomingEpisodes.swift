@@ -5,7 +5,26 @@ import CinemaxKit
 
 private let logger = Logger(subsystem: "com.cinemax", category: "Upcoming")
 
-/// « Prochainement » (Home): the next episode of the series the user follows.
+/// Whose next episode « Prochainement » announces (`home.upcomingScope`).
+enum UpcomingScope: String, CaseIterable, Identifiable {
+    /// Every library series still running.
+    case all
+    /// Those the user has started or marked favourite.
+    case followed
+
+    var id: String { rawValue }
+
+    /// Absent or unknown reads as `all`.
+    init(stored: String) { self = Self(rawValue: stored) ?? .all }
+
+    static let icon = "play.tv"
+    var labelKey: String { "settings.homePage.upcomingScope.\(rawValue)" }
+
+    /// Without Seerr the choice would do nothing: it is not shown.
+    static func isOffered(rowIsOn: Bool, source: UpcomingSource) -> Bool { rowIsOn && source == .seerr }
+}
+
+/// « Prochainement » (Home): the next episode of the library's series.
 /// Pure. A Jellyfin without TheTVDB's plugin holds no future episode at all,
 /// so the dates come from Seerr (`GET /tv/{id}`, `nextEpisodeToAir`), merged
 /// with the virtual episodes of a server that has the plugin.
@@ -17,7 +36,7 @@ enum UpcomingEpisodes {
     /// library already holds is not announced.
     static let serverLimit = 100
     /// Series asked of Seerr at most, one call each.
-    static let maxSeries = 40
+    static let maxSeries = 150
     /// Calls in flight at once.
     static let maxConcurrentLookups = 5
     /// How long an answer stands: dates move by the day, Home reloads by the
@@ -25,22 +44,36 @@ enum UpcomingEpisodes {
     static let answerLifetime: TimeInterval = 6 * 3600
 
     /// One answer of Seerr, « nothing announced » included.
-    struct Answer: Equatable {
+    struct Answer: Equatable, Codable {
         let episode: SeerrNextEpisode?
         let askedAt: Date
     }
 
-    // MARK: Followed series
+    // MARK: Which series
 
-    /// Library series still running that the user has started (an episode
-    /// watched or under way) or marked favourite. Without a TMDb id Seerr
-    /// cannot be asked: left out.
+    /// The series `scope` announces, the followed ones FIRST (`capped` cuts
+    /// from the end). The same series held in two libraries counts once.
+    static func candidates(_ series: [BaseItemDto], scope: UpcomingScope, resumeSeriesIds: Set<String>) -> [BaseItemDto] {
+        let followed = followed(series, resumeSeriesIds: resumeSeriesIds)
+        guard scope == .all else { return followed }
+        var known = Set(followed.compactMap(SeerrMissing.tmdbId(of:)))
+        return followed + series.filter { item in
+            isRunning(item) && SeerrMissing.tmdbId(of: item).map { known.insert($0).inserted } == true
+        }
+    }
+
+    /// Not ended, and Seerr can be asked: it has a TMDb id.
+    private static func isRunning(_ item: BaseItemDto) -> Bool {
+        item.id != nil && SeerrMissing.tmdbId(of: item) != nil && item.status != SeriesStatus.ended.rawValue
+    }
+
+    /// Running series the user has started (an episode watched or under way)
+    /// or marked favourite.
     /// `resumeSeriesIds`: the series of « Reprendre » — an episode under way
     /// counts nowhere on its series.
     static func followed(_ series: [BaseItemDto], resumeSeriesIds: Set<String>) -> [BaseItemDto] {
         series.filter { item in
-            guard let id = item.id, SeerrMissing.tmdbId(of: item) != nil,
-                  item.status != SeriesStatus.ended.rawValue else { return false }
+            guard let id = item.id, isRunning(item) else { return false }
             let data = item.userData
             let watched = (item.recursiveItemCount ?? 0) - (data?.unplayedItemCount ?? item.recursiveItemCount ?? 0)
             return watched > 0 || data?.isPlayed == true || data?.isFavorite == true || resumeSeriesIds.contains(id)
@@ -116,6 +149,19 @@ private extension BaseItemDto {
     }
 }
 
+/// Seerr's answers as kept on disk (`HomeSnapshotStore`, Caches), one file per
+/// account: eighty series asked again at every launch kept the rail away for
+/// 13 s on a Seerr answering in 800 ms. TMDb ids, episode numbers and dates —
+/// no credential, no address.
+struct UpcomingAnswers: DiskSnapshot, Equatable {
+    static let currentVersion = 1
+    static let page = "upcoming"
+
+    var version = Self.currentVersion
+    /// By TMDb id.
+    var answers: [Int: UpcomingEpisodes.Answer]
+}
+
 /// What a « Prochainement » card says of its episode.
 struct UpcomingEpisodeLabel {
     /// « S01:E03 · Le 3 janv. 2027 », then without the year, then in digits:
@@ -170,9 +216,9 @@ enum UpcomingSource: Equatable {
            config: seerr.config, connection: seerr.connection)
     }
 
-    var helpKey: String {
+    func helpKey(scope: UpcomingScope) -> String {
         switch self {
-        case .seerr: SettingsHelp.key("homeUpcoming")
+        case .seerr: SettingsHelp.key(scope == .all ? "homeUpcoming" : "homeUpcoming.followed")
         case .needsSeerr: SettingsHelp.key("homeUpcoming.needsSeerr")
         case .server: SettingsHelp.key("homeUpcoming.server")
         }
@@ -198,6 +244,10 @@ final class UpcomingEpisodesModel {
     /// Read through `episodes(for:)`, which hides another account's.
     private var episodes: [BaseItemDto] = []
     @ObservationIgnored private var snapshot: SeerrSession.Snapshot?
+    /// What the last pass read of Jellyfin: a new choice of series is drawn
+    /// from it at once, offline and with Seerr down included.
+    @ObservationIgnored private var library: (series: [BaseItemDto], resumeIds: Set<String>) = ([], [])
+    @ObservationIgnored private var scope = UpcomingScope.all
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Bumped by every `load`: a pass compares it with its own.
     @ObservationIgnored private var generation = 0
@@ -215,11 +265,16 @@ final class UpcomingEpisodesModel {
         task = nil
         generation += 1
         snapshot = nil
+        library = ([], [])
         if !episodes.isEmpty { episodes = [] }
     }
 
     /// Asks again what is no longer fresh; what is on screen stays meanwhile.
-    func load(using api: any LibraryAPI, userId: String) {
+    func load(using api: any LibraryAPI, userId: String, scope: UpcomingScope) {
+        if scope != self.scope {
+            self.scope = scope
+            publish()
+        }
         guard allowsSeerr(), let seerr, let current = seerr.snapshot() else { return }
         task?.cancel()
         generation += 1
@@ -237,25 +292,39 @@ final class UpcomingEpisodesModel {
         guard !seerr.isDown, let series = try? await api.getSeriesProgress(userId: userId) else { return }
         // The answer « Reprendre » was just drawn from (30 s cache).
         let resume = ((try? await api.getResumeItems(userId: userId, limit: 20)) ?? []).compactMap(\.seriesID)
-        var followed = UpcomingEpisodes.followed(series, resumeSeriesIds: Set(resume))
-        if followed.count > UpcomingEpisodes.maxSeries {
+        var asked = UpcomingEpisodes.candidates(series, scope: scope, resumeSeriesIds: Set(resume))
+        if asked.count > UpcomingEpisodes.maxSeries {
             let recent = await recentlyWatchedSeries(using: api, userId: userId)
-            let kept = UpcomingEpisodes.capped(followed, recentSeriesIds: resume + recent)
-            logger.info("Upcoming: \(followed.count - kept.count, privacy: .public) followed series beyond \(kept.count, privacy: .public) are not asked")
-            followed = kept
+            let kept = UpcomingEpisodes.capped(asked, recentSeriesIds: resume + recent)
+            logger.info("Upcoming: \(asked.count - kept.count, privacy: .public) series beyond \(kept.count, privacy: .public) are not asked")
+            asked = kept
         }
         func isStale() -> Bool { Task.isCancelled || generation != pass || !seerr.isCurrent(current) || !allowsSeerr() }
         guard !isStale() else { return }
+        snapshot = current
+        library = (series, Set(resume))
+        // At once what is known — of an earlier launch too, even hours old —
+        // before the wait for the rest.
+        seerr.restoreNextEpisodes()
+        publish()
 
-        let ids = followed.compactMap(SeerrMissing.tmdbId(of:))
-        await ask(ids.filter { !seerr.hasFreshNextEpisode(tmdbId: $0) }, seerr: seerr)
+        let ids = asked.compactMap(SeerrMissing.tmdbId(of:)).filter { !seerr.hasFreshNextEpisode(tmdbId: $0) }
+        guard !ids.isEmpty else { return }
+        await ask(ids, seerr: seerr)
+        // Superseded or not: what was answered stands. Signed out: nothing is kept.
+        if seerr.isCurrent(current), allowsSeerr() { seerr.saveNextEpisodes() }
         guard !isStale() else { return }
-        // A series that failed keeps its last answer, however old.
-        let found = followed.compactMap { item in
+        publish()
+    }
+
+    /// Draws the chosen series Seerr has answered for. One that failed keeps
+    /// its last answer, however old.
+    private func publish() {
+        guard let seerr, let snapshot, seerr.isCurrent(snapshot) else { return }
+        let found = UpcomingEpisodes.candidates(library.series, scope: scope, resumeSeriesIds: library.resumeIds).compactMap { item in
             SeerrMissing.tmdbId(of: item).flatMap { seerr.nextEpisodes[$0]?.episode }
                 .flatMap { UpcomingEpisodes.episode($0, of: item) }
         }
-        if snapshot != current { snapshot = current }
         if episodes != found { episodes = found }
     }
 

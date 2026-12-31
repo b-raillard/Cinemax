@@ -473,7 +473,7 @@ public struct SeerrSeason: Sendable, Equatable, Decodable {
 }
 
 /// The next episode TMDb announces for a series.
-public struct SeerrNextEpisode: Sendable, Equatable, Decodable {
+public struct SeerrNextEpisode: Sendable, Equatable, Codable {
     public let seasonNumber: Int
     public let episodeNumber: Int
     /// `yyyy-MM-dd`, the ORIGINAL country's day; nil = announced, not dated.

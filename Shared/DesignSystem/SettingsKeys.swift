@@ -50,6 +50,8 @@ enum SettingsKey {
     static let homeShowFavorites = "home.showFavorites"
     static let homeShowPlaylists = "home.showPlaylists"
     static let homeShowUpcoming = "home.showUpcoming"
+    /// `UpcomingScope`: whose next episode « Prochainement » announces.
+    static let homeUpcomingScope = "home.upcomingScope"
     static let homeShowCollections = "home.showCollections"
     /// « Parce que vous avez vu … » — `getSimilarItems` seeded by the most
     /// recently played movie (or the series of the most recently played
@@ -283,6 +285,7 @@ enum SettingsKey {
         /// schedule and no collections would otherwise show two headers over
         /// nothing on first launch, and Home is already seven rows deep.
         static let homeShowUpcoming = false
+        static let homeUpcomingScope = UpcomingScope.all.rawValue
         static let homeShowCollections = false
         /// On by default: unlike « Prochainement » / « Collections », it hides
         /// itself whenever it has nothing to say (no played item yet, or no

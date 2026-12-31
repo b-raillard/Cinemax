@@ -55,6 +55,7 @@ struct HomeScreen: View {
     @AppStorage(SettingsKey.homeShowFavorites) private var showFavorites: Bool = SettingsKey.Default.homeShowFavorites
     @AppStorage(SettingsKey.homeShowPlaylists) private var showPlaylists: Bool = SettingsKey.Default.homeShowPlaylists
     @AppStorage(SettingsKey.homeShowUpcoming) private var showUpcoming: Bool = SettingsKey.Default.homeShowUpcoming
+    @AppStorage(SettingsKey.homeUpcomingScope) private var upcomingScope: String = SettingsKey.Default.homeUpcomingScope
     @AppStorage(SettingsKey.homeShowCollections) private var showCollections: Bool = SettingsKey.Default.homeShowCollections
     @AppStorage(SettingsKey.homeShowBecauseYouWatched) private var showBecauseYouWatched: Bool = SettingsKey.Default.homeShowBecauseYouWatched
     /// Drives the "View All" push from the Favorites row to `FavoritesScreen`.
@@ -464,7 +465,8 @@ struct HomeScreen: View {
         let library: String
         /// Whether the request row applies, and for which Seerr account.
         let requests: String
-        /// « Prochainement »: its switch, and the Seerr account it may ask.
+        /// « Prochainement »: its switch, whose episodes, and the Seerr
+        /// account it may ask.
         let upcoming: String
     }
 
@@ -475,7 +477,7 @@ struct HomeScreen: View {
         return SeerrRowsKey(
             library: "\(seasonID ?? "")-\(showSeasonRow)",
             requests: "\(seasonRequestRow?.titleKey ?? "")-\(account?.accountKey ?? "")-\(account?.generation ?? 0)",
-            upcoming: "\(showUpcoming)-\(upcomingAccount?.accountKey ?? "")-\(upcomingAccount?.generation ?? 0)"
+            upcoming: "\(showUpcoming)-\(upcomingScope)-\(upcomingAccount?.accountKey ?? "")-\(upcomingAccount?.generation ?? 0)"
         )
     }
 
@@ -906,7 +908,7 @@ struct HomeScreen: View {
         guard showUpcoming, let userId = appState.currentUserId else { return upcoming.clear() }
         upcoming.seerr = seerr
         upcoming.allowsSeerr = seerrGate
-        upcoming.load(using: appState.apiClient, userId: userId)
+        upcoming.load(using: appState.apiClient, userId: userId, scope: UpcomingScope(stored: upcomingScope))
     }
 
     /// Drawn only once it holds cards — no skeleton: the row is decorative,
@@ -2036,7 +2038,7 @@ struct HomeScreen: View {
         return UpcomingEpisodes.rail(server: viewModel.upcomingItems, announced: announced)
     }
 
-    /// The next episode of the series the user follows.
+    /// The next episode of the library's series, or of the followed ones.
     ///
     /// A calendar, not a queue: none of this exists yet, so the cards carry no
     /// Play, no progress and no context menu — only the series, the episode and

@@ -398,7 +398,9 @@ private final class SearchSeerrTransport: SeerrTransport, @unchecked Sendable {
 /// connected through a stored cookie — the state a search (or a fiche) starts
 /// from. Shared with the fiche's Seerr tests (`MediaDetailViewModelTests`).
 @MainActor
-func seerrBench(api: MockAPIClient, transport: any SeerrTransport) async -> (AppState, SeerrSession) {
+func seerrBench(
+    api: MockAPIClient, transport: any SeerrTransport, snapshotStore: HomeSnapshotStore = HomeSnapshotStore(directory: nil)
+) async -> (AppState, SeerrSession) {
     let jellyfin = URL(string: "https://maison.local")!
     api.displayPreferences["me|\(SeerrUserConfig.preferencesId)|\(SeerrUserConfig.client)"] =
         SeerrUserConfig.merged(SeerrUserConfig(isEnabled: true, url: searchSeerrURL), into: nil)
@@ -422,7 +424,7 @@ func seerrBench(api: MockAPIClient, transport: any SeerrTransport) async -> (App
 
     let storage = MockKeychain()
     storage.saveSeerrSessions(["S1|A": SeerrBoundSecret(value: "abc", origin: searchSeerrURL)])
-    let session = SeerrSession(storage: storage, defaults: .isolatedForTesting(), transport: transport, signInPause: {})
+    let session = SeerrSession(storage: storage, defaults: .isolatedForTesting(), transport: transport, snapshotStore: snapshotStore, signInPause: {})
     session.proAllowsProvider = { true }
     session.activeAccountKeyProvider = { [app] in app.activeAccountKey }
     await session.reload(appState: app)

@@ -275,16 +275,58 @@ func iOSToggleRowsJoined<Caption: View>(
     }
 }
 
-/// Under « Prochainement »: where its dates come from, as things stand now.
+/// A choice between two long labels (« Disposition », « Séries annoncées »).
+/// Label on its own line, the two-option control full-width below it —
+/// side-by-side gets squeezed to "Par…/Tout…" once the label + buttons can't
+/// share one row (e.g. FR @ 100%).
+@MainActor
+func iOSChoiceRow<Picker: View>(
+    icon: String, label: String, accent: Color, @ViewBuilder picker: () -> Picker
+) -> some View {
+    iOSSettingsRow {
+        VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
+            HStack(spacing: 0) {
+                iOSRowIcon(systemName: icon, color: accent)
+                Text(label)
+                    .font(CinemaFont.dynamicLabel(.large))
+                    .foregroundStyle(CinemaColor.onSurface)
+                Spacer()
+            }
+            picker()
+        }
+    }
+}
+
+/// Under « Prochainement »: whose episodes it announces and where their dates
+/// come from, as things stand now, then the choice of the series.
 /// A view of its own: a pushed page does not follow what its parent reads.
-struct UpcomingSourceCaption: View {
+struct UpcomingRowDetails: View {
+    @AppStorage(SettingsKey.homeShowUpcoming) private var showUpcoming = SettingsKey.Default.homeShowUpcoming
+    @AppStorage(SettingsKey.homeUpcomingScope) private var storedScope = SettingsKey.Default.homeUpcomingScope
+    @Environment(ThemeManager.self) private var themeManager
     @Environment(SeerrSession.self) private var seerr
     @Environment(ProFeatureAccess.self) private var proAccess: ProFeatureAccess?
     @Environment(LocalizationManager.self) private var loc
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        Text(loc.localized(UpcomingSource.of(seerr, proAccess: proAccess).helpKey))
+        let source = UpcomingSource.of(seerr, proAccess: proAccess)
+        let scope = UpcomingScope(stored: storedScope)
+        caption(loc.localized(source.helpKey(scope: scope)))
+        if UpcomingScope.isOffered(rowIsOn: showUpcoming, source: source) {
+            iOSSettingsDivider
+            iOSChoiceRow(icon: UpcomingScope.icon, label: loc.localized("settings.homePage.upcomingScope"), accent: themeManager.accent) {
+                SettingsChoicePills(
+                    options: UpcomingScope.allCases.map { .init(value: $0, label: loc.localized($0.labelKey)) },
+                    selection: scope,
+                    fillsWidth: true
+                ) { storedScope = $0.rawValue }
+            }
+        }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
             .font(CinemaFont.dynamicLabel(.small))
             .foregroundStyle(CinemaColor.onSurfaceVariant)
             .fixedSize(horizontal: false, vertical: true)
