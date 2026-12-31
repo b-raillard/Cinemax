@@ -1375,7 +1375,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     private func enginePlay() {
         sleepPausePending = false
-        dismissSleepPrompt()
+        // The same answer as « Continuer »: another round of the timer.
+        if dismissSleepPrompt() { startSleepTimerIfNeeded() }
         if endHeldBySleepTimer {
             // « Continuer » over a media that ended as the timer fired.
             endHeldBySleepTimer = false
@@ -2737,14 +2738,16 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     /// Playback goes on without an answer (the lock screen, a headset, another
     /// client): the question is answered, and must not stay over the film (A13).
-    private func dismissSleepPrompt() {
-        guard let prompt = sleepPrompt else { return }
+    @discardableResult
+    private func dismissSleepPrompt() -> Bool {
+        guard let prompt = sleepPrompt else { return false }
         sleepPrompt = nil
         // Being dismissed: its own « Continuer ». Under another alert: that
         // one is the message, and a dismissal here would take it down.
         guard prompt.presentingViewController != nil, !prompt.isBeingDismissed,
-              prompt.presentedViewController == nil else { return }
+              prompt.presentedViewController == nil else { return false }
         prompt.dismiss(animated: true)
+        return true
     }
 
     // MARK: - UI
