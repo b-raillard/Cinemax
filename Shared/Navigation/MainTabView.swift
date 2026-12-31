@@ -72,6 +72,15 @@ struct MainTabView: View {
         let restarts: Int
     }
 
+    /// The account each tab was last on screen under. A tab out of sight keeps
+    /// its stack until it is opened again: rebuilt behind another tab, its
+    /// screen hears `onAppear`, and Home then polled the server unseen.
+    @State private var stackAccounts: [String: String] = [:]
+
+    private func stackAccount(_ tabID: String) -> String? {
+        tabID == selectedTabID ? appState.activeAccountKey : stackAccounts[tabID]
+    }
+
     private struct DeepLinkFallback: Identifiable, Hashable {
         let itemId: String
         /// A fresh identity PER REQUEST, never the item id: a second request
@@ -224,10 +233,12 @@ struct MainTabView: View {
             // so the near ambiance plane stays away (`SeasonalAmbianceOverlay`).
             .onChange(of: selectedTabID, initial: true) { _, id in
                 seasonal.setCalmZone(id == MenuEntry.searchID || id == MenuEntry.settingsID)
+                stackAccounts[id] = appState.activeAccountKey
                 #if os(tvOS)
                 cancelOpening()
                 #endif
             }
+            .onChange(of: appState.activeAccountKey) { _, account in stackAccounts[selectedTabID] = account }
             // The « Bibliothèque » tab left or (re)joined the bar: the kept
             // models are dropped either way (`LibraryHubCoordinator.reset`).
             // Leaving: nothing forwards a refresh to them any more. Joining,
@@ -634,7 +645,7 @@ struct MainTabView: View {
                     // Not Réglages: nothing is pushed there on tvOS, and the
                     // switch itself (« Changer de compte », « Mes serveurs »)
                     // is presented from its page.
-                    .id(TabStackID(account: tab.destination == .settings ? nil : appState.activeAccountKey,
+                    .id(TabStackID(account: tab.destination == .settings ? nil : stackAccount(tab.id),
                                    restarts: tab.id == MenuEntry.searchID ? searchStack : 0))
                     // On the STACK, not the root screen, so pushed
                     // destinations inherit it and can register against the
@@ -879,7 +890,7 @@ struct MainTabView: View {
                             .id(opened.id)
                     }
             }
-            .id(TabStackID(account: appState.activeAccountKey, restarts: tab.destination == .libraryHub ? hubStack : 0))
+            .id(TabStackID(account: stackAccount(tab.id), restarts: tab.destination == .libraryHub ? hubStack : 0))
         } label: {
             Label(tab.displayTitle(loc), systemImage: tab.icon)
                 // The tab bar sets no font of its own, so it is
