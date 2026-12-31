@@ -120,6 +120,7 @@ private struct CardMenuItem {
     let isPlayed: Bool
     let isFavorite: Bool
     let positionTicks: Int
+    let lastPlayed: Date?
     let primaryImageTag: String?
     let backdropItemId: String?
     let backdropImageTag: String?
@@ -133,6 +134,7 @@ private struct CardMenuItem {
         isPlayed = item.userData?.isPlayed ?? false
         isFavorite = item.userData?.isFavorite ?? false
         positionTicks = item.userData?.playbackPositionTicks ?? 0
+        lastPlayed = item.userData?.lastPlayedDate
         primaryImageTag = item.primaryImageTagValue
         backdropItemId = item.backdropItemID
         backdropImageTag = item.backdropImageTagValue
@@ -595,7 +597,10 @@ private struct CardMenuContent: View {
             } else if isPlayed {
                 try await appState.apiClient.markItemUnplayed(itemId: id, userId: userId)
             } else {
-                try await appState.apiClient.markItemPlayed(itemId: id, userId: userId)
+                try await appState.apiClient.markItemPlayed(
+                    itemId: id, userId: userId,
+                    datePlayed: NextUpCorrection.markDate(for: item.type, lastPlayed: item.lastPlayed)
+                )
             }
             toast.success(loc.localized(isPlayed ? "card.markedUnwatched" : "card.markedWatched"))
             // The page marked and announced it itself.

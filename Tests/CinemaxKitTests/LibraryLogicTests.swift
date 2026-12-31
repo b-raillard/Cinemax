@@ -660,6 +660,18 @@ struct NextUpCorrectionTests {
         #expect(SeriesEpisodeOrder.successor(of: "inconnu", in: arrow) == nil)
     }
 
+    /// Undated, the server keeps the day the episode was started and « next up »
+    /// stays behind it — from the fiche as from a card's menu (A2, 2026-12-31).
+    @Test("Une marque « vu » porte la date du jour pour un épisode déjà daté, et pour lui seul")
+    func markDate() {
+        let earlier = now.addingTimeInterval(-86_400)
+        #expect(NextUpCorrection.markDate(for: .episode, lastPlayed: earlier, now: now) == now)
+        #expect(NextUpCorrection.markDate(for: .episode, lastPlayed: nil, now: now) == nil, "l'horloge du serveur")
+        #expect(NextUpCorrection.markDate(for: .series, lastPlayed: earlier, now: now) == nil,
+                "une date sur une série écraserait celle de chaque épisode")
+        #expect(NextUpCorrection.markDate(for: .movie, lastPlayed: earlier, now: now) == nil)
+    }
+
     @Test("Une lecture par série, la plus récente, dans les 30 jours")
     func lastPlaysKeepsTheMostRecentPerSeriesInsideTheWindow() {
         let plays = [

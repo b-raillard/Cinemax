@@ -63,6 +63,14 @@ public enum NextUpCorrection {
     public static let recentPlayLimit = 100
     public static let maxSeries = 12
 
+    /// The date to send with a « watched » mark: `now` for an episode that
+    /// already carries one (started or watched before), which the server would
+    /// otherwise keep — « next up » would stay on the older play. `nil` leaves
+    /// the date to the server's own clock.
+    public static func markDate(for type: BaseItemKind?, lastPlayed: Date?, now: Date = .now) -> Date? {
+        type == .episode && lastPlayed != nil ? now : nil
+    }
+
     /// The most recent play of each series, inside the window, most recent
     /// first. `plays` is expected most-recent-first, ties broken towards the
     /// HIGHER episode (the query's secondary sort): a season marked watched in
