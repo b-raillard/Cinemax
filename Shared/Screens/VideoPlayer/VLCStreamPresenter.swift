@@ -419,6 +419,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// (cached) selection reports it — see `applyEngineRate`.
     private var requestedAudioTrackId: String?
     private var requestedAudioTrackDeadline: Date?
+    /// The audio track this opening wants, by ordinal, while libVLC does not
+    /// list it yet: the first `.tracksChanged` may announce one track of two.
+    /// Same rule as `pendingRememberedSubtitleOrdinal`; the viewer's pick ends it.
+    private var pendingAudioOrdinal: Int?
     /// The last engine rate `applyEngineRate` logged, so a re-set of the same
     /// target (libVLC's read-back lags) does not log again. Reset per media.
     private var lastEngineRateTarget: Float?
@@ -1548,7 +1552,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // as on a wake: libVLC may show its own default-flagged pick, or none
         // while a held track is still on its way.
         if didApplyServerTrackDefaults, !player.audioTracks.isEmpty {
-            trackRestore = (audio: player.selectedAudioTrack.flatMap { player.audioTracks.firstIndex(of: $0) },
+            trackRestore = (audio: pendingAudioOrdinal ?? player.selectedAudioTrack.flatMap { player.audioTracks.firstIndex(of: $0) },
                             subtitle: SubtitleHoldPolicy.keptOrdinal(
                                 held: heldSubtitle,
                                 engineSelected: player.selectedSubtitleTrack.flatMap { player.subtitleTracks.firstIndex(of: $0) }
@@ -1871,6 +1875,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                     self.onEngineStateChanged(state)
                 case .tracksChanged:
                     self.applyServerTrackDefaultsIfNeeded()
+                    self.applyPendingAudioIfListed()
                     // Every selection path ends here — cascade default,
                     // remembered pick, wake / rebuild restore, retry, next
                     // episode, « Reprendre plus loin ». At open the rate is
@@ -5111,6 +5116,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// not when the media has not confirmed open — a seek there would race the
     /// open watchdog for nothing.
     private func selectAudioTrack(_ track: Track) {
+        pendingAudioOrdinal = nil // the viewer's pick wins over one still waiting
         // Remembered even when it is already the track playing: re-picking the
         // server's default is the viewer CONFIRMING it over an older choice.
         if let ordinal = player.audioTracks.firstIndex(of: track), ordinal < info.audioTracks.count {
@@ -5390,6 +5396,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private func applyServerTrackDefaultsIfNeeded() {
         guard !didApplyServerTrackDefaults, !player.audioTracks.isEmpty else { return }
         didApplyServerTrackDefaults = true
+        pendingAudioOrdinal = nil // the previous media's
         #if os(iOS)
         defer { refreshTabletopValues() }
         #endif
@@ -5397,9 +5404,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         if let kept = trackRestore {
             trackRestore = nil
             heldSubtitle = kept.subtitle.map { .ordinal($0) } ?? .off
-            if let audio = kept.audio, audio < player.audioTracks.count {
-                selectEngineAudio(player.audioTracks[audio], reason: "restauration")
-            }
+            if let audio = kept.audio { selectOpeningAudio(audio, reason: "restauration") }
             if let subtitle = kept.subtitle {
                 // Not listed yet on this `.tracksChanged` (an attached file
                 // comes later): selected as soon as it is.
@@ -5416,7 +5421,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             }
             let audioLabel = kept.audio.map { String($0) } ?? "-"
             let subtitleLabel = kept.subtitle.map { String($0) } ?? "off"
-            logger.notice("CINEMAX-AUDIO ▸ réouverture : pistes conservées audio=\(audioLabel, privacy: .public) sous-titres=\(subtitleLabel, privacy: .public)")
+            let waiting = pendingAudioOrdinal == nil ? "" : " (en attente)"
+            logger.notice("CINEMAX-AUDIO ▸ réouverture : pistes conservées audio=\(audioLabel, privacy: .public)\(waiting, privacy: .public) sous-titres=\(subtitleLabel, privacy: .public)")
             return
         }
 
@@ -5435,9 +5441,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             serverAudioId: info.selectedAudioIndex,
             serverSubtitleId: info.selectedSubtitleIndex
         ))
-        if let ordinal = decision.audio, ordinal < player.audioTracks.count {
-            selectEngineAudio(player.audioTracks[ordinal], reason: "ouverture")
-        }
+        if let ordinal = decision.audio { selectOpeningAudio(ordinal, reason: "ouverture") }
         // Permanent, because this decision is invisible from the outside and a
         // wrong one reaches the user as SILENCE with no other trace. Without it
         // a remote log cannot even answer "did the guard run?" — which is
@@ -5464,6 +5468,29 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             subtitleSummary = "[\(ordinal)] \(track.language ?? "?")\(track.isForced ? " forcés" : "")"
         }
         logger.notice("CINEMAX-SUBS ▸ \(subtitleSummary, privacy: .public) (\(decision.subtitleReason.rawValue, privacy: .public))")
+    }
+
+    /// The audio track an opening (or a re-open) wants: selected now, or as
+    /// soon as libVLC lists it. A transcode carries ONE track, the server's
+    /// pick: the ordinal is the file's, and nothing is to be waited for.
+    private func selectOpeningAudio(_ ordinal: Int, reason: String) {
+        if ordinal < player.audioTracks.count {
+            selectEngineAudio(player.audioTracks[ordinal], reason: reason)
+        } else if info.playMethod != .transcode {
+            pendingAudioOrdinal = ordinal
+        }
+    }
+
+    /// `pendingAudioOrdinal`, once libVLC lists it — re-anchored like a pick
+    /// when the film is already playing (a resume seek still to go out or
+    /// settling re-delivers the sound by itself).
+    private func applyPendingAudioIfListed() {
+        guard let ordinal = pendingAudioOrdinal, ordinal < player.audioTracks.count else { return }
+        pendingAudioOrdinal = nil
+        selectEngineAudio(player.audioTracks[ordinal], reason: "piste annoncée")
+        logger.notice("CINEMAX-AUDIO ▸ piste [\(ordinal, privacy: .public)] annoncée après coup, appliquée")
+        guard hasValidTime, lengthMs > 0, !isLive, !startSeekPending, !seeks.isSettling else { return }
+        seeks.engineSeek(currentMs)
     }
 
     /// The subtitles libVLC lists, in its order. DirectPlay: the embedded
@@ -5692,7 +5719,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             }
         }
         let summary = "défaut serveur=" + String(describing: serverDefault)
-            + " appliqué=" + appliedDescription
+            + (pendingAudioOrdinal == nil ? " appliqué=" : " en attente=") + appliedDescription
             + " pistes=" + catalogue
         logger.notice("CINEMAX-AUDIO ▸ \(summary, privacy: .public)")
     }
@@ -9811,7 +9838,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // picked on the fiche for the ranked default.
         let keptSourceId = info.mediaSourceId
         let keptTracks: (audio: Int?, subtitle: Int?)? = didApplyServerTrackDefaults && !player.audioTracks.isEmpty
-            ? (audio: player.selectedAudioTrack.flatMap { player.audioTracks.firstIndex(of: $0) },
+            ? (audio: pendingAudioOrdinal ?? player.selectedAudioTrack.flatMap { player.audioTracks.firstIndex(of: $0) },
                subtitle: SubtitleHoldPolicy.keptOrdinal(
                    held: heldSubtitle,
                    engineSelected: player.selectedSubtitleTrack.flatMap { player.subtitleTracks.firstIndex(of: $0) }
