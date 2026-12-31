@@ -9233,16 +9233,20 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // (e.g. chapters never loaded). Saves a redundant item fetch at the
             // end of every series episode.
             let seriesName: String
+            var isEpisode = self.resolvedIsEpisode ?? true
             if let cached = self.resolvedSeriesName {
                 seriesName = cached
             } else {
                 let item = try? await self.apiClient.getItem(userId: self.userId, itemId: self.itemId)
                 seriesName = item?.seriesName ?? item?.name ?? self.titleText
+                if let item { isEpisode = item.type == .episode }
             }
             // A Menu press during that await dismisses the player; the
             // continuation would then add a scrim and write focus state into a
             // controller already tearing down.
             guard !self.isTearingDown else { return }
+            // The last film of a collection or of a playlist has no « épisodes ».
+            let subtitle = self.loc.localized(isEpisode ? "player.finishedSeries.subtitle" : "player.finishedQueue.subtitle")
             #if os(tvOS)
             // A card rather than a `UIAlertController`. The alert was inherited
             // from the old native player's end-of-series controller, whose tvOS
@@ -9252,11 +9256,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // `UIViewController`, and `NextUpCountdownView` already proves a
             // custom card's button takes focus here. iOS was getting the
             // blurred card all along; tvOS got the system dialog.
-            self.presentEndOfSeriesCard(seriesName: seriesName)
+            self.presentEndOfSeriesCard(seriesName: seriesName, subtitle: subtitle)
             #else
             let alert = UIAlertController(
                 title: String(format: self.loc.localized("player.finishedSeries.title"), seriesName),
-                message: self.loc.localized("player.finishedSeries.subtitle"),
+                message: subtitle,
                 preferredStyle: .alert
             )
             alert.addAction(UIAlertAction(title: self.loc.localized("player.finishedSeries.done"), style: .default) { [weak self] _ in
@@ -9271,14 +9275,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// The "you finished {series}" card. Owns the screen: the HUD is hidden and
     /// its own Done button takes focus, so the Menu button and a click both
     /// reach it.
-    private func presentEndOfSeriesCard(seriesName: String) {
+    private func presentEndOfSeriesCard(seriesName: String, subtitle: String) {
         guard endOfSeriesCard == nil else { return }
         // Or its rows would outrank this card's Done button in the focus map.
         closeOptionPanelForMediaChange()
 
         let card = TVEndOfSeriesCard(
             title: String(format: loc.localized("player.finishedSeries.title"), seriesName),
-            subtitle: loc.localized("player.finishedSeries.subtitle"),
+            subtitle: subtitle,
             doneTitle: loc.localized("player.finishedSeries.done")
         )
         card.doneButton.addTarget(self, action: #selector(endOfSeriesDoneTapped), for: .primaryActionTriggered)
