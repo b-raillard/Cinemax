@@ -174,6 +174,9 @@ struct LiveChannelPanelTests {
         #expect(!LiveTitlePlacement.stacksBelowCluster(isLive: false, viewWidth: 402))
         // Before the first layout: nothing decided yet.
         #expect(!LiveTitlePlacement.stacksBelowCluster(isLive: true, viewWidth: 0))
+        // A film goes under it only beside an iPad's window buttons (A35).
+        #expect(LiveTitlePlacement.stacksBelowCluster(isLive: false, viewWidth: 375, windowControlsInset: 60))
+        #expect(!LiveTitlePlacement.stacksBelowCluster(isLive: false, viewWidth: 800, windowControlsInset: 60))
     }
     #endif
 }

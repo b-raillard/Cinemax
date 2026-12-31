@@ -498,6 +498,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// Above `videoView`, same frame: holds libVLC's subtitle view once lifted
     /// out of the mirror (see `liftSubtitlesOutOfMirror`).
     private let subtitleOverlay = UIView()
+    private static let titleLeading: CGFloat = 24
     /// The HUD edges `applySideColumnReach()` moves (iPhone Duo closed, landscape).
     private struct SideReachEdges {
         let closeTrailing: NSLayoutConstraint
@@ -544,6 +545,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// The title's own top (safe area + `titleTop`): off only while a
     /// channel's title is stacked under the cluster.
     private var titleTopConstraint: NSLayoutConstraint?
+    /// The title block's leading edge, moved past the iPad's window buttons
+    /// (`applyWindowControlsInset`).
+    private var titleLeadingConstraint: NSLayoutConstraint?
     #else
     // tvOS custom transport: a focusable scrub bar + a focusable control row.
     // No on-screen Play/Pause button — the Siri Remote has a physical one;
@@ -2897,7 +2901,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let timeFont: CGFloat = 14
         let hudFont: CGFloat = 20
         let titleTop: CGFloat = 16
-        let titleLead: CGFloat = 24
+        let titleLead = Self.titleLeading
         let hudMinW: CGFloat = 140
         let hudH: CGFloat = 56
         #endif
@@ -3362,7 +3366,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // cluster, at full width — beside six icons it was cut to « Ba… »
         // (owner: a short label, never a truncation). Anything else keeps the
         // title beside the cluster, which it must never run under.
-        let stacked = LiveTitlePlacement.stacksBelowCluster(isLive: isLive, viewWidth: size.width)
+        let stacked = LiveTitlePlacement.stacksBelowCluster(isLive: isLive, viewWidth: size.width,
+                                                            windowControlsInset: windowControlsInset)
         regularTitleStacked = stacked
         // Films and episodes keep exactly their own top; only a stacked
         // channel title hangs from the cluster instead.
@@ -4348,6 +4353,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         applySideColumnReach()
+        applyWindowControlsInset()
         layoutTransportRow()
         if layoutMode == .tabletop { updateMirror() }
     }
@@ -4367,6 +4373,30 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             (c.chapterTrailing, -16 + reach.topTrailing)
         ]
         for (constraint, value) in values where constraint.constant != value { constraint.constant = value }
+    }
+
+    /// How far the iPad's window buttons push the title beyond its usual margin:
+    /// the safe area does not count them. Zero on an iPhone, and in full screen,
+    /// where the region only clears the screen's rounded corner (9 pt, which
+    /// the margin already does).
+    private var windowControlsInset: CGFloat {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return 0 }
+        let corner = view.directionalEdgeInsets(for: .safeArea(cornerAdaptation: .horizontal)).leading
+            - view.directionalEdgeInsets(for: .safeArea()).leading
+        return max(0, corner + 8 - Self.titleLeading)
+    }
+
+    /// The title clears the window buttons: beside them in a wide window, under
+    /// the cluster in a narrow one, which has no room left between the two (A35).
+    private func applyWindowControlsInset() {
+        let inset = windowControlsInset
+        if layoutMode == .regular, let stacked = regularTitleStacked,
+           stacked != LiveTitlePlacement.stacksBelowCluster(isLive: isLive, viewWidth: view.bounds.width,
+                                                           windowControlsInset: inset) {
+            applyLayoutMode(size: view.bounds.size)
+        }
+        let leading = Self.titleLeading + (regularTitleStacked == true ? 0 : inset)
+        if titleLeadingConstraint?.constant != leading { titleLeadingConstraint?.constant = leading }
     }
 
     // MARK: - Table mode (iPhone Duo half-folded, portrait)
@@ -4443,7 +4473,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // A channel's title moves under the cluster in a narrow window: a
         // rotation inside the regular mode rebuilds the set when that flips.
         let titleFlips = mode == .regular && regularTitleStacked != LiveTitlePlacement.stacksBelowCluster(
-            isLive: isLive, viewWidth: (size ?? view.bounds.size).width)
+            isLive: isLive, viewWidth: (size ?? view.bounds.size).width, windowControlsInset: windowControlsInset)
         guard force || mode != layoutMode || titleFlips else { return }
         // Never under a finger on the slider: the swap moves and resizes it,
         // and re-arming the auto-hide would fade the HUD mid-drag.
@@ -8006,8 +8036,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let logoGap = titleLabel.leadingAnchor.constraint(equalTo: channelLogoView.trailingAnchor, constant: 0)
         channelLogoWidth = logoWidth
         channelLogoGap = logoGap
+        let blockLeading = channelLogoView.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: leading)
+        titleLeadingConstraint = blockLeading
         NSLayoutConstraint.activate([
-            channelLogoView.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: leading),
+            blockLeading,
             channelLogoView.topAnchor.constraint(equalTo: titleLabel.topAnchor),
             channelLogoView.heightAnchor.constraint(equalToConstant: Self.channelLogoSide),
             logoWidth, logoGap
