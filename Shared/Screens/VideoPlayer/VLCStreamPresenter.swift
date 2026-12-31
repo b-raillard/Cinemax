@@ -6211,7 +6211,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 pending: startSeekPending ? startTime : nil,
                 givenUp: holdingGivenUpResume ? givenUpResumeSeconds : nil
             ),
-            settlingTargetMs: seeks.settlingTargetMs,
+            settlingTargetMs: seeks.uncommittedTargetMs ?? seeks.settlingTargetMs,
             engineClockReliable: PlaybackReporter.engineClockReliable(
                 mediaConfirmedOpen: mediaConfirmedOpen,
                 rebuildNegotiating: reResolve.isNegotiating,

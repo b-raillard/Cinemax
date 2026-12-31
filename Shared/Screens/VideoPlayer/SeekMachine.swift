@@ -113,6 +113,11 @@ final class SeekMachine {
     /// keep showing the target instead of the stale pre-seek position.
     private(set) var pendingTargetMs: Int32?
     private var commitWork: DispatchWorkItem?
+    /// The target of a ±N skip or chapter jump still waiting for its commit
+    /// (`commitDelay`) — unlike `pendingTargetMs`, which also holds the HUD
+    /// after it. What a report carries: closing within those 0.3 s kept the
+    /// position from before the skip (A14).
+    var uncommittedTargetMs: Int32? { commitWork == nil ? nil : pendingTargetMs }
 
     /// Target of the engine seek currently settling, or nil when none is.
     /// libVLC echoes the target as a time update the instant the seek is

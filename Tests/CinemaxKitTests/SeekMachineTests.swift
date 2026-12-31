@@ -99,6 +99,28 @@ struct SeekMachineTests {
         #expect(bench.paints.last == 70_000)
     }
 
+    @Test("Fermer avant la validation d'un saut garde la position affichée")
+    func uncommittedSkipIsReported() {
+        // Recette 2026-12-31 (A14) : +10 s puis ✕ dans les 0,3 s, 336,3 s au serveur au lieu de 346.
+        let bench = Bench()
+        bench.position = 336_300
+        #expect(bench.machine.uncommittedTargetMs == nil)
+        bench.machine.skip(bySeconds: 10)
+        #expect(bench.machine.uncommittedTargetMs == 346_300)
+        #expect(PlaybackReporter.heldPositionSeconds(
+            endedAtMs: nil, pendingResumeSeconds: nil,
+            settlingTargetMs: bench.machine.uncommittedTargetMs ?? bench.machine.settlingTargetMs,
+            engineClockReliable: true, lastKnownMs: 336_300
+        ) == 346.3)
+        // Validé : la recherche en cours prend le relais, plus la cible du HUD.
+        bench.fire(upTo: SeekMachine.commitDelay)
+        #expect(bench.machine.uncommittedTargetMs == nil)
+        #expect(bench.machine.pendingTargetMs == 346_300)
+        bench.machine.skip(bySeconds: 10)
+        bench.machine.cancelPending()
+        #expect(bench.machine.uncommittedTargetMs == nil)
+    }
+
     @Test("Pendant l'ouverture, un saut est refusé : rien de peint, rien de validé, la reprise tient")
     func skipDuringOpeningIsRefused() {
         // Recette 2026-12-16 (IPAD-1) : « Relais » repris à 5:00, cinq → au
