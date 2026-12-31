@@ -170,23 +170,19 @@ final class SeerrSession {
         titleMemo[SeerrMissingTitle.id(kind: kind, tmdbId: tmdbId)] = title
     }
 
-    /// What each series airs next, by TMDb id (« Prochainement »): kept hours,
-    /// here and on disk (`UpcomingAnswers`), so that neither Home's reloads nor
-    /// a launch ask eighty series again. Forgotten with the account, deleted
-    /// when it signs out.
+    /// What each series airs next, by TMDb id (« Prochainement »), kept here
+    /// and on disk (`UpcomingAnswers`): a series is asked again when
+    /// `UpcomingEpisodes.isDue` says so, not at every load. Forgotten with the
+    /// account, deleted when it signs out.
     @ObservationIgnored private(set) var nextEpisodes: [Int: UpcomingEpisodes.Answer] = [:]
     @ObservationIgnored private var hasRestoredNextEpisodes = false
 
-    func hasFreshNextEpisode(tmdbId: Int) -> Bool {
-        guard let answer = nextEpisodes[tmdbId] else { return false }
-        return abs(now().timeIntervalSince(answer.askedAt)) < UpcomingEpisodes.answerLifetime
+    func isNextEpisodeDue(tmdbId: Int) -> Bool {
+        UpcomingEpisodes.isDue(nextEpisodes[tmdbId], now: now())
     }
 
-    func rememberNextEpisode(_ episode: SeerrNextEpisode?, tmdbId: Int) {
-        if nextEpisodes.count >= Self.titleMemoCap {
-            nextEpisodes = nextEpisodes.filter { hasFreshNextEpisode(tmdbId: $0.key) }
-        }
-        nextEpisodes[tmdbId] = UpcomingEpisodes.Answer(episode: episode, askedAt: now())
+    func rememberNextEpisodes(_ answers: [Int: UpcomingEpisodes.Answer]) {
+        nextEpisodes = UpcomingEpisodes.merged(nextEpisodes, answers, now: now())
     }
 
     /// An earlier launch's answers, once per account. Called by a load that
@@ -196,7 +192,7 @@ final class SeerrSession {
         hasRestoredNextEpisodes = true
         guard let kept = snapshotStore.load(
             UpcomingAnswers.self, serverId: server, userId: user, maxContentAge: 0, page: UpcomingAnswers.page) else { return }
-        nextEpisodes.merge(kept.answers) { known, _ in known }
+        rememberNextEpisodes(kept.answers)
     }
 
     func saveNextEpisodes() {

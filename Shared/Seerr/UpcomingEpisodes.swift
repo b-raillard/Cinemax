@@ -39,14 +39,102 @@ enum UpcomingEpisodes {
     static let maxSeries = 150
     /// Calls in flight at once.
     static let maxConcurrentLookups = 5
-    /// How long an answer stands: dates move by the day, Home reloads by the
-    /// minute.
-    static let answerLifetime: TimeInterval = 6 * 3600
+    /// Answers kept at most, on the device and in the account's copy.
+    static let maxAnswers = 500
+
+    // MARK: When a series is asked again
 
     /// One answer of Seerr, « nothing announced » included.
     struct Answer: Equatable, Codable {
-        let episode: SeerrNextEpisode?
-        let askedAt: Date
+        var episode: SeerrNextEpisode?
+        var askedAt: Date
+        /// The day the last dated episode aired (`yyyy-MM-dd`), kept while
+        /// Seerr announces nothing after it.
+        var lastAirDate: String?
+        /// Seerr refused this series: `episode` is its last real answer, and
+        /// this delay replaces the table's.
+        var retryHours: Int?
+    }
+
+    /// What Seerr says of one series.
+    enum Outcome: Equatable, Sendable {
+        /// `nil`: nothing announced, or a series it does not know (404).
+        case next(SeerrNextEpisode?)
+        /// A 500 on that series, or an answer that cannot be read. Seerr says
+        /// « Unable to retrieve series. » for an id TMDb does not know AND
+        /// while TMDb does not answer it (3.5.1, `server/routes/tv.ts`): never
+        /// proof there is nothing.
+        case refused
+    }
+
+    private static let day: TimeInterval = 86_400
+
+    /// Daily for this many days after an episode aired: the time TMDb takes to
+    /// date the next one. Weekly otherwise.
+    private static let dailyDays = 14
+
+    /// Whether Seerr is asked about a series: never asked, a week after the
+    /// answer, once its date has passed, then daily for `dailyDays` while it
+    /// says nothing new.
+    static func isDue(_ answer: Answer?, now: Date, timeZone: TimeZone = .current) -> Bool {
+        guard let answer else { return true }
+        let asked = believed(answer, now: now).askedAt
+        if let hours = answer.retryHours { return now >= asked + TimeInterval(hours) * 3600 }
+        let weekly = asked + 7 * day
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let aired = airDay(answer.episode?.airDate ?? answer.lastAirDate, timeZone: timeZone),
+              let passed = calendar.date(byAdding: .day, value: 1, to: aired),
+              let dailyEnd = calendar.date(byAdding: .day, value: dailyDays + 1, to: aired) else { return now >= weekly }
+        if asked < passed { return now >= min(weekly, passed) }
+        return now >= (asked + day < dailyEnd ? asked + day : weekly)
+    }
+
+    /// An answer dated ahead of this clock (another device's) counts as a week
+    /// old: shown, but due, and any other one wins. Five minutes are two
+    /// clocks, not a wrong date.
+    private static func believed(_ answer: Answer, now: Date) -> Answer {
+        guard answer.askedAt > now + 300 else { return answer }
+        var answer = answer
+        answer.askedAt = Date(timeIntervalSince1970: (now - 7 * day).timeIntervalSince1970.rounded(.down))
+        return answer
+    }
+
+    /// What is remembered of `outcome`. A refusal keeps the last answer and is
+    /// asked again in an hour when Seerr answered for NO series of the pass
+    /// (TMDb out of its reach), in a day otherwise, then weekly.
+    static func answer(
+        _ outcome: Outcome, after previous: Answer?, anyAnswered: Bool, now: Date, timeZone: TimeZone = .current
+    ) -> Answer {
+        // Whole seconds, as the account's copy holds them.
+        let asked = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
+        guard case .next(let episode) = outcome else {
+            return Answer(
+                episode: previous?.episode, askedAt: asked, lastAirDate: previous?.lastAirDate,
+                retryHours: (previous?.retryHours).map { $0 < 24 ? 24 : 7 * 24 } ?? (anyAnswered ? 24 : 1))
+        }
+        var answer = Answer(episode: episode, askedAt: asked)
+        if episode?.airDate == nil, let last = previous?.episode?.airDate ?? previous?.lastAirDate,
+           let day = airDay(last, timeZone: timeZone), day <= now {
+            answer.lastAirDate = last
+        }
+        return answer
+    }
+
+    /// Per series the latest answer wins. Not renewed for sixty days, or past
+    /// `maxAnswers`: dropped.
+    static func merged(_ left: [Int: Answer], _ right: [Int: Answer], now: Date) -> [Int: Answer] {
+        let all = left.mapValues { believed($0, now: now) }
+            .merging(right.mapValues { believed($0, now: now) }) { $1.askedAt > $0.askedAt ? $1 : $0 }
+            .filter { now.timeIntervalSince($0.value.askedAt) <= 60 * day }
+        guard all.count > maxAnswers else { return all }
+        let latest = all.sorted { ($0.value.askedAt, $0.key) > ($1.value.askedAt, $1.key) }.prefix(maxAnswers)
+        return Dictionary(uniqueKeysWithValues: latest.map { ($0.key, $0.value) })
+    }
+
+    /// The first instant of a `yyyy-MM-dd` day, in the device's time zone.
+    private static func airDay(_ raw: String?, timeZone: TimeZone) -> Date? {
+        raw.flatMap { try? Date.ISO8601FormatStyle(timeZone: timeZone).year().month().day().parse($0) }
     }
 
     // MARK: Which series
@@ -99,8 +187,7 @@ enum UpcomingEpisodes {
     /// The air date is a calendar DAY: read in the device's time zone, so the
     /// card prints the very day TMDb gives.
     static func episode(_ next: SeerrNextEpisode, of series: BaseItemDto, timeZone: TimeZone = .current) -> BaseItemDto? {
-        let style = Date.ISO8601FormatStyle(timeZone: timeZone).year().month().day()
-        guard let seriesId = series.id, let raw = next.airDate, let date = try? style.parse(raw) else { return nil }
+        guard let seriesId = series.id, let date = airDay(next.airDate, timeZone: timeZone) else { return nil }
         var episode = BaseItemDto(id: "next-\(seriesId)", type: .episode)
         episode.seriesID = seriesId
         episode.seriesName = series.name
@@ -152,7 +239,8 @@ private extension BaseItemDto {
 /// Seerr's answers as kept on disk (`HomeSnapshotStore`, Caches), one file per
 /// account: eighty series asked again at every launch kept the rail away for
 /// 13 s on a Seerr answering in 800 ms. TMDb ids, episode numbers and dates —
-/// no credential, no address.
+/// no credential, no address. It draws the rail; `UpcomingAccountCopy` spares
+/// the other devices the asking.
 struct UpcomingAnswers: DiskSnapshot, Equatable {
     static let currentVersion = 1
     static let page = "upcoming"
@@ -160,6 +248,57 @@ struct UpcomingAnswers: DiskSnapshot, Equatable {
     var version = Self.currentVersion
     /// By TMDb id.
     var answers: [Int: UpcomingEpisodes.Answer]
+}
+
+/// The same answers in the Jellyfin ACCOUNT, so that a person's iPhone, iPad
+/// and Apple TV ask Seerr once between them: a DisplayPreferences entity of
+/// its own, as `TrackPreferenceSync`'s. No plugin, no admin right.
+enum UpcomingAccountCopy {
+    static let preferencesId = "jellyglass-upcoming"
+    static let client = "jellyglass"
+    static let preferenceKey = "answers"
+
+    /// Compact: up to `maxAnswers` of them.
+    private struct Entry: Codable {
+        /// Asked at, in seconds since 1970.
+        var t: Int
+        // Season, episode, air date.
+        var s: Int?
+        var e: Int?
+        var d: String?
+        /// `Answer.lastAirDate`.
+        var l: String?
+        /// `Answer.retryHours`.
+        var r: Int?
+    }
+
+    static func encode(_ answers: [Int: UpcomingEpisodes.Answer]) -> String? {
+        let entries = answers.map { id, answer in
+            (String(id), Entry(
+                t: Int(answer.askedAt.timeIntervalSince1970), s: answer.episode?.seasonNumber,
+                e: answer.episode?.episodeNumber, d: answer.episode?.airDate, l: answer.lastAirDate, r: answer.retryHours))
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return (try? encoder.encode(Dictionary(uniqueKeysWithValues: entries))).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    /// Anything unreadable is an empty copy, never an error.
+    static func decode(_ value: String?) -> [Int: UpcomingEpisodes.Answer] {
+        guard let data = value?.data(using: .utf8),
+              let entries = try? JSONDecoder().decode([String: Entry].self, from: data) else { return [:] }
+        return entries.reduce(into: [:]) { answers, item in
+            guard let id = Int(item.key) else { return }
+            let entry = item.value
+            var episode: SeerrNextEpisode?
+            if let season = entry.s, let number = entry.e {
+                episode = SeerrNextEpisode(seasonNumber: season, episodeNumber: number, airDate: entry.d)
+            }
+            answers[id] = UpcomingEpisodes.Answer(
+                episode: episode, askedAt: Date(timeIntervalSince1970: TimeInterval(entry.t)),
+                lastAirDate: entry.l, retryHours: entry.r)
+        }
+    }
 }
 
 /// What a « Prochainement » card says of its episode.
@@ -249,6 +388,15 @@ final class UpcomingEpisodesModel {
     @ObservationIgnored private var library: (series: [BaseItemDto], resumeIds: Set<String>) = ([], [])
     @ObservationIgnored private var scope = UpcomingScope.all
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// The writes to the account's copy, one behind the other.
+    @ObservationIgnored private var sharing: Task<Void, Never>?
+    /// How long the account's copy may take before Seerr is asked instead.
+    @ObservationIgnored var accountTimeout: Duration = .seconds(2)
+    /// The answers the rail is drawn from. Those of a pass under way wait for
+    /// its end, even when another `load` cuts it short: an incomplete list
+    /// would draw an order that moves.
+    @ObservationIgnored private var drawn: [Int: UpcomingEpisodes.Answer] = [:]
+    @ObservationIgnored private var hasUndrawnAnswers = false
     /// Bumped by every `load`: a pass compares it with its own.
     @ObservationIgnored private var generation = 0
 
@@ -266,27 +414,37 @@ final class UpcomingEpisodesModel {
         generation += 1
         snapshot = nil
         library = ([], [])
+        drawn = [:]
+        hasUndrawnAnswers = false
         if !episodes.isEmpty { episodes = [] }
     }
 
-    /// Asks again what is no longer fresh; what is on screen stays meanwhile.
-    func load(using api: any LibraryAPI, userId: String, scope: UpcomingScope) {
+    /// Asks again what is due; what is on screen stays meanwhile.
+    func load(using api: any LibraryAPI & UserPreferencesAPI, userId: String, scope: UpcomingScope) {
         if scope != self.scope {
             self.scope = scope
             publish()
         }
         guard allowsSeerr(), let seerr, let current = seerr.snapshot() else { return }
-        task?.cancel()
+        let previous = task
+        previous?.cancel()
         generation += 1
         let pass = generation
-        task = Task { await read(using: api, userId: userId, seerr: seerr, for: current, pass: pass) }
+        task = Task {
+            // What the pass cut short had learnt is not asked again.
+            await previous?.value
+            await read(using: api, userId: userId, seerr: seerr, for: current, pass: pass)
+        }
     }
 
     /// Everything in flight has landed (tests).
-    func settle() async { await task?.value }
+    func settle() async {
+        await task?.value
+        await sharing?.value
+    }
 
     private func read(
-        using api: any LibraryAPI, userId: String, seerr: SeerrSession, for current: SeerrSession.Snapshot, pass: Int
+        using api: any LibraryAPI & UserPreferencesAPI, userId: String, seerr: SeerrSession, for current: SeerrSession.Snapshot, pass: Int
     ) async {
         // Seerr just failed to answer: nothing is asked, of Jellyfin either.
         guard !seerr.isDown, let series = try? await api.getSeriesProgress(userId: userId) else { return }
@@ -301,20 +459,57 @@ final class UpcomingEpisodesModel {
         }
         func isStale() -> Bool { Task.isCancelled || generation != pass || !seerr.isCurrent(current) || !allowsSeerr() }
         guard !isStale() else { return }
+        if snapshot != current { hasUndrawnAnswers = false }
         snapshot = current
         library = (series, Set(resume))
-        // At once what is known — of an earlier launch too, even hours old —
-        // before the wait for the rest.
+        // At once what is known — of an earlier launch too, however old — then
+        // once more when everything is in, never card by card: the order would
+        // move.
         seerr.restoreNextEpisodes()
+        if !hasUndrawnAnswers { drawn = seerr.nextEpisodes }
         publish()
 
-        let ids = asked.compactMap(SeerrMissing.tmdbId(of:)).filter { !seerr.hasFreshNextEpisode(tmdbId: $0) }
-        guard !ids.isEmpty else { return }
-        await ask(ids, seerr: seerr)
-        // Superseded or not: what was answered stands. Signed out: nothing is kept.
-        if seerr.isCurrent(current), allowsSeerr() { seerr.saveNextEpisodes() }
+        func due() -> [Int] { asked.compactMap(SeerrMissing.tmdbId(of:)).filter(seerr.isNextEpisodeDue) }
+        if !due().isEmpty {
+            // Another device may have asked already.
+            let copy = await api.customPreference(
+                UpcomingAccountCopy.preferenceKey, id: UpcomingAccountCopy.preferencesId,
+                client: UpcomingAccountCopy.client, userId: userId, timeout: accountTimeout)
+            guard !isStale() else { return }
+            hasUndrawnAnswers = true
+            seerr.rememberNextEpisodes(UpcomingAccountCopy.decode(copy))
+            let answers = await ask(due(), seerr: seerr)
+            // Superseded or not: what was answered stands. Signed out: nothing is kept.
+            guard seerr.isCurrent(current), allowsSeerr() else { return }
+            seerr.rememberNextEpisodes(answers)
+            seerr.saveNextEpisodes()
+            if !answers.isEmpty { share(using: api, userId: userId, seerr: seerr, for: current) }
+        }
         guard !isStale() else { return }
+        hasUndrawnAnswers = false
+        drawn = seerr.nextEpisodes
         publish()
+    }
+
+    /// Writes what this device knows into the account's copy, after reading it
+    /// back (another device may have written since). Refused: the device goes
+    /// on with its file, and the next answers try again.
+    private func share(
+        using api: any UserPreferencesAPI, userId: String, seerr: SeerrSession, for current: SeerrSession.Snapshot
+    ) {
+        let previous = sharing
+        sharing = Task {
+            await previous?.value
+            await api.mergeCustomPreference(
+                UpcomingAccountCopy.preferenceKey, id: UpcomingAccountCopy.preferencesId,
+                client: UpcomingAccountCopy.client, userId: userId
+            ) { stored in
+                guard seerr.isCurrent(current), allowsSeerr() else { return nil }
+                let value = UpcomingAccountCopy.encode(UpcomingEpisodes.merged(
+                    seerr.nextEpisodes, UpcomingAccountCopy.decode(stored), now: seerr.now()))
+                return value == stored ? nil : value
+            }
+        }
     }
 
     /// Draws the chosen series Seerr has answered for. One that failed keeps
@@ -322,28 +517,44 @@ final class UpcomingEpisodesModel {
     private func publish() {
         guard let seerr, let snapshot, seerr.isCurrent(snapshot) else { return }
         let found = UpcomingEpisodes.candidates(library.series, scope: scope, resumeSeriesIds: library.resumeIds).compactMap { item in
-            SeerrMissing.tmdbId(of: item).flatMap { seerr.nextEpisodes[$0]?.episode }
+            SeerrMissing.tmdbId(of: item).flatMap { drawn[$0]?.episode }
                 .flatMap { UpcomingEpisodes.episode($0, of: item) }
         }
         if episodes != found { episodes = found }
     }
 
-    /// A sliding window, as every per-title lookup of Seerr.
-    private func ask(_ tmdbIds: [Int], seerr: SeerrSession) async {
+    /// A sliding window, as every per-title lookup of Seerr. A series Seerr
+    /// did not answer for (unreachable, too slow) is not in the result.
+    private func ask(_ tmdbIds: [Int], seerr: SeerrSession) async -> [Int: UpcomingEpisodes.Answer] {
         let deadline = self.deadline
-        await withTaskGroup(of: (Int, MissingSection<SeerrTVDetails>?).self) { group in
+        var outcomes: [Int: UpcomingEpisodes.Outcome] = [:]
+        await withTaskGroup(of: (Int, MissingSection<UpcomingEpisodes.Outcome>?).self) { group in
             var queued = tmdbIds.dropFirst(UpcomingEpisodes.maxConcurrentLookups).makeIterator()
             func start(_ id: Int) {
                 group.addTask {
-                    (id, await seerr.loadSection(deadline: deadline) { [try await $0.tv(tmdbId: id, $1)] })
+                    (id, await seerr.loadSection(deadline: deadline) { client, credential in
+                        do {
+                            return [.next(try await client.tv(tmdbId: id, credential).nextEpisodeToAir)]
+                        } catch SeerrError.notFound {
+                            return [.next(nil)]
+                        } catch SeerrError.http(500) {
+                            return [.refused]
+                        } catch is DecodingError {
+                            return [.refused]
+                        }
+                    })
                 }
             }
             tmdbIds.prefix(UpcomingEpisodes.maxConcurrentLookups).forEach(start)
             while let (id, answer) = await group.next() {
-                if case .loaded(let details)? = answer { seerr.rememberNextEpisode(details.first?.nextEpisodeToAir, tmdbId: id) }
+                if case .loaded(let outcome)? = answer { outcomes[id] = outcome.first }
                 if !Task.isCancelled, let next = queued.next() { start(next) }
             }
         }
+        let anyAnswered = outcomes.values.contains { $0 != .refused }
+        return Dictionary(uniqueKeysWithValues: outcomes.map { id, outcome in
+            (id, UpcomingEpisodes.answer(outcome, after: seerr.nextEpisodes[id], anyAnswered: anyAnswered, now: seerr.now()))
+        })
     }
 
     /// Only past `maxSeries`: Jellyfin gives no usable « last watched » on a

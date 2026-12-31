@@ -275,22 +275,9 @@ enum TrackPreferenceSync {
     /// Merges the account's copy into the device's; gives up after
     /// `pullTimeout` (the device's copy then decides this opening).
     static func pull(api: any UserPreferencesAPI, userId: String, store: TrackPreferenceStore) async {
-        let remote = await withTaskGroup(of: [String: TrackPreference]?.self) { group in
-            group.addTask {
-                guard let dto = try? await api.getDisplayPreferences(
-                    id: preferencesId, client: client, userId: userId
-                ) else { return nil }
-                return decode(dto.customPrefs?[preferenceKey])
-            }
-            group.addTask {
-                try? await Task.sleep(for: pullTimeout)
-                return nil
-            }
-            let first = (await group.next()).flatMap { $0 }
-            group.cancelAll()
-            return first
-        }
-        if let remote { store.absorb(remote, userId: userId) }
+        let remote = await api.customPreference(
+            preferenceKey, id: preferencesId, client: client, userId: userId, timeout: pullTimeout)
+        if let remote { store.absorb(decode(remote), userId: userId) }
     }
 
     /// Writes the device's copy of this account into the account's, after
@@ -302,20 +289,12 @@ enum TrackPreferenceSync {
         pushTail = Task { @MainActor in
             await previous?.value
             pushQueued = false
-            guard let dto = try? await api.getDisplayPreferences(
-                id: preferencesId, client: client, userId: userId
-            ) else { return }
-            let remote = decode(dto.customPrefs?[preferenceKey])
-            let merged = merged(store.entries(userId: userId), remote, limit: TrackPreferenceStore.limit)
-            store.absorb(merged, userId: userId)
-            guard merged != remote, let value = encode(merged) else { return }
-            var next = dto
-            var prefs = next.customPrefs ?? [:]
-            prefs[preferenceKey] = value
-            next.customPrefs = prefs
-            next.id = preferencesId
-            next.client = client
-            try? await api.updateDisplayPreferences(next, id: preferencesId, client: client, userId: userId)
+            await api.mergeCustomPreference(preferenceKey, id: preferencesId, client: client, userId: userId) { stored in
+                let remote = decode(stored)
+                let merged = merged(store.entries(userId: userId), remote, limit: TrackPreferenceStore.limit)
+                store.absorb(merged, userId: userId)
+                return merged == remote ? nil : encode(merged)
+            }
         }
     }
 

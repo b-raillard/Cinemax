@@ -265,6 +265,156 @@ struct UpcomingRailTests {
     }
 }
 
+// MARK: - When a series is asked again
+
+/// 2026-12-31, 12:00 UTC: the clock of every test below that needs one.
+private let noon = Date(timeIntervalSince1970: 1_798_718_400)
+private let day: TimeInterval = 86_400
+
+@Suite("Prochainement: when Seerr is asked again")
+struct UpcomingScheduleTests {
+    private let paris = TimeZone(identifier: "Europe/Paris") ?? .gmt
+
+    private func next(_ date: String?) -> SeerrNextEpisode { .init(seasonNumber: 1, episodeNumber: 3, airDate: date) }
+    private func at(_ iso: String) -> Date { (try? Date(iso, strategy: .iso8601)) ?? .distantPast }
+    private func isDue(_ answer: UpcomingEpisodes.Answer?, _ now: Date, _ zone: TimeZone? = nil) -> Bool {
+        UpcomingEpisodes.isDue(answer, now: now, timeZone: zone ?? paris)
+    }
+
+    @Test("never asked: now")
+    func missing() { #expect(isDue(nil, noon)) }
+
+    @Test("dated ahead, or nothing announced: seven days after the answer")
+    func week() {
+        for episode in [next("2027-03-01"), next(nil), nil] {
+            let answer = UpcomingEpisodes.Answer(episode: episode, askedAt: noon)
+            #expect(!isDue(answer, noon))
+            #expect(!isDue(answer, noon + 7 * day - 1))
+            #expect(isDue(answer, noon + 7 * day))
+        }
+    }
+
+    @Test("the air date has passed since the answer: once, from the next midnight of the device")
+    func passed() {
+        let answer = UpcomingEpisodes.Answer(episode: next("2027-01-02"), askedAt: noon)
+        #expect(!isDue(answer, at("2027-01-02T22:59:59Z")), "still the 2nd in Paris")
+        #expect(isDue(answer, at("2027-01-02T23:00:00Z")))
+        let losAngeles = TimeZone(identifier: "America/Los_Angeles")
+        #expect(!isDue(answer, at("2027-01-03T07:59:59Z"), losAngeles))
+        #expect(isDue(answer, at("2027-01-03T08:00:00Z"), losAngeles))
+        // Asked today for today's episode: tonight, not in a week.
+        #expect(isDue(.init(episode: next("2026-12-31"), askedAt: noon), at("2026-12-31T23:00:00Z")))
+    }
+
+    @Test("still nothing new: daily up to fourteen days after the air date, then weekly")
+    func justAired() {
+        for answer in [
+            UpcomingEpisodes.Answer(episode: next("2026-12-20"), askedAt: noon),
+            .init(episode: nil, askedAt: noon, lastAirDate: "2026-12-20"),
+            .init(episode: next(nil), askedAt: noon, lastAirDate: "2026-12-20")
+        ] {
+            #expect(!isDue(answer, noon + day - 1))
+            #expect(isDue(answer, noon + day))
+        }
+        // Aired on the 17th: the 31st is its fourteenth day, the last daily one.
+        let thirteenth = UpcomingEpisodes.Answer(episode: nil, askedAt: noon - day, lastAirDate: "2026-12-17")
+        #expect(isDue(thirteenth, noon))
+        let fourteenth = UpcomingEpisodes.Answer(episode: nil, askedAt: noon, lastAirDate: "2026-12-17")
+        #expect(!isDue(fourteenth, noon + 7 * day - 1))
+        #expect(isDue(fourteenth, noon + 7 * day))
+    }
+
+    @Test("an answer from a clock ahead of this one is not believed")
+    func clockAhead() {
+        let answer = UpcomingEpisodes.Answer(episode: next("2027-03-01"), askedAt: noon + 30 * day)
+        #expect(isDue(answer, noon))
+        // A few seconds between two devices are nothing.
+        #expect(!isDue(.init(episode: next("2027-03-01"), askedAt: noon + 20), noon))
+    }
+
+    @Test("a refusal waits its own delay, whatever the date says")
+    func refused() {
+        let hour = UpcomingEpisodes.Answer(episode: next("2026-12-01"), askedAt: noon, retryHours: 1)
+        #expect(!isDue(hour, noon + 3_599))
+        #expect(isDue(hour, noon + 3_600))
+        let tomorrow = UpcomingEpisodes.Answer(episode: nil, askedAt: noon, retryHours: 24)
+        #expect(!isDue(tomorrow, noon + day - 1))
+        #expect(isDue(tomorrow, noon + day))
+    }
+
+    @Test("« nothing » after a date keeps the day it aired; a date withdrawn ahead of time does not count")
+    func keepsTheAirDate() {
+        func after(_ previous: UpcomingEpisodes.Answer?, _ episode: SeerrNextEpisode?) -> UpcomingEpisodes.Answer {
+            UpcomingEpisodes.answer(.next(episode), after: previous, anyAnswered: true, now: noon, timeZone: paris)
+        }
+        let aired = after(.init(episode: next("2026-12-30"), askedAt: noon - 7 * day), nil)
+        #expect(aired == .init(episode: nil, askedAt: noon, lastAirDate: "2026-12-30"))
+        #expect(after(aired, nil).lastAirDate == "2026-12-30")
+        #expect(after(aired, next(nil)).lastAirDate == "2026-12-30")
+        #expect(after(aired, next("2027-01-06")).lastAirDate == nil)
+        #expect(after(.init(episode: next("2026-12-31"), askedAt: noon - day), nil).lastAirDate == "2026-12-31")
+        #expect(after(.init(episode: next("2027-02-01"), askedAt: noon - day), nil).lastAirDate == nil)
+        #expect(after(nil, nil) == .init(episode: nil, askedAt: noon))
+    }
+
+    @Test("unknown to Seerr: nothing announced. Refused: the last answer stays, asked in an hour, then in a day")
+    func unknownAndRefused() {
+        let known = UpcomingEpisodes.Answer(episode: next("2027-01-06"), askedAt: noon - 7 * day)
+        func after(_ outcome: UpcomingEpisodes.Outcome, _ previous: UpcomingEpisodes.Answer?, any: Bool) -> UpcomingEpisodes.Answer {
+            UpcomingEpisodes.answer(outcome, after: previous, anyAnswered: any, now: noon, timeZone: paris)
+        }
+        #expect(after(.next(nil), known, any: true) == .init(episode: nil, askedAt: noon))
+        #expect(after(.refused, known, any: true) == .init(episode: known.episode, askedAt: noon, retryHours: 24))
+        let first = after(.refused, nil, any: false)
+        #expect(first == .init(episode: nil, askedAt: noon, retryHours: 1))
+        let second = after(.refused, first, any: false)
+        #expect(second.retryHours == 24)
+        #expect(after(.refused, second, any: false).retryHours == 7 * 24)
+        #expect(after(.next(nil), first, any: true).retryHours == nil)
+    }
+}
+
+@Suite("Prochainement: the account's copy")
+struct UpcomingAccountCopyTests {
+    private func answer(_ date: String?, _ asked: Date, last: String? = nil, retry: Int? = nil) -> UpcomingEpisodes.Answer {
+        .init(episode: date.map { .init(seasonNumber: 2, episodeNumber: 4, airDate: $0) }, askedAt: asked, lastAirDate: last, retryHours: retry)
+    }
+
+    @Test("per series the latest answer wins, whichever side it is on; one from the future counts as a week old")
+    func merge() {
+        let old = answer("2027-01-01", noon - day), new = answer("2027-01-08", noon), future = answer("2028-01-01", noon + 30 * day)
+        #expect(UpcomingEpisodes.merged([1: old, 2: new], [1: new, 2: old, 3: old], now: noon) == [1: new, 2: new, 3: old])
+        #expect(UpcomingEpisodes.merged([1: old], [1: future, 2: future], now: noon) == [1: old, 2: answer("2028-01-01", noon - 7 * day)])
+        #expect(UpcomingEpisodes.merged([1: future], [1: old], now: noon) == [1: old])
+    }
+
+    @Test("not renewed for sixty days: dropped; past the cap, the oldest go")
+    func pruning() {
+        let kept = answer(nil, noon - 60 * day), stale = answer(nil, noon - 60 * day - 1)
+        #expect(UpcomingEpisodes.merged([1: kept, 2: stale], [:], now: noon) == [1: kept])
+        let many = Dictionary(uniqueKeysWithValues: (0...UpcomingEpisodes.maxAnswers).map { ($0, answer(nil, noon - Double($0))) })
+        let capped = UpcomingEpisodes.merged(many, [:], now: noon)
+        #expect(capped.count == UpcomingEpisodes.maxAnswers)
+        #expect(capped[UpcomingEpisodes.maxAnswers] == nil)
+        // A wrong clock pins nothing: under the cap it goes before the others.
+        let pinned = many.merging([-1: answer(nil, noon + 900 * day)]) { $1 }
+        #expect(UpcomingEpisodes.merged(pinned, [:], now: noon)[-1] == nil)
+    }
+
+    @Test("written compact, read back whole; ids, numbers and dates only")
+    func coding() throws {
+        let answers = [1399: answer("2027-01-08", noon), 7: answer(nil, noon, last: "2026-12-30"), 8: answer(nil, noon, retry: 24)]
+        let value = try #require(UpcomingAccountCopy.encode(answers))
+        #expect(value == #"{"1399":{"d":"2027-01-08","e":4,"s":2,"t":1798718400},"7":{"l":"2026-12-30","t":1798718400},"8":{"r":24,"t":1798718400}}"#)
+        #expect(UpcomingAccountCopy.decode(value) == answers)
+    }
+
+    @Test("missing or unreadable: an empty copy")
+    func corrupt() {
+        for value in [nil, "", "not json", "[]", #"{"1":3}"#] { #expect(UpcomingAccountCopy.decode(value).isEmpty) }
+    }
+}
+
 // MARK: - Asking Seerr
 
 /// Answers `/tv/{id}` by id, and counts.
@@ -275,8 +425,10 @@ private final class TVTransport: SeerrTransport, @unchecked Sendable {
     private var peak = 0
     private var dates: [Int: String]
     private var status = 200
+    private var statuses: [Int: Int] = [:]
     private var isUnreachable = false
     private var latch: TestLatch?
+    private var heldFrom: (id: Int, latch: TestLatch)?
 
     init(_ dates: [Int: String]) { self.dates = dates }
 
@@ -284,8 +436,11 @@ private final class TVTransport: SeerrTransport, @unchecked Sendable {
     var peakInFlight: Int { lock.withLock { peak } }
     func set(_ date: String?, for id: Int) { lock.withLock { dates[id] = date } }
     func fail(status: Int) { lock.withLock { self.status = status } }
+    func fail(status: Int, for id: Int) { lock.withLock { statuses[id] = status } }
     /// Every `/tv` answer waits for `latch`.
     func hold(_ latch: TestLatch) { lock.withLock { self.latch = latch } }
+    /// The `/tv` answers of the ids from `id` on wait for `latch`.
+    func hold(_ latch: TestLatch, from id: Int) { lock.withLock { heldFrom = (id, latch) } }
     func goDown(_ down: Bool = true) { lock.withLock { isUnreachable = down } }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -299,11 +454,12 @@ private final class TVTransport: SeerrTransport, @unchecked Sendable {
                 asked.append(id)
                 inFlight += 1
                 peak = max(peak, inFlight)
-                status = self.status
+                status = statuses[id] ?? self.status
                 return dates[id]
             }
             await Task.yield()
-            if let latch = lock.withLock({ latch }) { await latch.wait() }
+            let held = lock.withLock { heldFrom.flatMap { id >= $0.id ? $0.latch : nil } ?? latch }
+            if let held { await held.wait() }
             lock.withLock { inFlight -= 1 }
             let next = date.map { #","nextEpisodeToAir":{"seasonNumber":1,"episodeNumber":3,"airDate":"\#($0)"}"# } ?? ""
             body = #"{"id":\#(id),"name":"TV","seasons":[]\#(next)}"#
@@ -320,15 +476,36 @@ private final class TVTransport: SeerrTransport, @unchecked Sendable {
 @MainActor
 @Suite("Prochainement: asking Seerr")
 struct UpcomingEpisodesModelTests {
+    private static let accountKey = "A|\(UpcomingAccountCopy.preferencesId)|\(UpcomingAccountCopy.client)"
+    private typealias Bench = (model: UpcomingEpisodesModel, api: MockAPIClient, session: SeerrSession, seerr: TVTransport, app: AppState)
+
+    private func load(_ b: Bench, _ scope: UpcomingScope = .all) async {
+        b.model.load(using: b.api, userId: "A", scope: scope)
+        await b.model.settle()
+    }
+    private func shown(_ b: Bench) -> [String] { b.model.episodes(for: b.session.snapshot()).compactMap(\.seriesID) }
+    private func account(_ b: Bench) -> [Int: UpcomingEpisodes.Answer] {
+        UpcomingAccountCopy.decode(b.api.displayPreferences[Self.accountKey]?.customPrefs?[UpcomingAccountCopy.preferenceKey])
+    }
+    private func writes(_ b: Bench) -> Int {
+        b.api.updateDisplayPreferencesCalls.count { $0.id == UpcomingAccountCopy.preferencesId }
+    }
+    private func reads(_ b: Bench) -> Int { b.api.displayPreferencesReads.count { $0 == UpcomingAccountCopy.preferencesId } }
+
     private func bench(
-        _ library: [BaseItemDto], dates: [Int: String], store: HomeSnapshotStore = HomeSnapshotStore(directory: nil)
+        _ library: [BaseItemDto], dates: [Int: String], store: HomeSnapshotStore = HomeSnapshotStore(directory: nil),
+        account: String? = nil
     ) async -> (model: UpcomingEpisodesModel, api: MockAPIClient, session: SeerrSession, seerr: TVTransport, app: AppState) {
         let api = MockAPIClient()
+        api.displayPreferences[Self.accountKey] = account.map {
+            DisplayPreferencesDto(customPrefs: [UpcomingAccountCopy.preferenceKey: $0])
+        }
         api.stubbedSeriesProgress = library
         let transport = TVTransport(dates)
         let (app, session) = await seerrBench(api: api, transport: transport, snapshotStore: store)
         let model = UpcomingEpisodesModel()
         model.seerr = session
+        session.now = { noon }
         model.allowsSeerr = { session.isVisible(proAllows: true, isOnline: true) }
         model.deadline = { try await Task.sleep(for: .seconds(30)) }
         return (model, api, session, transport, app)
@@ -349,9 +526,9 @@ struct UpcomingEpisodesModelTests {
         await b.model.settle()
         #expect(b.seerr.tvCalls.count == 2)
 
-        // Hours later, everything is asked again.
+        // A week later, everything is asked again.
         b.seerr.set("2027-01-10", for: 2)
-        b.session.now = { Date().addingTimeInterval(UpcomingEpisodes.answerLifetime + 1) }
+        b.session.now = { noon + 7 * day }
         b.model.load(using: b.api, userId: "A", scope: .followed)
         await b.model.settle()
         #expect(b.seerr.tvCalls.count == 4)
@@ -417,9 +594,9 @@ struct UpcomingEpisodesModelTests {
         let b = await bench([series("a", unwatched: 9)], dates: [1: "2027-01-03"])
         b.model.load(using: b.api, userId: "A", scope: .followed)
         await b.model.settle()
-        let later = Date().addingTimeInterval(UpcomingEpisodes.answerLifetime + 1)
+        let later = noon + 7 * day
         b.session.now = { later }
-        b.seerr.fail(status: 500)
+        b.seerr.fail(status: 503)
         b.model.load(using: b.api, userId: "A", scope: .followed)
         await b.model.settle()
         #expect(b.model.episodes(for: b.session.snapshot()).count == 1)
@@ -486,7 +663,7 @@ struct UpcomingEpisodesModelTests {
         })
     }
 
-    @Test("the next launch draws what the last one learnt, asking nothing; hours later it draws, then asks")
+    @Test("the next launch draws what the last one learnt, asking nothing; a week later it draws, then asks")
     func relaunch() async throws {
         let (store, files) = makeStore()
         let library = [series("a", tmdb: 1, unwatched: 9), series("b", tmdb: 2)]
@@ -505,7 +682,7 @@ struct UpcomingEpisodesModelTests {
 
         // The old answers are on screen while Seerr is asked again.
         let third = await bench(library, dates: [:], store: store)
-        third.session.now = { Date().addingTimeInterval(UpcomingEpisodes.answerLifetime + 1) }
+        third.session.now = { noon + 7 * day }
         let latch = TestLatch()
         third.seerr.hold(latch)
         third.model.load(using: third.api, userId: "A", scope: .all)
@@ -542,6 +719,184 @@ struct UpcomingEpisodesModelTests {
         latch.open()
         await b.model.settle()
         #expect(files().isEmpty)
+    }
+
+    // MARK: The account's copy
+
+    @Test("the first device asks Seerr and writes once; the next ones read, and ask nothing")
+    func shared() async {
+        let library = [series("a", tmdb: 1, unwatched: 9), series("b", tmdb: 2), series("c", tmdb: 3)]
+        let phone = await bench(library, dates: [1: "2027-01-03", 2: "2027-01-04"])
+        await load(phone)
+        #expect(phone.seerr.tvCalls.count == 3)
+        #expect(writes(phone) == 1)
+        #expect(account(phone).keys.sorted() == [1, 2, 3])
+
+        // Nothing due: the account's copy is not even read.
+        let read = reads(phone)
+        await load(phone)
+        #expect(reads(phone) == read)
+        #expect(writes(phone) == 1)
+
+        let copy = phone.api.displayPreferences[Self.accountKey]?.customPrefs?[UpcomingAccountCopy.preferenceKey]
+        for scope in UpcomingScope.allCases {
+            let tablet = await bench(library, dates: [:], account: copy)
+            await load(tablet, scope)
+            #expect(shown(tablet) == (scope == .all ? ["a", "b"] : ["a"]))
+            #expect(tablet.seerr.tvCalls.isEmpty)
+            #expect(reads(tablet) == 1)
+            #expect(writes(tablet) == 0)
+        }
+    }
+
+    @Test("a date that passed: that series alone is asked, and the others' answers stay in the copy")
+    func onePassed() async {
+        let library = [series("a", tmdb: 1), series("b", tmdb: 2)]
+        let b = await bench(library, dates: [1: "2027-01-01", 2: "2027-01-20"])
+        await load(b)
+        // Another device wrote a series this one does not have.
+        var other = account(b)
+        other[9] = .init(episode: nil, askedAt: noon)
+        b.api.displayPreferences[Self.accountKey]?.customPrefs?[UpcomingAccountCopy.preferenceKey] = UpcomingAccountCopy.encode(other)
+        b.session.now = { noon + 2 * day }
+        b.seerr.set("2027-01-08", for: 1)
+        await load(b)
+        #expect(b.seerr.tvCalls.sorted() == [1, 1, 2])
+        #expect(writes(b) == 2)
+        #expect(account(b)[1]?.episode?.airDate == "2027-01-08")
+        #expect(account(b).keys.sorted() == [1, 2, 9])
+    }
+
+    @Test("a copy that is corrupt, silent or refuses the write: the device goes on alone, once")
+    func accountUnusable() async {
+        let library = [series("a", tmdb: 1)]
+        let corrupt = await bench(library, dates: [1: "2027-01-03"], account: "not json")
+        await load(corrupt)
+        #expect(shown(corrupt) == ["a"])
+        #expect(account(corrupt).count == 1, "mended by the write")
+
+        let silent = await bench(library, dates: [1: "2027-01-03"])
+        silent.model.accountTimeout = .milliseconds(1)
+        silent.api.onGetDisplayPreferences = { try? await Task.sleep(for: .seconds(60)) }
+        silent.model.load(using: silent.api, userId: "A", scope: .all)
+        await eventually { shown(silent) == ["a"] }
+        #expect(shown(silent) == ["a"])
+        silent.model.clear()
+
+        let refused = await bench(library, dates: [1: "2027-01-03"])
+        refused.api.failingUpdateUserIds = ["A"]
+        await load(refused)
+        await load(refused)
+        #expect(shown(refused) == ["a"])
+        #expect(refused.seerr.tvCalls == [1])
+        #expect(writes(refused) == 0)
+        #expect(reads(refused) == 2, "one before asking, one before writing, none after")
+    }
+
+    @Test("signing out of Seerr leaves the account's copy to the other devices; without Seerr it is not read")
+    func signOutKeepsTheCopy() async {
+        let b = await bench([series("a", tmdb: 1)], dates: [1: "2027-01-03"])
+        await load(b)
+        await b.session.signOut()
+        #expect(account(b).count == 1)
+        let read = reads(b)
+        b.session.now = { noon + 30 * day }
+        await load(b)
+        #expect(reads(b) == read)
+    }
+
+    @Test("unknown to Seerr (404), or refused as a real one does (500): not asked again at every load")
+    func unknownSeries() async {
+        let b = await bench([series("a", tmdb: 1), series("b", tmdb: 2), series("c", tmdb: 3)], dates: [1: "2027-01-20"])
+        b.seerr.fail(status: 404, for: 2)
+        b.seerr.fail(status: 500, for: 3)
+        await load(b)
+        await load(b)
+        #expect(b.seerr.tvCalls.sorted() == [1, 2, 3])
+        #expect(!b.session.isDown)
+        b.session.now = { noon + day }
+        await load(b)
+        #expect(b.seerr.tvCalls.sorted() == [1, 2, 3, 3])
+        b.session.now = { noon + 7 * day }
+        await load(b)
+        #expect(b.seerr.tvCalls.sorted() == [1, 1, 2, 2, 3, 3], "refused twice: weekly from the second time")
+        b.session.now = { noon + 8 * day }
+        await load(b)
+        #expect(b.seerr.tvCalls.sorted() == [1, 1, 2, 2, 3, 3, 3])
+    }
+
+    @Test("every series refused — Seerr without TMDb: nothing is lost, asked again in an hour")
+    func everythingRefused() async {
+        let b = await bench([series("a", tmdb: 1), series("b", tmdb: 2)], dates: [1: "2027-01-20", 2: "2027-01-21"])
+        await load(b)
+        b.session.now = { noon + 7 * day }
+        b.seerr.fail(status: 500)
+        await load(b)
+        await load(b)
+        #expect(b.seerr.tvCalls.count == 4)
+        #expect(shown(b) == ["a", "b"])
+        b.session.now = { noon + 7 * day + 3_600 }
+        b.seerr.fail(status: 200)
+        await load(b)
+        #expect(b.seerr.tvCalls.count == 6)
+    }
+
+    @Test("a first load interrupted draws nothing partial, and what it learnt is not asked again")
+    func interrupted() async {
+        let library = (1...8).map { (id: Int) in series("s\(id)", tmdb: id) }
+        let b = await bench(library, dates: Dictionary(uniqueKeysWithValues: (1...8).map { ($0, "2027-01-0\($0)") }))
+        let gate = TestLatch(), later = TestLatch()
+        b.seerr.hold(gate)
+        b.seerr.hold(later, from: 6)
+        b.model.load(using: b.api, userId: "A", scope: .all)
+        await eventually { b.seerr.tvCalls.count == 5 }
+        gate.open()
+        await eventually { b.seerr.tvCalls.count == 8 }
+        b.api.seriesProgressGate = TestLatch()
+        b.model.load(using: b.api, userId: "A", scope: .all)
+        await eventually { b.session.nextEpisodes.count == 5 }
+        #expect(shown(b).isEmpty)
+        b.api.seriesProgressGate?.open()
+        await eventually { b.seerr.tvCalls.count == 11 }
+        #expect(shown(b).isEmpty, "five of eight known: nothing yet")
+        later.open()
+        await b.model.settle()
+        #expect(shown(b).count == 8)
+        #expect(b.seerr.tvCalls.count == 11)
+    }
+
+    @Test("a rail on screen is replaced once: a load cutting the pass short shows none of what it learnt")
+    func replacedOnce() async {
+        let library = (1...8).map { (id: Int) in series("s\(id)", tmdb: id) }
+        let b = await bench(library, dates: Dictionary(uniqueKeysWithValues: (1...8).map { ($0, "2027-02-0\($0)") }))
+        await load(b)
+        func rail() -> [String] {
+            UpcomingEpisodes.rail(server: [], announced: b.model.episodes(for: b.session.snapshot()), now: b.session.now()).compactMap(\.seriesID)
+        }
+        let before = b.model.episodes(for: b.session.snapshot())
+        #expect(rail() == ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"])
+        // A week later the account's copy has moved 8, and Seerr moves the rest.
+        var copy = account(b)
+        copy[8] = .init(episode: .init(seasonNumber: 1, episodeNumber: 1, airDate: "2027-01-10"), askedAt: noon + 6 * day)
+        b.api.displayPreferences[Self.accountKey]?.customPrefs?[UpcomingAccountCopy.preferenceKey] = UpcomingAccountCopy.encode(copy)
+        for id in 1...7 { b.seerr.set("2027-03-1\(9 - id)", for: id) }
+        b.session.now = { noon + 7 * day }
+        let first = TestLatch(), rest = TestLatch()
+        b.seerr.hold(first)
+        b.seerr.hold(rest, from: 6)
+        b.model.load(using: b.api, userId: "A", scope: .all)
+        await eventually { b.seerr.tvCalls.count == 13 }
+        first.open()
+        await eventually { b.seerr.tvCalls.count == 15 }
+        let progress = b.api.getSeriesProgressCallCount
+        b.model.load(using: b.api, userId: "A", scope: .all)
+        await eventually { b.api.getSeriesProgressCallCount > progress && b.seerr.tvCalls.count == 17 }
+        #expect(b.session.nextEpisodes[8]?.episode?.airDate == "2027-01-10")
+        #expect(b.model.episodes(for: b.session.snapshot()) == before)
+        rest.open()
+        await b.model.settle()
+        #expect(rail() == ["s8", "s7", "s6", "s5", "s4", "s3", "s2", "s1"])
+        #expect(b.seerr.tvCalls.count == 17)
     }
 
     @Test("an answer landing after the account moved is dropped")

@@ -20,8 +20,11 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     /// Runs inside every `getDisplayPreferences` before it answers, so a test
     /// can hold a read open with a `TestLatch` (the Seerr session's generations).
     var onGetDisplayPreferences: (@Sendable () async -> Void)?
+    /// The id of every entity read, in order.
+    private(set) var displayPreferencesReads: [String] = []
 
     func getDisplayPreferences(id: String, client: String, userId: String?) async throws -> DisplayPreferencesDto {
+        recordLock.withLock { displayPreferencesReads.append(id) }
         if let hook = recordLock.withLock({ onGetDisplayPreferences }) { await hook() }
         return recordLock.withLock { displayPreferences[displayPreferencesKey(id, client, userId)] }
             ?? DisplayPreferencesDto(client: client, id: id)
@@ -1030,9 +1033,12 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     /// The library's series, for what « Prochainement » follows.
     var stubbedSeriesProgress: [BaseItemDto] = []
     private(set) var getSeriesProgressCallCount = 0
+    /// Holds `getSeriesProgress` open until opened.
+    var seriesProgressGate: TestLatch?
 
     func getSeriesProgress(userId: String) async throws -> [BaseItemDto] {
         recordLock.withLock { getSeriesProgressCallCount += 1 }
+        if let seriesProgressGate { await seriesProgressGate.wait() }
         if shouldThrow { throw stubbedError }
         return stubbedSeriesProgress
     }
