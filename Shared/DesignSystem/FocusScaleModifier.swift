@@ -204,14 +204,15 @@ struct CinemaFocusModifier: ViewModifier {
             // Accent-tinted halo (was a near-invisible grey glow, off a
             // `surfaceTint` token since deleted)
             // for relief, over a darker ambient shadow that lifts the card off
-            // the background without any vertical translation.
+            // the background without any vertical translation (dark look only,
+            // see `CinemaTVFocus.ambientOpacity`).
             .shadow(
                 color: themeManager.accent.opacity(isFocused ? CinemaTVFocus.haloOpacity : 0),
                 radius: CinemaTVFocus.haloRadius,
-                x: 0, y: 8
+                x: 0, y: CinemaTVFocus.haloOffset(isDark: themeManager.darkModeEnabled)
             )
             .shadow(
-                color: Color.black.opacity(isFocused ? CinemaTVFocus.ambientOpacity : 0),
+                color: Color.black.opacity(isFocused ? CinemaTVFocus.ambientOpacity(isDark: themeManager.darkModeEnabled) : 0),
                 radius: CinemaTVFocus.ambientRadius,
                 x: 0, y: 16
             )

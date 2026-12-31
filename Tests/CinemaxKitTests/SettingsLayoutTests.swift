@@ -107,6 +107,53 @@ struct SettingsLayoutTests {
     }
 }
 
+#if os(iOS)
+/// One and two columns draw the same page as two different views: folding the
+/// phone sent it back to its top.
+@MainActor
+@Suite("Settings page scroll across a fold")
+struct SettingsPageScrollTests {
+    @Test("the open page takes its place over once, in both directions")
+    func carriedOnce() {
+        let nav = SettingsNavCoordinator()
+        nav.setTwoColumns(true)
+        nav.selectedCategory = .playback
+        nav.pageScrolled(SettingsCategory.playback.rawValue, to: 240)
+        nav.setTwoColumns(true)
+        #expect(nav.takeCarriedScroll(for: SettingsCategory.playback.rawValue) == nil, "no change, nothing carried")
+        nav.setTwoColumns(false)
+        #expect(nav.takeCarriedScroll(for: SettingsCategory.playback.rawValue) == 240)
+        #expect(nav.takeCarriedScroll(for: SettingsCategory.playback.rawValue) == nil, "opened again, it starts at its top")
+        nav.pageScrolled(SettingsCategory.playback.rawValue, to: 90)
+        nav.setTwoColumns(true)
+        #expect(nav.takeCarriedScroll(for: SettingsCategory.playback.rawValue) == 90)
+    }
+
+    @Test("the page shown by default, another page and a page left behind carry nothing")
+    func onlyTheOpenPage() {
+        let nav = SettingsNavCoordinator()
+        nav.setTwoColumns(true)
+        nav.pageScrolled(SettingsCategory.appearance.rawValue, to: 120)
+        nav.setTwoColumns(false)
+        #expect(nav.takeCarriedScroll(for: SettingsCategory.appearance.rawValue) == nil)
+
+        // « Page d'accueil » scrolled, then « Menu principal », which does not report.
+        nav.selectedCategory = .interface
+        nav.selectedInterfaceSub = .homePage
+        nav.pageScrolled(InterfaceSubcategory.homePage.rawValue, to: 120)
+        nav.selectedInterfaceSub = .menu
+        nav.setTwoColumns(true)
+        #expect(nav.takeCarriedScroll(for: InterfaceSubcategory.homePage.rawValue) == nil)
+
+        nav.selectedInterfaceSub = .homePage
+        nav.pageScrolled(InterfaceSubcategory.homePage.rawValue, to: 60)
+        nav.setTwoColumns(false)
+        nav.categoryDidChange(to: .playback)
+        #expect(nav.takeCarriedScroll(for: InterfaceSubcategory.homePage.rawValue) == nil)
+    }
+}
+#endif
+
 /// The left half of Réglages on Apple TV: a row with no text shows its raw key.
 @Suite("Settings explanations")
 struct SettingsHelpTests {

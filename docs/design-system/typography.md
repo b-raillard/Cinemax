@@ -21,7 +21,7 @@ static var factor: CGFloat {
 }
 ```
 
-- **App UI scale**: user-controlled, 0.8 – 1.3 (`SettingsKey.uiScale`, default 1.0). Settings → Appearance → UI Scale. Persisted and bumps `ThemeManager._accentRevision` on write so views re-render.
+- **App UI scale**: user-controlled, 0.8 – 1.3 (`SettingsKey.uiScale`, default 1.0). Settings → Appearance → UI Scale. Persisted; a write calls `CinemaScale.invalidateFactorCache()`, and every body that read `factor` redraws.
 - **tvOS base 1.4×**: baked into `CinemaScale.factor`. Rationale: base sizes are tuned for iPhone (~30 cm viewing distance); tvOS is ~3 m.
 
 So a "body" font declared as `17 pt` renders as:

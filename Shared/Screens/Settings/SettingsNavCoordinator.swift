@@ -73,7 +73,28 @@ final class SettingsNavCoordinator {
     private var canPush = false
 
     func setTwoColumns(_ twoColumns: Bool) {
-        if showsTwoColumns != twoColumns { showsTwoColumns = twoColumns }
+        guard showsTwoColumns != twoColumns else { return }
+        // Only the page that is OPEN is on both sides of the change: « Apparence »
+        // by default in the right column gives way to the list, and a page that
+        // does not report must not leave an older one's position behind.
+        let open = selectedInterfaceSub?.rawValue ?? selectedCategory?.rawValue
+        carriedScroll = pageScroll?.page == open ? pageScroll : nil
+        showsTwoColumns = twoColumns
+    }
+
+    /// How far the page on screen is scrolled, and what its next drawing takes
+    /// over: one and two columns draw the same page as two different views, so
+    /// a fold sent it back to its top. Nothing draws from them.
+    @ObservationIgnored private var pageScroll: (page: String, offset: CGFloat)?
+    @ObservationIgnored private var carriedScroll: (page: String, offset: CGFloat)?
+
+    func pageScrolled(_ page: String, to offset: CGFloat) { pageScroll = (page, offset) }
+
+    /// Taken once, by the same page only: opened again later, it starts at its top.
+    func takeCarriedScroll(for page: String) -> CGFloat? {
+        guard let carried = carriedScroll, carried.page == page else { return nil }
+        carriedScroll = nil
+        return carried.offset
     }
 
     func pageDidAppear() {
@@ -130,6 +151,9 @@ final class SettingsNavCoordinator {
     func categoryDidChange(to category: SettingsCategory?) {
         if category != .liveTV, pendingLiveTvSetup { pendingLiveTvSetup = false }
         if category != .interface, selectedInterfaceSub != nil { selectedInterfaceSub = nil }
+        #if os(iOS)
+        carriedScroll = nil
+        #endif
     }
 
     /// Another account became active, or the user signed in / out

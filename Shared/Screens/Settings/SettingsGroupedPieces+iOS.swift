@@ -370,7 +370,30 @@ private struct SettingsPageTitle: ViewModifier {
     }
 }
 
+/// The page keeps its place when a fold (or a resized window) goes from one
+/// column to two or back.
+private struct SettingsKeepsScroll: ViewModifier {
+    @Environment(SettingsNavCoordinator.self) private var settingsNav
+    let page: String
+    @State private var position = ScrollPosition()
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onAppear {
+                let carried = settingsNav.takeCarriedScroll(for: page)
+                settingsNav.pageScrolled(page, to: carried ?? 0)
+                if let carried { position.scrollTo(y: carried) }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+                settingsNav.pageScrolled(page, to: offset)
+            }
+    }
+}
+
 extension View {
+    func settingsKeepsScroll(_ page: String) -> some View { modifier(SettingsKeepsScroll(page: page)) }
+
     func reportsSettingsWidth() -> some View { modifier(SettingsWidthReporter()) }
 
     /// The title of a page the right column can show too.
