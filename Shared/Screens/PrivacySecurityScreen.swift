@@ -39,6 +39,9 @@ struct PrivacySecurityScreen: View {
     @State private var isClearingContinueWatching = false
     /// Drives the in-place two-step PIN enrolment (set a PIN, or change it).
     @State private var isEnrollingLock = false
+    #if os(tvOS)
+    @State private var scrollPosition = ScrollPosition()
+    #endif
 
     #if os(tvOS)
     /// One case per focusable row so `.tvSettingsFocusable` can paint the
@@ -148,6 +151,7 @@ struct PrivacySecurityScreen: View {
                         .frame(maxWidth: CinemaTVLayout.formMaxWidth, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
+                .scrollPosition($scrollPosition)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -155,6 +159,9 @@ struct PrivacySecurityScreen: View {
         .tvCoverColorScheme()
         // Back from the code pad: not on the top row, an age limit.
         .onChange(of: isEnrollingLock) { _, isOpen in
+            // The pad fits, so no focus move would undo the list's own offset:
+            // the step's title stayed above the page.
+            if isOpen { scrollPosition.scrollTo(edge: .top) }
             if !isOpen { Task { @MainActor in focusedRow = .lockEnable } }
         }
         // On the stack's ROOT content: a pushed page pops by itself. The code
