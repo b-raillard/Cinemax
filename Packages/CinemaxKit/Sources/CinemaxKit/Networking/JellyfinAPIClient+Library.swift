@@ -64,27 +64,46 @@ extension JellyfinAPIClient {
     /// "playable video" rather than enumerating kinds, so a future playable kind
     /// is included by default instead of being silently dropped by an allow-list.
     public func getResumeItems(userId: String, limit: Int = 10) async throws -> [BaseItemDto] {
-        let cacheKey = "resume-\(userId)-\(limit)-\(getMaxContentAge())"
+        let maxAge = getMaxContentAge()
+        let cacheKey = "resume-\(userId)-\(limit)-\(maxAge)"
         let cacheStamp = cache.stamp()   // before the fetch: see APICache.stamp()
-        if let cached: [BaseItemDto] = cache.get(cacheKey) { return cached }
+        // The server's list is cached, the cap applied on the way out: series
+        // the server failed to answer for are asked again by the next read.
+        if let cached: [BaseItemDto] = cache.get(cacheKey) {
+            return try await Array(applyAgeCap(cached, userId: userId).prefix(limit))
+        }
 
         do {
             guard let client = getClient() else { throw JellyfinError.notConnected }
             let params = Paths.GetResumeItemsParameters(
                 userID: userId,
-                limit: limit,
+                limit: ContentRatingClassifier.queryLimit(shown: limit, maxAge: maxAge),
+                fields: Self.heroFields,
                 mediaTypes: [.video],
                 enableUserData: true,
-                enableImageTypes: [.primary, .backdrop, .thumb]
+                // The logo's tag (the series', for an episode): the first of
+                // these is Home's hero, which draws it in place of the title.
+                enableImageTypes: [.primary, .backdrop, .thumb, .logo]
             )
             let response = try await client.send(Paths.getResumeItems(parameters: params))
-            let result = applyRatingFilter(response.value.items ?? [])
-            cache.set(cacheKey, value: result, ttl: 30, stamp: cacheStamp)
-            return result
+            let items = response.value.items ?? []
+            cache.set(cacheKey, value: items, ttl: 30, stamp: cacheStamp)
+            return try await Array(applyAgeCap(items, userId: userId).prefix(limit))
         } catch {
             notifyIfUnauthorized(error)
             throw error
         }
+    }
+
+    /// What Home's hero writes beyond the default fields, asked with the two
+    /// lists that feed it (never a request of its own): the synopsis, which
+    /// only the iPad's hero shows.
+    private static var heroFields: [ItemFields]? {
+        #if os(iOS)
+        [.overview]
+        #else
+        nil
+        #endif
     }
 
     /// Series that have just received episodes, most recent first.
@@ -107,6 +126,7 @@ extension JellyfinAPIClient {
             guard let client = getClient() else { throw JellyfinError.notConnected }
             let params = Paths.GetLatestMediaParameters(
                 userID: userId,
+                fields: Self.heroFields,
                 includeItemTypes: [.episode],
                 enableImages: true,
                 imageTypeLimit: 1,
@@ -141,7 +161,7 @@ extension JellyfinAPIClient {
         sortBy: [ItemSortBy]? = nil,
         sortOrder: [JellyfinAPI.SortOrder]? = nil,
         genres: [String]? = nil,
-        years: [Int]? = nil,
+        mediaFilter: ItemMediaFilter = ItemMediaFilter(),
         isFavorite: Bool? = nil,
         filters: [ItemFilter]? = nil,
         nameStartsWithOrGreater: String? = nil,
@@ -152,7 +172,7 @@ extension JellyfinAPIClient {
     ) async throws -> (items: [BaseItemDto], totalCount: Int) {
         try await queryItems(
             userId: userId, parentId: parentId, includeItemTypes: includeItemTypes,
-            sortBy: sortBy, sortOrder: sortOrder, genres: genres, years: years,
+            sortBy: sortBy, sortOrder: sortOrder, genres: genres, mediaFilter: mediaFilter,
             isFavorite: isFavorite, filters: filters,
             nameStartsWithOrGreater: nameStartsWithOrGreater,
             limit: limit, startIndex: startIndex,
@@ -169,7 +189,7 @@ extension JellyfinAPIClient {
         sortOrder: [JellyfinAPI.SortOrder]? = nil,
         genres: [String]? = nil,
         tags: [String]? = nil,
-        years: [Int]? = nil,
+        mediaFilter: ItemMediaFilter = ItemMediaFilter(),
         isFavorite: Bool? = nil,
         filters: [ItemFilter]? = nil,
         /// Anchors the page at the first title sorting at or after this string.
@@ -216,19 +236,31 @@ extension JellyfinAPIClient {
                 filters: filters,
                 sortBy: sortBy,
                 genres: genres,
-                years: years
+                years: mediaFilter.years
             )
             params.isFavorite = isFavorite
             params.tags = tags
             params.nameStartsWithOrGreater = nameStartsWithOrGreater
+            // Never `false`: it asks for the titles that are NOT in 4K.
+            params.isIs4K = mediaFilter.is4K ? true : nil
+            params.minCommunityRating = mediaFilter.minCommunityRating
+            params.audioLanguages = mediaFilter.audioLanguages
+            params.subtitleLanguages = mediaFilter.subtitleLanguages
             switch fieldSet {
             case .detail: params.fields = [.overview, .genres, .childCount]
             case .card: params.fields = [.childCount]
             case .cardWithProviderIds: params.fields = [.childCount, .providerIDs]
             case .cardWithMatchFields: params.fields = [.childCount, .tags, .genres, .originalTitle]
+            case .genreArtwork: params.fields = [.genres]
             }
-            params.enableUserData = true
-            params.enableImageTypes = [.primary, .backdrop, .thumb]
+            params.enableUserData = fieldSet != .genreArtwork
+            // The heroes read `.detail`: they draw the logo in place of the
+            // title. The rows and grids (`.card…`) never do.
+            params.enableImageTypes = switch fieldSet {
+            case .detail: [.primary, .backdrop, .thumb, .logo]
+            case .genreArtwork: [.backdrop]
+            default: [.primary, .backdrop, .thumb]
+            }
             params.imageTypeLimit = 1
             params.enableTotalRecordCount = enableTotalRecordCount
             let response = try await client.send(Paths.getItems(parameters: params))
@@ -289,6 +321,32 @@ extension JellyfinAPIClient {
 
         cache.set(cacheKey, value: result, ttl: 300, stamp: cacheStamp)
         return result
+    }
+
+    public func getMediaLanguages(
+        userId: String, parentId: String?, includeItemTypes: [BaseItemKind]
+    ) async throws -> MediaLanguageCodes {
+        guard serverSupports(.mediaLanguageFilters) else { return MediaLanguageCodes() }
+        let itemTypes = includeItemTypes.map(\.rawValue).sorted().joined(separator: ",")
+        let cacheKey = "languages-\(userId)-\(parentId ?? "all")-\(itemTypes)"
+        let cacheStamp = cache.stamp()   // before the fetch: see APICache.stamp()
+        if let cached: MediaLanguageCodes = cache.get(cacheKey) { return cached }
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        let params = Paths.GetQueryFiltersParameters(
+            userID: userId, parentID: parentId, includeItemTypes: includeItemTypes, isRecursive: true
+        )
+        do {
+            let filters = try await client.send(Paths.getQueryFilters(parameters: params)).value
+            let result = MediaLanguageCodes(
+                audio: (filters.audioLanguages ?? []).compactMap(\.value),
+                subtitles: (filters.subtitleLanguages ?? []).compactMap(\.value)
+            )
+            cache.set(cacheKey, value: result, ttl: 600, stamp: cacheStamp)
+            return result
+        } catch {
+            notifyIfUnauthorized(error)
+            throw error
+        }
     }
 
     public func getUserViews(userId: String) async throws -> [BaseItemDto] {
@@ -368,14 +426,14 @@ extension JellyfinAPIClient {
         let cacheKey = "similar-\(itemId)-\(userId)-\(limit)"
         let cacheStamp = cache.stamp()   // before the fetch: see APICache.stamp()
         if let cached: [BaseItemDto] = cache.get(cacheKey) {
-            return applyRatingFilter(cached)
+            return try await applyAgeCap(cached, userId: userId)
         }
         guard let client = getClient() else { throw JellyfinError.notConnected }
         let params = Paths.GetSimilarItemsParameters(userID: userId, limit: limit)
         let response = try await client.send(Paths.getSimilarItems(itemID: itemId, parameters: params))
         let items = response.value.items ?? []
         cache.set(cacheKey, value: items, ttl: 300, stamp: cacheStamp)
-        return applyRatingFilter(items)
+        return try await applyAgeCap(items, userId: userId)
     }
 
     /// One `/Items` search pass. `LibrarySearchRanker` fans several of these
@@ -606,8 +664,7 @@ extension JellyfinAPIClient {
             items = fetched
             cache.set(cacheKey, value: items, ttl: 10, stamp: cacheStamp)
         }
-        guard let next = items.first else { return nil }
-        return ContentRatingClassifier.passes(rating: next.officialRating, maxAge: getMaxContentAge()) ? next : nil
+        return try await applyAgeCap(items, userId: userId).first
     }
 
     public func getNextUpEpisodes(userId: String, limit: Int = 20) async throws -> [BaseItemDto] {
@@ -617,19 +674,22 @@ extension JellyfinAPIClient {
             // every in-progress series (the global rail).
             let params = Paths.GetNextUpParameters(
                 userID: userId,
-                limit: limit,
+                limit: ContentRatingClassifier.queryLimit(shown: limit, maxAge: getMaxContentAge()),
                 enableUserData: true
             )
             let response = try await client.send(Paths.getNextUp(parameters: params))
-            let server = applyRatingFilter(response.value.items ?? [])
-            let rail = await correctedNextUpRail(server, userId: userId, limit: limit)
+            // The cap comes AFTER the correction, whose episodes are fetched by
+            // id, on no capped route: applied before it, a hidden series came
+            // back at the head of the rail.
+            let corrected = await correctedNextUpRail(response.value.items ?? [], userId: userId)
+            let rail = try await applyAgeCap(corrected, userId: userId)
             // « Retirer de À suivre » — read on every load, never cached: the
             // list is the account's, another device may have just changed it.
             // Unreadable preferences hide nothing.
             let hidden = NextUpHiddenList(try? await getDisplayPreferences(
                 id: NextUpHiddenList.preferencesId, client: NextUpHiddenList.client, userId: userId
             ))
-            return rail.filter { !hidden.hides(seriesId: $0.seriesID, episodeId: $0.id) }
+            return Array(rail.filter { !hidden.hides(seriesId: $0.seriesID, episodeId: $0.id) }.prefix(limit))
         } catch {
             notifyIfUnauthorized(error)
             throw error
@@ -699,7 +759,8 @@ extension JellyfinAPIClient {
         return try? await nextUpItems(ids: [next.id], userId: userId, fields: [.mediaSources]).first
     }
 
-    private func correctedNextUpRail(_ server: [BaseItemDto], userId: String, limit: Int) async -> [BaseItemDto] {
+    /// Uncut and uncapped: the caller applies the age cap, then the length.
+    private func correctedNextUpRail(_ server: [BaseItemDto], userId: String) async -> [BaseItemDto] {
         guard let plays = try? await recentPlays(
             userId: userId, seriesId: nil, limit: NextUpCorrection.recentPlayLimit
         ) else { return server }
@@ -735,7 +796,7 @@ extension JellyfinAPIClient {
         // also how the server orders the rail.
         let replaced = Set(fetched.compactMap(\.seriesID))
         let rest = server.filter { item in !(item.seriesID.map(replaced.contains) ?? false) }
-        return Array((applyRatingFilter(fetched) + rest).prefix(limit))
+        return fetched + rest
     }
 
     /// Episodes the server expects to air soon, for series the user follows.
@@ -749,11 +810,37 @@ extension JellyfinAPIClient {
             guard let client = getClient() else { throw JellyfinError.notConnected }
             let params = Paths.GetUpcomingEpisodesParameters(
                 userID: userId,
-                limit: limit,
+                limit: ContentRatingClassifier.queryLimit(shown: limit, maxAge: getMaxContentAge()),
                 enableUserData: true
             )
             let response = try await client.send(Paths.getUpcomingEpisodes(parameters: params))
-            return applyRatingFilter(response.value.items ?? [])
+            return try await Array(applyAgeCap(response.value.items ?? [], userId: userId).prefix(limit))
+        } catch {
+            notifyIfUnauthorized(error)
+            throw error
+        }
+    }
+
+    /// The whole list, read on the device: `seriesStatus` cannot narrow it —
+    /// 10.11.0 answers NOTHING to `seriesStatus=Continuing` (nor to any other
+    /// value) while the same items come back with `Status: Continuing`
+    /// (measured 2026-12-31). ~0.8 KB a series, one request.
+    public func getSeriesProgress(userId: String) async throws -> [BaseItemDto] {
+        do {
+            guard let client = getClient() else { throw JellyfinError.notConnected }
+            var params = Paths.GetItemsParameters(
+                userID: userId,
+                maxOfficialRating: ContentRatingClassifier.maxOfficialRatingCode(forAge: getMaxContentAge()),
+                isRecursive: true,
+                // Without it no `RecursiveItemCount` comes back.
+                fields: [.providerIDs, .recursiveItemCount],
+                includeItemTypes: [.series]
+            )
+            params.enableUserData = true
+            params.enableImageTypes = [.backdrop]
+            params.imageTypeLimit = 1
+            params.enableTotalRecordCount = false
+            return try await client.send(Paths.getItems(parameters: params)).value.items ?? []
         } catch {
             notifyIfUnauthorized(error)
             throw error
@@ -794,34 +881,46 @@ extension JellyfinAPIClient {
 
     // MARK: - User Item Data
 
+    public func invalidateUserDataCaches() {
+        for prefix in Self.allUserDataCachePrefixes { cache.invalidate(prefix: prefix) }
+    }
+
+    /// Ids per `getUserData(itemIds:)` request: 100 × 33 characters keeps the
+    /// address well under the 8 KB request line Kestrel accepts.
+    private static let userDataBatch = 100
+
+    public func getUserData(itemIds: [String], userId: String) async throws -> [String: UserItemDataDto] {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        var result: [String: UserItemDataDto] = [:]
+        do {
+            for start in stride(from: 0, to: itemIds.count, by: Self.userDataBatch) {
+                var params = Paths.GetItemsParameters(userID: userId)
+                params.ids = Array(itemIds[start..<min(start + Self.userDataBatch, itemIds.count)])
+                params.enableUserData = true
+                params.enableImages = false
+                params.enableTotalRecordCount = false
+                for item in try await client.send(Paths.getItems(parameters: params)).value.items ?? [] {
+                    if let id = item.id, let data = item.userData { result[id] = data }
+                }
+            }
+        } catch {
+            notifyIfUnauthorized(error)
+            throw error
+        }
+        return result
+    }
+
     public func markItemUnplayed(itemId: String, userId: String) async throws {
         guard let client = getClient() else { throw JellyfinError.notConnected }
         _ = try await client.send(Paths.markUnplayedItem(itemID: itemId, userID: userId))
-        // Only the resume list depends on play state — leave genres / latest /
-        // serverInfo caches intact so the next navigation doesn't refetch them.
-        // Also drop this item's short-TTL getItem entry so the detail screen
-        // reflects the new play state immediately rather than after 10s, and every
-        // userData-bearing series cache (a series-level toggle cascades to every
-        // episode's watched mark, and clearing one moves the series' next-up
-        // pointer; the mutator only knows the item id, so drop the lot).
-        cache.invalidate(prefix: "resume-")
-        cache.invalidate(prefix: "item-\(itemId)-")
-        for prefix in Self.userDataCachePrefixes { cache.invalidate(prefix: prefix) }
+        invalidateUserDataCaches()
     }
 
-    public func markItemPlayed(itemId: String, userId: String) async throws {
+    public func markItemPlayed(itemId: String, userId: String, datePlayed: Date?) async throws {
         do {
             guard let client = getClient() else { throw JellyfinError.notConnected }
-            _ = try await client.send(Paths.markPlayedItem(itemID: itemId, userID: userId))
-            // Marking watched pulls the item out of Continue Watching — drop the
-            // resume list so the row catches up, plus this item's short-TTL
-            // getItem entry and every userData-bearing series cache (a
-            // series-level toggle cascades to every episode's watched mark, and
-            // marking one played advances the series' next-up pointer). Other
-            // caches stay intact.
-            cache.invalidate(prefix: "resume-")
-            cache.invalidate(prefix: "item-\(itemId)-")
-            for prefix in Self.userDataCachePrefixes { cache.invalidate(prefix: prefix) }
+            _ = try await client.send(Paths.markPlayedItem(itemID: itemId, userID: userId, datePlayed: datePlayed))
+            invalidateUserDataCaches()
         } catch {
             notifyIfUnauthorized(error)
             throw error

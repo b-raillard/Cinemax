@@ -20,6 +20,34 @@ struct GenreRow: Identifiable, Equatable {
     var id: String { genre }
 }
 
+/// Whether coming back to the app calls for Home's playback rails and watched
+/// marks to be asked again. Pure.
+enum HomeReturnPolicy {
+    /// The shortest absence that counts. A Jellyfin client reports its position
+    /// every 10 s, so a shorter one cannot have moved a « Reprendre » bar, and
+    /// a hop to another app and back costs no request.
+    static let shortestAbsence: Duration = .seconds(10)
+
+    /// `away`: how long the app was in the BACKGROUND — `nil` when it never
+    /// went there (Control Center, a banner, the app switcher: `.inactive`).
+    static func isAbsence(_ away: Duration?) -> Bool {
+        guard let away else { return false }
+        return away >= shortestAbsence
+    }
+
+    /// Asked now, or kept for when Home is seen again: never behind another
+    /// tab, never under a player (its stop report refreshes Home by itself).
+    static func refreshesNow(isVisible: Bool, playerIsUp: Bool) -> Bool {
+        isVisible && !playerIsUp
+    }
+
+    /// A full reload is running in place of what was owed: whether it is owed
+    /// again once it has landed. An incomplete one leaves rows as they were.
+    static func stillOwed(owedBefore: Bool, reloadIsComplete: Bool) -> Bool {
+        owedBefore && !reloadIsComplete
+    }
+}
+
 /// What seeded the « Parce que vous avez vu … » rail — the movie, or the
 /// SERIES of an episode. The header draws its poster and opens its fiche, so
 /// it carries the kind and the primary-image tag along with the id and name.
@@ -55,9 +83,11 @@ struct BecauseYouWatchedRail: Equatable {
 /// show a title the new cap hides), in Caches — the system may purge it,
 /// which only costs one skeleton. No token or URL is stored: items only.
 /// Signing out of a server or removing it deletes that server's files.
-struct HomeSnapshot: Codable, Sendable, Equatable {
+struct HomeSnapshot: DiskSnapshot, Equatable {
     /// Bumped when the shape changes; an older file is ignored, not migrated.
-    static let currentVersion = 1
+    /// 2: an unrated episode of a series above the age cap no longer passes, and
+    /// a file written before that still held it.
+    static let currentVersion = 2
 
     var version = Self.currentVersion
     var resumeItems: [BaseItemDto] = []
@@ -69,6 +99,15 @@ struct HomeSnapshot: Codable, Sendable, Equatable {
     var collections: [BaseItemDto] = []
 }
 
+/// A page's last known content, as one file of `HomeSnapshotStore`.
+protocol DiskSnapshot: Codable, Sendable {
+    /// Bumped when the shape changes; an older file is ignored, not migrated.
+    static var currentVersion: Int { get }
+    var version: Int { get }
+}
+
+/// `page`: `nil` for Home, the library for `LibrarySnapshot`, a fixed name for
+/// `UpcomingAnswers`.
 struct HomeSnapshotStore: Sendable {
     /// `nil` disables the store (no directory resolvable).
     let directory: URL?
@@ -89,44 +128,53 @@ struct HomeSnapshotStore: Sendable {
         String(value.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") ? $0 : "_" })
     }
 
-    func fileURL(serverId: String, userId: String, maxContentAge: Int) -> URL? {
+    func fileURL(serverId: String, userId: String, maxContentAge: Int, page: String? = nil) -> URL? {
         directory?.appendingPathComponent(
-            "\(Self.sanitize(serverId))_\(Self.sanitize(userId))_\(maxContentAge).json"
+            "\(Self.sanitize(serverId))_\(Self.sanitize(userId))_\(maxContentAge)"
+                + (page.map { "_\(Self.sanitize($0))" } ?? "") + ".json"
         )
     }
 
-    func load(serverId: String, userId: String, maxContentAge: Int) -> HomeSnapshot? {
-        guard let url = fileURL(serverId: serverId, userId: userId, maxContentAge: maxContentAge),
+    func load<Snapshot: DiskSnapshot>(
+        _ type: Snapshot.Type = HomeSnapshot.self, serverId: String, userId: String, maxContentAge: Int, page: String? = nil
+    ) -> Snapshot? {
+        guard let url = fileURL(serverId: serverId, userId: userId, maxContentAge: maxContentAge, page: page),
               let data = try? Data(contentsOf: url),
-              let snapshot = try? JSONDecoder().decode(HomeSnapshot.self, from: data),
-              snapshot.version == HomeSnapshot.currentVersion
+              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
+              snapshot.version == Snapshot.currentVersion
         else { return nil }
         return snapshot
     }
 
     /// Queues the write off the caller's thread — see `queue`.
-    func enqueueSave(_ snapshot: HomeSnapshot, serverId: String, userId: String, maxContentAge: Int) {
+    func enqueueSave(_ snapshot: some DiskSnapshot, serverId: String, userId: String, maxContentAge: Int, page: String? = nil) {
         let store = self
         Self.queue.async {
-            store.write(snapshot, serverId: serverId, userId: userId, maxContentAge: maxContentAge)
+            store.write(snapshot, serverId: serverId, userId: userId, maxContentAge: maxContentAge, page: page)
         }
     }
 
     /// Synchronous: returns once the file is written.
-    func save(_ snapshot: HomeSnapshot, serverId: String, userId: String, maxContentAge: Int) {
+    func save(_ snapshot: some DiskSnapshot, serverId: String, userId: String, maxContentAge: Int, page: String? = nil) {
         let store = self
         Self.queue.sync {
-            store.write(snapshot, serverId: serverId, userId: userId, maxContentAge: maxContentAge)
+            store.write(snapshot, serverId: serverId, userId: userId, maxContentAge: maxContentAge, page: page)
         }
     }
 
-    private func write(_ snapshot: HomeSnapshot, serverId: String, userId: String, maxContentAge: Int) {
+    private func write(_ snapshot: some DiskSnapshot, serverId: String, userId: String, maxContentAge: Int, page: String?) {
         guard let directory,
-              let url = fileURL(serverId: serverId, userId: userId, maxContentAge: maxContentAge),
+              let url = fileURL(serverId: serverId, userId: userId, maxContentAge: maxContentAge, page: page),
               let data = try? JSONEncoder().encode(snapshot)
         else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? data.write(to: url, options: .atomic)
+    }
+
+    /// One file. Synchronous, and ordered after every save already queued.
+    func clear(serverId: String, userId: String, maxContentAge: Int, page: String) {
+        guard let url = fileURL(serverId: serverId, userId: userId, maxContentAge: maxContentAge, page: page) else { return }
+        Self.queue.sync { try? FileManager.default.removeItem(at: url) }
     }
 
     /// Every file of one server — all its users and caps. Synchronous, and
@@ -175,8 +223,15 @@ final class HomeViewModel {
     /// `setBecauseYouWatched`, which is equality-guarded.
     var becauseYouWatched: BecauseYouWatchedRail?
     /// Next unwatched episode for every in-progress series — the global
-    /// "Next Up" rail. Distinct from `resumeItems` (mid-episode resume points).
+    /// "Next Up" rail, as the server answered: it may hold an episode in
+    /// progress. The screen draws `visibleNextUp`.
     var nextUpItems: [BaseItemDto] = []
+    /// The episodes « À suivre » may leave out as repeats of « Reprendre »:
+    /// what that rail held at the last FULL load. The light refresh after a
+    /// playback only takes ids out, never adds one: the card just played from
+    /// would leave the screen, and on tvOS a focused card that is removed
+    /// loses the focus — nothing highlighted, OK dead (2026-12-21).
+    private(set) var nextUpHiddenIds: Set<String> = []
     /// Ordered genre rows. `.failed` rows render a retry chip; rows that
     /// succeed but return zero items are dropped.
     var genreRows: [GenreRow] = []
@@ -228,6 +283,9 @@ final class HomeViewModel {
     /// shows an error state for it only while there is nothing on screen, so
     /// a failed refresh never blanks rails that loaded earlier.
     private(set) var loadFailure: (any Error)?
+    /// No phase-1 source of the last load reported an error. `loadFailure` only
+    /// says that NONE answered.
+    @ObservationIgnored private(set) var lastLoadIsComplete = false
 
     /// How many cards "Recently Added" shows, and how many of them may be
     /// shows-that-just-got-episodes. The cap is what keeps the second source a
@@ -267,6 +325,22 @@ final class HomeViewModel {
             if merged.count == recentlyAddedLimit { break }
         }
         return merged
+    }
+
+    /// What « À suivre » draws: the server's list, minus the episodes already
+    /// visible in « Reprendre ». `/Shows/NextUp` names the episode IN PROGRESS
+    /// of a series, so a started one sat in both rails. Derived at render, never
+    /// written back to `nextUpItems`: the two rails land at different moments,
+    /// and an episode leaving « Reprendre » is back here by itself.
+    /// `hidden` (`nextUpHiddenIds`) says which ones may be left out at all: an
+    /// episode started since the last full load keeps its card.
+    /// `showsResume` is that rail's switch — off, nothing is a repeat.
+    nonisolated static func visibleNextUp(
+        _ nextUp: [BaseItemDto], hidden: Set<String>, resume: [BaseItemDto], showsResume: Bool
+    ) -> [BaseItemDto] {
+        guard showsResume else { return nextUp }
+        let repeated = hidden.intersection(resume.compactMap(\.id))
+        return nextUp.filter { item in !(item.id.map(repeated.contains) ?? false) }
     }
 
     /// Guards `loadInitial` so tab remounts (tvOS recreates hosting controllers
@@ -314,12 +388,12 @@ final class HomeViewModel {
     /// slower one — often the OLDER one — wrote its rails last (audit
     /// 2026-09-22, B13).
     private var loadGeneration = 0
-    /// Server + account the rails on screen belong to. A load for another
-    /// identity clears them first: rails from the previous server were
+    /// Server, account and age cap the rails on screen belong to. A load for
+    /// another scope clears them first: rails from the previous server were
     /// otherwise left on screen — tappable, pointing at ids this server does
     /// not have — for as long as the new load took, and for good when it
     /// failed (`loadFailure` only replaces an EMPTY Home).
-    private var loadedIdentity: String?
+    private var loads = ContentLoads()
 
     /// Whether a pass started under `generation` may still write. A newer
     /// `load` supersedes it, and so does cancellation: when a superseded load
@@ -337,6 +411,11 @@ final class HomeViewModel {
         resumeItems.isEmpty && latestItems.isEmpty && favoriteItems.isEmpty
             && nextUpItems.isEmpty && playlists.isEmpty && upcomingItems.isEmpty
             && collections.isEmpty
+    }
+
+    /// Nothing the page can draw: skeleton, error page or empty state.
+    var isHomeEmpty: Bool {
+        heroItem == nil && resumeItems.isEmpty && latestItems.isEmpty && genreRows.isEmpty
     }
 
     private func clearPhaseOneRails() {
@@ -361,6 +440,7 @@ final class HomeViewModel {
         if rails.upcoming { upcomingItems = snapshot.upcomingItems }
         if rails.collections { collections = snapshot.collections }
         heroItem = resumeItems.first ?? latestItems.first
+        nextUpHiddenIds = Set(resumeItems.compactMap(\.id))
         isShowingSnapshot = true
         isLoading = false
     }
@@ -377,6 +457,7 @@ final class HomeViewModel {
         collections = []
         becauseYouWatched = nil
         nextUpItems = []
+        nextUpHiddenIds = []
         genreRows = []
         seasonRowItems = []
         resumeNavigation = [:]
@@ -386,11 +467,22 @@ final class HomeViewModel {
         syncPlayGroups = []
     }
 
-    /// First load — no-op if content is already loaded (screen remount).
+    /// First load — no-op if content is already loaded (screen remount), and
+    /// JOINED when it is still running. It belongs to the view model, never to
+    /// the page's `.task`: SwiftUI cancels that one on a tab switch, and the
+    /// load, already counted as done, left « Votre bibliothèque est vide » for
+    /// good (same shape as `MediaLibraryViewModel.loadInitial`).
     func loadInitial(using appState: AppState) async {
-        guard !hasLoaded else { return }
-        await load(using: appState)
+        if !hasLoaded, initialLoad == nil {
+            initialLoad = Task {
+                await self.load(using: appState)
+                self.initialLoad = nil
+            }
+        }
+        await initialLoad?.value
     }
+
+    @ObservationIgnored private var initialLoad: Task<Void, Never>?
 
     /// Re-runs the full home load (equivalent to calling `load` again). Exposed
     /// for pull-to-refresh and `.cinemaxShouldRefreshCatalogue` — bypasses the
@@ -456,13 +548,15 @@ final class HomeViewModel {
         hasLoaded = true
         loadGeneration += 1
         let generation = loadGeneration
-        let identity = "\(appState.activeServerId ?? "-")|\(userId)"
-        if loadedIdentity != identity {
-            if loadedIdentity != nil { clearContent() }
-            loadedIdentity = identity
+        let pass = loads.begin(ContentScope(appState, defaults: defaults))
+        if pass.replacesAnother {
+            clearContent()
+            // That scope's own last known Home may be painted.
+            loadFailure = nil
         }
         isLoading = true
         isFullyLoaded = false
+        lastLoadIsComplete = false
 
         enum Section {
             case resume([BaseItemDto]); case latest([BaseItemDto]); case favorites([BaseItemDto])
@@ -609,7 +703,7 @@ final class HomeViewModel {
             if rails.upcoming {
                 group.addTask {
                     do {
-                        return .upcoming(try await appState.apiClient.getUpcomingEpisodes(userId: userId, limit: 20))
+                        return .upcoming(try await appState.apiClient.getUpcomingEpisodes(userId: userId, limit: UpcomingEpisodes.serverLimit))
                     } catch {
                         logger.warning("Home upcoming fetch failed: \(error.localizedDescription, privacy: .public)")
                         return .failed(error)
@@ -652,11 +746,27 @@ final class HomeViewModel {
         // Superseded while phase 1 was in flight: the newer load owns every
         // slice from here on, including the loading flags.
         guard generation == loadGeneration else { return }
-        snapshotRead?.cancel()
+        // Nobody answered: the last known Home stays, under the sign that says
+        // so (`ServerAbsence`) — a refusal is quicker than the disk, so its
+        // read is waited for. Any other failure keeps the error page.
+        let foundNobody = !anySucceeded && firstError.flatMap { ServerOutage($0) } != nil
+        if foundNobody {
+            await snapshotRead?.value
+            guard generation == loadGeneration else { return }
+        } else {
+            snapshotRead?.cancel()
+        }
+        // Its cap or its account changed meanwhile: nothing of it is shown,
+        // and the page loads again when next seen.
+        if loads.verdict(of: pass, now: ContentScope(appState, defaults: defaults)) == .clear {
+            clearContent()
+            hasLoaded = false
+            return
+        }
         // Phase 1 replaces the snapshot WHOLESALE: a rail whose fetch failed
         // goes back to empty, exactly as it would have without a snapshot, so
         // nothing read from disk outlives the first real answer.
-        if isShowingSnapshot {
+        if isShowingSnapshot, !foundNobody {
             clearPhaseOneRails()
             isShowingSnapshot = false
         }
@@ -674,6 +784,8 @@ final class HomeViewModel {
         }
 
         heroItem = resumeItems.first ?? latestItems.first
+        nextUpHiddenIds = Set(resumeItems.compactMap(\.id))
+        lastLoadIsComplete = anySucceeded && firstError == nil
 
         // A clean phase 1 becomes the next cold start's first paint — only
         // while that same account is still the one signed in: a load landing
@@ -925,19 +1037,26 @@ final class HomeViewModel {
     /// Re-fetches just the Continue Watching rail from the server — used after
     /// a context-menu mutation so the rail reflects server truth without
     /// re-running the whole Home load (which would re-shuffle the genre rows).
-    private func refreshResume(using appState: AppState) async {
-        guard let userId = appState.currentUserId else { return }
-        if let items = try? await appState.apiClient.getResumeItems(userId: userId, limit: 20) {
-            if items != resumeItems { resumeItems = items }
-            // The hero is derived from this rail, and `load()` used to be its
-            // only writer: iOS draws its carousel off `resumeItems` live, but
-            // tvOS renders `heroItem`, so after a playback its « Reprendre »
-            // reopened the film where it was at page load while the card right
-            // under it showed the new position — and a film just finished
-            // stayed in the hero. Equality-guarded like every write here.
-            let hero = resumeItems.first ?? latestItems.first
-            if hero != heroItem { heroItem = hero }
-        }
+    ///
+    /// `false` when the server did not answer: the rail is left as it was.
+    @discardableResult
+    private func refreshResume(using appState: AppState) async -> Bool {
+        guard let userId = appState.currentUserId else { return false }
+        guard let items = try? await appState.apiClient.getResumeItems(userId: userId, limit: 20) else { return false }
+        if items != resumeItems { resumeItems = items }
+        // One that left the rail is back in « À suivre »: started from
+        // there, it keeps its card like any other.
+        let hidden = nextUpHiddenIds.intersection(items.compactMap(\.id))
+        if hidden != nextUpHiddenIds { nextUpHiddenIds = hidden }
+        // The hero is derived from this rail, and `load()` used to be its
+        // only writer: iOS draws its carousel off `resumeItems` live, but
+        // tvOS renders `heroItem`, so after a playback its « Reprendre »
+        // reopened the film where it was at page load while the card right
+        // under it showed the new position — and a film just finished
+        // stayed in the hero. Equality-guarded like every write here.
+        let hero = resumeItems.first ?? latestItems.first
+        if hero != heroItem { heroItem = hero }
+        return true
     }
 
     /// Re-reads the userData of the « Recently added » cards that show a
@@ -1031,7 +1150,7 @@ final class HomeViewModel {
     /// `refreshPlaylists`, for the rail-enabled path.
     private func refreshUpcoming(using appState: AppState) async {
         guard let userId = appState.currentUserId else { return }
-        if let items = try? await appState.apiClient.getUpcomingEpisodes(userId: userId, limit: 20) {
+        if let items = try? await appState.apiClient.getUpcomingEpisodes(userId: userId, limit: UpcomingEpisodes.serverLimit) {
             upcomingItems = items
         }
     }
@@ -1198,8 +1317,8 @@ final class HomeViewModel {
         let rails = HomeRailPreferences.snapshot(in: defaults)
         let showNextUp = showNextUp ?? rails.nextUp
         let showFavorites = showFavorites ?? rails.favorites
-        async let resume: Void = refreshResume(using: appState)
-        async let nextUp: Void = showNextUp ? refreshNextUp(using: appState) : ()
+        async let resume = refreshResume(using: appState)
+        async let nextUp = showNextUp ? refreshNextUp(using: appState) : true
         async let favorites: Void = showFavorites ? refreshFavorites(using: appState) : ()
         async let latestProgress: Void = refreshLatestProgress(using: appState)
         _ = await (resume, nextUp, favorites, latestProgress)
@@ -1212,6 +1331,80 @@ final class HomeViewModel {
             ? refreshRail(.becauseYouWatched, using: appState)
             : ()
         _ = await (navigation, recommendations)
+    }
+
+    /// Back in the app after a real absence (`HomeReturnPolicy`): what another
+    /// device moved meanwhile. « Reprendre », « À suivre » (hero included) and
+    /// the marks of every poster on the page — the caller has dropped the
+    /// caches (`invalidateUserDataCaches`).
+    ///
+    /// The in-place half of `refreshUserDataRails`: the user is looking at the
+    /// page, possibly with the focus on a card. The two playback rails may lose
+    /// one (`HomeCardFocusKeeper` hands the focus on); every other row keeps
+    /// its cards and only has its marks corrected — « Favoris » and « Parce
+    /// que vous avez vu » are not re-queried, a card leaving there would take
+    /// the Apple TV's focus with it.
+    ///
+    /// `false` when a rail could not be read (an Apple TV waking before its
+    /// network): the page is as it was, the caller asks again later.
+    @discardableResult
+    func refreshAfterAbsence(using appState: AppState) async -> Bool {
+        // The error page has its own retry; two rails alone would replace it
+        // with a Home missing everything else. A reload that failed over rows
+        // still on screen is another matter: those rows are refreshed.
+        // Nor over the last known Home: the first real answer replaces it whole.
+        guard loadFailure == nil || !(isHomeEmpty || isShowingSnapshot) else { return true }
+        await awaitRoute()
+        let rails = HomeRailPreferences.snapshot(in: defaults)
+        async let resume = refreshResume(using: appState)
+        async let nextUp = rails.nextUp ? refreshNextUp(using: appState) : true
+        async let marks: Void = refreshCardMarks(using: appState)
+        let (resumeRead, nextUpRead, _) = await (resume, nextUp, marks)
+        await fillMissingEpisodeNavigation(using: appState)
+        return resumeRead && nextUpRead
+    }
+
+    /// Re-reads the watched marks and progress of the posters on the page, in
+    /// one light request by ids, and patches them in place: no row is
+    /// re-queried, no card comes or goes.
+    private func refreshCardMarks(using appState: AppState) async {
+        guard let userId = appState.currentUserId else { return }
+        let genreItems = genreRows.flatMap { row -> [BaseItemDto] in
+            if case .items(let items) = row.state { items } else { [] }
+        }
+        let cards = latestItems + favoriteItems + seasonRowItems + (becauseYouWatched?.items ?? []) + genreItems
+        let ids = Set(cards.compactMap(\.id))
+        guard !ids.isEmpty,
+              let fresh = try? await appState.apiClient.getUserData(itemIds: ids.sorted(), userId: userId),
+              !fresh.isEmpty else { return }
+
+        // On the rows as they are NOW: one may have been replaced meanwhile.
+        // Equality-guarded, like every write to a row of focusable cards.
+        func patched(_ items: [BaseItemDto]) -> [BaseItemDto] {
+            items.map { item in
+                guard let id = item.id, let data = fresh[id] else { return item }
+                var copy = item
+                copy.userData = data
+                return copy
+            }
+        }
+        let latest = patched(latestItems)
+        if latest != latestItems { latestItems = latest }
+        let favorites = patched(favoriteItems)
+        if favorites != favoriteItems { favoriteItems = favorites }
+        let season = patched(seasonRowItems)
+        if season != seasonRowItems { seasonRowItems = season }
+        if let rail = becauseYouWatched {
+            setBecauseYouWatched(BecauseYouWatchedRail(seed: rail.seed, items: patched(rail.items)))
+        }
+        let genres = genreRows.map { row -> GenreRow in
+            guard case .items(let items) = row.state else { return row }
+            return GenreRow(genre: row.genre, state: .items(patched(items)))
+        }
+        if genres != genreRows { genreRows = genres }
+        // Nothing in « Reprendre »: the hero is a « Recently added » title.
+        let hero = resumeItems.first ?? latestItems.first
+        if hero != heroItem { heroItem = hero }
     }
 
     /// Builds episode navigation for the rail cards that don't have any yet.
@@ -1254,11 +1447,14 @@ final class HomeViewModel {
     /// Re-fetches just the Next Up rail. Companion to `refreshResume` — used by
     /// `refreshUserDataRails` so a watched toggle surfaces the freshly-unlocked
     /// next-up episode without re-running the whole Home load.
-    private func refreshNextUp(using appState: AppState) async {
-        guard let userId = appState.currentUserId else { return }
-        if let items = try? await appState.apiClient.getNextUpEpisodes(userId: userId, limit: 20) {
-            if items != nextUpItems { nextUpItems = items }
-        }
+    ///
+    /// `false` when the server did not answer: the rail is left as it was.
+    @discardableResult
+    private func refreshNextUp(using appState: AppState) async -> Bool {
+        guard let userId = appState.currentUserId,
+              let items = try? await appState.apiClient.getNextUpEpisodes(userId: userId, limit: 20) else { return false }
+        if items != nextUpItems { nextUpItems = items }
+        return true
     }
 
     /// Re-asks the two « En direct » sources and nothing else.
@@ -1409,7 +1605,13 @@ final class HomeViewModel {
             guard let all = try? await client.getActiveSessions(
                 activeWithinSeconds: 60, controllableByUserId: queryUserId
             ) else { return nil }
-            return all.filter { $0.nowPlayingItem != nil && ($0.userID ?? "") != userId }
+            let watching = all.filter { $0.nowPlayingItem != nil && ($0.userID ?? "") != userId }
+            // What they watch obeys the age cap like every other row. Unread
+            // ratings are a failed refresh too: the row stays as it was.
+            guard let shown = try? await client.titlesPassingAgeCap(
+                watching.compactMap(\.nowPlayingItem), userId: userId
+            ) else { return nil }
+            return watching.filter { $0.nowPlayingItem.map(shown.contains) ?? false }
         }()
 
         async let groups: [SyncPlayGroup]? = {
@@ -1450,7 +1652,7 @@ final class HomeViewModel {
             if isCurrent(generation) { seasonRowItems = [] }
             return
         }
-        let items = await SeasonRowLoader.items(for: row, limit: SeasonRowLoader.rowLimit, userId: userId, appState: appState)
+        let items = (try? await SeasonRowLoader.items(for: row, limit: SeasonRowLoader.rowLimit, userId: userId, appState: appState)) ?? []
         // Two season-row fetches share a generation (a switch toggled while
         // the first load's is in flight): the older one landing last must not
         // overwrite the row the newer config asked for.
@@ -1579,7 +1781,6 @@ final class HomeViewModel {
             sortBy: [.dateCreated],
             sortOrder: [.descending],
             genres: [genre],
-            years: nil,
             isFavorite: nil,
             filters: nil,
             limit: 10,

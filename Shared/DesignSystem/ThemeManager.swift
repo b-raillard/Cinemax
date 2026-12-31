@@ -161,26 +161,32 @@ final class ThemeManager {
 
     /// Accent "light" variant — used for text, icons, active indicators.
     /// Light-mode values are deeper/more saturated for ≥4.5:1 contrast on the soft-grey background.
-    var accent: Color {
+    var accent: Color { accent(onDarkImage: false) }
+
+    /// `onDarkImage`: see `modeColor`.
+    func accent(onDarkImage: Bool) -> Color {
         _ = _accentRevision
         if isRainbow {
             _ = _rainbowTick
             return Color(hue: _rainbowHue, saturation: 0.85, brightness: 0.95)
         }
         let p = palette
-        return modeColor(light: p.accentLight, dark: p.accentDark)
+        return modeColor(light: p.accentLight, dark: p.accentDark, onDarkImage: onDarkImage)
     }
 
     /// Accent "container" — used for filled button backgrounds, selection highlights.
     /// Mid-tone saturated values work on both light and dark backgrounds.
-    var accentContainer: Color {
+    var accentContainer: Color { accentContainer(onDarkImage: false) }
+
+    /// `onDarkImage`: see `modeColor`.
+    func accentContainer(onDarkImage: Bool) -> Color {
         _ = _accentRevision
         if isRainbow {
             _ = _rainbowTick
             return Color(hue: _rainbowHue, saturation: 0.9, brightness: 0.88)
         }
         let p = palette
-        return modeColor(light: p.containerLight, dark: p.containerDark)
+        return modeColor(light: p.containerLight, dark: p.containerDark, onDarkImage: onDarkImage)
     }
 
     /// Dimmed accent — used for hover/pressed states of accent-colored UI.
@@ -210,7 +216,10 @@ final class ThemeManager {
     /// where it reads, near-black where it does not (yellow, cyan, orange —
     /// see `AccentLabelContrast`). Distinct from `onAccent`, which pairs with
     /// `accent` and is near-black in dark mode by design.
-    var onAccentContainer: Color {
+    var onAccentContainer: Color { onAccentContainer(onDarkImage: false) }
+
+    /// `onDarkImage`: see `modeColor`.
+    func onAccentContainer(onDarkImage: Bool) -> Color {
         _ = _accentRevision
         let dark: Bool
         if isRainbow {
@@ -227,7 +236,8 @@ final class ThemeManager {
             let darkMode = AccentLabelContrast.prefersDarkLabel(hex: p.containerDark)
             return modeColor(
                 light: p.containerLabelLight ?? (light ? AccentLabelContrast.darkLabel : 0xFFFFFF),
-                dark: p.containerLabelDark ?? (darkMode ? AccentLabelContrast.darkLabel : 0xFFFFFF)
+                dark: p.containerLabelDark ?? (darkMode ? AccentLabelContrast.darkLabel : 0xFFFFFF),
+                onDarkImage: onDarkImage
             )
         }
         return dark ? Color.dynamic(light: AccentLabelContrast.darkLabel, dark: AccentLabelContrast.darkLabel) : .white
@@ -241,10 +251,15 @@ final class ThemeManager {
     /// night blue on the night page. The picker accents keep the trait
     /// behaviour their focus states were tuned on. Reactive: a mode change
     /// bumps `_accentRevision`, which every getter reads first.
-    private func modeColor(light: UInt, dark: UInt) -> Color {
+    ///
+    /// `onDarkImage`: the control stands on a dark image in light mode (the
+    /// Home hero, `\.accentOnDarkImage`), where Givre's night blue vanished —
+    /// the season's dark-mode value. No effect on the picker accents, nor on
+    /// iOS: both follow the trait, which the hero already sets.
+    private func modeColor(light: UInt, dark: UInt, onDarkImage: Bool = false) -> Color {
         #if os(tvOS)
         if _seasonAccent != nil {
-            let value = darkModeEnabled ? dark : light
+            let value = darkModeEnabled || onDarkImage ? dark : light
             return Color.dynamic(light: value, dark: value)
         }
         #endif

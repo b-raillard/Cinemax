@@ -28,11 +28,12 @@ enum SettingsKey {
     /// The lock of the player's deck in table posture (iPhone Duo): `true` = the
     /// deck never hides by itself. Remembered from one video to the next.
     static let playerTabletopHUDLocked = "player.tabletopHUDLocked"
-    /// Opt-in: the player skips a detected intro / outro segment on its own,
+    /// Opt-in: the player skips a detected intro / outro / recap on its own,
     /// once per segment (`AutoSkipPolicy`). Off by default so the skip button
     /// stays the behaviour an untouched install gets.
     static let autoSkipIntro = "playback.autoSkipIntro"
     static let autoSkipCredits = "playback.autoSkipCredits"
+    static let autoSkipRecap = "playback.autoSkipRecap"
     static let sleepTimerDefaultMinutes = "sleepTimerDefaultMinutes"
     /// Whether this device advertises itself as a remote-control target, so
     /// another Jellyfin session can start playback here ("Lire sur…" from an
@@ -49,6 +50,8 @@ enum SettingsKey {
     static let homeShowFavorites = "home.showFavorites"
     static let homeShowPlaylists = "home.showPlaylists"
     static let homeShowUpcoming = "home.showUpcoming"
+    /// `UpcomingScope`: whose next episode « Prochainement » announces.
+    static let homeUpcomingScope = "home.upcomingScope"
     static let homeShowCollections = "home.showCollections"
     /// « Parce que vous avez vu … » — `getSimilarItems` seeded by the most
     /// recently played movie (or the series of the most recently played
@@ -72,6 +75,9 @@ enum SettingsKey {
     /// the item carries `remoteTrailers`. tvOS has no browser to open the URL,
     /// so the button (and its settings row) don't exist there.
     static let detailShowTrailerButton = "detail.showTrailerButton"
+    /// « Masquer les spoilers »: the photo and the synopsis of an episode not
+    /// watched yet (`EpisodeSpoilers`).
+    static let detailHideSpoilers = "detail.hideSpoilers"
 
     // Search
     /// When `true` (default), successful search queries are persisted to
@@ -266,6 +272,7 @@ enum SettingsKey {
         static let autoPlayNextEpisode = true
         static let autoSkipIntro = false
         static let autoSkipCredits = false
+        static let autoSkipRecap = false
         static let sleepTimerDefaultMinutes = 0
         static let remoteControlEnabled = true
 
@@ -278,6 +285,7 @@ enum SettingsKey {
         /// schedule and no collections would otherwise show two headers over
         /// nothing on first launch, and Home is already seven rows deep.
         static let homeShowUpcoming = false
+        static let homeUpcomingScope = UpcomingScope.all.rawValue
         static let homeShowCollections = false
         /// On by default: unlike « Prochainement » / « Collections », it hides
         /// itself whenever it has nothing to say (no played item yet, or no
@@ -288,6 +296,7 @@ enum SettingsKey {
 
         static let detailShowQualityBadges = true
         static let detailShowTrailerButton = true
+        static let detailHideSpoilers = false
 
         static let searchSaveHistory = true
 

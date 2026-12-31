@@ -152,6 +152,16 @@ enum OpeningLoaderPolicy {
         loading && !mediaConfirmedOpen && openingId != nil && !alertShowing
     }
 
+    /// The other thing the screen shows (owner, 21/12): a channel whose
+    /// stream was RELEASED while the viewer had it paused — the engine is
+    /// stopped, the picture gone — says « En pause » until the play press. A
+    /// plain pause keeps its frozen picture; a release while the channel was
+    /// playing (tvOS Home) re-opens by itself on the way back, and says
+    /// nothing. An alert wins over it.
+    static func showsLivePause(isLive: Bool, released: Bool, pauseIntended: Bool, alertShowing: Bool) -> Bool {
+        isLive && released && pauseIntended && !alertShowing
+    }
+
     /// A confirm (a length, a moving clock) counts only once THIS open has
     /// called `play()`: during a live swap or an episode change the media
     /// being replaced still ticks, and its tick confirmed the new open —
@@ -460,6 +470,10 @@ struct OpeningLoaderTexts {
     let slow: String
     /// VoiceOver: today's « Ouverture de 4 · Canal Ciné… ».
     let accessibilityLabel: String
+    /// « En pause » instead of an open (`showsLivePause`): `posterTitle` is
+    /// both variants' title, `opening` the line below it, and nothing sweeps
+    /// — nothing is loading.
+    var isPaused = false
 }
 
 /// The opening screen (`VLCStreamPresenter`: a channel's, a film's, an
@@ -596,7 +610,8 @@ final class OpeningLoaderView: UIView {
         let initials = LiveChannelRow.initials(of: content.name)
         plateInitials.text = initials
         chipInitials.text = initials
-        cardTitle.text = content.title
+        cardTitle.text = texts.isPaused ? texts.posterTitle : content.title
+        cardLine.isHidden = texts.isPaused
         cardProgramme.text = texts.programmeLine
         cardProgramme.isHidden = texts.programmeLine == nil
         eyebrow.text = texts.eyebrow
@@ -667,8 +682,9 @@ final class OpeningLoaderView: UIView {
         let wordsAlpha: CGFloat = yieldsToHUD ? 0 : 1
         cardStack.alpha = wordsAlpha
         posterBlock.alpha = wordsAlpha
-        edgeLine.alpha = (yieldsToHUD || shownPosterKey != nil) ? 1 : 0
-        yieldedStatusPill.alpha = phase == .shown && yieldsToHUD && isSlow ? 1 : 0
+        let paused = texts?.isPaused == true
+        edgeLine.alpha = !paused && (yieldsToHUD || shownPosterKey != nil) ? 1 : 0
+        yieldedStatusPill.alpha = phase == .shown && yieldsToHUD && (isSlow || paused) ? 1 : 0
     }
 
     /// The « Connexion lente… » words drawn for this open: VoiceOver
@@ -688,7 +704,8 @@ final class OpeningLoaderView: UIView {
             label.textColor = isSlow ? Self.warning
                 : UIColor.white.withAlphaComponent(OpeningLoaderStyle.statusTextAlpha)
         }
-        yieldedStatus.text = texts.slow
+        yieldedStatus.text = texts.isPaused ? texts.opening : texts.slow
+        yieldedStatus.textColor = texts.isPaused ? .white : Self.warning
         renderYield()
     }
 

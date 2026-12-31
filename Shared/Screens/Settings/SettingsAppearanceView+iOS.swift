@@ -35,45 +35,39 @@ struct IOSAppearanceDetailView: View {
             iOSSettingsSectionHeader(loc.localized("settings.personalization"))
 
             VStack(spacing: 0) {
-                // The whole row toggles, not just the pill (same shape as `iOSToggleRow`).
-                Button {
-                    themeManager.darkModeEnabled.toggle()
-                    Haptics.tap()
-                } label: {
-                    iOSSettingsRow {
-                        SettingsRowAdaptiveLayout {
-                            HStack {
-                                iOSRowIcon(systemName: themeManager.darkModeEnabled ? "moon.fill" : "sun.max.fill", color: themeManager.accent)
-
-                                Text(themeManager.darkModeEnabled ? loc.localized("settings.darkMode") : loc.localized("settings.lightMode"))
-                                    .font(CinemaFont.dynamicLabel(.large))
-                                    .foregroundStyle(CinemaColor.onSurface)
-                            }
-                        } control: {
-                            CinemaToggleIndicator(isOn: themeManager.darkModeEnabled, accent: themeManager.accent, animated: motionEffects)
+                // Both themes named, the current one filled. The stored value
+                // is still `darkMode` (`ThemeManager.darkModeEnabled`).
+                iOSSettingsRow {
+                    SettingsRowAdaptiveLayout {
+                        HStack(spacing: 0) {
+                            iOSRowIcon(systemName: themeManager.colorScheme == .dark ? "moon.fill" : "sun.max.fill", color: themeManager.accent)
+                            Text(loc.localized("settings.theme"))
+                                .font(CinemaFont.dynamicLabel(.large))
+                                .foregroundStyle(CinemaColor.onSurface)
                         }
+                    } control: {
+                        SettingsChoicePills(
+                            options: [
+                                .init(value: true, label: loc.localized("settings.darkMode.short")),
+                                .init(value: false, label: loc.localized("settings.lightMode.short"))
+                            ],
+                            selection: themeManager.colorScheme == .dark
+                        ) { themeManager.darkModeEnabled = $0 }
                     }
-                }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(loc.localized("settings.darkMode"))
-                .accessibilityValue(loc.localized(themeManager.darkModeEnabled ? "a11y.toggle.on" : "a11y.toggle.off"))
-                .accessibilityAddTraits(.isToggle)
-                .accessibilityAction {
-                    themeManager.darkModeEnabled.toggle()
-                    Haptics.tap()
                 }
 
                 iOSSettingsDivider
 
                 iOSSettingsRow {
                     VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
-                        HStack {
+                        HStack(spacing: 0) {
                             iOSRowIcon(systemName: "paintpalette.fill", color: selectedAccent.color)
 
                             Text(loc.localized("settings.accentColor"))
                                 .font(CinemaFont.dynamicLabel(.large))
                                 .foregroundStyle(CinemaColor.onSurface)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.5)
 
                             Spacer()
                         }
@@ -94,7 +88,7 @@ struct IOSAppearanceDetailView: View {
 
                 iOSSettingsRow {
                     SettingsRowAdaptiveLayout {
-                        HStack {
+                        HStack(spacing: 0) {
                             iOSRowIcon(systemName: "globe", color: themeManager.accent)
 
                             Text(loc.localized("settings.language"))
@@ -114,7 +108,7 @@ struct IOSAppearanceDetailView: View {
                 } label: {
                     iOSSettingsRow {
                         SettingsRowAdaptiveLayout {
-                            HStack {
+                            HStack(spacing: 0) {
                                 iOSRowIcon(systemName: "sparkles", color: themeManager.accent)
 
                                 VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
@@ -152,7 +146,7 @@ struct IOSAppearanceDetailView: View {
                     // `fixedSize`: beside the label it squeezed it to one
                     // syllable per line (« Tail/le/du/tex/te »).
                     SettingsRowAdaptiveLayout {
-                        HStack {
+                        HStack(spacing: 0) {
                             iOSRowIcon(systemName: "textformat.size", color: themeManager.accent)
                             Text(loc.localized("settings.fontSize"))
                                 .font(CinemaFont.dynamicLabel(.large))
@@ -179,13 +173,13 @@ struct IOSAppearanceDetailView: View {
                     }
                 }
             }
-            .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+            .settingsGroup()
 
             if AppIconSwitcher.isSupported {
                 // « Icône de l'app » (lot D): the current icon and its name; the
                 // dedicated page (design A) previews, then applies once.
                 AppIconSettingsRow(current: appIconName) { showAppIconPage = true }
-                    .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+                    .settingsGroup()
                     .padding(.top, CinemaSpacing.spacing4)
             }
 
@@ -213,7 +207,7 @@ struct IOSAppearanceDetailView: View {
                     accent: themeManager.accent, animated: motionEffects, loc: loc
                 )
             }
-            .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+            .settingsGroup()
 
             // Below the switch that shows it, and its space ALWAYS kept (hidden,
             // not removed): under the accent swatches it pushed the switch down
@@ -266,7 +260,7 @@ struct IOSAppearanceDetailView: View {
         } label: {
             iOSSettingsRow {
                 SettingsRowAdaptiveLayout {
-                    HStack {
+                    HStack(spacing: 0) {
                         iOSRowIcon(systemName: "calendar", color: themeManager.accent)
                         VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
                             Text(loc.localized("settings.seasonal.toggle"))
@@ -321,35 +315,14 @@ struct IOSAppearanceDetailView: View {
         AccentOption(rawValue: themeManager.accentColorKey) ?? .green
     }
 
+    /// « FR » read aloud is two letters, not a language: VoiceOver gets its name.
     var languagePicker: some View {
-        HStack(spacing: CinemaSpacing.spacing2) {
-            ForEach(AppLanguage.supported, id: \.self) { code in
-                languageButton(code, label: code.uppercased())
-            }
-        }
-    }
-
-    func languageButton(_ code: String, label: String) -> some View {
-        let isSelected = loc.languageCode == code
-        return Button {
-            loc.languageCode = code
-        } label: {
-            Text(label)
-                .font(.system(size: CinemaScale.pt(17), weight: .bold))
-                .foregroundStyle(isSelected ? themeManager.onAccent : CinemaColor.onSurfaceVariant)
-                .frame(width: 40, height: 30)
-                .background(
-                    RoundedRectangle(cornerRadius: CinemaRadius.medium)
-                        .fill(isSelected ? themeManager.accent : CinemaColor.surfaceContainerHigh)
-                )
-                // The pill stays 40 × 30; the tap target is the 44 pt minimum.
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        // « FR » read aloud is two letters, not a language.
-        .accessibilityLabel(loc.localized(AppLanguage.nameKey(code)))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        SettingsChoicePills(
+            options: AppLanguage.supported.map { code in
+                .init(value: code, label: code.uppercased(), spoken: loc.localized(AppLanguage.nameKey(code)))
+            },
+            selection: loc.languageCode
+        ) { loc.languageCode = $0 }
     }
 
     @ViewBuilder

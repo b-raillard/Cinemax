@@ -416,7 +416,7 @@ struct AppNavigation: View {
     /// Held from the start of the process until the launch knows who is
     /// watching (`SeerrArrivalGate`). A process singleton: released once, it
     /// stays released whatever happens to this struct.
-    private static let arrivalGate = SeerrArrivalGate()
+    static let arrivalGate = SeerrArrivalGate()
 
     private static var isTVOS: Bool {
         #if os(tvOS)
@@ -558,6 +558,18 @@ struct AppNavigation: View {
             serverRoute.pathChanged()
             // A Seerr that did not answer on the last network is asked again.
             Task { await seerr.networkChanged(appState: appState) }
+        }
+        appState.apiClient.setOnServerOutcome { wasThere in
+            Task { @MainActor in
+                if wasThere {
+                    ServerAbsence.shared.requestAnswered()
+                } else {
+                    ServerAbsence.shared.requestFailed()
+                }
+            }
+        }
+        ServerAbsence.shared.announceRefusal = { [toasts, loc] in
+            toasts.error(loc.localized(ServerAbsence.refusalKey(isOffline: ServerAbsence.shared.isOffline)))
         }
         appState.prepareRoute = { [serverRoute] in serverRoute.scheduleLaunchEvaluation() }
         appState.onClientRepointed = { [serverRoute] in
@@ -779,18 +791,24 @@ struct AppNavigation: View {
             ))
     }
 
+    /// The launch « Qui regarde ? » is over: a profile chosen or kept, or an
+    /// inbound link that closed the picker with everything else over the tabs
+    /// (`MainTabView`; UIKit's dismissal says nothing to the picker).
+    private func finishLaunchPicker() {
+        showWhoIsWatching = false
+        // Whoever is watching now: the held arrival check runs (a
+        // profile kept; a switch also runs its own, the seen set
+        // keeps them from announcing twice).
+        releaseArrivals()
+        // …and the reel, for the account chosen (M4).
+        decidePendingWhatsNew()
+        appState.reraiseHeldIntentSearch()
+    }
+
     #if os(tvOS)
     /// The launch « Qui regarde ? » cover, its environment re-injected by hand.
     private var whoIsWatchingLaunchScreen: some View {
-        WhoIsWatchingScreen(mode: .launch) {
-            showWhoIsWatching = false
-            // Whoever is watching now: the held arrival check runs (a
-            // profile kept; a switch also runs its own, the seen set
-            // keeps them from announcing twice).
-            releaseArrivals()
-            // …and the reel, for the account chosen (M4).
-            decidePendingWhatsNew()
-        }
+        WhoIsWatchingScreen(mode: .launch, onFinished: finishLaunchPicker)
             .environment(appState)
             .environment(themeManager)
             .environment(loc)
@@ -1008,6 +1026,11 @@ struct AppNavigation: View {
         }
         if newPhase == .background {
             lastBackgroundedAt = Date()
+            // What the shelf shows (in progress, next up, recently added) has
+            // likely changed in this visit.
+            #if os(tvOS)
+            ShelfPreparation.begin()
+            #endif
             // Drop the remote-control socket: a backgrounded app can't act
             // on a play command anyway, and holding a WebSocket open is a
             // standing battery / radio-wake cost. Re-established on `.active`.
@@ -1029,7 +1052,7 @@ struct AppNavigation: View {
             // re-evaluate whether the proxy is needed for this server.
             StreamTransportPolicy.shared.refresh()
             // And the route: home ⇄ away while backgrounded (LAN first).
-            Task { await ServerRouteController.shared.evaluate(.foreground) }
+            ServerRouteController.shared.scheduleForegroundEvaluation()
             // A logout whose Keychain clear failed left the previous token
             // with the widget / Top Shelf; retry it (no-op otherwise).
             ExtensionSessionBridge.retryFailedClear()
@@ -1162,7 +1185,7 @@ struct AppNavigation: View {
                     LoginScreen()
                         .id(appState.serverURL)
                 } else {
-                    MainTabView()
+                    MainTabView(onLaunchPickerClosed: finishLaunchPicker)
                 }
             }
             // The NEAR ambiance plane (big bats, a rare lit pumpkin) over the
@@ -1208,7 +1231,7 @@ struct AppNavigation: View {
         // `VideoPlayerCoordinator` directly.
         #if os(iOS)
         .modifier(CardPlaybackPresentation(
-            request: $cardActions.playback,
+            presenter: cardActions,
             appState: appState,
             themeManager: themeManager,
             loc: loc,
@@ -1221,7 +1244,7 @@ struct AppNavigation: View {
         // hosted here rather than by the detail screen. The modifier already
         // takes a binding: this is a relocation, not a rewrite.
         .modifier(RemotePlayPresentation(
-            sheet: $cardActions.remotePlay,
+            presenter: cardActions,
             appState: appState,
             themeManager: themeManager,
             loc: loc,
@@ -1231,7 +1254,7 @@ struct AppNavigation: View {
         // on a Pro entry (« Lire sur… », the Administration row) or by a
         // Siri / Raccourcis run — hosted once here, like the two above.
         .modifier(ProUpsellPresentation(
-            feature: $proAccess.upsell,
+            access: proAccess,
             entitlements: entitlements,
             earlyAdopter: earlyAdopter,
             proStore: proStore,
@@ -1278,11 +1301,13 @@ struct AppNavigation: View {
         #if os(tvOS)
         .fullScreenCover(isPresented: $showWhoIsWatching) { whoIsWatchingLaunchScreen }
         #endif
-        // Widget / Top Shelf deep links (cinemax://item/{id}). Routed through
-        // AppState — MainTabView switches to Home, HomeScreen pushes detail.
-        .onOpenURL { url in
-            appState.handleDeepLink(url)
-        }
+        // Inbound links (widget, Top Shelf, Universal Links, the setup code):
+        // `onOpenURL` → `AppState.handleDeepLink`; `MainTabView` opens items
+        // and tabs, this host answers the Live TV setup code on every screen.
+        .modifier(InboundLinkHost(
+            appState: appState, settingsNav: settingsNav, toasts: toasts, loc: loc,
+            themeManager: themeManager, isReady: hasCheckedSession
+        ))
         // A language change rebuilds the HTTP client with the new
         // `Accept-Language` and drops the response cache — its keys carry no
         // language, so a cached season list would otherwise keep serving the
@@ -1391,10 +1416,13 @@ private struct SeerrRootWiring: ViewModifier {
     let themeManager: ThemeManager
     let loc: LocalizationManager
     let toasts: ToastCenter
+    /// « Prochainement »'s half: Home draws it, Réglages → Debug forces it.
+    @State private var upcoming = UpcomingEpisodesModel()
 
     func body(content: Content) -> some View {
         content
             .environment(seerr)
+            .environment(upcoming)
             // Seerr follows the tier too: refused ⇒ the session forgets its
             // identity and makes no call; granted again ⇒ it comes back.
             .onChange(of: proAccess.allows(.requests)) { _, _ in
@@ -1446,6 +1474,8 @@ private struct RootEnvironment: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // Inside the environment it reads.
+            .background(ServerAbsenceRunner())
             .environment(appState)
             .environment(themeManager)
             .environment(loc)

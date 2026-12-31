@@ -106,6 +106,22 @@ public extension ServerVersion {
     /// switch we can't promise does anything").
     static let upnpPortForwarding = ServerVersion(12, 0, 0)
 
+    /// First server whose web client has a `#/quickconnect` page that reads
+    /// `?code=` and returns to it after a sign-in (jellyfin-web v10.9.0). 10.8
+    /// has another address and ignores the code, so no link is offered there.
+    static let quickConnectWebPage = ServerVersion(10, 9)
+
+    /// First server that filters `/Items` by audio and subtitle language and
+    /// lists a library's languages in `/Items/Filters2`. Below it both
+    /// parameters are IGNORED — every title comes back — so the filter must
+    /// not be offered, and the list is not asked for.
+    static let mediaLanguageFilters = ServerVersion(12, 0, 0)
+
+    /// First server whose `is4K` looks inside a folder: a series answers for
+    /// its episodes. Before, only the title's own width is tested, and a series
+    /// has none.
+    static let seriesResolutionFilter = ServerVersion(12, 0, 0)
+
     /// Whether this server is at least `required`. Reads better at call sites
     /// than a bare `>=` against a constant whose meaning isn't obvious.
     func supports(_ required: ServerVersion) -> Bool { self >= required }

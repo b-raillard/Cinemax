@@ -15,8 +15,24 @@ struct LibrarySortFilterState: Equatable {
     var showUnwatchedOnly: Bool = false
     /// Selected decades, stored as the starting year (e.g. 1980 → "1980s"). Empty == no decade filter.
     var selectedDecades: Set<Int> = []
+    /// A film in 4K; a series with at least one episode in 4K.
+    var show4KOnly: Bool = false
+    /// One of `LibraryFilterChoices.ratings`, itself included. `nil` == no floor.
+    var minRating: Int?
+    /// Language (`LibraryFilterChoices.Language.id`) → the server's codes for
+    /// it. The codes ride with the choice: the query must not wait for the
+    /// list, nor change with it. Several languages mean any of them; a series
+    /// passes on one episode.
+    var audioLanguages: [String: [String]] = [:]
+    var subtitleLanguages: [String: [String]] = [:]
 
-    var isFiltered: Bool { !selectedGenres.isEmpty || showUnwatchedOnly || !selectedDecades.isEmpty }
+    /// How many filters are on — the badge on « Filtres ». The rating is one.
+    var activeFilterCount: Int {
+        selectedGenres.count + selectedDecades.count + audioLanguages.count + subtitleLanguages.count
+            + (showUnwatchedOnly ? 1 : 0) + (show4KOnly ? 1 : 0) + (minRating == nil ? 0 : 1)
+    }
+
+    var isFiltered: Bool { activeFilterCount > 0 }
     var isNonDefault: Bool { sortBy != .dateCreated || sortAscending || isFiltered }
 
     /// Expands `selectedDecades` into every year covered. `nil` when no decade filter is active.
@@ -24,6 +40,56 @@ struct LibrarySortFilterState: Equatable {
         guard !selectedDecades.isEmpty else { return nil }
         return selectedDecades.sorted().flatMap { start in Array(start..<(start + 10)) }
     }
+
+    var mediaFilter: ItemMediaFilter {
+        ItemMediaFilter(
+            years: expandedYears,
+            is4K: show4KOnly,
+            minCommunityRating: minRating.map(Double.init),
+            audioLanguages: audioLanguages.values.flatMap { $0 }.sorted(),
+            subtitleLanguages: subtitleLanguages.values.flatMap { $0 }.sorted()
+        )
+    }
+}
+
+/// One sort the library offers, with the label it shows — the ONE list behind
+/// the sheet's rows and the Apple TV sort pill. The pill used to carry its own
+/// `switch` whose `default` read « Date d'ajout »: « Durée », the one sort it
+/// did not know, was shown under that name (recette 2026-12-28).
+enum LibrarySortOption {
+    static let all: [(value: ItemSortBy, labelKey: String)] = [
+        (.dateCreated, "sort.dateAdded"),
+        (.sortName, "sort.name"),
+        (.productionYear, "sort.releaseYear"),
+        (.communityRating, "sort.rating"),
+        (.runtime, "sort.runtime")
+    ]
+
+    /// `nil` for a sort the library does not offer.
+    static func labelKey(for sort: ItemSortBy) -> String? {
+        all.first { $0.value == sort }?.labelKey
+    }
+}
+
+/// Which of its two pages a library shows: the hero and its genre rows, or the
+/// grid of every title.
+enum LibraryPageMode {
+    /// - `isNarrowed`: a filter (iOS: or a sort) the hero page cannot show.
+    /// - `chosen`: what was asked on the page itself, on iPad
+    ///   (`MediaLibraryViewModel.showsEveryTitle`). It outweighs the setting,
+    ///   and only where the page has the buttons that undo it (`hasSwitch`).
+    nonisolated static func showsGrid(setting: String, isNarrowed: Bool, chosen: Bool?, hasSwitch: Bool) -> Bool {
+        if isNarrowed { return true }
+        if hasSwitch, let chosen { return chosen }
+        return LibraryBrowseLayout(rawValue: setting) == .grid
+    }
+}
+
+/// Films or Séries, on a page that holds one of them at a time.
+struct LibraryKindSwitch {
+    /// The kinds that have something to show; one alone needs no menu.
+    let kinds: [BaseItemKind]
+    let select: (BaseItemKind) -> Void
 }
 
 // MARK: - Deferred refresh
@@ -84,6 +150,10 @@ final class MediaLibraryViewModel {
     // Genre rows
     var genres: [String] = []
     var itemsByGenre: [String: [BaseItemDto]] = [:]
+    /// The first genre whose row is drawn: an empty one is left out.
+    var firstShownGenre: String? {
+        genres.prefix(genreLoadLimit).first { itemsByGenre[$0]?.isEmpty == false }
+    }
 
     /// The collections (BoxSets) whose members live in THIS library, for the
     /// browse layout's « Collections » row. Empty on 10.x and while the
@@ -118,13 +188,80 @@ final class MediaLibraryViewModel {
     // Shared state
     var totalCount = 0
     var isLoading = true
-    /// False until a load has put a whole first screen up (or failed). The
-    /// screen shows its skeleton only before that — see `performLoad`.
+    /// False until a load has put a whole first screen up. The screen shows its
+    /// skeleton only before that — see `performLoad` — so also while it
+    /// comes back from an error page: without it, that load showed a black
+    /// page, then the genre list sliding under the hero.
     private(set) var hasPresentedContent = false
+    /// The last load failed because the server was not there.
+    @ObservationIgnored private var foundNobody = false
+    @ObservationIgnored private var loads = ContentLoads()
     var errorMessage: String?
+    /// The error behind `errorMessage`: the error page tries again by itself
+    /// when the server was not there (`ServerErrorView`).
+    private(set) var loadFailure: (any Error)?
+    /// Why the grid's first page is missing. An unanswered filter is not one
+    /// that matched nothing: the grid says the server's error instead.
+    private(set) var filteredFailure: (any Error)?
+    /// The page opened on a filter — a genre of the iPad sidebar, a search
+    /// tile — so its hero, genre rows and collections were not asked for: the
+    /// grid shows none of them. `loadOverviewIfNeeded` fetches them when the
+    /// hero page comes up.
+    private(set) var isOverviewPending = false
 
     // Sort & filter
     var sortFilter = LibrarySortFilterState()
+
+    /// The languages of the library's files, for the sheet. Empty — its two
+    /// sections absent — before Jellyfin 12.0, until the answer is in, and when
+    /// it never comes.
+    private(set) var languageCodes = MediaLanguageCodes()
+    /// The read in flight. Not observed: nothing draws it.
+    @ObservationIgnored private(set) var languageCodesTask: Task<Void, Never>?
+
+    /// Called when the sheet opens. The read is the model's, not the sheet's:
+    /// it scans every track of the library, and a sheet closed before the
+    /// answer must find it there the next time. The client caches it.
+    func loadLanguageCodes(using appState: AppState) {
+        guard languageCodesTask == nil, let itemType, itemType == .movie || itemType == .series,
+              let userId = appState.currentUserId else { return }
+        languageCodesTask = Task { [weak self, parentId] in
+            defer { self?.languageCodesTask = nil }
+            let api = appState.apiClient
+            do {
+                // The launch's own probe may have failed: unknown reads as old.
+                if api.knownServerVersion() == nil { _ = try await api.fetchServerInfo() }
+                let codes = try await api.getMediaLanguages(
+                    userId: userId, parentId: parentId, includeItemTypes: [itemType]
+                )
+                if codes != self?.languageCodes { self?.languageCodes = codes }
+            } catch {
+                logger.debug("library-languages skipped: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// iPad: the grid (`true`) or the hero page (`false`) asked for on the page
+    /// itself, until the app closes; `nil` follows the setting. The genre is
+    /// not in it — `sortFilter` alone says that.
+    private(set) var showsEveryTitle: Bool?
+
+    /// The grid, on one genre or (`nil`) on all of them. The other filters stay.
+    func showEveryTitle(genre: String?) {
+        showsEveryTitle = true
+        sortFilter.selectedGenres = genre.map { [$0] } ?? []
+    }
+
+    /// The one genre the page is on, `nil` for several or none.
+    var shownGenre: String? {
+        sortFilter.selectedGenres.count == 1 ? sortFilter.selectedGenres.first : nil
+    }
+
+    /// The hero page: nothing on it can show a filter or a sort, so both go.
+    func showOverview() {
+        showsEveryTitle = false
+        sortFilter = LibrarySortFilterState()
+    }
 
     /// A refresh noted while the page was hidden — `MediaLibraryScreen` runs it
     /// on its next `.onAppear`. Not observed: nothing draws it.
@@ -161,9 +298,16 @@ final class MediaLibraryViewModel {
     /// grid already shows. See its doc comment for why that is load-bearing.
     private var appliedFilterStamp: LibrarySortFilterState?
 
-    init(itemType: BaseItemKind?, parentId: String? = nil) {
+    @ObservationIgnored private let snapshotStore: HomeSnapshotStore
+    /// The page on screen came from the disk (`LibrarySnapshot`).
+    @ObservationIgnored private(set) var isShowingSnapshot = false
+    /// The save waiting for the collections row, for the tests.
+    @ObservationIgnored private(set) var snapshotSave: Task<Void, Never>?
+
+    init(itemType: BaseItemKind?, parentId: String? = nil, snapshotStore: HomeSnapshotStore = .standard) {
         self.itemType = itemType
         self.parentId = parentId
+        self.snapshotStore = snapshotStore
     }
 
     /// First load. Idempotent — safe to call from `.task` on every appearance:
@@ -184,6 +328,29 @@ final class MediaLibraryViewModel {
         // Non-throwing await: a cancelled `.task` (tab switch) won't interrupt
         // this — it simply waits for the background load to complete, so the
         // prefetch that follows at the call site still fires with data in hand.
+        await loadTask?.value
+    }
+
+    /// The hero page is up: loads what a page opened on a filter left out (see
+    /// `isOverviewPending`), behind the skeleton. A no-op on every other page.
+    func loadOverviewIfNeeded(using appState: AppState, loc: LocalizationManager) async {
+        guard isOverviewPending, !sortFilter.isFiltered else { return }
+        // A load already out may have started under the filter, and so leave
+        // the overview out too: let it land, then look again. Once, not until
+        // it works — a load that fails leaves `isOverviewPending` up.
+        if let inFlight = loadTask {
+            await inFlight.value
+            guard isOverviewPending, !sortFilter.isFiltered else { return }
+        }
+        if loadTask == nil {
+            isLoading = true
+            hasPresentedContent = false
+            loadTask = Task { [weak self] in
+                guard let self else { return }
+                await self.performLoad(using: appState, loc: loc)
+                self.loadTask = nil
+            }
+        }
         await loadTask?.value
     }
 
@@ -219,6 +386,7 @@ final class MediaLibraryViewModel {
         // unchanged. `performLoad` calls `fetchGenreItems` directly rather than
         // through the guarded `reloadGenreItems`, so it already bypasses the
         // guard — clearing the stamp here keeps that explicit.
+        let grid = (stamp: appliedFilterStamp, anchor: letterAnchor)
         appliedGenreSortFilter = nil
         appliedFilterStamp = nil
         letterAnchor = nil
@@ -237,7 +405,11 @@ final class MediaLibraryViewModel {
             // Unchanged for a *failed* load (the error screen owns the state
             // either way), but skipped for a superseded one: a newer reload has
             // already drained us and is about to fetch this itself.
-            if !Task.isCancelled, self.sortFilter.isFiltered {
+            if !succeeded, self.foundNobody, !self.filteredLoader.items.isEmpty {
+                // Nobody there: the grid keeps the pages it has, and its place.
+                self.appliedFilterStamp = grid.stamp
+                self.letterAnchor = grid.anchor
+            } else if !Task.isCancelled, self.sortFilter.isFiltered || self.showsEveryTitle == true {
                 await self.applyFilter(using: appState)
             }
             // Safe to clear unconditionally: a successor only registers after
@@ -259,8 +431,31 @@ final class MediaLibraryViewModel {
         guard let userId = appState.currentUserId else { return false }
         isLoading = true
         errorMessage = nil
+        loadFailure = nil
+        foundNobody = false
+        let pass = loads.begin(ContentScope(appState))
+        if pass.replacesAnother { clearContent() }
+        // Known to be away: its last page at once, not after a silent
+        // server's whole timeout.
+        if ServerAbsence.shared.isAway { await showSnapshot(using: appState) }
 
         let typeFilter: [BaseItemKind]? = itemType.map { [$0] }
+
+        // Opened on a filter, with no hero to keep fresh: the grid shows the
+        // genre list only, so the ~10 other requests wait for the hero page.
+        // On `isFiltered`, the one state that shows the grid on every platform.
+        if sortFilter.isFiltered, heroItem == nil {
+            do {
+                genres = try await appState.apiClient.getGenres(
+                    userId: userId, parentId: parentId, includeItemTypes: typeFilter
+                )
+            } catch {
+                return failLoad(error, of: pass, using: appState, loc: loc)
+            }
+            isOverviewPending = true
+            finishLoad(using: appState)
+            return true
+        }
 
         do {
             // The hero query already returns the full `totalCount` (Jellyfin's
@@ -312,11 +507,21 @@ final class MediaLibraryViewModel {
 
             let heroData = try await heroResult
 
+            // Its cap or its account changed meanwhile: nothing of it is
+            // shown, and the page loads again when next seen.
+            if loads.verdict(of: pass, now: ContentScope(appState)) == .clear {
+                clearContent()
+                return false
+            }
             totalCount = heroData.totalCount
             heroItem = heroData.items.first
             // A new hero invalidates the previous one's navigation immediately,
             // so the Play button can never carry the old series' episode.
             heroPlay = nil
+            // Nothing read from the disk outlives the first real answer.
+            let wasSnapshot = isShowingSnapshot
+            isShowingSnapshot = false
+            if wasSnapshot { collections = [] }
 
             // Side task, off the critical path: the hero paints now and gains
             // its prev/next buttons (and the end-of-series card) a beat later.
@@ -325,8 +530,8 @@ final class MediaLibraryViewModel {
             Task { [weak self] in
                 await self?.loadHeroNavigation(using: appState)
             }
-            Task { [weak self] in
-                await self?.loadCollections(using: appState, userId: userId)
+            let collectionsRow = Task { [weak self] in
+                await self?.loadCollections(using: appState, userId: userId) ?? false
             }
 
             // Genre rows are non-critical to the first paint — a failure here
@@ -336,8 +541,11 @@ final class MediaLibraryViewModel {
             // isn't marked succeeded.
             do {
                 try await genreRowsDone
+                if wasSnapshot { itemsByGenre = itemsByGenre.filter { fetchedGenres.contains($0.key) } }
+                saveSnapshot(after: collectionsRow, using: appState, userId: userId)
             } catch {
                 if Self.isCancellation(error) { return false }
+                if wasSnapshot { itemsByGenre = [:] }
                 logger.error("Library genre rows failed: \(error.localizedDescription, privacy: .public)")
             }
 
@@ -346,23 +554,98 @@ final class MediaLibraryViewModel {
             // under it until the rows landed and pushed it down the page — the
             // slide the owner saw on every tab change (2026-11-20). The rows
             // land with the hero anyway (146 ms against 144 on the LAN).
-            isLoading = false
-            hasPresentedContent = true
-            // The server answered: the account too, if the launch never got it.
-            appState.ensureCurrentUserKnown()
+            isOverviewPending = false
+            finishLoad(using: appState)
         } catch {
-            if Self.isCancellation(error) {
-                logger.debug("Library load cancelled — leaving state for the superseding load")
-                return false
-            }
-            logger.error("Library load failed: \(error.localizedDescription, privacy: .public)")
-            errorMessage = loc.userFacingMessage(for: error)
-            isLoading = false
-            hasPresentedContent = true
-            return false
+            // Nobody there, and nothing on screen: the last page known.
+            if ServerOutage(error) != nil { await showSnapshot(using: appState) }
+            return failLoad(error, of: pass, using: appState, loc: loc)
         }
 
         return true
+    }
+
+    /// Paints the last known hero page of this library, when nothing is on
+    /// screen and its hero page is what was asked for.
+    private func showSnapshot(using appState: AppState) async {
+        guard !hasPresentedContent, !sortFilter.isFiltered,
+              let serverId = appState.activeServerId, let userId = appState.currentUserId else { return }
+        let asked = ContentScope(appState)
+        let store = snapshotStore
+        let page = LibrarySnapshot.page(itemType: itemType, parentId: parentId)
+        let snapshot = await Task.detached(priority: .userInitiated) {
+            store.load(
+                LibrarySnapshot.self, serverId: serverId, userId: userId, maxContentAge: asked.maxContentAge, page: page)
+        }.value
+        guard let snapshot, !Task.isCancelled, !hasPresentedContent, asked == ContentScope(appState) else { return }
+        heroItem = snapshot.heroItem
+        totalCount = snapshot.totalCount
+        genres = snapshot.genres
+        itemsByGenre = snapshot.itemsByGenre
+        collections = snapshot.collections
+        isShowingSnapshot = true
+        isOverviewPending = false
+        hasPresentedContent = true
+    }
+
+    /// Keeps the page for the next outage, once its collections row has
+    /// answered too — a load with a hole in it keeps the last good one.
+    private func saveSnapshot(after collectionsRow: Task<Bool, Never>, using appState: AppState, userId: String) {
+        guard let serverId = appState.activeServerId, let loaded = loads.current, !sortFilter.isFiltered else { return }
+        var snapshot = LibrarySnapshot(heroItem: heroItem, totalCount: totalCount, genres: genres, itemsByGenre: itemsByGenre)
+        snapshotSave = Task { [snapshotStore, itemType, parentId, weak self] in
+            guard await collectionsRow.value, let self, loaded == ContentScope(appState) else { return }
+            snapshot.collections = self.collections
+            snapshotStore.enqueueSave(
+                snapshot, serverId: serverId, userId: userId, maxContentAge: loaded.maxContentAge,
+                page: LibrarySnapshot.page(itemType: itemType, parentId: parentId))
+        }
+    }
+
+    private func finishLoad(using appState: AppState) {
+        isLoading = false
+        hasPresentedContent = true
+        // The server answered: the account too, if the launch never got it.
+        appState.ensureCurrentUserKnown()
+    }
+
+    /// The page as it was before any load — see `ContentScope`.
+    private func clearContent() {
+        hasPresentedContent = false
+        isShowingSnapshot = false
+        heroItem = nil
+        heroPlay = nil
+        totalCount = 0
+        genres = []
+        itemsByGenre = [:]
+        collections = []
+        filteredLoader.reset()
+    }
+
+    /// Always `false`, `performLoad`'s answer for a load that did not finish.
+    private func failLoad(
+        _ error: Error, of pass: ContentLoads.Pass, using appState: AppState, loc: LocalizationManager
+    ) -> Bool {
+        if Self.isCancellation(error) {
+            logger.debug("Library load cancelled — leaving state for the superseding load")
+            return false
+        }
+        logger.error("Library load failed: \(error.localizedDescription, privacy: .public)")
+        foundNobody = ServerOutage(error) != nil
+        switch loads.verdict(of: pass, failure: error, hasContent: hasPresentedContent, now: ContentScope(appState)) {
+        case .keep:
+            isLoading = false
+            return false
+        case .clear:
+            clearContent()
+            return false
+        case .show, .drop, .fail: break
+        }
+        if isShowingSnapshot { clearContent() }
+        errorMessage = loc.userFacingMessage(for: error)
+        loadFailure = error
+        isLoading = false
+        return false
     }
 
     /// True for errors that only mean "this load was cancelled" (tab switch, a
@@ -444,8 +727,11 @@ final class MediaLibraryViewModel {
     /// explicit refresh paths don't come through here: they go through
     /// `reload(using:)` → `performLoad` → `fetchGenreItems`, which is ungated.
     func reloadGenreItems(using appState: AppState) async {
-        guard !genres.isEmpty, let userId = appState.currentUserId else { return }
-        guard appliedGenreSortFilter != sortFilter else { return }
+        // The overview, when it loads, brings the rows with it.
+        guard !isOverviewPending, !genres.isEmpty, let userId = appState.currentUserId else { return }
+        // Rows only exist unfiltered: a first filter chosen is about to replace
+        // them with the grid, and one query per genre left for nothing.
+        guard !sortFilter.isFiltered, appliedGenreSortFilter != sortFilter else { return }
         try? await fetchGenreItems(using: appState, userId: userId, genres: genres)
     }
 
@@ -519,8 +805,9 @@ final class MediaLibraryViewModel {
     /// `getUserViews` is only spent on that second shape. Every failure mode
     /// (no session, no matching view, a failed fetch, a 10.x server) leaves
     /// the row absent; the write is equality-guarded so a refresh landing on
-    /// identical data invalidates nothing.
-    func loadCollections(using appState: AppState, userId: String) async {
+    /// identical data invalidates nothing. `false`: it could not be read.
+    @discardableResult
+    func loadCollections(using appState: AppState, userId: String) async -> Bool {
         do {
             let views: [BaseItemDto] = parentId == nil
                 ? try await appState.apiClient.getUserViews(userId: userId)
@@ -529,9 +816,11 @@ final class MediaLibraryViewModel {
             let items = try await appState.apiClient.getLibraryCollections(userId: userId, libraryIds: ids)
             if items.map(\.id) != collections.map(\.id) { collections = items }
             logger.debug("library-collections scope=\(ids.count, privacy: .public) rows=\(items.count, privacy: .public)")
+            return true
         } catch {
-            if Self.isCancellation(error) { return }
+            if Self.isCancellation(error) { return false }
             logger.debug("library-collections skipped: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 
@@ -711,7 +1000,6 @@ final class MediaLibraryViewModel {
     ) async throws -> (items: [BaseItemDto], total: Int) {
         let genres = currentSortFilter.selectedGenres.isEmpty ? nil : Array(currentSortFilter.selectedGenres)
         let filters: [ItemFilter]? = currentSortFilter.showUnwatchedOnly ? [.isUnplayed] : nil
-        let years = currentSortFilter.expandedYears
         let result = try await appState.apiClient.getItems(
             userId: userId,
             parentId: parentScopeID,
@@ -719,7 +1007,7 @@ final class MediaLibraryViewModel {
             sortBy: [currentSortFilter.sortBy],
             sortOrder: currentSortFilter.sortAscending ? [.ascending] : [.descending],
             genres: genres,
-            years: years,
+            mediaFilter: currentSortFilter.mediaFilter,
             filters: filters,
             nameStartsWithOrGreater: anchor,
             limit: limit,
@@ -739,12 +1027,22 @@ final class MediaLibraryViewModel {
         let typeFilter: [BaseItemKind]? = itemType.map { [$0] }
         let parentScopeID = parentId
         let anchor = letterAnchor
+        filteredFailure = nil
         await filteredLoader.loadMore { startIndex in
-            try await self.fetchFilteredPage(
-                using: appState, userId: userId, sortFilter: currentSortFilter,
-                typeFilter: typeFilter, parentScopeID: parentScopeID,
-                anchor: anchor, startIndex: startIndex, limit: self.filteredLoader.pageSize
-            )
+            do {
+                return try await self.fetchFilteredPage(
+                    using: appState, userId: userId, sortFilter: currentSortFilter,
+                    typeFilter: typeFilter, parentScopeID: parentScopeID,
+                    anchor: anchor, startIndex: startIndex, limit: self.filteredLoader.pageSize
+                )
+            } catch {
+                // Not for a page asked under a filter or a letter since left.
+                if startIndex == 0, currentSortFilter == self.sortFilter, anchor == self.letterAnchor,
+                   !Self.isCancellation(error) {
+                    self.filteredFailure = error
+                }
+                throw error
+            }
         }
         // Only an unanchored page can speak for the whole set.
         if anchor == nil { unanchoredTotal = filteredLoader.totalCount }

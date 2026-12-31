@@ -18,6 +18,7 @@ struct MenuSettingsScreen: View {
     /// Focus lane for tvOS rows. iOS doesn't render any of the tvOS-specific
     /// pill/move buttons that read this state, so the field stays unused there.
     @FocusState var focusedItem: SettingsFocus?
+    @Environment(SettingsTVGuide.self) var guide: SettingsTVGuide?
     #endif
 
     var body: some View {

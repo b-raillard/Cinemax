@@ -73,6 +73,9 @@ targets:
       # only so the test bundle can test it (`LocalNetworkAddress` comes from
       # CinemaxKit in the app, from its shared source file in the extensions).
       - path: Widgets/CinemaxWidget/ExtensionServerRoute.swift
+      # The extensions' reading of « À suivre » and their age cap, same reason.
+      - path: Widgets/CinemaxWidget/ExtensionNextUp.swift
+      - path: Widgets/CinemaxWidget/ExtensionAgeCap.swift
     # Archive guard (recette 2.4.0, P0): archived with the iOS 27.0 SDK, the app
     # compiles every `#if !NO_HINGE_API` block to nothing — no iPhone Duo
     # detection, no table mode — and builds without a word (2.4.0, 2026-10-08).
@@ -144,6 +147,8 @@ targets:
           - CFBundleURLName: com.cinemax.deeplink
             CFBundleURLSchemes:
               - cinemax
+              # The product's name: the Live TV setup QR code (DeepLinkRoute).
+              - jellyglass
         # Single-source the version from settings.base (MARKETING_VERSION /
         # CURRENT_PROJECT_VERSION) so a bump is one edit and xcodegen can't
         # clobber it back to its literal defaults on regen.
@@ -247,20 +252,24 @@ targets:
       - path: Widgets/CinemaxWidget/ExtensionServerTrust.swift
       # Same for the extensions' LAN probe.
       - path: Widgets/CinemaxWidget/ExtensionServerRoute.swift
+      # Same for their reading of « À suivre », their age cap, and what the Top
+      # Shelf shows.
+      - path: Widgets/CinemaxWidget/ExtensionNextUp.swift
+      - path: Widgets/CinemaxWidget/ExtensionAgeCap.swift
+      - path: TopShelf/CinemaxTopShelf/TopShelfCarousel.swift
+      - path: TopShelf/CinemaxTopShelf/ShelfPicture.swift
+      - path: TopShelf/CinemaxTopShelf/ShelfPictureRenderer.swift
+      - path: TopShelf/CinemaxTopShelf/ShelfTrace.swift
+      # The app composes the shelf's pages on its way out (`ShelfPreparation`).
+      - path: TopShelf/CinemaxTopShelf/ShelfLoader.swift
       # Same exclusion as the iOS target (per-area CLAUDE.md agent rules).
       - path: Shared
         excludes:
           - "**/CLAUDE.md"
-      # AppShortcuts.strings carries the Siri phrases, and App Intents are
-      # iOS-only here (the intents, their entity and query are #if os(iOS) —
-      # none of the surfaces they feed exist on tvOS; IntentSessionProvider
-      # and MediaEntityID compile on tvOS but feed no intent). Bundling the phrases anyway is
-      # dead weight AND makes Xcode run ValidateAppShortcutStringsMetadata on
-      # this target, which then can't find the Metadata.appintents/
-      # extract.actionsdata this target never produces:
-      #   warning: Unable to find extract.actionsdata in '--input-data-path' …
-      #   warning: Unable to read App Intents metadata. AppShortcuts phrases …
-      # Excluding the file drops the phase, and with it both warnings.
+      # AppShortcuts.strings carries the Siri phrases of the iOS intents. tvOS
+      # has one intent (SearchInAppIntent), which the system finds by its type,
+      # and declares no phrase: the file is dead weight there, and bundling it
+      # makes Xcode run ValidateAppShortcutStringsMetadata on this target.
       - path: Resources
         excludes:
           - "**/AppShortcuts.strings"
@@ -298,6 +307,8 @@ targets:
           - CFBundleURLName: com.cinemax.deeplink
             CFBundleURLSchemes:
               - cinemax
+              # The product's name: the Live TV setup QR code (DeepLinkRoute).
+              - jellyglass
         # Single-source the version from settings.base (see iOS note).
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
@@ -364,6 +375,8 @@ targets:
       # The age-cap table, shared by SOURCE with CinemaxKit (the extension links
       # no package): one file, compiled into the package and both extensions.
       - path: Packages/CinemaxKit/Sources/CinemaxKit/Models/ContentRatingClassifier.swift
+      # « Masquer les spoilers », the app's decision (same reason).
+      - path: Packages/CinemaxKit/Sources/CinemaxKit/Models/EpisodeSpoilerRule.swift
       # The one definition of « local », shared by source the same way (read by
       # ExtensionServerRoute.swift, the LAN probe).
       - path: Packages/CinemaxKit/Sources/CinemaxKit/Models/LocalNetworkAddress.swift
@@ -402,21 +415,28 @@ targets:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) CINEMAX_EXTENSION
         SKIP_INSTALL: YES
 
-  # Apple TV Top Shelf ("Continue Watching" row above the dock icon). Same
-  # dependency-free pattern as the widget.
+  # Apple TV Top Shelf (full-screen carousel above the dock icon: in progress,
+  # next up, recently added). Same dependency-free pattern as the widget.
   CinemaxTopShelf:
     type: tv-app-extension
     platform: tvOS
     sources:
       - path: TopShelf/CinemaxTopShelf
+      # When a logo gives way to the written name: the app's heroes' rule too.
+      - path: Shared/DesignSystem/Components/LogoLegibility.swift
       # The widget's copy, shared by source — see the file.
       - path: Widgets/CinemaxWidget/ExtensionServerTrust.swift
       # The widget's LAN probe and the definition of « local » it reads, shared
       # by source (see the widget).
       - path: Widgets/CinemaxWidget/ExtensionServerRoute.swift
       - path: Packages/CinemaxKit/Sources/CinemaxKit/Models/LocalNetworkAddress.swift
+      # « À suivre » as the app reads it and the age cap, shared with the widget.
+      - path: Widgets/CinemaxWidget/ExtensionNextUp.swift
+      - path: Widgets/CinemaxWidget/ExtensionAgeCap.swift
       # The age-cap table, shared by source with CinemaxKit (see the widget).
       - path: Packages/CinemaxKit/Sources/CinemaxKit/Models/ContentRatingClassifier.swift
+      # « Masquer les spoilers », the app's decision (same reason).
+      - path: Packages/CinemaxKit/Sources/CinemaxKit/Models/EpisodeSpoilerRule.swift
     entitlements:
       path: TopShelf/CinemaxTopShelf.entitlements
       properties:
@@ -433,7 +453,7 @@ targets:
         CFBundleDisplayName: JellyGlass
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        # Mirror the app's ATS posture — without it the shelf's resume fetch
+        # Mirror the app's ATS posture — without it the shelf's fetches
         # (and the system's poster loads) against a plain-HTTP LAN Jellyfin
         # server are silently blocked and the Top Shelf falls back to the
         # static image.

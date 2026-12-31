@@ -136,9 +136,8 @@ struct AdminLandingScreen: View {
             .padding(.top, CinemaSpacing.spacing4)
             .padding(.bottom, CinemaSpacing.spacing8)
         }
-        .background(CinemaColor.surface.ignoresSafeArea())
-        .navigationTitle(loc.localized("admin.landing.title"))
-        .navigationBarTitleDisplayMode(.large)
+        .settingsPageBackground()
+        .settingsPageTitle(loc.localized("admin.landing.title"))
     }
 }
 
@@ -159,7 +158,7 @@ func adminNavRow<Destination: View>(
 ) -> some View {
     NavigationLink(destination: destination) {
         iOSSettingsRow {
-            HStack(alignment: .center, spacing: CinemaSpacing.spacing3) {
+            HStack(alignment: .center, spacing: 0) {
                 iOSRowIcon(systemName: icon, color: tint)
 
                 VStack(alignment: .leading, spacing: 2) {

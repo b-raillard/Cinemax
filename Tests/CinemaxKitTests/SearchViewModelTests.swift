@@ -157,6 +157,104 @@ struct SearchViewModelTests {
         #expect(!vm.isSearching)
     }
 
+    /// The screen keeps the results while the next search runs under them, and
+    /// says « no title for … » about the query they answer.
+    @Test("a new search keeps the previous results and their query until its answer")
+    func previousResultsStayDuringTheNextSearch() async {
+        let api = MockAPIClient()
+        api.stubbedSearchResults = [makeItem(id: "1", name: "Dune")]
+        let vm = SearchViewModel(defaults: .isolatedForTesting())
+        let appState = AppState.forTesting(api: api)
+        vm.searchText = "dune"
+        vm.search(using: appState)
+        await vm.searchTask?.value
+        #expect(vm.searchedQuery == "dune")
+
+        let entered = TestLatch()
+        let release = TestLatch()
+        api.searchItemsHandler = { _ in
+            entered.open()
+            await release.wait()
+            return []
+        }
+        vm.searchText = "zxcv"
+        vm.search(using: appState)
+        await entered.wait()
+        #expect(vm.isSearching)
+        #expect(vm.results.map(\.id) == ["1"])
+        #expect(vm.searchedQuery == "dune")
+
+        release.open()
+        await vm.searchTask?.value
+        #expect(vm.results.isEmpty)
+        #expect(vm.searchedQuery == "zxcv")
+        #expect(!vm.isSearching)
+    }
+
+    @Test("emptying the field during a search switches the spinner off at once")
+    func emptiedFieldStopsTheSpinner() async {
+        let api = MockAPIClient()
+        let entered = TestLatch()
+        let release = TestLatch()
+        api.searchItemsHandler = { _ in
+            entered.open()
+            await release.wait()
+            return []
+        }
+        let vm = SearchViewModel(defaults: .isolatedForTesting())
+        let appState = AppState.forTesting(api: api)
+        vm.searchText = "dune"
+        vm.search(using: appState)
+        let running = vm.searchTask
+        await entered.wait()
+        vm.searchText = ""
+        vm.search(using: appState)
+        #expect(!vm.isSearching)
+        release.open()
+        await running?.value
+        #expect(!vm.hasSearched)
+        #expect(vm.searchedQuery.isEmpty)
+    }
+
+    @Test("A new age cap takes the results away at once, and the query is asked again")
+    func newAudienceClearsResults() async {
+        let api = MockAPIClient()
+        api.stubbedSearchResults = [makeItem(id: "18", name: "Dune")]
+        api.stubbedPersonResults = [makeItem(id: "p1", name: "Dune")]
+        let vm = SearchViewModel(defaults: .isolatedForTesting())
+        let appState = AppState.forTesting(api: api)
+        vm.searchText = "dune"
+        vm.search(using: appState)
+        await vm.searchTask?.value
+        #expect(vm.results.map(\.id) == ["18"])
+
+        api.stubbedSearchResults = [makeItem(id: "10", name: "Dune")]
+        vm.audienceChanged(using: appState)
+        #expect(vm.results.isEmpty)
+        #expect(vm.personResults.isEmpty)
+        #expect(!vm.hasSearched)
+        await vm.searchTask?.value
+        #expect(vm.results.map(\.id) == ["10"])
+    }
+
+    @Test("A new age cap while the server is away leaves none of the old results")
+    func newAudienceWithoutServer() async {
+        let api = MockAPIClient()
+        api.stubbedSearchResults = [makeItem(id: "18", name: "Dune")]
+        let vm = SearchViewModel(defaults: .isolatedForTesting())
+        let appState = AppState.forTesting(api: api)
+        vm.searchText = "dune"
+        vm.search(using: appState)
+        await vm.searchTask?.value
+
+        api.searchItemsHandler = { _ in throw URLError(.cannotConnectToHost) }
+        vm.audienceChanged(using: appState)
+        #expect(vm.results.isEmpty)
+        await vm.searchTask?.value
+        #expect(vm.results.isEmpty)
+        #expect(vm.searchFailed)
+    }
+
     @Test("API failure leaves isSearching false and results empty")
     func apiFailureClearsState() async {
         let api = MockAPIClient()
@@ -300,7 +398,9 @@ private final class SearchSeerrTransport: SeerrTransport, @unchecked Sendable {
 /// connected through a stored cookie — the state a search (or a fiche) starts
 /// from. Shared with the fiche's Seerr tests (`MediaDetailViewModelTests`).
 @MainActor
-func seerrBench(api: MockAPIClient, transport: any SeerrTransport) async -> (AppState, SeerrSession) {
+func seerrBench(
+    api: MockAPIClient, transport: any SeerrTransport, snapshotStore: HomeSnapshotStore = HomeSnapshotStore(directory: nil)
+) async -> (AppState, SeerrSession) {
     let jellyfin = URL(string: "https://maison.local")!
     api.displayPreferences["me|\(SeerrUserConfig.preferencesId)|\(SeerrUserConfig.client)"] =
         SeerrUserConfig.merged(SeerrUserConfig(isEnabled: true, url: searchSeerrURL), into: nil)
@@ -324,7 +424,7 @@ func seerrBench(api: MockAPIClient, transport: any SeerrTransport) async -> (App
 
     let storage = MockKeychain()
     storage.saveSeerrSessions(["S1|A": SeerrBoundSecret(value: "abc", origin: searchSeerrURL)])
-    let session = SeerrSession(storage: storage, defaults: .isolatedForTesting(), transport: transport, signInPause: {})
+    let session = SeerrSession(storage: storage, defaults: .isolatedForTesting(), transport: transport, snapshotStore: snapshotStore, signInPause: {})
     session.proAllowsProvider = { true }
     session.activeAccountKeyProvider = { [app] in app.activeAccountKey }
     await session.reload(appState: app)
@@ -859,38 +959,3 @@ struct SeerrRequestEntryPointTests {
         #expect(transport.tvRequestCount == 2)
     }
 }
-
-#if os(tvOS)
-/// Right from the search field reaches its ✕ and Left from the ✕ comes back —
-/// routed by hand because the focus engine never finds the ✕ on its own
-/// (`SearchClearButtonRoute`, docs/rules/search.md).
-@Suite("Search clear-button routing (tvOS)")
-struct SearchClearButtonRouteTests {
-
-    @Test("Right from the field goes to the ✕ while there is a query")
-    func rightFromFieldReachesClearButton() {
-        #expect(SearchClearButtonRoute.target(.right, fromClearButton: false, hasQuery: true) == .clearButton)
-    }
-
-    @Test("Left from the ✕ goes back to the field")
-    func leftFromClearButtonReachesField() {
-        #expect(SearchClearButtonRoute.target(.left, fromClearButton: true, hasQuery: true) == .field)
-    }
-
-    @Test("No query, no ✕: nothing is routed")
-    func noQueryRoutesNothing() {
-        #expect(SearchClearButtonRoute.target(.right, fromClearButton: false, hasQuery: false) == nil)
-        #expect(SearchClearButtonRoute.target(.left, fromClearButton: true, hasQuery: false) == nil)
-    }
-
-    @Test("Every other move is left to the focus engine")
-    func otherMovesAreLeftToTheEngine() {
-        for direction in [MoveCommandDirection.up, .down] {
-            #expect(SearchClearButtonRoute.target(direction, fromClearButton: false, hasQuery: true) == nil)
-            #expect(SearchClearButtonRoute.target(direction, fromClearButton: true, hasQuery: true) == nil)
-        }
-        #expect(SearchClearButtonRoute.target(.left, fromClearButton: false, hasQuery: true) == nil)
-        #expect(SearchClearButtonRoute.target(.right, fromClearButton: true, hasQuery: true) == nil)
-    }
-}
-#endif

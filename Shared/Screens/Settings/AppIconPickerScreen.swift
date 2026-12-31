@@ -281,18 +281,22 @@ struct AppIconSettingsRow: View {
         let choice = AppIconCatalogue.choice(alternateName: current) ?? AppIconCatalogue.primary
         Button(action: action) {
             iOSSettingsRow {
-                HStack(spacing: CinemaSpacing.spacing3) {
-                    AppIconThumbnail(choice: choice, side: 32)
-                    Text(loc.localized("settings.appIcon.title"))
-                        .font(CinemaFont.dynamicLabel(.large))
-                        .foregroundStyle(CinemaColor.onSurface)
-                    Spacer(minLength: CinemaSpacing.spacing2)
-                    Text(loc.localized(choice.labelKey))
-                        .font(CinemaFont.dynamicLabel(.large))
-                        .foregroundStyle(CinemaColor.onSurfaceVariant)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: CinemaScale.pt(15), weight: .semibold))
-                        .foregroundStyle(CinemaColor.outlineVariant)
+                SettingsRowAdaptiveLayout {
+                    HStack(spacing: CinemaSpacing.spacing2) {
+                        AppIconThumbnail(choice: choice, side: 28)
+                        Text(loc.localized("settings.appIcon.title"))
+                            .font(CinemaFont.dynamicLabel(.large))
+                            .foregroundStyle(CinemaColor.onSurface)
+                    }
+                } control: {
+                    HStack(spacing: CinemaSpacing.spacing2) {
+                        Text(loc.localized(choice.labelKey))
+                            .font(CinemaFont.dynamicLabel(.large))
+                            .foregroundStyle(CinemaColor.onSurfaceVariant)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: CinemaScale.pt(15), weight: .semibold))
+                            .foregroundStyle(CinemaColor.outlineVariant)
+                    }
                 }
             }
         }

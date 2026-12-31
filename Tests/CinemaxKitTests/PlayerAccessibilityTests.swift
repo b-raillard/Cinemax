@@ -402,6 +402,8 @@ struct PluralRuleTests {
                     "home.remainingTime.minutes", "movies.count", "movies.titles", "tvShows.count",
                     "person.titleCount", "syncplay.participants", "syncplay.session.more",
                     "settings.appIcon.proBanner",
+                    // Fiche: « J'ai tout vu jusqu'ici ».
+                    "detail.markUpTo.message", "detail.markUpTo.done",
                     // Live TV guide: « N chaînes sur M ont un programme dans ce guide »,
                     // and the status line « … ont un programme en ce moment ».
                     "admin.liveTv.guide.linked", "admin.liveTv.guide.someFailed", "admin.liveTv.guide.coverage",
@@ -427,7 +429,11 @@ struct PluralRuleTests {
                     // Live TV — « Toutes les chaînes ».
                     "liveTv.channelCount",
                     // Live TV setup assistant — « N chaînes trouvées ».
-                    "admin.liveTv.setup.found"]
+                    "admin.liveTv.setup.found",
+                    // Subtitle search — a result's download count.
+                    "subtitles.search.downloads",
+                    // Debug — « Actualiser les dates de Prochainement ».
+                    "settings.debug.upcoming.series"]
         for language in AppLanguage.supported {
             let bundle = Bundle.localizedBundle(for: language)
             for key in keys {
@@ -507,6 +513,52 @@ struct SpokenEpisodeCardLabelTests {
     func movie() {
         let item = BaseItemDto(name: "Sintel", type: .movie)
         #expect(item.spokenCardLabel(localize: localize("fr")) == "Sintel")
+    }
+
+    @Test("A missing series name or title leaves no stray comma")
+    func missingParts() {
+        var item = BaseItemDto(indexNumber: 2, name: "Deux hommes morts", parentIndexNumber: 1, type: .episode)
+        #expect(item.spokenCardLabel(localize: localize("fr")) == "saison 1, épisode 2, Deux hommes morts")
+        item.name = nil
+        item.seriesName = "Andor"
+        #expect(item.spokenCardLabel(localize: localize("fr")) == "Andor, saison 1, épisode 2")
+    }
+}
+
+/// Home's hero printed an episode's bare name (« ÉPISODE 2 »).
+@Suite("Home hero title and episode line")
+struct HomeHeroTextTests {
+    private func episode(name: String? = "Deux hommes morts", series: String? = "Andor", season: Int? = 1, number: Int? = 2) -> BaseItemDto {
+        BaseItemDto(indexNumber: number, name: name, parentIndexNumber: season, seriesName: series, type: .episode)
+    }
+
+    @Test("An episode is titled by its series, the small line says which episode")
+    func namesTheSeries() {
+        #expect(episode().heroTitle == "Andor")
+        #expect(episode().heroEpisodeLine == "S01:E02 - Deux hommes morts")
+        #expect(episode(name: nil).heroEpisodeLine == "S01:E02")
+    }
+
+    @Test("Without a number, the small line is the episode's name")
+    func withoutANumber() {
+        #expect(episode(number: nil).heroTitle == "Andor")
+        #expect(episode(number: nil).heroEpisodeLine == "Deux hommes morts")
+    }
+
+    @Test("Without a series name, the episode's own name is the title, once", arguments: [nil, ""])
+    func withoutASeriesName(series: String?) {
+        #expect(episode(series: series).heroTitle == "Deux hommes morts")
+        #expect(episode(series: series).heroEpisodeLine == "S01:E02")
+        #expect(episode(series: series, number: nil).heroEpisodeLine == nil)
+    }
+
+    @Test("A film and a series keep their name and their year / runtime / genre line")
+    func otherKinds() {
+        for type in [BaseItemKind.movie, .series] {
+            let item = BaseItemDto(name: "Sintel", type: type)
+            #expect(item.heroTitle == "Sintel")
+            #expect(item.heroEpisodeLine == nil)
+        }
     }
 }
 
@@ -664,4 +716,39 @@ struct TransportRowFitTests {
         }
     }
     #endif
+}
+
+/// The chapter strip's cell and its title fallback, shared by the strip and the
+/// table mode's Chapters menu.
+@MainActor
+@Suite("ChapterChip")
+struct ChapterChipTests {
+    private let loc = LocalizationManager()
+
+    @Test("a chapter with no name is numbered from 1; any other name is kept as is")
+    func title() {
+        let word = loc.localized("player.chapter")
+        #expect(ChapterChip.chapterTitle(nil, index: 0, loc: loc) == "\(word) 1")
+        #expect(ChapterChip.chapterTitle("", index: 11, loc: loc) == "\(word) 12")
+        #expect(ChapterChip.chapterTitle("Générique", index: 3, loc: loc) == "Générique")
+        // Only an EMPTY name falls back: a blank one is shown blank.
+        #expect(ChapterChip.chapterTitle(" ", index: 0, loc: loc) == " ")
+    }
+
+    @Test("the cell carries its index, its spoken label and a 200 × 150 frame")
+    func cell() {
+        let chip = ChapterChip.make(index: 4, title: "Le départ", time: "12:34", loc: loc)
+        #expect(chip.tag == 4)
+        #expect(chip.accessibilityLabel == "\(loc.localized("player.chapter")): Le départ, 12:34")
+        #expect(chip.accessibilityTraits == .button)
+        #expect(chip.subviews.compactMap { ($0 as? UILabel)?.text } == ["Le départ", "12:34"])
+        #expect(chip.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) == CGSize(width: 200, height: 150))
+        #expect(chip.thumbnailView.superview === chip)
+        #expect(chip.thumbnailView.contentMode == .center)
+        #if os(tvOS)
+        #expect(chip.alpha == 0.5)
+        #else
+        #expect(chip.alpha == 1)
+        #endif
+    }
 }

@@ -60,7 +60,7 @@ struct SeasonalAmbianceOverlay: View {
             ambianceEnabled: ambianceEnabled, motionEnabled: motionEnabled
         ).intersection([.bats, .pumpkins, .snow])
         if !effects.isEmpty {
-            AmbianceRepresentable(effects: effects, plane: .near)
+            AmbianceRepresentable(effects: effects, plane: .near, clearing: ServerAbsence.shared.signFrame)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -106,8 +106,13 @@ struct SeasonalBackdrop: View {
 private struct AmbianceRepresentable: UIViewRepresentable {
     let effects: Set<AmbianceEffect>
     let plane: AmbiancePlane
+    /// Kept clear, in the plane's own (full-screen) coordinates.
+    var clearing: CGRect?
     func makeUIView(context: Context) -> AmbianceView { AmbianceView(plane: plane) }
-    func updateUIView(_ view: AmbianceView, context: Context) { view.setEffects(effects) }
+    func updateUIView(_ view: AmbianceView, context: Context) {
+        view.setEffects(effects)
+        view.setClearing(clearing)
+    }
 }
 
 final class AmbianceView: UIView {
@@ -231,13 +236,39 @@ final class AmbianceView: UIView {
         rebuild()
     }
 
+    /// Nothing is drawn over this place (window coordinates): the sign of a
+    /// server that is away stands there, and is read. `nil` = no hole, no mask.
+    func setClearing(_ newValue: CGRect?) {
+        guard newValue != clearing else { return }
+        clearing = newValue
+        layoutClearing()
+    }
+
+    private var clearing: CGRect?
+
+    private func layoutClearing() {
+        guard let clearing, window != nil, bounds.width > 0 else {
+            layer.mask = nil
+            return
+        }
+        let hole = convert(clearing, from: nil)
+        let path = UIBezierPath(rect: bounds)
+        path.append(UIBezierPath(roundedRect: hole, cornerRadius: min(hole.height / 2, CinemaRadius.large)))
+        let mask = CAShapeLayer()
+        mask.path = path.cgPath
+        mask.fillRule = .evenOdd
+        layer.mask = mask
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         rebuild()
+        layoutClearing()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        layoutClearing()
         layoutPumpkins()
         layoutSnow()
         if batsPending, bounds.width > 0 { launchBats() }

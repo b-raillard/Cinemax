@@ -20,6 +20,7 @@ final class WatchedHistoryViewModel {
     var loadFailed = false
 
     private var hasLoaded = false
+    @ObservationIgnored private var loads = ContentLoads()
 
     func loadInitial(using appState: AppState) async {
         guard !hasLoaded else { return }
@@ -27,14 +28,25 @@ final class WatchedHistoryViewModel {
     }
 
     /// Full reload from page 0 — pull-to-refresh and every catalogue /
-    /// userData notification. Resets the paginator first so a stale page 2+
-    /// never survives under a changed history set.
+    /// userData notification. The list stays until the first page answers.
     func load(using appState: AppState) async {
         guard let userId = appState.currentUserId else { return }
         hasLoaded = true
         isLoading = true
-        loader.reset()
-        await fetchNextPage(using: appState, userId: userId)
+        let pass = loads.begin(ContentScope(appState))
+        if pass.replacesAnother { loader.reset() }
+        await loader.reload(keepsOn: {
+            self.loads.verdict(of: pass, failure: $0, now: ContentScope(appState)) == .keep
+        }, fetch: { startIndex in
+            try await self.page(using: appState, userId: userId, startIndex: startIndex, limit: self.loader.pageSize)
+        })
+        switch loads.verdict(of: pass, now: ContentScope(appState)) {
+        case .drop: return
+        case .clear:
+            loader.reset()
+            hasLoaded = false
+        case .show, .keep, .fail: break
+        }
         isLoading = false
     }
 
@@ -185,6 +197,7 @@ struct WatchedHistoryScreen: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .tvCoverColorScheme()
         .onExitCommand { dismiss() }
     }
 
@@ -204,7 +217,7 @@ struct WatchedHistoryScreen: View {
             }
             .frame(width: CinemaTVLayout.ctaWidth)
         }
-        // The page margin: the title sat 56 pt left of the grid's first column.
+        // The page margin: the title stands on the grid's first column.
         .padding(.horizontal, CinemaTVLayout.pagePadding)
         .padding(.top, CinemaSpacing.spacing8)
         .padding(.bottom, CinemaSpacing.spacing5)
@@ -216,8 +229,12 @@ struct WatchedHistoryScreen: View {
 
     // MARK: - Content
 
-    @ViewBuilder
     private var content: some View {
+        states.serverAbsenceSign(hasContent: !viewModel.loader.items.isEmpty)
+    }
+
+    @ViewBuilder
+    private var states: some View {
         if viewModel.isLoading && viewModel.loader.items.isEmpty {
             LoadingStateView()
         } else if viewModel.loadFailed && viewModel.loader.items.isEmpty {
@@ -316,6 +333,7 @@ struct WatchedHistoryScreen: View {
                 zoomSource: zoom
             )
         }
+        .opensOnServer()
         #if os(tvOS)
         .buttonStyle(CinemaTVCardButtonStyle())
         #else
@@ -342,9 +360,9 @@ struct WatchedHistoryScreen: View {
     /// prefetch, so both ask for the byte-identical URL.
     private func posterURL(for item: BaseItemDto) -> URL? {
         if item.type == .episode, let seriesId = item.seriesID, let tag = item.seriesPrimaryImageTag {
-            return appState.imageBuilder.imageURL(itemId: seriesId, imageType: .primary, maxWidth: 300, tag: tag)
+            return appState.imageBuilder.posterURL(itemId: seriesId, tag: tag)
         }
-        return item.id.map { appState.imageBuilder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) }
+        return item.id.map { appState.imageBuilder.posterURL(itemId: $0, tag: item.primaryImageTagValue) }
     }
 
     private var columns: [GridItem] {

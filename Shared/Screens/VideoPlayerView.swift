@@ -105,12 +105,10 @@ struct VideoPlayerView: View {
             // Escape hatch, not a feature: this loading shell is normally
             // covered by the presented player within a beat; if it ever is not
             // (a negotiation that hangs), this `fullScreenCover` shell (no
-            // toolbar, no swipe) must still have a way out. Shown whenever
-            // there's no error to keep it unobtrusive rather than reasoning
-            // about which loading moment is "the stuck one".
-            if errorMessage == nil {
-                iosLoadingCloseButton
-            }
+            // toolbar, no swipe) must still have a way out. Always shown
+            // rather than reasoning about which loading moment is "the stuck
+            // one"; on an error too, where « Réessayer » was the only control.
+            iosLoadingCloseButton
         }
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
@@ -121,6 +119,7 @@ struct VideoPlayerView: View {
             reviewPrompt?.playerDidOpen()
         }
         .onDisappear { presence.isOnScreen = false }
+        .background(ShellWindowProbe(presence: presence))
         .task(id: attempt) { await startIOSPlayback() }
         #endif
     }
@@ -176,6 +175,8 @@ struct VideoPlayerView: View {
             )
             v.onPlaybackStarted = onPlaybackStarted
             v.isStillWanted = { [presence] in presence.isOnScreen }
+            v.isHostReady = { [presence] in presence.isInWindow }
+            v.onRefused = { playerRefused() }
             vlcStreamPresenter = v
             didPresent = true
             v.present(info: info)
@@ -195,6 +196,16 @@ struct VideoPlayerView: View {
     private func closeShell() {
         if !PlayerPresentation.isReplacingPlayer { reviewPrompt?.playerDidClose() }
         dismiss()
+    }
+
+    /// Nothing was presented (`PlayerPresentation`, its session released).
+    /// Closed meanwhile ⇒ nothing to say. Still here ⇒ an error with « Réessayer »
+    /// and ✕, NEVER `dismiss()`: called while SwiftUI was still about to bring
+    /// this cover up, it cleared the cover's item, the cover came up all the
+    /// same, and no later ✕ had anything left to clear.
+    private func playerRefused() {
+        guard presence.isOnScreen else { return }
+        errorMessage = loc.localized("playback.error.generic")
     }
 
     /// `getPlaybackInfo`, run to completion even when this shell's `.task` is
@@ -301,5 +312,24 @@ struct VideoPlayerView: View {
 @MainActor
 private final class ShellPresence {
     var isOnScreen = true
+    weak var probe: UIView?
+    /// `onAppear` runs before UIKit brings the cover up (behind a sheet still
+    /// closing, for one): the window says when it is really there.
+    var isInWindow: Bool { probe?.window != nil }
+}
+
+/// An invisible view whose window answers `ShellPresence.isInWindow`.
+private struct ShellWindowProbe: UIViewRepresentable {
+    let presence: ShellPresence
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        presence.probe = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { presence.probe = view }
 }
 #endif

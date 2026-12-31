@@ -11,6 +11,12 @@ struct AdminDashboardScreen: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(LocalizationManager.self) private var loc
     @State private var viewModel = AdminDashboardViewModel()
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// The largest iPhones on their side are of regular WIDTH too: they keep
+    /// their full width, like every iPhone.
+    private var isTablet: Bool { horizontalSizeClass == .regular && verticalSizeClass == .regular }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -21,6 +27,8 @@ struct AdminDashboardScreen: View {
             .padding(.horizontal, CinemaSpacing.spacing3)
             .padding(.top, CinemaSpacing.spacing4)
             .padding(.bottom, CinemaSpacing.spacing8)
+            .frame(maxWidth: isTablet ? SettingsLayoutPolicy.contentMaxWidth : .infinity)
+            .frame(maxWidth: .infinity)
         }
         .background(CinemaColor.surface.ignoresSafeArea())
         .navigationTitle(loc.localized("admin.dashboard.title"))
@@ -34,7 +42,7 @@ struct AdminDashboardScreen: View {
     private var sessionsCard: some View {
         AdminSectionGroup(loc.localized("admin.dashboard.activeSessions")) {
             if viewModel.isLoading && viewModel.activeSessions.isEmpty {
-                LoadingStateView()
+                LoadingStateView(isPage: false)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, CinemaSpacing.spacing6)
             } else if viewModel.activeSessions.isEmpty {
@@ -99,7 +107,7 @@ struct AdminDashboardScreen: View {
     private var serverInfoCard: some View {
         AdminSectionGroup(loc.localized("admin.dashboard.serverInfo")) {
             if viewModel.isLoading && viewModel.systemInfo == nil {
-                LoadingStateView()
+                LoadingStateView(isPage: false)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, CinemaSpacing.spacing6)
             } else if let info = viewModel.systemInfo {

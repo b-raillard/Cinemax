@@ -192,7 +192,7 @@ struct AdminUserDetailScreen: View {
             if !enableAll {
                 AdminSectionGroup(loc.localized("admin.user.access.libraries")) {
                     if !viewModel.mediaFoldersLoaded {
-                        LoadingStateView()
+                        LoadingStateView(isPage: false)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, CinemaSpacing.spacing4)
                     } else if viewModel.allMediaFolders.isEmpty {

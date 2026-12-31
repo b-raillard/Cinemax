@@ -60,6 +60,8 @@ enum CinemaMotion {
     static let listSwapDistance: CGFloat = 24
     static let listSwapDuration: TimeInterval = 0.34
     static let listSwapFadeDuration: TimeInterval = 0.24
+    /// The sign of a server that is away, coming and going (`serverAbsenceSign`).
+    static let signSlide: Animation = .easeOut(duration: 0.3)
     /// The fiche's navigation-bar title appearing once the hero is gone.
     static let barTitleFade: Animation = .easeOut(duration: 0.2)
     /// UIKit player overlays sliding in and out, and how far they travel.

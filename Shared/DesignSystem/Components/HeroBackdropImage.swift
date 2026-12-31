@@ -57,10 +57,19 @@ extension View {
     /// of the page (`ScrollMotion.parallaxOffset`); the box, its gradient and
     /// its clip do not move.
     ///
+    /// `runsBelow` (iOS): the layer runs on below the hero by `HeroFade.below`,
+    /// for a caller that ends it with `heroPictureEnd`.
+    ///
     /// `clearInLightMode`: Home's and the library's heroes draw NO gradient
     /// in light mode on iOS — see `HeroBackdropShade`.
-    func heroBackdropBleed(topExtension: CGFloat = 0, parallax: Bool = false, clearInLightMode: Bool = false) -> some View {
-        modifier(HeroBackdropBleed(topExtension: topExtension, parallax: parallax, clearInLightMode: clearInLightMode))
+    ///
+    /// `shaded: false` (iOS): no gradient in either theme, the caller draws its
+    /// own — the iPad's hero (`TabletHero`), which also runs its shade through here.
+    func heroBackdropBleed(
+        topExtension: CGFloat = 0, runsBelow: Bool = false, parallax: Bool = false, clearInLightMode: Bool = false, shaded: Bool = true
+    ) -> some View {
+        modifier(HeroBackdropBleed(
+            topExtension: topExtension, runsBelow: runsBelow, parallax: parallax, clearInLightMode: clearInLightMode, shaded: shaded))
     }
 
     /// The glass behind a hero's « Plus d'infos » (Home and the library), with
@@ -77,8 +86,8 @@ extension View {
 /// left « Plus d'infos » with no edge (recette 2026-11-15, C9). A dark veil
 /// under a white fade, a hero kept dark, a glass card under the text and a
 /// fade on the bottom half only were built and compared on the simulator; the
-/// owner chose NO shade at all — the image as it is, the hero meeting the page
-/// with a straight edge — for Home and the library on iOS. tvOS and the fiche
+/// owner chose NO shade at all — the image as it is — for Home and the library
+/// on iOS; it dissolves into the page by itself (`HeroFade`). tvOS and the fiche
 /// keep the gradient: nobody looked at tvOS, and the fiche's backdrop runs up
 /// under the status bar, whose dark light-mode glyphs need its light top.
 enum HeroBackdropShade: Equatable {
@@ -96,7 +105,7 @@ enum HeroBackdropShade: Equatable {
 /// owner's choice among four (recette 2026-11-15: edge / thicker glass + white
 /// rim / white pill / dark glass); the one documented exception to « no 1px
 /// borders » besides the dashed missing-title outline. Dark mode is unchanged.
-private struct HeroSecondaryButtonBackground: ViewModifier {
+struct HeroSecondaryButtonBackground: ViewModifier {
     nonisolated static let lightEdgeOpacity: Double = 0.35
 
     @Environment(\.colorScheme) private var colorScheme
@@ -125,8 +134,10 @@ private struct HeroSecondaryButtonBackground: ViewModifier {
 ///   the reported inset instead (negative padding) and draws past the frame.
 private struct HeroBackdropBleed: ViewModifier {
     let topExtension: CGFloat
+    var runsBelow = false
     var parallax: Bool = false
     var clearInLightMode: Bool = false
+    var shaded = true
     @Environment(\.colorScheme) private var colorScheme
     #if os(iOS)
     @State private var reportedInsets = EdgeInsets()
@@ -156,8 +167,16 @@ private struct HeroBackdropBleed: ViewModifier {
                         }
                     }
                     .overlay {
-                        if shade == .gradient {
-                            CinemaGradient.heroOverlay.allowsHitTesting(false)
+                        if shaded, shade == .gradient {
+                            if runsBelow {
+                                HeroFade.shade(
+                                    CinemaColor.surface, from: CinemaGradient.heroOverlayTopOpacity,
+                                    to: CinemaGradient.heroOverlayBottomOpacity, isLight: colorScheme == .light
+                                )
+                                .allowsHitTesting(false)
+                            } else {
+                                CinemaGradient.heroOverlay.allowsHitTesting(false)
+                            }
                         }
                     }
                     .ignoresSafeArea(edges: .horizontal)
@@ -165,6 +184,7 @@ private struct HeroBackdropBleed: ViewModifier {
                     .padding(.leading, -reportedInsets.leading)
                     .padding(.trailing, -reportedInsets.trailing)
                     .padding(.top, -topExtension)
+                    .padding(.bottom, runsBelow ? -HeroFade.below(isLight: colorScheme == .light) : 0)
             }
         #else
         Color.clear

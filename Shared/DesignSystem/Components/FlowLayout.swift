@@ -12,7 +12,7 @@ struct FlowLayout: Layout {
         var firstInRow = true
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let size = self.size(of: subview, fitting: width)
             if !firstInRow && rowWidth + spacing + size.width > width {
                 height += rowHeight + spacing
                 rowWidth = size.width
@@ -36,7 +36,7 @@ struct FlowLayout: Layout {
         var firstInRow = true
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let size = self.size(of: subview, fitting: bounds.width)
             if !firstInRow && x + spacing + size.width > bounds.maxX {
                 y += rowHeight + spacing
                 x = bounds.minX
@@ -50,5 +50,13 @@ struct FlowLayout: Layout {
             rowHeight = max(rowHeight, size.height)
             firstInRow = false
         }
+    }
+
+    /// Its own size; one wider than the whole line (a long name in a large text
+    /// size) takes the line and wraps instead of running off the screen.
+    private func size(of subview: LayoutSubview, fitting width: CGFloat) -> CGSize {
+        let ideal = subview.sizeThatFits(.unspecified)
+        guard width > 0, ideal.width > width else { return ideal }
+        return subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
     }
 }

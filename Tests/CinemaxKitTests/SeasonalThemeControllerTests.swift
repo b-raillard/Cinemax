@@ -154,8 +154,10 @@ struct SeasonalThemeControllerTests {
 
     // MARK: ThemeManager
 
-    private func darkHex(_ color: Color) -> UInt {
-        let resolved = UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+    private func darkHex(_ color: Color) -> UInt { hex(color, .dark) }
+
+    private func hex(_ color: Color, _ style: UIUserInterfaceStyle) -> UInt {
+        let resolved = UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         resolved.getRed(&r, green: &g, blue: &b, alpha: &a)
         return UInt((r * 255).rounded()) << 16 | UInt((g * 255).rounded()) << 8 | UInt((b * 255).rounded())
@@ -173,6 +175,38 @@ struct SeasonalThemeControllerTests {
         tm.setSeasonAccent(nil)
         #expect(!tm.isSeasonAccentActive)
         #expect(darkHex(tm.accent) == 0x679CFF)
+    }
+
+    /// tvOS's Home hero over a dark image (owner, 2026-12-22).
+    @Test("On a dark image in light mode, a season accent takes its dark-mode pair on tvOS; the picker accents never do")
+    func accentOnDarkImage() {
+        let defaults = UserDefaults.isolatedForTesting()
+        defaults.set("blue", forKey: SettingsKey.accentColor)
+        let tm = ThemeManager(defaults: defaults)
+        tm.darkModeEnabled = false
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            #expect(hex(tm.accent(onDarkImage: true), style) == hex(tm.accent, style))
+            #expect(hex(tm.accentContainer(onDarkImage: true), style) == hex(tm.accentContainer, style))
+            #expect(hex(tm.onAccentContainer(onDarkImage: true), style) == hex(tm.onAccentContainer, style))
+        }
+        tm.setSeasonAccent(SeasonalThemeCatalogue.christmas.accent)
+        #if os(tvOS)
+        // Whatever the trait: a focused button flips its label to the light one.
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            #expect(hex(tm.accentContainer, style) == 0x0B1A2E)
+            #expect(hex(tm.onAccentContainer, style) == 0xCFE2F5)
+            #expect(hex(tm.accentContainer(onDarkImage: true), style) == 0xCFE2F5)
+            #expect(hex(tm.onAccentContainer(onDarkImage: true), style) == 0x0B1A2E)
+            #expect(hex(tm.accent(onDarkImage: true), style) == 0xCFE2F5)
+            // The Pro page, dark in both modes.
+            #expect(hex(ProPageInk(tier: .free, themeManager: tm, onDarkImage: true).ink, style) == 0xCFE2F5)
+        }
+        #else
+        // iOS follows the trait, which the hero sets itself.
+        #expect(hex(tm.accentContainer(onDarkImage: true), .light) == 0x0B1A2E)
+        #expect(hex(tm.accentContainer, .dark) == 0xCFE2F5)
+        #expect(hex(tm.onAccentContainer, .dark) == 0x0B1A2E)
+        #endif
     }
 
     @Test("Season accent beats the rainbow easter egg")

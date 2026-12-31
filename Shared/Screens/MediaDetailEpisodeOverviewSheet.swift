@@ -97,11 +97,14 @@ struct EpisodeOverviewSheet: View {
                         .focusable()
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, CinemaTVLayout.pagePadding)
+                        // The wash reaches past the text: whole at the top.
+                        .padding(.top, CinemaSpacing.spacing3)
                         .padding(.bottom, CinemaSpacing.spacing8)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .tvCoverColorScheme()
         .onExitCommand { dismiss() }
     }
 

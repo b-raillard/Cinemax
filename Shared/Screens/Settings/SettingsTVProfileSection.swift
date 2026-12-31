@@ -45,7 +45,7 @@ extension SettingsScreen {
 
     var tvProfileSection: some View {
         VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
-            tvSectionLabel(loc.localized("settings.profiles"))
+            SettingsTVSectionLabel(title: loc.localized("settings.profiles"))
 
             LazyVGrid(
                 columns: [
@@ -68,7 +68,6 @@ extension SettingsScreen {
         let userId = user.id ?? ""
         let isCurrentUser = userId == currentUserId
         let hasImage = user.primaryImageTag != nil
-        let isFocused = focusedItem == .profile(userId)
 
         return Button {
             if !isCurrentUser { showUserSwitch = true }
@@ -100,7 +99,7 @@ extension SettingsScreen {
 
                 Text(user.name ?? "User")
                     .font(.system(size: CinemaScale.pt(17), weight: .semibold))
-                    .foregroundStyle(isFocused ? CinemaColor.onSurface : CinemaColor.onSurfaceVariant)
+                    .foregroundStyle(CinemaColor.onSurface)
                     .lineLimit(1)
 
                 if isCurrentUser {
@@ -110,43 +109,40 @@ extension SettingsScreen {
                 } else {
                     Text(user.policy?.isAdministrator == true ? loc.localized("settings.admin") : loc.localized("settings.user"))
                         .font(.system(size: CinemaScale.pt(13), weight: .medium))
-                        .foregroundStyle(isFocused ? CinemaColor.onSurface : CinemaColor.onSurfaceVariant)
+                        .foregroundStyle(CinemaColor.onSurfaceVariant)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 80)
             .padding(.vertical, CinemaSpacing.spacing3)
-            .tvSettingsFocusable(isFocused: isFocused, accent: themeManager.accent, colorScheme: themeManager.darkModeEnabled ? .dark : .light)
+            .modifier(SettingsTVRowSurface())
+            .settingsTVNote(.init(icon: "person.2", title: user.name ?? "User", text: SettingsHelp.text("profiles", loc)))
         }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
+        .settingsTVRowButton()
         .focused($focusedItem, equals: .profile(userId))
     }
 
     var tvSwitchAccountBlock: some View {
-        let isFocused = focusedItem == .switchAccount
-
-        return Button {
+        Button {
             showUserSwitch = true
         } label: {
             VStack(spacing: CinemaSpacing.spacing2) {
                 Image(systemName: "arrow.left.arrow.right")
                     .font(.system(size: CinemaScale.pt(20), weight: .semibold))
-                    .foregroundStyle(isFocused ? CinemaColor.onSurface : CinemaColor.onSurfaceVariant)
+                    .foregroundStyle(CinemaColor.onSurfaceVariant)
                     .frame(width: 36, height: 36)
 
                 Text(loc.localized("settings.switchAccount"))
                     .font(.system(size: CinemaScale.pt(17), weight: .semibold))
-                    .foregroundStyle(isFocused ? CinemaColor.onSurface : CinemaColor.onSurfaceVariant)
+                    .foregroundStyle(CinemaColor.onSurface)
                     .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity, minHeight: 80)
             .padding(.vertical, CinemaSpacing.spacing3)
-            .tvSettingsFocusable(isFocused: isFocused, accent: themeManager.accent, colorScheme: themeManager.darkModeEnabled ? .dark : .light)
+            .modifier(SettingsTVRowSurface())
+            .settingsTVNote(.init(icon: "arrow.left.arrow.right", title: loc.localized("settings.switchAccount"),
+                                  text: SettingsHelp.text("switchAccount", loc)))
         }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
+        .settingsTVRowButton()
         .focused($focusedItem, equals: .switchAccount)
     }
 

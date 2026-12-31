@@ -86,6 +86,7 @@ struct MediaDetailCastSection: View, Equatable {
                     }
                 )
             }
+            .opensOnServer()
             #if os(tvOS)
             .buttonStyle(CinemaTVCardButtonStyle())
             .modifier(FirstCardFocus(binding: person.id == cards.first?.id ? firstCardFocus : nil))

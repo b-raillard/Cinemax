@@ -33,11 +33,17 @@ struct ProUpsellSheet: View {
                     .padding(.vertical, CinemaSpacing.spacing8)
                 }
                 .scrollClipDisabled()
+                // `ProScreen` is dark in both modes on the Apple TV: so is
+                // what it stands on.
+                .background(CinemaColor.surface.ignoresSafeArea())
+                .environment(\.colorScheme, .dark)
+                .environment(\.accentOnDarkImage, true)
             } else {
                 content
                     .frame(width: 760)
             }
         }
+        .tvCoverColorScheme()
         .onExitCommand { if showAll { showAll = false } else { dismiss() } }
         .proPurchaseResultAlert { dismiss() }
         #else
@@ -52,6 +58,8 @@ struct ProUpsellSheet: View {
                     }
                 }
         }
+        // A bar of its own, whatever page of Réglages opened it.
+        .environment(\.settingsInColumn, false)
         .presentationDetents([.medium, .large])
         .proPurchaseResultAlert { dismiss() }
         #endif
@@ -115,19 +123,23 @@ struct ProUpsellSheet: View {
 /// themselves — a context menu, a lazy grid, no scene at all. The stores are
 /// re-injected, as every presenter of this sheet does.
 struct ProUpsellPresentation: ViewModifier {
-    @Binding var feature: ProFeatureID?
+    let access: ProFeatureAccess
     let entitlements: EntitlementStore
     let earlyAdopter: EarlyAdopterService
     let proStore: ProStore
     let loc: LocalizationManager
     let themeManager: ThemeManager
     let toasts: ToastCenter
+    /// `.modal`: hosted inside the deep-link fiche (`MainTabView`), which
+    /// then presents instead of the root — see `PresentationHost`.
+    var host: PresentationHost = .root
 
     func body(content: Content) -> some View {
+        let feature = Binding(get: { access.upsell(for: host) }, set: { access.upsell = $0 })
         #if os(tvOS)
-        content.fullScreenCover(item: $feature) { sheet($0) }
+        content.fullScreenCover(item: feature) { sheet($0) }
         #else
-        content.sheet(item: $feature) { sheet($0) }
+        content.sheet(item: feature) { sheet($0) }
         #endif
     }
 

@@ -71,8 +71,12 @@ struct LibraryFolderBrowseScreen: View {
     @State private var selection: FolderSelection?
 
     var body: some View {
-        titled(content)
+        titled(content.serverAbsenceSign(hasContent: viewModel.isLoaded) {
+            await viewModel.load(source: source, using: appState)
+        })
             #if os(iOS)
+            // The hub draws it once behind its four rubriques.
+            .background { if !inHub { SeasonalBackdrop().ignoresSafeArea() } }
             // Inline in the hub: the rubrique menu hangs from the title
             // (`LibraryHubScreen`'s `toolbarTitleMenu`), the same bar as Films.
             .navigationBarTitleDisplayMode(inHub ? .inline : .large)
@@ -229,6 +233,7 @@ struct LibraryFolderBrowseScreen: View {
         // pinned pills, hidden by the hub's mask only, stayed a focus
         // candidate above them (sweep D1 — `MediaLibraryScreen.browseView`).
         .scrollClipDisabled(!inHub)
+        .tvReportsPageScroll(!inHub)
         #else
         // Pull-to-refresh has no gesture on a remote — the modifier is inert
         // on tvOS and only reads as if a refresh were available.
@@ -247,12 +252,14 @@ struct LibraryFolderBrowseScreen: View {
     private func playlistCard(_ playlist: BaseItemDto) -> some View {
         PlaylistCardButton(playlist: playlist) {
             if let id = playlist.id {
-                // The RAW name — see `PlaylistDetailScreen.init`.
-                selection = FolderSelection(
-                    id: id,
-                    name: playlist.name ?? "",
-                    canManage: playlist.canDelete == true
-                )
+                ServerAbsence.shared.open {
+                    // The RAW name — see `PlaylistDetailScreen.init`.
+                    selection = FolderSelection(
+                        id: id,
+                        name: playlist.name ?? "",
+                        canManage: playlist.canDelete == true
+                    )
+                }
             }
         } onManage: { request in
             viewModel.managementRequest = request
@@ -262,16 +269,15 @@ struct LibraryFolderBrowseScreen: View {
     private func collectionCard(_ folder: BaseItemDto) -> some View {
         Button {
             if let id = folder.id {
-                selection = FolderSelection(id: id, name: folder.name ?? title, canManage: false)
+                ServerAbsence.shared.open {
+                    selection = FolderSelection(id: id, name: folder.name ?? title, canManage: false)
+                }
             }
         } label: {
             PosterCard(
                 title: folder.name ?? "",
                 imageURL: folder.id.map {
-                    appState.imageBuilder.imageURL(
-                        itemId: $0, imageType: .primary,
-                        maxWidth: 300, tag: folder.primaryImageTagValue
-                    )
+                    appState.imageBuilder.posterURL(itemId: $0, tag: folder.primaryImageTagValue)
                 },
                 subtitle: folder.childCount.map { loc.itemCount($0) }
             )
@@ -338,6 +344,7 @@ final class FolderBrowseViewModel {
     }
 
     private(set) var state: State = .loading
+    var isLoaded: Bool { if case .loaded = state { true } else { false } }
     /// Rename / delete / create — raised here, hosted by the screen's
     /// `.playlistManagement`, outside the grid (a dialog attached to a grid
     /// cell dies when the cell is recycled). On the model so the
@@ -347,7 +354,7 @@ final class FolderBrowseViewModel {
     /// Three callers can overlap (`.task`, pull-to-refresh, and the
     /// `.cinemaxPlaylistsChanged` reload): only the newest load may write, or
     /// a slower, older answer could bring back a playlist just deleted.
-    @ObservationIgnored private var loadGeneration = 0
+    @ObservationIgnored private var loads = ContentLoads()
     /// Whether the next `loadIfNeeded` must fetch: true until a load starts,
     /// again after a failure or `markStale()`. Not observed: nothing draws it.
     @ObservationIgnored private var isStale = true
@@ -376,8 +383,7 @@ final class FolderBrowseViewModel {
     }
 
     func load(source: LibraryFolderBrowseScreen.Source, using appState: AppState) async {
-        loadGeneration += 1
-        let generation = loadGeneration
+        let pass = loads.begin(ContentScope(appState))
         // Cleared before the first await, so a second `loadIfNeeded` arriving
         // meanwhile does not start a parallel load.
         isStale = false
@@ -386,7 +392,7 @@ final class FolderBrowseViewModel {
             isStale = true
             return
         }
-        if case .loaded = state {} else { state = .loading }
+        if pass.replacesAnother || !isLoaded { state = .loading }
         do {
             let folders: [BaseItemDto]
             switch source {
@@ -415,18 +421,29 @@ final class FolderBrowseViewModel {
                     fieldSet: .card
                 ).items
             }
-            guard generation == loadGeneration else { return }
-            state = folders.isEmpty ? .empty : .loaded(folders)
+            switch loads.verdict(of: pass, now: ContentScope(appState)) {
+            case .show: state = folders.isEmpty ? .empty : .loaded(folders)
+            case .clear: return forget()
+            case .keep, .drop, .fail: return
+            }
             // The server answered: the account too, if the launch never got it.
             appState.ensureCurrentUserKnown()
         } catch {
-            guard generation == loadGeneration else { return }
+            let verdict = loads.verdict(of: pass, failure: error, hasContent: isLoaded, now: ContentScope(appState))
+            if verdict == .drop { return }
             isStale = true // the next attach retries
+            if verdict == .clear { return forget() }
             // A read cut short because its page left is not a failure: the
             // error state with « Réessayer » stayed on screen after a pick
             // from the iPad sidebar's menu (2026-12-01). The next attach loads.
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
-            state = .failed(error)
+            if verdict == .fail { state = .failed(error) }
         }
+    }
+
+    /// Read for another account or age cap: the next attach asks again.
+    private func forget() {
+        state = .loading
+        isStale = true
     }
 }

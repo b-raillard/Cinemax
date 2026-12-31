@@ -1,4 +1,5 @@
 import Foundation
+import JellyfinAPI
 import Testing
 import CinemaxKit
 @testable import Cinemax
@@ -133,6 +134,37 @@ struct TrackPreferenceTests {
         #expect(TrackPreferenceSync.decode(TrackPreferenceSync.encode(entries)) == entries)
         #expect(TrackPreferenceSync.decode("not json").isEmpty)
         #expect(TrackPreferenceSync.decode(nil).isEmpty)
+    }
+
+    @Test("a push merges into the account's copy and keeps its other keys; nothing new writes nothing; a pull takes it in")
+    @MainActor
+    func pushThenPull() async {
+        let api = MockAPIClient(), key = "u|\(TrackPreferenceSync.preferencesId)|\(TrackPreferenceSync.client)"
+        api.displayPreferences[key] = DisplayPreferencesDto(customPrefs: [
+            TrackPreferenceSync.preferenceKey: TrackPreferenceSync.encode(["other": pref("deu", at: 1)]) ?? "", "tvhome": "x"
+        ])
+        func stored() -> [String: TrackPreference] {
+            TrackPreferenceSync.decode(api.displayPreferences[key]?.customPrefs?[TrackPreferenceSync.preferenceKey])
+        }
+        let store = TrackPreferenceStore(defaults: .isolatedForTesting())
+        store.recordSubtitle(.off, userId: "u", titleId: "s1", now: Date(timeIntervalSince1970: 10))
+        TrackPreferenceSync.push(api: api, userId: "u", store: store)
+        await eventually { api.updateDisplayPreferencesCalls.count == 1 }
+        #expect(Set(stored().keys) == ["other", "s1"])
+        #expect(api.displayPreferences[key]?.customPrefs?["tvhome"] == "x")
+        #expect(store.preference(userId: "u", titleId: "other") != nil)
+
+        TrackPreferenceSync.push(api: api, userId: "u", store: store)
+        await eventually { api.displayPreferencesReads.count == 2 }
+        store.recordSubtitle(.off, userId: "u", titleId: "s2", now: Date(timeIntervalSince1970: 20))
+        TrackPreferenceSync.push(api: api, userId: "u", store: store)
+        await eventually { stored()["s2"] != nil }
+        #expect(api.displayPreferencesReads.count == 3)
+        #expect(api.updateDisplayPreferencesCalls.count == 2)
+
+        let another = TrackPreferenceStore(defaults: .isolatedForTesting())
+        await TrackPreferenceSync.pull(api: api, userId: "u", store: another)
+        #expect(another.entries(userId: "u") == store.entries(userId: "u"))
     }
 
     @Test("absorbing the account's copy touches that account only")

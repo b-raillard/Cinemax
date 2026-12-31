@@ -75,6 +75,11 @@ public final class JellyfinAPIClient: Sendable {
         /// by `AppState.init()`; `@Sendable` because it runs on whatever actor
         /// the failing call ran on.
         var onUnauthorized: (@Sendable () -> Void)?
+        /// Told whether the server was there — see `setOnServerOutcome`.
+        var onServerOutcome: (@Sendable (Bool) -> Void)?
+        /// The last outcome told was « nobody there »: the next answer is told
+        /// too, and only that one.
+        var lastRequestFoundNobody = false
         /// Bumped every time the client is replaced. A write computed from an
         /// older generation — i.e. across an `await` — is dropped.
         var generation: UInt64 = 0
@@ -164,6 +169,12 @@ public final class JellyfinAPIClient: Sendable {
     /// Adding an entry means adding a cache whose key uses that prefix; removing
     /// one means that payload is no longer cached (or no longer userData-bearing).
     internal static let userDataCachePrefixes: [String] = ["episodes-", "seasons-", "nextup-"]
+
+    /// Everything `invalidateUserDataCaches()` drops: the series caches above,
+    /// plus the resume list and every item's short-TTL `getItem` entry — for a
+    /// return to the app, and for a watched mark: one on a season or an episode
+    /// moves its SERIES too, whose entry the mutator cannot name.
+    internal static let allUserDataCachePrefixes: [String] = userDataCachePrefixes + ["resume-", "item-"]
 
     public init() {}
 
@@ -290,7 +301,8 @@ public final class JellyfinAPIClient: Sendable {
     /// from `connectToServer` and a language change — refused a user-approved
     /// self-signed certificate: the server worked until the next relaunch.
     private func makeClient(url: URL, accessToken: String?) -> JellyfinClient {
-        JellyfinClient(
+        let outcomes = RequestOutcomeDelegate(owner: self)
+        let client = JellyfinClient(
             configuration: .init(
                 url: url,
                 accessToken: accessToken,
@@ -299,11 +311,14 @@ public final class JellyfinAPIClient: Sendable {
                 deviceID: deviceID,
                 version: appVersion
             ),
+            delegate: outcomes,
             sessionConfiguration: currentSessionConfiguration(),
             // Must be the TASK-level delegate — see the RULE on
             // `ServerTrustDelegate`.
             sessionDelegate: ServerTrustDelegate.shared
         )
+        outcomes.client = client
+        return client
     }
 
     private func currentSessionConfiguration() -> URLSessionConfiguration {
@@ -349,6 +364,26 @@ public final class JellyfinAPIClient: Sendable {
 
     public func setOnUnauthorized(_ callback: @escaping @Sendable () -> Void) {
         withState { $0.onUnauthorized = callback }
+    }
+
+    public func setOnServerOutcome(_ callback: @escaping @Sendable (_ wasThere: Bool) -> Void) {
+        withState { $0.onServerOutcome = callback }
+    }
+
+    /// What a request of `client` says of the server: an outage (`error`), or
+    /// an answer (`nil`). A client since replaced says nothing — its server may
+    /// not be the current one any more.
+    internal func noteOutcome(_ error: (any Error)?, of client: JellyfinClient?) {
+        let isOutage = error.map { ServerOutage($0) != nil } ?? false
+        // Refused, cancelled, unreadable: says nothing either way.
+        guard error == nil || isOutage else { return }
+        let callback: (@Sendable (Bool) -> Void)? = withState { state in
+            guard let client, state.client === client else { return nil }
+            guard isOutage || state.lastRequestFoundNobody else { return nil }
+            state.lastRequestFoundNobody = isOutage
+            return state.onServerOutcome
+        }
+        callback?(!isOutage)
     }
 
     private func getOnUnauthorized() -> (@Sendable () -> Void)? {

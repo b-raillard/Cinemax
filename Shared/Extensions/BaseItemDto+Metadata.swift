@@ -1,3 +1,4 @@
+import Foundation
 import JellyfinAPI
 import CinemaxKit
 
@@ -59,7 +60,22 @@ extension BaseItemDto {
         return String(format: "S%02d:E%02d", season, ep)
     }
 
-    /// What VoiceOver says for a card of the « Reprendre » / « À suivre » rails:
+    /// Home's hero title: an episode's is its SERIES, as on the cards —
+    /// « ÉPISODE 2 » alone said nothing. Its own name without a series name.
+    var heroTitle: String {
+        if type == .episode, let seriesName, !seriesName.isEmpty { return seriesName }
+        return name ?? ""
+    }
+
+    /// The episode part of the hero's small line: `episodeLabel`, or the code
+    /// alone when `heroTitle` already prints the episode's name. `nil` for
+    /// anything but an episode.
+    var heroEpisodeLine: String? {
+        seriesName?.isEmpty == false ? episodeLabel : seasonEpisodeCode
+    }
+
+    /// What VoiceOver says for a card of the « Reprendre » / « À suivre » rails
+    /// and for the buttons of Home's hero:
     /// « Andor, saison 1, épisode 2, Deux hommes morts » for an episode, the
     /// title alone otherwise. The rails drew the series and « S01:E02 » but
     /// announced only one of the two — Next Up the series, Continue Watching
@@ -70,7 +86,9 @@ extension BaseItemDto {
         let series = seriesName ?? ""
         let title = name ?? ""
         if let season = parentIndexNumber, let episode = indexNumber {
+            // Trimmed: a missing series or title leaves its comma behind.
             return String(format: localize("accessibility.episodeCard"), series, season, episode, title)
+                .trimmingCharacters(in: CharacterSet(charactersIn: ", "))
         }
         return [series, title].filter { !$0.isEmpty }.joined(separator: ", ")
     }

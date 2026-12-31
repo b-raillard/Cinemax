@@ -17,31 +17,16 @@ extension SettingsScreen {
                 themeManager.accentColorKey = allOptions[allOptions.index(allOptions.startIndex, offsetBy: nextIndex)].rawValue
             }
         } label: {
-            HStack(spacing: CinemaSpacing.spacing3) {
-                Image(systemName: "paintpalette.fill")
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(themeManager.accent)
-                    .frame(width: 24)
-
-                Text(loc.localized("settings.accentColor"))
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(CinemaColor.onSurface)
-
-                Spacer()
-
-                HStack(spacing: CinemaSpacing.spacing3) {
+            SettingsTVRow(icon: "paintpalette", label: loc.localized("settings.accentColor"),
+                          help: SettingsHelp.text("accentColor", loc), stacksWhenTight: true) {
+                HStack(spacing: CinemaSpacing.spacing1) {
                     ForEach(allOptions) { option in
                         tvAccentDotDisplay(option)
                     }
                 }
             }
-            .padding(.horizontal, CinemaSpacing.spacing4)
-            .frame(maxWidth: .infinity, minHeight: 80)
-            .tvSettingsFocusable(isFocused: isFocused, accent: themeManager.accent, animated: motionEffects, colorScheme: themeManager.darkModeEnabled ? .dark : .light)
         }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
+        .settingsTVRowButton()
         // The row is ONE focusable unit: VoiceOver reads the current colour's
         // name as its value, and swipes up / down move through the palette the
         // way left / right do on the remote (audit 2026-09-22, U5).
@@ -98,8 +83,8 @@ extension SettingsScreen {
 
             if isSelected {
                 Circle()
-                    .strokeBorder(.white.opacity(0.9), lineWidth: 2.5)
-                    .frame(width: 36, height: 36)
+                    .strokeBorder(CinemaColor.onSurface, lineWidth: 3)
+                    .frame(width: 46, height: 46)
 
                 Image(systemName: "checkmark")
                     .font(.system(size: CinemaScale.pt(14), weight: .bold))

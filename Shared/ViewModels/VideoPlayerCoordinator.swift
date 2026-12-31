@@ -29,8 +29,9 @@ final class VideoPlayerCoordinator {
     /// Monotonic counter used to identify the current play session. Incremented each
     /// time `play()` starts a new session, so a stale `onDismiss` firing after a
     /// second `play()` (e.g. dismiss delegate arriving late) can't nil out the
-    /// replacement presenter.
-    private var currentGeneration: UInt = 0
+    /// replacement presenter. Readable so a card still resolving what to play
+    /// can tell that another playback was asked for meanwhile.
+    private(set) var currentGeneration: UInt = 0
 
     /// Bumped every time a player this coordinator presented goes away.
     ///
@@ -42,11 +43,17 @@ final class VideoPlayerCoordinator {
     /// the playback ends, so should it.
     private(set) var playerDismissals: Int = 0
 
-    /// Bumped when a `play()` ends WITHOUT a player — the negotiation threw and
-    /// the error alert went up instead. Same contract as `playerDismissals`: a
+    /// Bumped when a `play()` ends WITHOUT a player — the negotiation threw, or
+    /// the server is away, and a message went up instead. Same contract as `playerDismissals`: a
     /// host-presentation signal, never a refresh hook. Its one reader is the
     /// fiche that held a spinner for an inbound channel playback.
     private(set) var playbackFailures: Int = 0
+
+    var playersEnded: Int { playerDismissals &+ playbackFailures }
+
+    /// The last `play()` is over: its player is on screen, its error is up, or
+    /// a newer one took over.
+    func openingEnded() async { await playTask?.value }
 
     var maxBitrate: Int { render4K ? 120_000_000 : 20_000_000 }
 
@@ -85,6 +92,10 @@ final class VideoPlayerCoordinator {
         playTask = Task { [self] in
             guard let userId = appState.currentUserId else {
                 logger.error("VideoPlayerCoordinator: not authenticated")
+                return
+            }
+            guard await ServerAbsence.shared.admits() else {
+                if self.currentGeneration == generation { self.playbackFailures &+= 1 }
                 return
             }
             do {
@@ -154,7 +165,12 @@ final class VideoPlayerCoordinator {
                 logger.error("tvOS playback error: \(error.localizedDescription)")
                 guard self.currentGeneration == generation else { return }
                 self.playbackFailures &+= 1
-                self.presentPlaybackError(loc.userFacingMessage(for: error))
+                // Nobody there: the message of a press while it is known.
+                if ServerOutage(error) != nil {
+                    ServerAbsence.shared.refuse()
+                } else {
+                    self.presentPlaybackError(loc.userFacingMessage(for: error))
+                }
             }
         }
     }
@@ -180,8 +196,10 @@ final class VideoPlayerCoordinator {
             message: message,
             preferredStyle: .alert
         )
-        alert.addAction(UIAlertAction(title: loc.localized("playback.error.close"), style: .default))
+        alert.addAction(UIAlertAction(title: loc.localized("playback.error.close"), style: .runByMenu(iOS: .default)))
         top.present(alert, animated: true)
     }
 }
+
+extension VideoPlayerCoordinator: CardPlayerOpening {}
 #endif

@@ -58,6 +58,59 @@ final class SettingsNavCoordinator {
     /// assistant does (`holdsTabBar`).
     var pendingLiveTvSetup = false
 
+    #if os(iOS)
+    /// The list and the page side by side (`SettingsLayoutPolicy`), as the
+    /// page in FRONT last measured it (`reportsSettingsWidth`). A page deeper
+    /// than those two levels reports nothing: a window resized over it changes
+    /// the layout only once it is closed, so it is never lost.
+    private(set) var showsTwoColumns = false
+
+    /// Réglages has been on screen (`viewDidAppear`). NOTHING is pushed before
+    /// that: the page's very first layout pass is at a provisional 166 pt, one
+    /// column, so a link opening the tab for the first time (« Configurer »,
+    /// Seerr) had its page pushed, then drawn beside the list as well — the
+    /// sources were on the stack twice and Back needed two presses.
+    private var canPush = false
+
+    func setTwoColumns(_ twoColumns: Bool) {
+        if showsTwoColumns != twoColumns { showsTwoColumns = twoColumns }
+    }
+
+    func pageDidAppear() {
+        if !canPush { canPush = true }
+    }
+
+    /// The page the list PUSHES. Side by side nothing is pushed: the
+    /// selection is drawn in the right column, and SwiftUI writing `nil` as
+    /// it takes a pushed page away (the window just grew) must not clear it.
+    var pushedCategory: SettingsCategory? {
+        get { pushes ? selectedCategory : nil }
+        set { if pushes { selectedCategory = newValue } }
+    }
+
+    /// The same, for the sub-page Interface pushes.
+    var pushedInterfaceSub: InterfaceSubcategory? {
+        get { pushes ? selectedInterfaceSub : nil }
+        set { if pushes { selectedInterfaceSub = newValue } }
+    }
+
+    private var pushes: Bool { canPush && !showsTwoColumns }
+
+    /// A row of the list was picked. Picked again, a category goes back to its
+    /// first page.
+    func open(_ category: SettingsCategory) {
+        if selectedInterfaceSub != nil { selectedInterfaceSub = nil }
+        if selectedCategory != category { selectedCategory = category }
+    }
+
+    /// The setup assistant's sheet is up (`LiveTvSetupAssistantSheet`): a
+    /// second scan of the Apple TV's code leaves it, and what was typed, alone
+    /// (`LiveTvSetupLinkArrival`). Nothing draws from it.
+    @ObservationIgnored var isLiveTvSetupSheetUp = false
+    #else
+    var isLiveTvSetupSheetUp: Bool { liveTvSourcesPage == .setup }
+    #endif
+
     /// The pending request, cleared — `true` once per « Configurer ». Writes
     /// nothing when there is none (an `@Observable` write always notifies).
     func takePendingLiveTvSetup() -> Bool {
@@ -70,23 +123,31 @@ final class SettingsNavCoordinator {
     /// request belongs to « TV en direct » alone — left there, it would open
     /// the assistant unprompted on a later visit (and a stuck `true` would
     /// hide the next « Configurer » from every `onChange`).
+    ///
+    /// An Interface sub-page belongs to Interface the same way: left behind
+    /// (the back button's menu pops two levels at once), it would open by
+    /// itself on the next visit.
     func categoryDidChange(to category: SettingsCategory?) {
         if category != .liveTV, pendingLiveTvSetup { pendingLiveTvSetup = false }
+        if category != .interface, selectedInterfaceSub != nil { selectedInterfaceSub = nil }
     }
 
     /// Another account became active, or the user signed in / out
     /// (`AppNavigation`'s handlers, both platforms; also the tvOS Settings
-    /// layout): a pending « Configurer » is dropped and, on tvOS, the sources
-    /// page is closed — its list, and an id a removal would send, belonged to
-    /// the previous account (possibly another server). Demandes does the
-    /// same for its pages (`RequestsSettingsScreen`). The coordinator
+    /// layout): a pending « Configurer » is dropped, every sub-page closes,
+    /// and the category too when it belongs to an account
+    /// (`SettingsCategory.isAccountScoped`) — a non-admin found the admin's
+    /// Administration and the provider's address there (24/12). The other
+    /// categories stay open: a switch is also made from Compte. The coordinator
     /// outlives a sign-out, and an assistant left open would otherwise hold
     /// the next session's bar (`holdsTabBar`).
     func closeAccountScopedPages() {
-        pendingLiveTvSetup = false
+        closeSubPages()
+        if selectedCategory?.isAccountScoped == true { selectedCategory = nil }
         #if os(tvOS)
-        liveTvSourcesPage = nil
         liveTvSetupAdd = nil
+        liveTvFormAdds = []
+        awaitsGuideFromElsewhere = false
         #endif
     }
 
@@ -103,6 +164,7 @@ final class SettingsNavCoordinator {
         requestsPage = nil
         pendingLiveTvSetup = false
         #if os(tvOS)
+        showsAboutPage = false
         liveTvSourcesPage = nil
         #endif
     }
@@ -118,6 +180,10 @@ final class SettingsNavCoordinator {
     }
 
     #if os(tvOS)
+    /// tvOS: the landing's « À propos » page. Not a `SettingsCategory`: iOS
+    /// has its rows on the landing. Only drawn while no category is open.
+    var showsAboutPage = false
+
     /// tvOS: TV en direct → the sources page (`.list`), then its forms
     /// (`.add`, `.addGuide`) or the setup assistant (`.setup`), drawn in
     /// place. Closed by Menu or the « ‹ TV en direct » row one level at a
@@ -127,6 +193,27 @@ final class SettingsNavCoordinator {
     /// assistant adds (`configureReturnsToSetup`).
     var liveTvSourcesPage: LiveTvSourcesTVPage.Page?
 
+    /// The add form on screen NOW: which sources page drew it (its token), and
+    /// which form. The page alone does not tell: the bar rebuilt during an add
+    /// (« Retirer du menu », « TV » arriving) draws a NEW page on the same
+    /// `.add`, and the failure stayed in the old one's form, seen by nobody.
+    @ObservationIgnored private var liveTvFormOnScreen: (token: UUID, page: LiveTvSourcesTVPage.Page)?
+
+    func liveTvFormAppeared(_ token: UUID, _ page: LiveTvSourcesTVPage.Page) {
+        liveTvFormOnScreen = (token, page)
+    }
+
+    func liveTvFormDisappeared(_ token: UUID, _ page: LiveTvSourcesTVPage.Page) {
+        if let shown = liveTvFormOnScreen, shown == (token, page) { liveTvFormOnScreen = nil }
+    }
+
+    /// Whether the user is looking at that form: an add's outcome shows there,
+    /// otherwise it comes as a toast.
+    func showsLiveTvForm(_ token: UUID, _ page: LiveTvSourcesTVPage.Page) -> Bool {
+        guard liveTvSourcesPage == page, let shown = liveTvFormOnScreen else { return false }
+        return shown == (token, page)
+    }
+
     /// The setup assistant's own back step (`LiveTvSetupTVBack`), handed in
     /// by `LiveTvSetupTVPages` while it is on screen. Kept here so the
     /// sources page's ONE back entry runs it: a second `.tvBackAction` for the
@@ -134,13 +221,32 @@ final class SettingsNavCoordinator {
     /// step 2 closed the whole assistant (seen 12/12, Apple TV simulator).
     /// The token keeps an outgoing view from clearing a newer one's slot.
     @ObservationIgnored private var liveTvSetupBack: (token: UUID, action: () -> Void)?
+    /// The last assistant drawn (its back token) — kept while it is off
+    /// screen, unlike the slot above.
+    @ObservationIgnored private var liveTvSetupShown: UUID?
 
     func setLiveTvSetupBack(_ token: UUID, action: @escaping () -> Void) {
+        liveTvSetupShown = token
         liveTvSetupBack = (token, action)
     }
 
     func clearLiveTvSetupBack(_ token: UUID) {
         if liveTvSetupBack?.token == token { liveTvSetupBack = nil }
+    }
+
+    /// Whether the assistant that took `token` is still the one open, so its
+    /// add's outcome is shown there — on the return to Réglages if the user
+    /// is on another tab. The page alone does not tell: « Retirer du menu »
+    /// during an add rebuilds the bar, and a SECOND assistant can be opened
+    /// before the first one's add ends — its failure was then said nowhere.
+    func showsLiveTvSetup(_ token: UUID) -> Bool {
+        liveTvSourcesPage == .setup && liveTvSetupShown == token
+    }
+
+    /// Same assistant, still open, but the user is on another tab (its
+    /// `onDisappear` gave the back slot up).
+    func liveTvSetupIsOffScreen(_ token: UUID) -> Bool {
+        showsLiveTvSetup(token) && liveTvSetupBack == nil
     }
 
     /// The assistant's « Tout ajouter » in flight — set and cleared by the
@@ -160,6 +266,26 @@ final class SettingsNavCoordinator {
     func endLiveTvSetupAdd(_ token: UUID) {
         if liveTvSetupAdd == token { liveTvSetupAdd = nil }
     }
+
+    /// The short form's adds in flight, whichever page started them.
+    @ObservationIgnored private var liveTvFormAdds: Set<UUID> = []
+
+    func beginLiveTvFormAdd() -> UUID {
+        let token = UUID()
+        liveTvFormAdds.insert(token)
+        return token
+    }
+
+    func endLiveTvFormAdd(_ token: UUID) { liveTvFormAdds.remove(token) }
+
+    /// A list is being added from THIS Apple TV — by any assistant or form,
+    /// one no longer on screen included (`LiveTvSetupFollow`).
+    var isAddingLiveTvHere: Bool { liveTvSetupAdd != nil || !liveTvFormAdds.isEmpty }
+
+    /// The server was just set up from another device: the sources page still
+    /// expects that device's guide (`followGuideAddedElsewhere`). Here, not in
+    /// the page: « TV » arriving in the bar rebuilds it.
+    var awaitsGuideFromElsewhere = false
 
     /// « Configurer » finds the assistant adding: it goes back to it — its
     /// progress, then its outcome, are shown there (the assistant ignores

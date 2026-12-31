@@ -57,7 +57,7 @@ struct SeerrRequestTVFiche: View {
                     cast
                     facts
                 }
-                .padding(.horizontal, CinemaTVLayout.pagePadding)
+                .padding(.horizontal, CinemaTVLayout.screenPagePadding)
                 .padding(.bottom, CinemaSpacing.spacing20)
             }
         }
@@ -67,6 +67,7 @@ struct SeerrRequestTVFiche: View {
         // Opens on « Demander »; answers before the cast section's own
         // default below (the library fiche's outer-default RULE).
         .defaultFocus($requestFocused, true, priority: .userInitiated)
+        .tvCoverColorScheme()
         .onExitCommand { dismiss() }
         .task(id: draft.id) {
             guard details == nil, let title else { return }
@@ -97,7 +98,7 @@ struct SeerrRequestTVFiche: View {
             summary
         }
         .frame(maxWidth: CinemaTVLayout.readingMaxWidth, alignment: .leading)
-        .padding(.horizontal, CinemaTVLayout.pagePadding)
+        .padding(.horizontal, CinemaTVLayout.screenPagePadding)
         .padding(.top, SeerrTVFicheLayout.heroTopPadding)
         .padding(.bottom, CinemaSpacing.spacing10)
         .frame(maxWidth: .infinity, minHeight: SeerrTVFicheLayout.heroMinHeight, alignment: .bottomLeading)

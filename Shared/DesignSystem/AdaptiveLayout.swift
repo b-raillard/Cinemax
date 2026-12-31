@@ -136,9 +136,9 @@ enum AdaptiveLayout {
 /// tvOS renders to one canvas at one viewing distance, so these are constants
 /// rather than functions of a size class. They were previously bare literals
 /// repeated inside `#if os(tvOS)` branches across seven screens, which is how
-/// the page margin came to be 112 pt on Library, Search, Home and the detail
-/// fiche but 48 pt on Favourites and Watch History — two screens the user moves
-/// between, with visibly different card sizes and gutters.
+/// one margin came to be drawn on Library, Search, Home and the detail fiche and
+/// another on Favourites and Watch History — two screens the user moves between,
+/// with visibly different card sizes and gutters.
 ///
 /// These are raw points on purpose: `CinemaScale.factor` scales *type*, and a
 /// hero that grew with the font-size slider would push its own buttons off the
@@ -146,9 +146,17 @@ enum AdaptiveLayout {
 enum CinemaTVLayout {
     // MARK: Page rhythm
 
+    /// The margin tvOS keeps clear on each side of the screen (its safe area).
+    static let overscan: CGFloat = 80
     /// Horizontal margin for every full-page surface: grids, heroes, top bars,
-    /// in-scroll titles, and the header of any rail that sits among them.
-    static let pagePadding: CGFloat = CinemaSpacing.spacing20
+    /// in-scroll titles, and the header of any rail that sits among them. On top
+    /// of `overscan`, and nothing: content starts right on it, 80 pt from the
+    /// edge of the screen (owner's choice « C », 2026-12-30; 192 before). Never
+    /// a vertical measure.
+    static let pagePadding: CGFloat = 0
+    /// The page column from the EDGE OF THE SCREEN, for what is laid out there:
+    /// a view that ignores the safe area, a frame in window coordinates.
+    static let screenPagePadding: CGFloat = overscan + pagePadding
 
     /// The account avatar left of the top tab bar (`TVAccountAvatarButton`):
     /// its diameter, and the top inset that centres it on the native bar
@@ -158,11 +166,37 @@ enum CinemaTVLayout {
 
     // MARK: Heroes
 
-    /// Full-bleed hero on Home and the library browse layout.
+    /// Hero of the TV tab. Home, Films and Séries have their own,
+    /// `homeHeroHeight`.
     static let heroHeight: CGFloat = 820
-    /// The detail fiche's backdrop — shorter, because the fiche's own content
-    /// starts immediately below it.
-    static let detailBackdropHeight: CGFloat = 760
+
+    /// The canvas: tvOS always lays out 1920 × 1080 points.
+    static let screenSize = CGSize(width: 1920, height: 1080)
+    /// What the top tab bar takes above every tab's scroll content (constant,
+    /// see the pill RULE in docs/rules/home.md).
+    static let tabBarInset: CGFloat = 157
+
+    /// The tab's content column, inside the overscan margins.
+    static let contentWidth: CGFloat = screenSize.width - 2 * overscan
+
+    /// Home's hero (owner's choice « B », 2026-12-21) at its tallest: its text
+    /// and buttons take only this much, so the WHOLE first row shows below it
+    /// on opening — `HomeHeroGeometry.heroHeight` shrinks it for a taller row.
+    /// Its backdrop is not bound to it: the image fills the screen.
+    static let homeHeroHeight: CGFloat = 476
+    static let homeHeroMinHeight: CGFloat = 360
+    /// What the count, the sort and « Filtres » take at the top right of the
+    /// hero of Films and Séries, their gap below included.
+    static let heroControlsHeight: CGFloat = 96
+    /// Where the first row ends at the lowest.
+    static let homeFirstRowBottom: CGFloat = 1076
+    /// Foot of the hero to the buttons, and the buttons to the text above.
+    static let homeHeroButtonsBottom: CGFloat = 76
+    static let homeHeroButtonsGap: CGFloat = 26
+    /// The text stays on the shaded side of the image (the shade is gone at
+    /// two thirds of the width).
+    static let homeHeroTextMaxWidth: CGFloat = 1000
+    static let homeHeroOverviewMaxWidth: CGFloat = 760
     /// Caps the hero synopsis so it reads as a teaser, not a paragraph.
     static let heroOverviewMaxWidth: CGFloat = 600
     /// The TV hero's channel plate (`LiveChannelHeroPlate`, a programme
@@ -170,6 +204,8 @@ enum CinemaTVLayout {
     /// (the account avatar ends at `accountAvatarTop` + its 64 pt).
     static let liveHeroPlateMaxHeight: CGFloat = 300
     static let liveHeroPlateTop: CGFloat = 120
+    /// Foot of the TV hero to its buttons.
+    static let liveHeroButtonsBottom: CGFloat = 144
 
     // MARK: Cards
 
@@ -182,8 +218,6 @@ enum CinemaTVLayout {
     static let filmographyCardWidth: CGFloat = 220
     /// Circular portrait at the top of the person page.
     static let personPortraitSize: CGFloat = 280
-    /// 16:9 episode still in the detail fiche's episode row.
-    static let episodeThumbnailWidth: CGFloat = 200
     /// The square poster-stack cover heading a playlist's own page.
     static let playlistCoverSide: CGFloat = 320
 
@@ -212,7 +246,7 @@ enum CinemaTVLayout {
 
     /// Every 2:3 poster grid in the app: library, search, favourites, watch
     /// history, collections.
-    static let gridColumnCount = 6
+    static let gridColumnCount = 7
     /// Horizontal gutter between grid columns. Also the vertical row spacing —
     /// a square rhythm reads as a grid rather than as stacked rows.
     static let gridGutter: CGFloat = 32
@@ -243,8 +277,10 @@ enum CinemaTVLayout {
     /// row's rhythm was set by its secondary controls.
     static let actionRowHeight: CGFloat = 80
     /// Width of one accessory (favourite, watched, playlist…) beside Play.
-    /// Fixed so the row's geometry never depends on how long a translation is.
+    /// The same for all, whatever a translation's length; a row holding every
+    /// action narrows them, down to the minimum.
     static let accessoryButtonWidth: CGFloat = 150
+    static let accessoryButtonMinWidth: CGFloat = 130
 
     // MARK: Prose
 
@@ -278,6 +314,12 @@ enum ScrollMotion {
     /// No movement while overscrolling at the top.
     nonisolated static func parallaxOffset(minY: CGFloat, factor: CGFloat = 0.45) -> CGFloat {
         minY < 0 ? -minY * factor : 0
+    }
+
+    /// How much a hero's picture grows, from its bottom edge, while the page is
+    /// pulled down by `minY`: its top stays where it was.
+    nonisolated static func stretch(minY: CGFloat, height: CGFloat) -> CGFloat {
+        minY > 0 && height > 0 ? (height + minY) / height : 1
     }
 
     /// The hero text fades out over the LAST `fadeDistance` points before the

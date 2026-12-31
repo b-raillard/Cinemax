@@ -42,7 +42,7 @@ struct LibraryPosterCard: View {
     var body: some View {
         let subtitle = subtitleText
         let posterURL: URL? = item.id.map {
-            appState.imageBuilder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue)
+            appState.imageBuilder.posterURL(itemId: $0, tag: item.primaryImageTagValue)
         }
 
         #if os(iOS)
@@ -100,6 +100,8 @@ private struct PosterCardContent: View {
     @Environment(ProFeatureAccess.self) private var proAccess: ProFeatureAccess?
     /// Published by the host screen (grid / genre row) — see `CardZoom`.
     @Environment(\.cardZoomScope) private var zoomScope
+    /// The iPad's library pages — see `PosterCaption`.
+    @Environment(\.tightPosterCaption) private var tightCaption
 
     let item: BaseItemDto
     let itemType: BaseItemKind
@@ -152,6 +154,7 @@ private struct PosterCardContent: View {
                         .clipped()
                         .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
                         .mediaCardStatusOverlay(status)
+                        .cardOpeningVeil()
                         // Same reason as `PosterCard` — see the RULE there. A
                         // filled image overflows this 2:3 box and stays
                         // hit-testable past the clip, so the neighbouring card
@@ -160,6 +163,7 @@ private struct PosterCardContent: View {
                         .cardZoomSource(zoom)
                         .cinemaFocus()
                 }
+                .opensOnServer()
                 #if os(tvOS)
                 .buttonStyle(CinemaTVCardButtonStyle())
                 .focused($isFocused)
@@ -192,7 +196,7 @@ private struct PosterCardContent: View {
                 #endif
             }
 
-            titleRows
+            PosterCaption(title: item.name ?? "", subtitle: subtitle.isEmpty ? nil : subtitle, isTight: tightCaption)
                 .accessibilityHidden(true)
         }
         #if os(tvOS)
@@ -201,30 +205,5 @@ private struct PosterCardContent: View {
         .animation(motionEnabled ? .easeInOut(duration: 0.2) : nil, value: isFocused)
         .animation(motionEnabled ? .easeInOut(duration: 0.2) : nil, value: dimUnfocused)
         #endif
-    }
-
-    @ViewBuilder
-    private var titleRows: some View {
-        VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
-            Text("M\nM")
-                .font(CinemaFont.label(.large))
-                .lineLimit(2)
-                .hidden()
-                .accessibilityHidden(true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .topLeading) {
-                    Text(item.name ?? "")
-                        .font(CinemaFont.label(.large))
-                        .foregroundStyle(CinemaColor.onSurfaceVariant)
-                        .lineLimit(2)
-                }
-
-            if !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(CinemaFont.label(.medium))
-                    .foregroundStyle(CinemaColor.onSurfaceMuted)
-                    .lineLimit(1)
-            }
-        }
     }
 }

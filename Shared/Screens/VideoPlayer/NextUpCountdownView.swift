@@ -58,6 +58,12 @@ final class NextUpCountdownView: UIView {
     let playButton: UIButton
     let cancelButton: UIButton
     private let countdownFormat: String
+    private let buttons = UIStackView()
+    #if os(iOS)
+    private static let pad: CGFloat = 16
+    private lazy var widthCeiling = widthAnchor.constraint(lessThanOrEqualToConstant: CornerPromptPolicy.cardWidth)
+    private lazy var playOneLine = playButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+    #endif
 
     /// - Parameters:
     ///   - countdownFormat: localized format with one %d (seconds).
@@ -117,7 +123,8 @@ final class NextUpCountdownView: UIView {
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
         cancelButton.addTarget(self, action: #selector(cancelTapped), for: .primaryActionTriggered)
 
-        let buttons = UIStackView(arrangedSubviews: [playButton, cancelButton])
+        buttons.addArrangedSubview(playButton)
+        buttons.addArrangedSubview(cancelButton)
         buttons.translatesAutoresizingMaskIntoConstraints = false
         buttons.axis = .horizontal
 
@@ -135,11 +142,9 @@ final class NextUpCountdownView: UIView {
             playButton.heightAnchor.constraint(equalToConstant: 68)
         ])
         #else
-        let pad: CGFloat = 16
+        let pad = Self.pad
         buttons.spacing = 12
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(lessThanOrEqualToConstant: 320)
-        ])
+        widthCeiling.isActive = true
         #endif
         NSLayoutConstraint.activate([
             countdownLabel.topAnchor.constraint(equalTo: topAnchor, constant: pad),
@@ -156,9 +161,48 @@ final class NextUpCountdownView: UIView {
         #if os(tvOS)
         buttons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -pad).isActive = true
         #endif
+        #if os(iOS)
+        // A fixed-width card stops where such surfaces do (`CinemaDynamicType.layoutCap`).
+        maximumContentSizeCategory = .accessibilityLarge
+        arrangeButtons()
+        registerForTraitChanges(
+            [UITraitPreferredContentSizeCategory.self, UITraitVerticalSizeClass.self]
+        ) { (card: Self, _) in
+            // The buttons take the new size after the card: measured now, they
+            // would still answer with the previous one.
+            Task { @MainActor [weak card] in
+                card?.arrangeButtons()
+                // A title going back to one line shortens its button inside
+                // the pass that placed the card: a second one follows.
+                card?.superview?.layoutIfNeeded()
+                card?.superview?.setNeedsLayout()
+            }
+        }
+        #endif
         isHidden = true
         alpha = 0
     }
+
+    #if os(iOS)
+    /// Side by side while « Lire maintenant » stays on one line, else one under
+    /// the other (`CornerPromptPolicy.sideBySideCardWidth`): squeezed, its title
+    /// broke in two, and into single letters down the whole screen at the
+    /// largest text sizes.
+    private func arrangeButtons() {
+        // Not `intrinsicContentSize`: once laid out, it answers with the wrapped title.
+        let oneLine = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        let play = playButton.sizeThatFits(oneLine).width.rounded(.up)
+        let cancel = cancelButton.sizeThatFits(oneLine).width.rounded(.up)
+        let sideBySide = CornerPromptPolicy.sideBySideCardWidth(
+            needed: play + cancel + buttons.spacing + 2 * Self.pad, shortHeight: traitCollection.verticalSizeClass == .compact)
+        widthCeiling.constant = sideBySide ?? CornerPromptPolicy.cardWidth
+        buttons.axis = sideBySide == nil ? .vertical : .horizontal
+        // Told, not left to its compression resistance: a title that wrapped
+        // once keeps asking for its wrapped width.
+        playOneLine.constant = play
+        playOneLine.isActive = sideBySide != nil
+    }
+    #endif
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not used") }
 

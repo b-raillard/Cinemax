@@ -26,6 +26,9 @@ enum JellyfinLite {
         let localServerURL: URL?
         let serverID: String?
         let localPinnedCertificateSHA256: String?
+        /// « Masquer les spoilers » (`EpisodeSpoilerRule`). Optional for the same
+        /// reason; keep the name in sync with `ExtensionSessionBridge.Session`.
+        let hidesSpoilers: Bool?
     }
 
     struct ResumeItem: Identifiable {
@@ -33,8 +36,9 @@ enum JellyfinLite {
         let title: String
         let subtitle: String?
         /// Item whose Primary image to show — the parent series for episodes,
-        /// so the widget grid stays poster-shaped.
-        let posterItemId: String
+        /// so the widget grid stays poster-shaped. `nil` = an episode without a
+        /// series, whose own photo « Masquer les spoilers » hides.
+        let posterItemId: String?
     }
 
     /// Account + service the app's `KeychainService` writes the shared session
@@ -98,7 +102,8 @@ enum JellyfinLite {
             pinnedCertificateSHA256: endpoint.pinnedCertificateSHA256,
             localServerURL: stored.localServerURL,
             serverID: stored.serverID,
-            localPinnedCertificateSHA256: stored.localPinnedCertificateSHA256
+            localPinnedCertificateSHA256: stored.localPinnedCertificateSHA256,
+            hidesSpoilers: stored.hidesSpoilers
         )
     }
 
@@ -127,12 +132,12 @@ enum JellyfinLite {
         return try? JSONDecoder().decode(Session.self, from: data)
     }
 
-    private struct ItemsResponse: Decodable {
+    private struct ItemsResponse: Decodable, Sendable {
         let items: [Item]
         enum CodingKeys: String, CodingKey { case items = "Items" }
     }
 
-    private struct Item: Decodable {
+    private struct Item: ExtensionCappedItem {
         let id: String
         let name: String?
         let type: String?
@@ -141,8 +146,15 @@ enum JellyfinLite {
         let parentIndexNumber: Int?
         let indexNumber: Int?
         let officialRating: String?
+        let userData: UserData?
+
+        struct UserData: Decodable {
+            let isPlayed: Bool?
+            enum CodingKeys: String, CodingKey { case isPlayed = "Played" }
+        }
+
         enum CodingKeys: String, CodingKey {
-            case id = "Id", name = "Name", type = "Type", seriesName = "SeriesName"
+            case id = "Id", name = "Name", type = "Type", seriesName = "SeriesName", userData = "UserData"
             case seriesId = "SeriesId", parentIndexNumber = "ParentIndexNumber", indexNumber = "IndexNumber"
             case officialRating = "OfficialRating"
         }
@@ -160,6 +172,14 @@ enum JellyfinLite {
     /// `ResumeItem` carries no rating.
     private static func passingCap(_ items: [Item], _ session: Session) -> [Item] {
         items.filter { ContentRatingClassifier.passes(rating: $0.officialRating, maxAge: session.maxContentAge ?? 0) }
+    }
+
+    /// The cap for a rail that can hold episodes: their series' rating counts
+    /// too, for one more request — only with a cap and an episode to check.
+    private static func clearingSeriesCap(_ items: [Item], _ session: Session) async -> [Item] {
+        await ExtensionAgeCap.passing([items], maxAge: session.maxContentAge ?? 0) {
+            await get($0, $1, session: session)
+        }.first?.flatMap { $0 } ?? []
     }
 
     /// nil = the request failed (offline / server unreachable / auth);
@@ -205,18 +225,31 @@ enum JellyfinLite {
     /// `{Items:[]}` envelope, so it reuses `fetchItems`. Same nil/empty
     /// semantics as `fetchResumeItems`.
     static func fetchNextUp(session: Session, limit: Int) async -> [ResumeItem]? {
+        guard let server = await get("/Shows/NextUp", ["limit": String(limit), "fields": "OfficialRating"], session: session)
+            .flatMap({ try? JSONDecoder().decode(ItemsResponse.self, from: $0) })?.items else { return nil }
+        // The app's own reading of « À suivre » (`ExtensionNextUp`), so the
+        // widget names the same episodes as Home's rail.
+        let rail = await ExtensionNextUp.corrected(
+            passingCap(server, session),
+            fields: "OfficialRating",
+            limit: limit,
+            passingCap: { passingCap($0, session) },
+            fetch: { await get($0, $1, session: session) }
+        )
+        return await clearingSeriesCap(rail, session).map { makeResumeItem($0, session) }
+    }
+
+    private static func get(_ endpoint: String, _ query: [String: String], session: Session) async -> Data? {
         guard var comps = URLComponents(url: session.serverURL, resolvingAgainstBaseURL: false) else { return nil }
-        comps.path = endpointPath("/Shows/NextUp", serverURL: session.serverURL)
-        comps.queryItems = [
-            URLQueryItem(name: "userId", value: session.userId),
-            URLQueryItem(name: "limit", value: String(limit)),
-            ratingField
-        ]
-        guard let server = await get(Envelope<Item>.self, comps: comps, session: session)?.items else { return nil }
-        // The app's own reading of « À suivre » (`correctedNextUp` below), so
-        // the widget names the same episodes as Home's rail.
-        let rail = await correctedNextUp(passingCap(server, session), session: session, limit: limit)
-        return rail.map(makeResumeItem)
+        comps.path = endpointPath(endpoint, serverURL: session.serverURL)
+        comps.queryItems = [URLQueryItem(name: "userId", value: session.userId)]
+            + query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        guard let url = comps.url else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue("MediaBrowser Token=\(session.accessToken)", forHTTPHeaderField: "Authorization")
+        guard let (data, resp) = try? await Self.send(request, session: session),
+              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true else { return nil }
+        return data
     }
 
     /// Recently added movies/series, newest first (the app's Home "Recently
@@ -238,7 +271,7 @@ enum JellyfinLite {
         guard let (data, resp) = try? await Self.send(request, session: session),
               (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
               let decoded = try? JSONDecoder().decode([Item].self, from: data) else { return nil }
-        return passingCap(decoded, session).map(makeResumeItem)
+        return passingCap(decoded, session).map { makeResumeItem($0, session) }
     }
 
     /// Shows that just received episodes, most recent first.
@@ -267,7 +300,7 @@ enum JellyfinLite {
         guard let (data, resp) = try? await Self.send(request, session: session),
               (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
               let decoded = try? JSONDecoder().decode([Item].self, from: data) else { return nil }
-        return passingCap(decoded.filter { $0.type == "Series" }, session).map(makeResumeItem)
+        return passingCap(decoded.filter { $0.type == "Series" }, session).map { makeResumeItem($0, session) }
     }
 
     private static func fetchItems(comps: URLComponents, session: Session) async -> [ResumeItem]? {
@@ -277,13 +310,13 @@ enum JellyfinLite {
         guard let (data, resp) = try? await Self.send(request, session: session),
               (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
               let decoded = try? JSONDecoder().decode(ItemsResponse.self, from: data) else { return nil }
-        return passingCap(decoded.items, session).map(makeResumeItem)
+        return await clearingSeriesCap(decoded.items, session).map { makeResumeItem($0, session) }
     }
 
     /// Maps a decoded Jellyfin item to a widget poster entry. Episodes show the
     /// parent series title + `SxxExx` and use the series poster so the grid
     /// stays poster-shaped.
-    private static func makeResumeItem(_ item: Item) -> ResumeItem {
+    private static func makeResumeItem(_ item: Item, _ session: Session) -> ResumeItem {
         let isEpisode = item.seriesName != nil
         let title = isEpisode ? (item.seriesName ?? "") : (item.name ?? "")
         let subtitle: String? = {
@@ -293,11 +326,15 @@ enum JellyfinLite {
             }
             return item.name
         }()
+        let hidesPhoto = EpisodeSpoilerRule.hides(
+            isEpisode: item.type == "Episode", isPlayed: item.userData?.isPlayed ?? false,
+            enabled: session.hidesSpoilers ?? false
+        )
         return ResumeItem(
             id: item.id,
             title: title,
             subtitle: subtitle,
-            posterItemId: item.seriesId ?? item.id
+            posterItemId: item.seriesId ?? (hidesPhoto ? nil : item.id)
         )
     }
 
@@ -305,8 +342,8 @@ enum JellyfinLite {
     /// `fetchImage`, which the widget always fetches through (unlike Top Shelf,
     /// where the SYSTEM loads the URL and header auth is impossible). Mirrors
     /// the app's `ImageURLBuilder` + `AuthenticatedImageFetch` split.
-    static func posterURL(session: Session, itemId: String, maxWidth: Int) -> URL? {
-        guard var comps = URLComponents(url: session.serverURL, resolvingAgainstBaseURL: false) else { return nil }
+    static func posterURL(session: Session, itemId: String?, maxWidth: Int) -> URL? {
+        guard let itemId, var comps = URLComponents(url: session.serverURL, resolvingAgainstBaseURL: false) else { return nil }
         comps.path = endpointPath("/Items/\(itemId)/Images/Primary", serverURL: session.serverURL)
         comps.queryItems = [
             URLQueryItem(name: "maxWidth", value: String(maxWidth)),
@@ -323,147 +360,6 @@ enum JellyfinLite {
               (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
               !data.isEmpty else { return nil }
         return data
-    }
-}
-
-// MARK: - « À suivre » as the app reads it
-
-/// A copy of CinemaxKit's `NextUpCorrection` + `NextUpHiddenList` (this
-/// extension cannot link the package — keep the two in step): the episode
-/// after the one watched most RECENTLY wins over the server's answer, and a
-/// series removed from « À suivre » stays out until its next-up episode
-/// changes. Every lookup that fails leaves the server's rail as it is.
-extension JellyfinLite {
-    private struct Envelope<Element: Decodable>: Decodable {
-        let items: [Element]
-        enum CodingKeys: String, CodingKey { case items = "Items" }
-    }
-
-    private struct PlayedEpisode: Decodable {
-        struct UserData: Decodable {
-            let lastPlayedDate: String?
-            enum CodingKeys: String, CodingKey { case lastPlayedDate = "LastPlayedDate" }
-        }
-        let id: String
-        let seriesId: String?
-        let userData: UserData?
-        enum CodingKeys: String, CodingKey { case id = "Id", seriesId = "SeriesId", userData = "UserData" }
-    }
-
-    private struct ChainEpisode: Decodable {
-        let id: String
-        let season: Int?
-        let locationType: String?
-        enum CodingKeys: String, CodingKey { case id = "Id", season = "ParentIndexNumber", locationType = "LocationType" }
-    }
-
-    private struct Preferences: Decodable {
-        let customPrefs: [String: String?]?
-        enum CodingKeys: String, CodingKey { case customPrefs = "CustomPrefs" }
-    }
-
-    private static func get<Body: Decodable>(_ type: Body.Type, comps: URLComponents, session: Session) async -> Body? {
-        guard let url = comps.url else { return nil }
-        var request = URLRequest(url: url, timeoutInterval: 10)
-        request.setValue("MediaBrowser Token=\(session.accessToken)", forHTTPHeaderField: "Authorization")
-        guard let (data, resp) = try? await Self.send(request, session: session),
-              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true else { return nil }
-        return try? JSONDecoder().decode(type, from: data)
-    }
-
-    private static func components(_ endpoint: String, _ query: [String: String], session: Session) -> URLComponents? {
-        guard var comps = URLComponents(url: session.serverURL, resolvingAgainstBaseURL: false) else { return nil }
-        comps.path = endpointPath(endpoint, serverURL: session.serverURL)
-        comps.queryItems = [URLQueryItem(name: "userId", value: session.userId)]
-            + query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
-        return comps
-    }
-
-    /// (series id, last played episode id), most recent play first, one per
-    /// series, 30 days back, 12 series at most.
-    private static func lastPlays(session: Session) async -> [(seriesId: String, episodeId: String)] {
-        guard let comps = components("/Items", [
-            "recursive": "true", "includeItemTypes": "Episode", "filters": "IsPlayed",
-            "sortBy": "DatePlayed,ParentIndexNumber,IndexNumber",
-            "sortOrder": "Descending,Descending,Descending",
-            "limit": "100", "enableUserData": "true", "enableImages": "false"
-        ], session: session),
-              let plays = await get(Envelope<PlayedEpisode>.self, comps: comps, session: session)?.items else { return [] }
-        // Jellyfin's dates are UTC ISO-8601: they compare as text.
-        let cutoff = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-30 * 24 * 3600))
-        var seen = Set<String>()
-        var result: [(seriesId: String, episodeId: String)] = []
-        for play in plays {
-            guard let seriesId = play.seriesId, let date = play.userData?.lastPlayedDate, date >= cutoff,
-                  seen.insert(seriesId).inserted else { continue }
-            result.append((seriesId, play.id))
-            if result.count == 12 { break }
-        }
-        return result
-    }
-
-    /// The episode after `episodeId` in the series' regular seasons.
-    private static func successor(of episodeId: String, seriesId: String, session: Session) async -> String? {
-        guard let comps = components("/Shows/\(seriesId)/Episodes", [
-            "enableUserData": "false", "enableImages": "false"
-        ], session: session),
-              let all = await get(Envelope<ChainEpisode>.self, comps: comps, session: session)?.items else { return nil }
-        let chain = all.enumerated()
-            .filter { $0.element.locationType != "Virtual" && $0.element.season != 0 }
-            .sorted { lhs, rhs in
-                let left = lhs.element.season ?? .max
-                let right = rhs.element.season ?? .max
-                return left == right ? lhs.offset < rhs.offset : left < right
-            }
-            .map(\.element.id)
-        guard let index = chain.firstIndex(of: episodeId), index + 1 < chain.count else { return nil }
-        return chain[index + 1]
-    }
-
-    /// Series id → the next-up episode the user removed from « À suivre ».
-    private static func hiddenNextUp(session: Session) async -> [String: String] {
-        guard let comps = components("/DisplayPreferences/jellyglass-nextup", ["client": "jellyglass"], session: session),
-              let prefs = await get(Preferences.self, comps: comps, session: session)?.customPrefs,
-              let stored = prefs["hidden"].flatMap({ $0 }),
-              let pairs = try? JSONDecoder().decode([[String]].self, from: Data(stored.utf8)) else { return [:] }
-        var hidden: [String: String] = [:]
-        for pair in pairs where pair.count == 2 { hidden[pair[0]] = pair[1] }
-        return hidden
-    }
-
-    private static func correctedNextUp(_ server: [Item], session: Session, limit: Int) async -> [Item] {
-        async let hiddenTask = hiddenNextUp(session: session)
-        let plays = await lastPlays(session: session)
-        let successors = await withTaskGroup(of: (String, String?).self) { group in
-            for play in plays {
-                group.addTask { (play.seriesId, await successor(of: play.episodeId, seriesId: play.seriesId, session: session)) }
-            }
-            var found: [String: String] = [:]
-            for await (seriesId, next) in group {
-                if let next { found[seriesId] = next }
-            }
-            return found
-        }
-        let serverNextUp = Dictionary(server.compactMap { item in item.seriesId.map { ($0, item.id) } }) { first, _ in first }
-        let wanted = plays.compactMap { play -> String? in
-            guard let next = successors[play.seriesId], serverNextUp[play.seriesId] != next else { return nil }
-            return next
-        }
-
-        var rail = server
-        if !wanted.isEmpty,
-           var comps = components("/Items", ["ids": wanted.joined(separator: ","), "enableUserData": "false"], session: session) {
-            comps.queryItems?.append(ratingField)
-            if let fetched = await get(Envelope<Item>.self, comps: comps, session: session)?.items {
-                let corrected = wanted.compactMap { id in fetched.first { $0.id == id } }
-                let replaced = Set(corrected.compactMap(\.seriesId))
-                rail = passingCap(corrected, session) + server.filter { item in
-                    !(item.seriesId.map(replaced.contains) ?? false)
-                }
-            }
-        }
-        let hidden = await hiddenTask
-        return Array(rail.filter { item in item.seriesId.map { hidden[$0] == item.id } != true }.prefix(limit))
     }
 }
 

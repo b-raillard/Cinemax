@@ -166,7 +166,7 @@ struct ContentRow<Data: RandomAccessCollection, ItemID: Hashable, ItemView: View
 
     /// A rail is one page element among others, so its header and its first
     /// card must line up with the hero title, the grid and the top bar above
-    /// them. tvOS pages sit at `pagePadding` (112 pt) while this row was fixed
+    /// them. tvOS pages sit at `pagePadding` while this row was fixed
     /// at 32 pt, which is why every rail on Home and the detail fiche read as
     /// visibly indented out of the page's own column. iOS had the same fault
     /// on iPhone: the page column is 16 pt there, the rail stayed at 32.

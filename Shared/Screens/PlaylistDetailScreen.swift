@@ -16,6 +16,19 @@ enum PlaylistReorder {
     static func destinationIndex(from source: Int, to destination: Int) -> Int {
         destination > source ? destination - 1 : destination
     }
+
+    /// The index to send for `entry`, which the page now shows at its place in
+    /// `shown`. The server counts among ALL its entries (`order`), those the
+    /// age cap hides included: the entry goes right after the one shown above
+    /// it, or right before the next one when it is now the first.
+    static func serverIndex(of entry: String, shown: [String], order: [String]) -> Int {
+        let others = order.filter { $0 != entry }
+        guard let place = shown.firstIndex(of: entry) else { return others.count }
+        if let above = shown[..<place].last(where: others.contains), let index = others.firstIndex(of: above) {
+            return index + 1
+        }
+        return shown[(place + 1)...].lazy.compactMap { others.firstIndex(of: $0) }.first ?? 0
+    }
 }
 
 /// One playlist, in playlist order: what is in it, what has been watched, and
@@ -102,6 +115,9 @@ struct PlaylistDetailScreen: View {
             .environment(\.editMode, $editMode)
             .toolbar { toolbarContent }
             #endif
+            .serverAbsenceSign(hasContent: viewModel.isLoaded) {
+                await viewModel.load(playlistId: playlistId, using: appState)
+            }
             .task(id: playlistId) {
                 await viewModel.load(playlistId: playlistId, using: appState)
             }
@@ -158,6 +174,11 @@ struct PlaylistDetailScreen: View {
                 }
                 Button(loc.localized("action.cancel"), role: .cancel) {}
             }
+            #endif
+            #if os(tvOS)
+            // Every state: without it the system's dark grey showed through,
+            // under the dark text of light mode (iOS draws its own in `loaded`).
+            .background(SeasonalBackdrop().ignoresSafeArea())
             #endif
             // Only ever pushed (Home's playlists rail, or the Playlists tab's
             // folder browser) — see `tvPushedScreen`.
@@ -431,6 +452,7 @@ struct PlaylistDetailScreen: View {
             PlaylistRow(item: item, imageBuilder: appState.imageBuilder)
                 .padding(.leading, indented ? CinemaSpacing.spacing4 : 0)
         }
+        .opensOnServer()
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) {
                 Task { await remove(item) }
@@ -542,6 +564,7 @@ struct PlaylistDetailScreen: View {
         } label: {
             tvRowLabel(item)
         }
+        .opensOnServer()
         // A full-width row, so the accent stroke rather than the card style —
         // scaling a row this wide visibly shifts its own content sideways.
         .buttonStyle(TVFilterRowButtonStyle(accent: themeManager.accent))
@@ -1106,12 +1129,16 @@ final class PlaylistDetailViewModel {
 
     private(set) var state: State = .loading
     private(set) var items: [BaseItemDto] = []
+    var isLoaded: Bool { state == .loaded || state == .empty }
+    @ObservationIgnored private var loads = ContentLoads()
 
     func load(playlistId: String, using appState: AppState) async {
         guard let userId = appState.currentUserId else {
             state = .failed
             return
         }
+        let pass = loads.begin(ContentScope(appState))
+        if pass.replacesAnother { forget() }
         // A reload keeps what is on screen (the page reloads after an add);
         // only a first load, or a retry after a failure, shows the spinner.
         switch state {
@@ -1119,12 +1146,28 @@ final class PlaylistDetailViewModel {
         case .loading, .failed: state = .loading
         }
         do {
-            items = try await appState.apiClient.getPlaylistItems(playlistId: playlistId, userId: userId)
-            state = items.isEmpty ? .empty : .loaded
+            let answer = try await appState.apiClient.getPlaylistItems(playlistId: playlistId, userId: userId)
+            switch loads.verdict(of: pass, now: ContentScope(appState)) {
+            case .show:
+                items = answer
+                state = items.isEmpty ? .empty : .loaded
+            case .clear: forget()
+            case .keep, .drop, .fail: break
+            }
         } catch {
             logger.error("Playlist load failed: \(error.localizedDescription, privacy: .public)")
-            state = .failed
+            switch loads.verdict(of: pass, failure: error, hasContent: isLoaded, now: ContentScope(appState)) {
+            case .fail: state = .failed
+            case .clear: forget()
+            case .keep, .drop, .show: break
+            }
         }
+    }
+
+    /// Read for another account or age cap: the next attach asks again.
+    private func forget() {
+        items = []
+        state = .loading
     }
 
     /// What a removal actually did. `nil` used to mean both "removed" and
@@ -1198,11 +1241,9 @@ final class PlaylistDetailViewModel {
             if let position = fresh.lastIndex(where: { $0.id == itemId }),
                let entryId = fresh[position].playlistItemID,
                index < position {
-                try await appState.apiClient.movePlaylistItem(
-                    playlistId: playlistId, entryId: entryId, newIndex: index
-                )
                 let entry = fresh.remove(at: position)
                 fresh.insert(entry, at: index)
+                try await send(entryId, at: index, in: fresh, playlistId: playlistId, using: appState)
             }
             items = fresh
             state = fresh.isEmpty ? .empty : .loaded
@@ -1237,14 +1278,27 @@ final class PlaylistDetailViewModel {
             return JellyfinError.malformedRecord
         }
         do {
-            try await appState.apiClient.movePlaylistItem(
-                playlistId: playlistId, entryId: entryId, newIndex: target
-            )
+            try await send(entryId, at: target, in: items, playlistId: playlistId, using: appState)
             return nil
         } catch {
             logger.error("Playlist move failed: \(error.localizedDescription, privacy: .public)")
             items = snapshot
             return error
         }
+    }
+
+    /// Tells the server the place `entryId` now has in `shown` — with an age
+    /// cap, counted among the entries it hides too (`PlaylistReorder.serverIndex`).
+    private func send(
+        _ entryId: String, at index: Int, in shown: [BaseItemDto], playlistId: String, using appState: AppState
+    ) async throws {
+        guard let userId = appState.currentUserId else { throw JellyfinError.notConnected }
+        let order = try await appState.apiClient.getPlaylistEntryOrder(playlistId: playlistId, userId: userId)
+        try await appState.apiClient.movePlaylistItem(
+            playlistId: playlistId, entryId: entryId,
+            newIndex: order.map {
+                PlaylistReorder.serverIndex(of: entryId, shown: shown.compactMap(\.playlistItemID), order: $0)
+            } ?? index
+        )
     }
 }

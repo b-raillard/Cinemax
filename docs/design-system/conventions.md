@@ -28,7 +28,7 @@ themeManager.accentColorKey = "purple"
 
 ### `.preferredColorScheme` goes at the root, exactly once
 
-In `AppNavigation`. Setting it on a child view breaks `UITraitCollection` propagation, and then every `Color.dynamic` inside that subtree resolves against the wrong trait.
+In `AppNavigation` — and on the root of a presentation, which does not reliably inherit it (`.tvCoverColorScheme()` on every tvOS `fullScreenCover`). Setting it on a child view breaks `UITraitCollection` propagation, and then every `Color.dynamic` inside that subtree resolves against the wrong trait.
 
 ### Hardcoded `.white` / `.black`
 
@@ -202,7 +202,8 @@ When reviewing a PR that touches UI, block on any of these:
 
 - [ ] Uses a hex literal via `Color(hex:)` inside a view
 - [ ] Uses `CinemaColor.tertiary*`
-- [ ] Sets `.preferredColorScheme` outside `AppNavigation`
+- [ ] Sets `.preferredColorScheme` outside `AppNavigation` on anything but the root of a presentation
+- [ ] A view presented by a tvOS `fullScreenCover` without `.tvCoverColorScheme()` (or its older spelling, `.preferredColorScheme(themeManager.colorScheme)`)
 - [ ] Adds a 1 px `.stroke` / `.border` that isn't one of the allowed exceptions listed above
 - [ ] Uses a literal `.font(.system(size:))` or `Font.body` / `.title` in a view
 - [ ] Uses system `Toggle` in a settings surface

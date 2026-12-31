@@ -16,9 +16,18 @@ import Foundation
 /// form is a safer carrier, not a richer one. The item id goes through
 /// `AppState.isValidItemId` for both, so a malformed link is dropped before it
 /// can drive a lookup with attacker-controlled path text.
+///
+/// The app answers to two custom schemes, read exactly alike: `cinemax://`
+/// (what the extensions emit) and `jellyglass://` (the product's name). One
+/// route has the custom form ONLY: `live-tv-setup/{serverId}`, the QR code of
+/// the Apple TV's Live TV setup assistant (`liveTvSetupURL`). It names a server
+/// by its public Jellyfin id and carries nothing else — no address, no account,
+/// no token — and, like the rest, it only navigates (`LiveTvSetupLinkArrival`).
 nonisolated enum DeepLinkRoute: Equatable {
     case item(id: String)
     case home
+    /// The Live TV setup of that server (`serverId` in `canonicalServerId` form).
+    case liveTvSetup(serverId: String)
 
     /// The Universal Links host the iOS entitlement names (`applinks:`). One
     /// constant on purpose: the AASA lives at that host's root, and the
@@ -26,6 +35,24 @@ nonisolated enum DeepLinkRoute: Equatable {
     static let universalLinkHost = "b-raillard.github.io"
 
     static let customScheme = "cinemax"
+    /// The product's own spelling (owner, 12/12): the QR code's scheme.
+    static let productScheme = "jellyglass"
+    static let liveTvSetupVerb = "live-tv-setup"
+
+    /// A Jellyfin server id in ONE form — 32 lowercase hex digits — so two
+    /// spellings of the same id compare equal; nil when it is not one
+    /// (`AppState.isValidItemId`'s rule: hex or GUID, never the nil id).
+    static func canonicalServerId(_ id: String?) -> String? {
+        guard let id, AppState.isValidItemId(id) else { return nil }
+        return id.replacingOccurrences(of: "-", with: "").lowercased()
+    }
+
+    /// The one builder of the QR code's link: the server's id, nothing else.
+    /// nil without a well-formed id — then there is no code to show.
+    static func liveTvSetupURL(serverId: String?) -> URL? {
+        guard let id = canonicalServerId(serverId) else { return nil }
+        return URL(string: "\(productScheme)://\(liveTvSetupVerb)/\(id)")
+    }
 
     static func parse(_ url: URL, isValidItemId: (String) -> Bool) -> DeepLinkRoute? {
         // Host and path are case-folded where DNS and Apple do: the scheme and
@@ -34,7 +61,7 @@ nonisolated enum DeepLinkRoute: Equatable {
         let scheme = url.scheme?.lowercased()
         let segments: [String]
         switch scheme {
-        case customScheme:
+        case customScheme, productScheme:
             // `cinemax://item/<id>` — the verb is the HOST of the custom form.
             guard let verb = url.host()?.lowercased() else { return nil }
             segments = [verb] + url.pathComponents.filter { $0 != "/" }
@@ -51,6 +78,8 @@ nonisolated enum DeepLinkRoute: Equatable {
         case 2 where segments[0] == "item":
             let id = segments[1]
             return isValidItemId(id) ? .item(id: id) : nil
+        case 2 where segments[0] == liveTvSetupVerb && scheme != "https":
+            return canonicalServerId(segments[1]).map { .liveTvSetup(serverId: $0) }
         default:
             // Extra segments, a bare `/item`, an unknown verb: dropped rather
             // than guessed at. Query and fragment are simply never read.

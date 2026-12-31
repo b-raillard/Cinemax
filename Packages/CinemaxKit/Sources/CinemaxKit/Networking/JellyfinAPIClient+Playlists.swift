@@ -132,7 +132,23 @@ extension JellyfinAPIClient: PlaylistAPI {
         params.imageTypeLimit = 1
         do {
             let response = try await client.send(Paths.getPlaylistItems(playlistID: playlistId, parameters: params))
-            return applyRatingFilter(response.value.items ?? [])
+            return try await applyAgeCap(response.value.items ?? [], userId: userId)
+        } catch {
+            notifyIfUnauthorized(error)
+            throw error
+        }
+    }
+
+    /// Read at each move, never kept: another device may have just moved one.
+    public func getPlaylistEntryOrder(playlistId: String, userId: String) async throws -> [String]? {
+        guard getMaxContentAge() > 0 else { return nil }
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        var params = Paths.GetPlaylistItemsParameters(userID: userId)
+        params.enableUserData = false
+        params.enableImages = false
+        do {
+            let response = try await client.send(Paths.getPlaylistItems(playlistID: playlistId, parameters: params))
+            return (response.value.items ?? []).compactMap(\.playlistItemID)
         } catch {
             notifyIfUnauthorized(error)
             throw error
@@ -152,13 +168,13 @@ extension JellyfinAPIClient: PlaylistAPI {
     public func getPlaylistPreview(playlistId: String, userId: String, limit: Int) async throws -> PlaylistPreviewPage {
         guard let client = getClient() else { throw JellyfinError.notConnected }
         var params = Paths.GetPlaylistItemsParameters(userID: userId)
-        params.limit = limit
+        params.limit = ContentRatingClassifier.queryLimit(shown: limit, maxAge: getMaxContentAge())
         params.enableUserData = false
         params.enableImageTypes = [.primary]
         params.imageTypeLimit = 1
         do {
             let response = try await client.send(Paths.getPlaylistItems(playlistID: playlistId, parameters: params))
-            let items = applyRatingFilter(response.value.items ?? [])
+            let items = try await Array(applyAgeCap(response.value.items ?? [], userId: userId).prefix(limit))
             return PlaylistPreviewPage(items: items, totalCount: response.value.totalRecordCount ?? items.count)
         } catch {
             notifyIfUnauthorized(error)

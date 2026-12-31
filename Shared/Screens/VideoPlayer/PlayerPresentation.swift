@@ -230,7 +230,8 @@ enum PlayerPresentation {
     /// - no window to present in: the info is released (it was never
     ///   reported) and `onRefused` runs;
     /// - no player on screen: from the top, after the off-window check —
-    ///   synchronous, exactly as before;
+    ///   synchronous, unless the top is a sheet on its way out or the iOS
+    ///   shell is not in the window yet (`presentStep`: a bounded wait);
     /// - a player already presented (two inbound « Lire sur… » close
     ///   together, a double select): it is DISMISSED first, not animated —
     ///   its own teardown sends its stop report, i.e. a channel's one close —
@@ -247,11 +248,13 @@ enum PlayerPresentation {
         info: PlaybackInfo,
         client: any PlaybackAPI,
         isWanted: (@MainActor () -> Bool)? = nil,
+        isHostReady: (@MainActor () -> Bool)? = nil,
         onRefused: @escaping @MainActor () -> Void,
         build: @escaping @MainActor () -> UIViewController
     ) {
         presentPlayer(PlayerRequest(
-            label: label, info: info, client: client, isWanted: isWanted, onRefused: onRefused, build: build
+            label: label, info: info, client: client, isWanted: isWanted, isHostReady: isHostReady,
+            onRefused: onRefused, build: build
         ))
     }
 
@@ -264,6 +267,9 @@ enum PlayerPresentation {
         /// generation, the iOS shell still on screen): its guards ran before
         /// the call, and a wait here can outlast them.
         let isWanted: (@MainActor () -> Bool)?
+        /// Whether the screen the player goes over (the iOS shell) is in the
+        /// window yet; `nil` = nothing to wait for (tvOS).
+        let isHostReady: (@MainActor () -> Bool)?
         let onRefused: @MainActor () -> Void
         /// Builds (and registers, `registerPlayer`) the controller to present.
         let build: @MainActor () -> UIViewController
@@ -303,7 +309,7 @@ enum PlayerPresentation {
         guard let index = replacedPlayerIndex(chainIsPlayer: chain.map(isPlayer)) else {
             let top = chain[chain.count - 1]
             logger.info("\(request.label, privacy: .public): presenting over \(describe(), privacy: .public)")
-            presentChecked(request, from: top)
+            presentChecked(request, from: top, waits: waits, pendingWaits: pendingWaits)
             return
         }
         let replaced = chain[index]
@@ -330,14 +336,40 @@ enum PlayerPresentation {
             // weakly (the registry's key is weak), and UIKit may already have
             // let go of it.
             replacing { withExtendedLifetime(replaced) { teardown?.close() } }
-            presentChecked(request, from: presenter)
+            presentChecked(request, from: presenter, waits: waits, pendingWaits: pendingWaits)
         } }
+    }
+
+    enum PresentStep: Equatable { case present, wait, refuse }
+
+    /// What to do with a player ready to be presented.
+    /// - `presenterBusy`: it presented something else meanwhile (a third
+    ///   request landing in the gap) — refused, waiting would let the older
+    ///   request take over the newer.
+    /// - `presenterReady`: `canPresent(from:)`. A sheet on its way out is not
+    ///   ready YET: the card menu of « Historique de visionnage » asks the
+    ///   root for its cover, SwiftUI closes that sheet first, and on a fast
+    ///   server the negotiation landed inside the dismissal — refused, the
+    ///   waiting screen came up afterwards with nothing behind it and a dead ✕
+    ///   (iPhone recette, 28/12).
+    /// - `hostReady`: the iOS shell is in the window. Between the sheet gone
+    ///   and the cover up, the root alone would accept — and the cover would
+    ///   then have nowhere to go.
+    /// Waits by 100 ms steps, up to the same deadline as a pending player.
+    nonisolated static func presentStep(
+        pendingWaits: Int, presenterReady: Bool, presenterBusy: Bool, hostReady: Bool
+    ) -> PresentStep {
+        if presenterBusy { return .refuse }
+        if presenterReady, hostReady { return .present }
+        return pendingWaits < pendingWaitLimit ? .wait : .refuse
     }
 
     /// The off-window check (NEW-1, see the VLC presenter) and the present.
     /// After a replacement it also refuses a presenter that presented
     /// something else meanwhile: a third request landing in the gap.
-    private static func presentChecked(_ request: PlayerRequest, from presenter: UIViewController) {
+    private static func presentChecked(
+        _ request: PlayerRequest, from presenter: UIViewController, waits: Int, pendingWaits: Int
+    ) {
         // Superseded or closed during a pending / transition wait (or a
         // replacement's dismissal): nothing is presented, the negotiated
         // info is released — once, it was never reported.
@@ -345,7 +377,22 @@ enum PlayerPresentation {
             request.refuse("no longer wanted (superseded or closed while waiting)")
             return
         }
-        guard canPresent(from: presenter), presenter.presentedViewController == nil else {
+        switch presentStep(
+            pendingWaits: pendingWaits, presenterReady: canPresent(from: presenter),
+            presenterBusy: presenter.presentedViewController != nil, hostReady: request.isHostReady?() ?? true
+        ) {
+        case .present:
+            break
+        case .wait:
+            if pendingWaits == 0 {
+                logger.notice("\(request.label, privacy: .public): \(String(describing: type(of: presenter)), privacy: .public) is on its way out, or the player's screen not up yet — waiting")
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(100))
+                presentPlayer(request, waits: waits, pendingWaits: pendingWaits + 1)
+            }
+            return
+        case .refuse:
             request.refuse("\(String(describing: type(of: presenter))) cannot present")
             return
         }
@@ -445,5 +492,18 @@ enum PlayerReplacementTeardown: Equatable, Sendable {
     static func action(isTearingDown: Bool, hasReporter: Bool) -> Self {
         if isTearingDown { return .none }
         return hasReporter ? .stopReported : .releaseUnreported
+    }
+}
+
+extension UIAlertAction.Style {
+    /// The action that closes one of the player's alerts. On Apple TV it is
+    /// `.cancel`, the only one the Menu key runs: without it Menu does nothing
+    /// at all behind the alert (the presenter stands down). iOS keeps its own.
+    static func runByMenu(iOS style: Self) -> Self {
+        #if os(tvOS)
+        .cancel
+        #else
+        style
+        #endif
     }
 }

@@ -241,6 +241,7 @@ struct PlayLink<Label: View>: View {
         } label: {
             label()
         }
+        .opensOnServer()
         #endif
     }
 }

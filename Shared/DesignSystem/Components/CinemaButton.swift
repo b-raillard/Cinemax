@@ -14,8 +14,15 @@ enum CinemaButtonStyle {
     case destructive
 }
 
+extension EnvironmentValues {
+    /// The buttons below stand on a dark image, in light mode too (the Apple
+    /// TV's Home hero and Pro page set it) — see `ThemeManager.modeColor`.
+    @Entry var accentOnDarkImage = false
+}
+
 struct CinemaButton: View {
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.accentOnDarkImage) private var onDarkImage
     let title: String
     /// No default: every call site names its style, and there is no grey
     /// « primary » style — it was never part of the design (removed 2026-11-13).
@@ -107,7 +114,7 @@ struct CinemaButton: View {
     private var textColor: Color {
         switch style {
         case .ghost: CinemaColor.onSurface
-        case .accent: themeManager.onAccentContainer
+        case .accent: themeManager.onAccentContainer(onDarkImage: onDarkImage)
         case .destructive: CinemaColor.onErrorContainer
         }
     }
@@ -137,6 +144,7 @@ struct CinemaTVButtonStyle: ButtonStyle {
     // ThemeManager is read from environment so every call site auto-picks up
     // the current accent color without needing to pass it explicitly.
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.accentOnDarkImage) private var onDarkImage
     @Environment(\.isFocused) private var isFocused
     @Environment(\.motionEffectsEnabled) private var motionEnabled
 
@@ -181,7 +189,7 @@ struct CinemaTVButtonStyle: ButtonStyle {
                         .stroke(CinemaColor.outline.opacity(0.3), lineWidth: 1)
                 )
         case .accent:
-            themeManager.accentContainer
+            themeManager.accentContainer(onDarkImage: onDarkImage)
         case .destructive:
             CinemaColor.errorContainer
         }
@@ -192,7 +200,7 @@ struct CinemaTVButtonStyle: ButtonStyle {
     private var focusRingColor: Color {
         switch cinemaStyle {
         case .accent:          Color.white.opacity(0.65)
-        case .ghost:           themeManager.accent
+        case .ghost:           themeManager.accent(onDarkImage: onDarkImage)
         // A white ring vanishes on the pale `errorContainer` of light mode,
         // so the destructive style rings in `error` itself.
         case .destructive:     CinemaColor.error
@@ -203,8 +211,8 @@ struct CinemaTVButtonStyle: ButtonStyle {
     /// the accent button keeps its container tint.
     private var focusHaloColor: Color {
         switch cinemaStyle {
-        case .ghost:       themeManager.accent
-        case .accent:      themeManager.accentContainer
+        case .ghost:       themeManager.accent(onDarkImage: onDarkImage)
+        case .accent:      themeManager.accentContainer(onDarkImage: onDarkImage)
         case .destructive: CinemaColor.error
         }
     }

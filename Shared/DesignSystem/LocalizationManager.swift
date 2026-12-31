@@ -103,16 +103,14 @@ final class LocalizationManager {
         if case JellyfinError.contentRestricted = error {
             return localized("detail.restricted.subtitle")
         }
+        switch ServerOutage(error) {
+        case .unreachable: return localized("error.network")
+        case .stopped: return localized("error.serverStopped")
+        case nil: break
+        }
         let raw = (error as NSError)
         if raw.domain == NSURLErrorDomain {
             switch raw.code {
-            case NSURLErrorNotConnectedToInternet,
-                 NSURLErrorNetworkConnectionLost,
-                 NSURLErrorCannotConnectToHost,
-                 NSURLErrorCannotFindHost,
-                 NSURLErrorTimedOut,
-                 NSURLErrorDNSLookupFailed:
-                return localized("error.network")
             case NSURLErrorUserAuthenticationRequired:
                 return localized("error.sessionExpired")
             default:

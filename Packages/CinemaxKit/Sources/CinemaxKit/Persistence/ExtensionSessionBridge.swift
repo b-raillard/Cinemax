@@ -28,6 +28,9 @@ private let logger = Logger(subsystem: "com.cinemax", category: "ExtensionBridge
 public enum ExtensionSessionBridge {
     public static let appGroupId = "group.com.cinemax.shared"
     public static let sessionKey = "extension.session"
+    /// Where the Top Shelf keeps the pages it composes, in the App Group
+    /// container. Keep in sync with `ShelfPictureFolder.path`.
+    public static let shelfPicturesFolder = "Library/Caches/TopShelfPictures"
 
     public struct Session: Codable, Sendable, Equatable {
         public let serverURL: URL
@@ -62,6 +65,10 @@ public enum ExtensionSessionBridge {
         /// SHA-256 of the LAN address's approved certificate (its own
         /// `host:port` pin — the LAN address is https only), or `nil`.
         public let localPinnedCertificateSHA256: String?
+        /// « Masquer les spoilers » (`detail.hideSpoilers`), app-private like the
+        /// cap: what the extensions draw of an episode not watched yet
+        /// (`EpisodeSpoilerRule`). Optional for the same reason; `nil` = off.
+        public let hidesSpoilers: Bool?
 
         /// Every field after `userId` defaults here — unlike on `publish`,
         /// which must never let a call site forget them. Only `publish` builds
@@ -75,7 +82,8 @@ public enum ExtensionSessionBridge {
             pinnedCertificateSHA256: String? = nil,
             localServerURL: URL? = nil,
             serverID: String? = nil,
-            localPinnedCertificateSHA256: String? = nil
+            localPinnedCertificateSHA256: String? = nil,
+            hidesSpoilers: Bool? = nil
         ) {
             self.serverURL = serverURL
             self.accessToken = accessToken
@@ -85,6 +93,7 @@ public enum ExtensionSessionBridge {
             self.localServerURL = localServerURL
             self.serverID = serverID
             self.localPinnedCertificateSHA256 = localPinnedCertificateSHA256
+            self.hidesSpoilers = hidesSpoilers
         }
     }
 
@@ -97,7 +106,8 @@ public enum ExtensionSessionBridge {
     /// close. A new call site gets a compile error instead, the same discipline
     /// as `MediaCardContextMenu`'s required `artwork:`. The LAN address, the
     /// server id and the LAN pin follow it: a forgotten one silently sends the
-    /// extensions back to the public road at home. (Eight parameters, all
+    /// extensions back to the public road at home; a forgotten « Masquer les
+    /// spoilers » puts a synopsis on the television. (Nine parameters, all
     /// required on purpose — hence the lint exemption.)
     public static func publish( // swiftlint:disable:this function_parameter_count
         serverURL: URL?,
@@ -107,7 +117,8 @@ public enum ExtensionSessionBridge {
         pinnedCertificateSHA256: String?,
         localServerURL: URL?,
         serverID: String?,
-        localPinnedCertificateSHA256: String?
+        localPinnedCertificateSHA256: String?,
+        hidesSpoilers: Bool?
     ) {
         // Runs on BOTH paths (publish + clear) and *before* the skip
         // early-return below, so an upgraded install's leftover plaintext copy
@@ -125,7 +136,8 @@ public enum ExtensionSessionBridge {
                 pinnedCertificateSHA256: pinnedCertificateSHA256,
                 localServerURL: localServerURL,
                 serverID: serverID,
-                localPinnedCertificateSHA256: localPinnedCertificateSHA256
+                localPinnedCertificateSHA256: localPinnedCertificateSHA256,
+                hidesSpoilers: hidesSpoilers
             )
         }()
 
@@ -150,6 +162,9 @@ public enum ExtensionSessionBridge {
             logger.debug("ExtensionBridge ▸ session unchanged, skipped")
             return
         }
+        // Another account, another cap, spoilers hidden or no session: what the
+        // shelf composed shows what this one may not see.
+        removeShelfPictures()
         // Sole store: the shared, device-only Keychain group — the token is
         // never written in plaintext nor included in device backups.
         let written: Bool
@@ -182,6 +197,21 @@ public enum ExtensionSessionBridge {
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadAllTimelines()
         #endif
+        refreshTopShelf()
+    }
+
+    private static func removeShelfPictures() {
+        #if os(tvOS)
+        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else { return }
+        try? FileManager.default.removeItem(at: container.appending(path: shelfPicturesFolder))
+        #endif
+    }
+
+    /// Asks tvOS to load the Top Shelf again. Besides a session change, the app
+    /// calls it each time it leaves the screen: a playback, a « vu » mark or a
+    /// title added since are only visible on the shelf after a reload, and the
+    /// shelf is only visible once the app is gone. No-op on iOS.
+    public static func refreshTopShelf() {
         #if canImport(TVServices)
         TVTopShelfContentProvider.topShelfContentDidChange()
         #endif
@@ -250,7 +280,7 @@ public enum ExtensionSessionBridge {
         guard pending else { return }
         publish(
             serverURL: nil, accessToken: nil, userId: nil, maxContentAge: nil, pinnedCertificateSHA256: nil,
-            localServerURL: nil, serverID: nil, localPinnedCertificateSHA256: nil
+            localServerURL: nil, serverID: nil, localPinnedCertificateSHA256: nil, hidesSpoilers: nil
         )
     }
 

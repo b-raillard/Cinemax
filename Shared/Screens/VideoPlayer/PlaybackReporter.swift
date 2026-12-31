@@ -50,7 +50,9 @@ final class PlaybackReporter {
     /// the closing stop must still go out — it carries the position reached
     /// since (a failed swap leaves the old episode playing) and it is the one
     /// that announces tier-2. Cleared per session by `reportStart`.
-    private var endedPlaySessionIds: Set<String> = []
+    /// It silences the ticks of an ended session too (`onTick`); `nil` is a
+    /// session negotiated without an id, whose second stop is NOT dropped.
+    private var endedPlaySessionIds: Set<String?> = []
     /// A live session's release — the one `closeLiveStream` that releases its
     /// stream, in flight (the stop chain when the session has no stream id).
     /// **The reporter is the ONE owner of that close for a reported session**:
@@ -248,7 +250,7 @@ final class PlaybackReporter {
         engagementCredited = false
         liveRelease = nil
         guard let ctx = context() else { return }
-        if let id = ctx.info.playSessionId { endedPlaySessionIds.remove(id) }
+        endedPlaySessionIds.remove(ctx.info.playSessionId)
         lastReportedPaused = false
         let positionTicks = LivePlaybackPolicy.reportedPositionTicks(
             isLive: ctx.info.isLive,
@@ -309,8 +311,8 @@ final class PlaybackReporter {
         let inFlightRelease = liveKey.flatMap { key in liveRelease?.key == key ? liveRelease?.task : nil }
         if let id = ctx.info.playSessionId {
             guard !endedPlaySessionIds.contains(id) else { return inFlightRelease }
-            if reason == .sessionEnded { endedPlaySessionIds.insert(id) }
         }
+        if reason == .sessionEnded { endedPlaySessionIds.insert(ctx.info.playSessionId) }
         // Posted at call time, unlike tier-2 below: how long the user watched
         // does not depend on the server having recorded anything. Both reasons
         // post — each episode of an autoplay chain is its own session — unless
@@ -478,8 +480,14 @@ final class PlaybackReporter {
     /// Counts unpaused seconds (`watchedSeconds`), reports progress every 10
     /// ticks (~10 s), and keeps a transcoding session alive every 30 ticks
     /// while paused.
+    ///
+    /// Silent once the session has ended: the player's heartbeat runs on under
+    /// the end-of-series card, and a progress report after the stop made the
+    /// server show the episode « paused » again, with no second stop to come.
     func onTick() {
-        let state = context().flatMap { currentState($0) }
+        let ctx = context()
+        if let ctx, endedPlaySessionIds.contains(ctx.info.playSessionId) { return }
+        let state = ctx.flatMap { currentState($0) }
         if let state, !state.isPaused {
             watchedSeconds += 1
         }

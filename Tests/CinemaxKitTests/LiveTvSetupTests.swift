@@ -1884,6 +1884,49 @@ struct LiveTvSessionChangeTests {
         #expect(api.startedTaskIds.isEmpty)
     }
 
+    /// The short form: a failure stays in the form while it is up, and comes
+    /// as a toast once it was closed during the add (24/12, seen on iPhone).
+    @Test func aFailedAddIsSaidOnceTheFormIsGone() async {
+        for formShown in [true, false] {
+            let api = MockAPIClient()
+            api.addLiveTvSourceError = JellyfinError.liveTvSourceUnreadable
+            let vm = AdminLiveTvViewModel(channelRefreshDelay: .zero)
+            let toasts = ToastCenter()
+            vm.draftAddress = "https://h/list.m3u"
+            let ok = await vm.add(using: api, loc: loc)
+            AdminLiveTvViewModel.announceSourceAdd(ok: ok, formShown: formShown, viewModel: vm, toasts: toasts, loc: loc)
+            #expect(!ok)
+            #expect(vm.addErrorMessage == loc.localized("admin.liveTv.add.unreadable"))
+            #expect(toasts.current?.title == (formShown ? nil : loc.localized("admin.liveTv.add.unreadable")))
+        }
+    }
+
+    /// Case 3 (24/12, seen): « Source ajoutée » came up in lea's session for
+    /// bench's add. An outcome is announced only in the session that asked.
+    @Test func anOutcomeIsAnnouncedOnlyInItsSession() async {
+        for next in ["server|bench", "server|lea", nil] {
+            let api = MockAPIClient()
+            let started = TestLatch(), gate = TestLatch()
+            let session = SessionBox("server|bench")
+            let vm = viewModel(session)
+            vm.draftAddress = "https://h/list.m3u"
+            var announced: [Bool] = []
+            let run = Task {
+                await vm.announcing({
+                    let added = await vm.add(using: api, loc: loc)
+                    started.open()
+                    await gate.wait()
+                    return added
+                }, { announced.append($0) })
+            }
+            await started.wait()
+            session.value = next
+            gate.open()
+            await run.value
+            #expect(announced == (next == "server|bench" ? [true] : []))
+        }
+    }
+
     /// The same read answers « unreadable » after the change: the rollback
     /// DELETE would hit the new server — the guide stays where it was added,
     /// and the outcome says it is still listed.
@@ -2107,6 +2150,52 @@ struct LiveTvSetupFromTheTabTests {
         #expect(nav.configureReturnsToSetup)
         nav.endLiveTvSetupAdd(new)
         #expect(!nav.configureReturnsToSetup)
+    }
+
+    /// Case 4 (24/12, seen): « Retirer du menu » during an add rebuilds the
+    /// bar, hence Réglages; a second assistant opened there is not the one
+    /// that adds — the first add's failure was shown by neither.
+    @Test func anotherAssistantDoesNotShowTheFirstOnesOutcome() {
+        let nav = SettingsNavCoordinator()
+        nav.liveTvSourcesPage = .setup
+        let first = UUID()
+        nav.setLiveTvSetupBack(first) {}
+        #expect(nav.showsLiveTvSetup(first))
+        // On another tab, still open: it shows its outcome on the return.
+        #expect(!nav.liveTvSetupIsOffScreen(first))
+        nav.clearLiveTvSetupBack(first)
+        #expect(nav.showsLiveTvSetup(first))
+        #expect(nav.liveTvSetupIsOffScreen(first))
+
+        nav.closeLiveTvSetupForRemoval()
+        #expect(!nav.showsLiveTvSetup(first))
+        nav.liveTvSourcesPage = .setup
+        let second = UUID()
+        nav.setLiveTvSetupBack(second) {}
+        #expect(!nav.showsLiveTvSetup(first))
+        #expect(nav.showsLiveTvSetup(second))
+    }
+
+    /// The bar rebuilt during an add draws a new page on the same `.add`: the
+    /// first page's failure is not shown there (24/12, seen) — nor on another tab.
+    @Test func aRebuiltFormDoesNotShowTheFirstOnesOutcome() {
+        let nav = SettingsNavCoordinator()
+        let first = UUID(), second = UUID()
+        nav.liveTvSourcesPage = .add
+        nav.liveTvFormAppeared(first, .add)
+        #expect(nav.showsLiveTvForm(first, .add))
+        #expect(!nav.showsLiveTvForm(first, .addGuide))
+        // Another tab, before the rebuilt page is drawn.
+        nav.liveTvFormDisappeared(first, .add)
+        #expect(!nav.showsLiveTvForm(first, .add))
+        nav.liveTvFormAppeared(second, .add)
+        // A late disappearance never clears the newer page's claim.
+        nav.liveTvFormDisappeared(first, .add)
+        #expect(!nav.showsLiveTvForm(first, .add))
+        #expect(nav.showsLiveTvForm(second, .add))
+        // Menu left the form.
+        nav.liveTvSourcesPage = .list
+        #expect(!nav.showsLiveTvForm(second, .add))
     }
 
     /// « Retirer du menu »: the assistant closes onto the sources list, so the

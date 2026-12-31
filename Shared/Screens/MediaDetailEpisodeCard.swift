@@ -19,7 +19,10 @@ struct MediaDetailEpisodeCard: View, Equatable {
     /// in `==`, which cannot compare a closure.
     let navigationRevision: Int
     let episodeTitleFontSize: CGFloat
+    let spoilers: EpisodeSpoilers
+    let marks: CardEpisodeMarks
     let onSelectOverview: (EpisodeOverviewItem) -> Void
+    let onRevealSynopsis: (String) -> Void
     let onToggleWatched: (BaseItemDto) -> Void
 
     @Environment(AppState.self) private var appState
@@ -46,6 +49,7 @@ struct MediaDetailEpisodeCard: View, Equatable {
                 && lhs.epNext?.id == rhs.epNext?.id
                 && lhs.navigationRevision == rhs.navigationRevision
                 && lhs.episodeTitleFontSize == rhs.episodeTitleFontSize
+                && lhs.spoilers == rhs.spoilers
         }
     }
 
@@ -70,18 +74,13 @@ struct MediaDetailEpisodeCard: View, Equatable {
                 if isPlayed { parts.append(loc.localized("accessibility.episode.watched")) }
                 return parts.joined(separator: ", ")
             }()
-            let epProgress: Double? = {
-                guard let ticks = episode.userData?.playbackPositionTicks,
-                      let total = episode.runTimeTicks,
-                      CardPlayTargetResolver.isResumable(positionTicks: ticks), total > 0
-                else { return nil }
-                return min(1.0, Double(ticks) / Double(total))
-            }()
+            let resume = MediaDetailEpisodeResume(episode)
+            let stillURL = appState.imageBuilder.episodeStillURL(episode, spoilers: spoilers, maxWidth: 600)
 
             VStack(alignment: .leading, spacing: 8) {
                 // Image + overlays
                 PlayLink(
-                    itemId: id, title: episode.name ?? "",
+                    itemId: id, title: episode.name ?? "", startTime: resume.startSeconds,
                     previousEpisode: epPrev, nextEpisode: epNext,
                     episodeNavigator: epNavigator
                 ) {
@@ -89,13 +88,12 @@ struct MediaDetailEpisodeCard: View, Equatable {
                         .aspectRatio(16/9, contentMode: .fit)
                         .frame(maxWidth: .infinity)
                         .overlay {
-                            CinemaLazyImage(
-                                url: appState.imageBuilder.imageURL(itemId: id, imageType: .primary, maxWidth: 600, tag: episode.primaryImageTagValue),
-                                fallbackIcon: "play.circle"
-                            )
+                            CinemaLazyImage(url: stillURL, fallbackIcon: "play.circle")
+                                // One loader per address — see the RULE in `docs/rules/media-detail.md`.
+                                .id(stillURL)
                         }
                         .overlay(alignment: .bottom) {
-                            if let p = epProgress {
+                            if let p = resume.progress {
                                 ProgressBarView(progress: p, height: 3, trackColor: CinemaColor.onSurface.opacity(0.25))
                                     .padding(.horizontal, 6).padding(.bottom, 6)
                             }
@@ -113,6 +111,11 @@ struct MediaDetailEpisodeCard: View, Equatable {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(playAccessibility)
+                .mediaCardContextMenu(
+                    item: episode, artwork: .wideURL(stillURL),
+                    navigation: CardPlaybackNavigation(previous: epPrev, next: epNext, navigator: epNavigator),
+                    episode: marks
+                )
 
                 // Info below image
                 VStack(alignment: .leading, spacing: 4) {
@@ -141,7 +144,10 @@ struct MediaDetailEpisodeCard: View, Equatable {
 
                     MediaDetailEpisodeMetadataLine(episode: episode)
 
-                    if let ov = overview {
+                    if overview != nil, spoilers.hidesSynopsis {
+                        HiddenSynopsis(font: CinemaFont.dynamicBodyLayoutBound) { onRevealSynopsis(id) }
+                            .padding(.top, 2)
+                    } else if let ov = overview {
                         Text(ov)
                             .font(CinemaFont.dynamicBodyLayoutBound)
                             .foregroundStyle(CinemaColor.onSurfaceVariant)

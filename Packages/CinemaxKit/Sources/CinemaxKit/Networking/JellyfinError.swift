@@ -37,6 +37,9 @@ public enum JellyfinError: LocalizedError, Sendable {
     /// unreachable address is SAVED and only its channel read answers 500
     /// (measured on 10.11) — the app then removes the guide it just added.
     case liveTvGuideUnreadable
+    /// HTTP 403 on an action the account has no right to (subtitle search).
+    /// The session itself is fine, unlike `.unauthorized`.
+    case forbidden
 
     public var errorDescription: String? {
         switch self {
@@ -49,6 +52,7 @@ public enum JellyfinError: LocalizedError, Sendable {
         case .contentRestricted:       "This title is above the age limit set on this device"
         case .liveTvSourceUnreadable:  "The server could not read this channel list"
         case .liveTvGuideUnreadable:   "The server could not read this programme guide"
+        case .forbidden:               "This account is not allowed to do this"
         }
     }
 }

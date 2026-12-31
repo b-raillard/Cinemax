@@ -156,6 +156,8 @@
 "player.live.loader.opening" = "Opening…";
 "player.live.loader.slow" = "Slow connection, the channel is on its way…";
 "player.loader.slow.media" = "Slow connection, playback is about to start…";
+"player.live.paused.title" = "Paused";
+"player.live.paused.hint" = "Press Play to resume live";
 "player.live.zapFailed" = "Couldn't open %@";
 "player.live.badge.a11y" = "Live";
 "player.live.previousChannel" = "Previous channel";
@@ -248,8 +250,6 @@
 // MARK: - Settings
 
 "settings.appearance" = "Appearance";
-"settings.darkMode" = "Dark Mode";
-"settings.lightMode" = "Light Mode";
 "settings.darkMode.short" = "Dark";
 "settings.lightMode.short" = "Light";
 "settings.accentColor" = "Accent Color";
@@ -272,7 +272,6 @@
 "settings.live" = "LIVE";
 "settings.account" = "Account";
 "settings.privacySecurity" = "Privacy & Security";
-"settings.premiumMember" = "Premium Member \U2022 Managed Profile";
 "settings.logOutConfirm" = "You'll be signed out of this server.";
 
 // MARK: - Settings (tvOS)
@@ -293,7 +292,6 @@
 "switchAccount.username" = "Username";
 "switchAccount.useDifferentAccount" = "Use a different account";
 "settings.server" = "Server";
-"settings.connected" = "Connected";
 "settings.refreshConnection" = "Refresh Connection";
 "settings.refreshCatalogue" = "Refresh Catalogue";
 "settings.refreshCatalogue.subtitle" = "Clear cache and reload Home and Library.";
@@ -302,7 +300,7 @@
 // MARK: - Privacy & Security
 
 "privacy.parentalControls" = "Parental Controls";
-"privacy.parentalControls.footer" = "Hides content rated above the selected age across the whole app. Unrated items stay visible.";
+"privacy.parentalControls.footer" = "Hides content rated above the selected age across the whole app. An unrated episode is judged on its series' rating; other unrated items stay visible.";
 "privacy.age.all" = "Unrestricted";
 "privacy.age.over10" = "Up to 10+";
 "privacy.age.over12" = "Up to 12+";
@@ -508,6 +506,16 @@
 "admin.liveTv.setup.noChannels.stillListed" = "The server found no channels at this address, and the source could not be removed: it is still listed, remove it by hand.";
 "admin.liveTv.setup.unconfirmed.title" = "List added";
 "admin.liveTv.setup.unconfirmed.body" = "The app could not confirm this list's channels on the server yet. A long list can take a few minutes; if no channel appears, check the address in the sources.";
+/* The Apple TV's QR code, scanned on the iPhone. */
+"liveTvLink.switch.title" = "Switch to “%@”?";
+"liveTvLink.switch.message" = "Your screens will reload from this server, then the TV setup will open.";
+"liveTvLink.signInFirst" = "Sign in to this server first";
+"liveTvLink.notManager" = "Administrators only";
+"admin.liveTv.setup.qr.title" = "Set up from your iPhone";
+"admin.liveTv.setup.qr.body" = "Scan this code with an iPhone where JellyGlass is signed in to this server.";
+"admin.liveTv.setup.qr.label" = "QR code to set up the TV from your iPhone";
+"admin.liveTv.setup.elsewhere.channels" = "Channels added from another device";
+"admin.liveTv.setup.elsewhere.list" = "List added from another device";
 "admin.logs.title" = "Logs";
 "admin.apiKeys.title" = "API Keys";
 
@@ -909,6 +917,15 @@
 "settings.debug.metricKit" = "MetricKit reports";
 "settings.debug.metricKit.summary" = "Crashes: %d · Hangs: %d · Metrics: %d";
 "settings.debug.metricKit.none" = "No report received yet";
+"settings.debug.upcoming" = "Refresh the Upcoming dates";
+"settings.debug.upcoming.short" = "Refresh upcoming dates";
+"settings.debug.upcoming.series" = "%d series";
+"settings.debug.upcoming.series.one" = "%d series";
+"settings.debug.upcoming.answered" = "%1$@ · answered %2$@ at %3$@";
+"settings.debug.upcoming.none" = "No answer yet";
+"settings.debug.upcoming.running" = "Refreshing…";
+"settings.debug.upcoming.failed" = "Seerr did not answer";
+"settings.debug.upcoming.off" = "Upcoming is turned off";
 "settings.debug.diagnostics.footer" = "The report holds this session's log and the MetricKit reports, with access tokens removed. Nothing leaves the device unless you share it. MetricKit delivers its reports to TestFlight and App Store builds only, at most once every 24 hours.";
 "settings.interface" = "Interface";
 "settings.playback" = "Playback";
@@ -956,11 +973,10 @@
 "settings.autoPlayNextEpisode" = "Auto-play Next Episode";
 "settings.autoSkipIntro" = "Auto-skip Intro";
 "settings.autoSkipCredits" = "Auto-skip Credits";
-"settings.systemSettings" = "System Settings";
+"settings.autoSkipRecap" = "Auto-skip Recap";
 "settings.version" = "Version %@";
 "settings.deviceName" = "Device Name";
 "settings.network" = "Network";
-"settings.authenticatedDevice" = "Authenticated Device";
 "settings.homePage" = "Home Page";
 "settings.homePage.continueWatching" = "Continue Watching";
 "settings.homePage.nextUp" = "Next Up";
@@ -1010,6 +1026,9 @@
 "quickConnect.title" = "Quick Connect";
 "quickConnect.instructions" = "On a device that's already signed in, open your profile → Quick Connect and enter this code.";
 "quickConnect.waiting" = "Waiting for approval…";
+"quickConnect.qr.title" = "Scan with your phone, then confirm";
+"quickConnect.qr.body" = "The TV will sign in with the account open in the phone's browser.";
+"quickConnect.qr.label" = "QR code to approve the TV from your phone";
 "settings.quickConnect" = "Quick Connect";
 "quickConnect.authorize.title" = "Quick Connect";
 "quickConnect.authorize.instructions" = "Enter the 6-digit code shown on the other device's sign-in screen to approve it.";
@@ -1100,8 +1119,10 @@
 "player.pip" = "Picture in Picture";
 "player.skipIntro" = "Skip Intro";
 "player.skipCredits" = "Skip Credits";
+"player.skipRecap" = "Skip Recap";
 "player.autoSkipped.intro" = "Intro skipped";
 "player.autoSkipped.credits" = "Credits skipped";
+"player.autoSkipped.recap" = "Recap skipped";
 "player.speed" = "Speed";
 "player.tabletop.speed" = "Speed";
 "player.tabletop.pip" = "PiP";
@@ -1130,7 +1151,6 @@
 
 // MARK: - Accessibility
 
-"accessibility.clearSearch" = "Clear search";
 "accessibility.voiceSearch" = "Voice search";
 "accessibility.clearRecentSearches" = "Clear recent searches";
 "accessibility.searchAgainFor" = "Search again for %@";
@@ -1478,6 +1498,9 @@
 
 /* Home "Upcoming" and "Collections" rows. */
 "settings.homePage.upcoming" = "Upcoming";
+"settings.homePage.upcomingScope" = "Series announced";
+"settings.homePage.upcomingScope.all" = "All";
+"settings.homePage.upcomingScope.followed" = "Followed";
 "settings.homePage.collections" = "Collections";
 "home.upcoming" = "Upcoming";
 "home.collections" = "Collections";
@@ -1724,10 +1747,6 @@
 "pro.tier.founder" = "Founder";
 "pro.tier.pro" = "Pro";
 "pro.tier.free" = "Free";
-"pro.chip.founder" = "Founder · everything included";
-"pro.chip.pro" = "Pro active";
-"pro.chip.free" = "Discover JellyGlass Pro";
-"pro.chip.accessibility" = "Your plan: %@";
 "pro.card.line.founder" = "Everything included, forever";
 "pro.card.line.pro" = "Thank you for supporting JellyGlass";
 "pro.card.line.free" = "Full playback, no limits";
@@ -2118,3 +2137,191 @@
 "playlist.picker.empty" = "No matching title";
 "playlist.picker.more" = "Use the search to find other titles.";
 "playlist.picker.a11y.number" = "Number %d";
+
+// Apple TV: the fiche's episodes row
+"detail.episodes" = "Episodes";
+
+/* A card whose player is on its way, spoken by VoiceOver (Apple TV) */
+"card.openingPlayer" = "Opening the player";
+
+/* « Épisodes » in the Apple TV player */
+"player.episodes" = "Episodes";
+"player.episodes.current" = "Now playing";
+"player.episodes.loading" = "Loading episodes…";
+"player.episodes.empty" = "No episodes to play in this season";
+"player.episodes.failed" = "The episodes could not be loaded";
+
+/* iPad sidebar: the section of genres under the tabs */
+"sidebar.genres" = "Genres";
+/* iPad fiche */
+"detail.play.a11y.episode" = "%1$@, season %2$d, episode %3$d";
+// iPad: the « Tout afficher » grid of Films and Séries
+"library.genres.all" = "All";
+"library.overview" = "Overview";
+/* Search — genre tiles, no result */
+"search.genres.title" = "Browse by genre";
+"search.otherTitles" = "Other titles";
+"search.noTitle" = "No title for “%@”";
+"search.noTitle.hintGenres" = "Check the spelling, or pick a genre.";
+"search.noTitle.hint" = "Check the spelling.";
+/* Réglages, restyled: the list, the state of each entry, one description per setting (Apple TV) */
+"settings.theme" = "Theme";
+"settings.state.online" = "Online";
+"settings.liveTv.beta" = "Beta";
+"settings.device" = "This device";
+"settings.role.admin" = "Administrator";
+"settings.role.user" = "User";
+"settings.about" = "About";
+"settings.help.category.pro" = "What your tier gives you, and what JellyGlass Pro adds.";
+"settings.help.category.appearance" = "Theme, color, icon, language and text size.";
+"settings.help.category.interface" = "The menu, Home, the library and the detail page.";
+"settings.help.category.playback" = "Episode autoplay, languages and the sleep timer.";
+"settings.help.category.liveTV" = "Your channels and their guide.";
+"settings.help.category.account" = "Your profile, your favorites and your privacy.";
+"settings.help.category.requests" = "Requests for movies and series.";
+"settings.help.category.server" = "The connection to Jellyfin and the catalog.";
+"settings.help.category.administration" = "Managing the Jellyfin server.";
+"settings.help.category.debug" = "Test tools, not in the App Store version.";
+"settings.help.interface.menu" = "The menu's tabs and their order.";
+"settings.help.interface.homePage" = "The rows shown on Home.";
+"settings.help.interface.library" = "By genre, or every title at once.";
+"settings.help.interface.detailPage" = "Quality badges, the trailer and spoilers.";
+"settings.help.theme" = "Dark or light, across the whole app.";
+"settings.help.accentColor" = "The color of buttons and selections. Press left or right to change it.";
+"settings.help.appIcon" = "The JellyGlass icon on the Home Screen.";
+"settings.help.language" = "The app's language, without changing the device's.";
+"settings.help.motion" = "Transitions and moving images.";
+"settings.help.seasonalTheme" = "Seasonal colors and scenery.";
+"settings.help.seasonalAmbiance" = "The seasonal theme's animated scenery.";
+"settings.help.seasonalRow" = "A row of seasonal movies and series on Home.";
+"settings.help.fontSize" = "Makes text larger or smaller across the app.";
+"settings.help.sleepTimer" = "The default time after which playback stops.";
+"settings.help.libraryLayout" = "By genre with a featured title, or every title in a grid.";
+"settings.help.dimUnfocusedPosters" = "Darkens the other posters so the one you are on stands out.";
+"settings.help.genres" = "The genres shown as rows on Home.";
+"settings.help.4k" = "Allows 4K quality. When off, the bitrate is limited.";
+"settings.help.autoPlayNext" = "Plays the next episode when the current one ends.";
+"settings.help.autoSkipIntro" = "Skips the intro without a button press.";
+"settings.help.autoSkipCredits" = "Skips the end credits without a button press.";
+"settings.help.autoSkipRecap" = "Skips the recap of earlier episodes without a button press.";
+"settings.help.remoteControl" = "Lets your other Jellyfin devices start and control playback here.";
+"settings.help.audioLanguage" = "The audio track picked first.";
+"settings.help.subtitleLanguage" = "The subtitle language picked first.";
+"settings.help.subtitleMode" = "When subtitles are shown by default.";
+"settings.help.homeContinueWatching" = "Movies and episodes you have started.";
+"settings.help.homeNextUp" = "The next episode of each series you are watching.";
+"settings.help.homeRecentlyAdded" = "The latest titles added to the server.";
+"settings.help.homeFavorites" = "The titles you marked as favorites.";
+"settings.help.homePlaylists" = "Your playlists.";
+"settings.help.homeCollections" = "The server's collections, such as sagas.";
+"settings.help.homeUpcoming" = "The next episode of the series in your library, with its date.";
+"settings.help.homeUpcoming.followed" = "The next episode of the series you have started or marked as favorites, with its date.";
+"settings.help.homeUpcoming.needsSeerr" = "Needs Seerr to know the next dates.";
+"settings.help.homeUpcoming.server" = "Upcoming episodes announced by your server.";
+"settings.help.homeUpcomingScope" = "Every series in your library, or only those started or in your favorites.";
+"settings.help.homeBecauseYouWatched" = "Titles similar to ones you have watched.";
+"settings.help.homeGenreRows" = "One row per genre, at the bottom of Home.";
+"settings.help.homeWatchingNow" = "What is being watched on the server right now.";
+"settings.help.detailQualityBadges" = "4K, HDR, sound: the file's quality, on a title's page.";
+"settings.help.detailTrailerButton" = "The button that plays the trailer, on a title's page.";
+"settings.help.liveTvFavourites" = "The channels shown first.";
+"settings.help.liveTvSources" = "Your channel lists and their guide.";
+"settings.help.profiles" = "The accounts on this server.";
+"settings.help.switchAccount" = "Switch to another profile.";
+"settings.help.profile" = "Your picture and your password.";
+"settings.help.favorites" = "All your favorite titles.";
+"settings.help.watchedHistory" = "What you have already watched.";
+"settings.help.privacySecurity" = "Age limit, passcode and connected devices.";
+"settings.help.quickConnect" = "Signs in another device with a code, without a password.";
+"settings.help.logout" = "Signs this account out of this device.";
+"settings.help.refreshConnection" = "Reconnects to the server.";
+"settings.help.servers" = "Your Jellyfin servers: add one or switch.";
+"settings.help.discover" = "The welcome tour, once more.";
+"settings.help.whatsNew" = "What changed, version after version.";
+"settings.help.menuHub" = "A single “Library” tab instead of Movies and Series, with your collections and playlists.";
+"settings.help.menuMode" = "Default: the app picks the tabs. Custom: you pick and order them.";
+"settings.help.menuKind" = "One tab per content type, or one per server library.";
+"settings.help.menuRefresh" = "Reads the server's list of libraries again.";
+"settings.help.menuEntry" = "Shows or removes this tab from the menu.";
+"settings.help.menuUp" = "Moves this tab earlier in the menu.";
+"settings.help.menuDown" = "Moves this tab later in the menu.";
+"settings.help.menuReset" = "Goes back to the original menu.";
+"settings.help.about" = "The version, this device and the licenses.";
+"settings.help.licenses" = "The open source software JellyGlass uses.";
+"settings.help.debugTool" = "A test tool, not in the App Store version.";
+
+// Trier et filtrer: 4K, minimum rating, languages
+"filter.resolution" = "Picture";
+"filter.4K" = "4K only";
+"filter.4K.series" = "At least one episode in 4K";
+"filter.minRating" = "Minimum rating";
+"filter.rating" = "%d and up";
+"filter.audioLanguage" = "Audio language";
+"filter.subtitles" = "Subtitles";
+"filter.language.unspecified" = "Not specified";
+"filter.language.seriesNote" = "At least one episode in this language.";
+
+/* Episode menu, season marks, hidden spoilers */
+"detail.markUpTo" = "I've watched up to here";
+"detail.markUpTo.message" = "%d episodes will be marked as watched. Their playback positions will be cleared.";
+"detail.markUpTo.message.one" = "%d episode will be marked as watched. Its playback position will be cleared.";
+"detail.markUpTo.confirm" = "Mark as watched";
+"detail.markUpTo.done" = "%d episodes marked as watched";
+"detail.markUpTo.done.one" = "%d episode marked as watched";
+"detail.markUpTo.partial" = "Some episodes could not be marked. The page shows the ones that are.";
+"detail.season.mark" = "Mark season";
+"detail.season.mark.message" = "All episodes in this season will be marked. Their playback positions will be cleared.";
+"detail.season.markUnwatched" = "Mark season as unwatched";
+"detail.season.markUnwatched.message" = "All episodes in this season will be marked as unwatched.";
+"detail.season.markedUnwatched" = "Season marked as unwatched";
+"detail.synopsis.hidden" = "Synopsis hidden";
+"detail.synopsis.show" = "Show";
+"settings.detailPage.hideSpoilers" = "Hide spoilers";
+"settings.help.detailHideSpoilers" = "Until an episode is watched, its photo and synopsis stay hidden.";
+
+/* Automatic reconnection */
+"error.serverStopped" = "The server is stopped or still starting.";
+"error.keepsTrying" = "JellyGlass keeps trying. The page will come back by itself.";
+
+/* Subtitle search (page of a film or an episode) */
+"subtitles.search.action" = "Find subtitles";
+"subtitles.search.present" = "Already available: %@";
+"subtitles.search.present.none" = "This video has no subtitles yet.";
+"subtitles.search.present.forced" = "%@ (forced)";
+"subtitles.search.present.unknown" = "Unknown language";
+"subtitles.search.language" = "Language";
+"subtitles.search.run" = "Search";
+"subtitles.search.shared" = "The file you choose is added on the server, for every account.";
+"subtitles.search.empty.title" = "No results";
+"subtitles.search.empty.subtitle" = "There may be nothing in this language for this title. The server may also have no subtitle service installed (a Jellyfin plugin, such as OpenSubtitles), or the service did not answer.";
+"subtitles.search.exact" = "Exact match for your file";
+"subtitles.search.hearingImpaired" = "For the deaf and hard of hearing";
+"subtitles.search.machine" = "Machine translated";
+"subtitles.search.forcedOnly" = "Foreign-language passages only";
+"subtitles.search.downloads" = "%@ downloads";
+"subtitles.search.downloads.one" = "%@ download";
+"subtitles.search.untitled" = "Unnamed subtitles";
+"subtitles.search.pick.hint" = "Adds these subtitles on the server";
+"subtitles.search.working" = "The server is fetching the file. You can close this page: a message will let you know.";
+"subtitles.search.added" = "Subtitles added";
+"subtitles.search.added.message" = "Choose them in the subtitle menu during playback.";
+"subtitles.search.failed" = "Subtitles not added";
+"subtitles.search.failed.message" = "The file did not reach the server. The subtitle service may have refused it, or reached its daily limit. Try another result, or try later.";
+"subtitles.search.forbidden" = "This account is not allowed to manage subtitles on this server.";
+
+/* The season question's buttons: its title already says « la saison ». */
+"detail.season.confirmWatched" = "Mark as watched";
+"detail.season.confirmUnwatched" = "Mark as unwatched";
+
+/* The server is away: the sign on the media pages, and the toast of a press. */
+"outage.title" = "Server away";
+"outage.offline.title" = "No connection";
+"outage.retrying" = "Retrying automatically";
+"outage.back" = "Server is back";
+"outage.back.detail" = "The page is updating";
+"outage.toast" = "Server away, playback is not possible right now";
+"outage.toast.offline" = "No connection, playback is not possible right now";
+
+/* A loading that lasts, and the server's state in Settings while it is away. */
+"server.slow" = "The server is taking a while to respond";
+"settings.state.away" = "Away";

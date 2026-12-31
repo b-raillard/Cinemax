@@ -18,7 +18,7 @@ Non-linear 4-pt-ish scale — tuned by eye rather than mathematically. Use these
 | `CinemaSpacing.spacing6` | 32 | Large section break (~2 rem) |
 | `CinemaSpacing.spacing8` | 44 | Hero/landing vertical rhythm |
 | `CinemaSpacing.spacing10` | 56 | Very large, rare |
-| `CinemaSpacing.spacing20` | 112 | Page horizontal margins (mainly tvOS, ~7 rem) |
+| `CinemaSpacing.spacing20` | 112 | Very wide margins: the centred sign-in panels (never a tvOS page's margin, see below) |
 
 ```text
 0    4    11    16    22    28    32    44    56              112
@@ -30,7 +30,7 @@ spc1 spc2 spc3  spc4  spc5  spc6  spc8  spc10 spc20
 
 - **Default card gap**: `spacing3` (16). Don't nest `spacing2` inside a `spacing3` container — it reads muddy.
 - **Button vertical padding**: iOS `spacing2` (11), tvOS `spacing4` (22). Already baked into `CinemaButton`.
-- **Screen horizontal padding**: driven by `AdaptiveLayout.horizontalPadding(for:)` (see below) on iOS. tvOS uses `spacing20` on landing-type screens and smaller on grids.
+- **Screen horizontal padding**: driven by `AdaptiveLayout.horizontalPadding(for:)` (see below) on iOS. tvOS: `CinemaTVLayout.pagePadding`, on every page.
 - **Between major sections in a scroll view**: `spacing6` (32) top-to-bottom.
 
 ---
@@ -119,8 +119,7 @@ Cap prose (detail overview, licence page, long body text) at `readingMaxWidth` o
 
 tvOS does not use `AdaptiveLayout`. Defaults to apply at call sites:
 
-- **Page outer horizontal padding**: `spacing20` (112) for settings landing / splash layouts; `spacing10` (56) or `spacing6` (32) for content-heavy screens (library grids, home).
-- **Content rows horizontal padding**: `spacing10` (56) — matches the visual inset you see on Netflix/Apple TV+.
+- **Page outer horizontal padding**: `CinemaTVLayout.pagePadding` everywhere — grids, heroes, rails, Settings, covers. It is 0 inside the safe area: every page starts 80 pt from the screen's edge.
 - **Scroll clip**: `.scrollClipDisabled()` on horizontal rows so focus-scale (1.05×) doesn't clip at row edges.
 - **Row card widths**: `PosterCard` ends up ~320 pt wide on tvOS after layout, set by grid spacing rather than a hard token. Don't hardcode — let `LazyHStack` sizing decide.
 

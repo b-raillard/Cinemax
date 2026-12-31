@@ -123,6 +123,23 @@ final class TVBackCoordinator {
     /// every change of that flag. Locked by `subMenuStateIsObserved`.
     private var subMenus: [String: SubMenu] = [:]
 
+    /// The tabs whose page is scrolled: its content — or Search's field — is
+    /// then under the account avatar, on the same column, and the tab bar gone.
+    /// `MainTabView` takes the avatar away with it. By the page's own token: a
+    /// page that leaves speaks after the one that takes its place.
+    private var scrolledPages: [String: UUID] = [:]
+
+    func pageIsScrolled(in tabID: String) -> Bool { scrolledPages[tabID] != nil }
+
+    func setPageScrolled(_ isScrolled: Bool, _ page: UUID, in tabID: String) {
+        guard !tabID.isEmpty else { return }
+        if isScrolled {
+            if scrolledPages[tabID] != page { scrolledPages[tabID] = page }
+        } else if scrolledPages[tabID] == page {
+            scrolledPages[tabID] = nil
+        }
+    }
+
     /// True when this tab has something to go back to — a pushed screen, or a
     /// sub-page state that registered its own action.
     func canGoBack(in tabID: String) -> Bool {
@@ -130,9 +147,9 @@ final class TVBackCoordinator {
     }
 
     func register(_ id: UUID, tabID: String, action: @escaping () -> Void) {
-        // An empty tab id means the view isn't inside a tab's own stack (the
-        // root-hosted deep-link cover, say, or any pushed screen on iOS, where
-        // nothing injects one). Nothing there is reachable by the tab-level
+        // An empty tab id means the view isn't in a stack Menu answers for (a
+        // tab's own, or the deep-link modal's) — any pushed screen on iOS,
+        // where nothing injects one. Nothing there is reachable by the tab-level
         // handler, so registering would only ever create a stale entry.
         guard !tabID.isEmpty else { return }
         if actions[id] == nil { order[tabID, default: []].append(id) }
@@ -214,6 +231,32 @@ final class TVBackCoordinator {
     }
 }
 
+// MARK: - Tab entry or return from a pushed screen
+
+/// Tells a page's two kinds of appearance apart: the user came to its TAB, or
+/// a screen pushed on it was popped. SwiftUI fires the same `onAppear` for
+/// both, and pages that scroll to their top there sent the user who closed a
+/// fiche from a genre row back to the hero, the card's focus lost with the row
+/// (recette 2026-12-28).
+///
+/// Decided when the page LEAVES: a pushed screen registers its back action
+/// before the page under it disappears (see `TVBackCoordinator`), and
+/// unregisters after that page is back — at the appearance itself both cases
+/// read « something is stacked ».
+struct TVPageReturn: Equatable {
+    private var leftUnderAPushedScreen = false
+
+    mutating func disappeared(underPushedScreen: Bool) {
+        leftUnderAPushedScreen = underPushedScreen
+    }
+
+    /// Whether this appearance is a tab entry — and forgets the departure.
+    mutating func appeared() -> Bool {
+        defer { leftUnderAPushedScreen = false }
+        return !leftUnderAPushedScreen
+    }
+}
+
 // MARK: - Current tab id
 
 private struct TVTabIDKey: EnvironmentKey {
@@ -289,6 +332,44 @@ private struct TVSubMenuModifier: ViewModifier {
     }
 }
 
+private struct TVTabEntryModifier: ViewModifier {
+    let action: () -> Void
+
+    @Environment(TVBackCoordinator.self) private var coordinator: TVBackCoordinator?
+    @Environment(\.tvTabID) private var tabID
+    @State private var pageReturn = TVPageReturn()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { if pageReturn.appeared() { action() } }
+            .onDisappear {
+                pageReturn.disappeared(underPushedScreen: coordinator?.canGoBack(in: tabID) ?? false)
+            }
+    }
+}
+
+private struct TVPageScrollModifier: ViewModifier {
+    let reports: Bool
+    @Environment(TVBackCoordinator.self) private var coordinator: TVBackCoordinator?
+    @Environment(\.tvTabID) private var tabID
+    @State private var isScrolled = false
+    @State private var page = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                reports && geometry.contentOffset.y + geometry.contentInsets.top > 24
+            } action: { _, isScrolled in
+                self.isScrolled = isScrolled
+                coordinator?.setPageScrolled(isScrolled, page, in: tabID)
+            }
+            // Under a pushed page, or replaced by another layout, it says
+            // nothing more; back from the push it is where it was.
+            .onAppear { coordinator?.setPageScrolled(isScrolled, page, in: tabID) }
+            .onDisappear { coordinator?.setPageScrolled(false, page, in: tabID) }
+    }
+}
+
 private struct TVTabRootModifier: ViewModifier {
     let tabID: String
     @Environment(TVBackCoordinator.self) private var coordinator: TVBackCoordinator?
@@ -346,6 +427,24 @@ extension View {
         #endif
     }
 
+    #if os(tvOS)
+    /// Runs `action` when the page appears because its TAB was entered, never
+    /// when a screen pushed on it is popped (`TVPageReturn`): a page goes back
+    /// to its top on the first, and on the second must stay where it was, or
+    /// the card the user opened loses the focus.
+    func onTVTabEntry(_ action: @escaping () -> Void) -> some View {
+        modifier(TVTabEntryModifier(action: action))
+    }
+
+    /// On the vertical scroll view of a tab's ROOT page: the account avatar
+    /// leaves with the tab bar as the page scrolls (`pageIsScrolled`). Not in
+    /// the « Bibliothèque » hub (`false`): its pinned pills keep the bar in
+    /// place, and the page never reaches the avatar.
+    func tvReportsPageScroll(_ reports: Bool = true) -> some View {
+        modifier(TVPageScrollModifier(reports: reports))
+    }
+    #endif
+
     /// Applied by `MainTabView` to each tab's ROOT screen. No-op on iOS.
     func tvTabRoot(_ tabID: String) -> some View {
         #if os(tvOS)
@@ -377,9 +476,18 @@ enum TVTopBarFocus {
         return avatarBox.contains(CGPoint(x: frame.midX, y: frame.midY))
     }
 
+    /// The bar itself holds the focus, right now.
+    static var barHoldsFocus: Bool {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        guard let window,
+              let view = UIFocusSystem.focusSystem(for: window)?.focusedItem as? UIView else { return false }
+        return isInsideTabBar(view)
+    }
+
     /// The avatar's place, with room for its focus growth.
-    private static var avatarBox: CGRect {
-        CGRect(x: CinemaTVLayout.pagePadding, y: CinemaTVLayout.accountAvatarTop,
+    static var avatarBox: CGRect {
+        CGRect(x: CinemaTVLayout.screenPagePadding, y: CinemaTVLayout.accountAvatarTop,
                width: CinemaTVLayout.accountAvatarSize, height: CinemaTVLayout.accountAvatarSize)
             .insetBy(dx: -24, dy: -24)
     }

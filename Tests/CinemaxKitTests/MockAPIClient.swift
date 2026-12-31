@@ -20,8 +20,11 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     /// Runs inside every `getDisplayPreferences` before it answers, so a test
     /// can hold a read open with a `TestLatch` (the Seerr session's generations).
     var onGetDisplayPreferences: (@Sendable () async -> Void)?
+    /// The id of every entity read, in order.
+    private(set) var displayPreferencesReads: [String] = []
 
     func getDisplayPreferences(id: String, client: String, userId: String?) async throws -> DisplayPreferencesDto {
+        recordLock.withLock { displayPreferencesReads.append(id) }
         if let hook = recordLock.withLock({ onGetDisplayPreferences }) { await hook() }
         return recordLock.withLock { displayPreferences[displayPreferencesKey(id, client, userId)] }
             ?? DisplayPreferencesDto(client: client, id: id)
@@ -151,8 +154,14 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         return stubbedServerInfo
     }
 
+    /// The version a `fetchServerInfo` teaches the client, as the real one does.
+    var versionTaughtByServerInfo: ServerVersion?
+    /// Holds `fetchServerInfo`'s answer back while set and closed.
+    var serverInfoLatch: TestLatch?
     func fetchServerInfo() async throws -> ServerInfo {
+        await serverInfoLatch?.wait()
         if shouldThrow { throw stubbedError }
+        if let versionTaughtByServerInfo { recordLock.withLock { learnedVersion = versionTaughtByServerInfo } }
         return stubbedServerInfo
     }
 
@@ -279,6 +288,11 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         return recordLock.withLock { stubbedUsers }
     }
     var stubbedActiveSessions: [SessionInfoDto] = []
+    /// What the age cap leaves of « En direct »; everything by default.
+    var titlesPassingAgeCapHandler: (@Sendable ([BaseItemDto]) throws -> [BaseItemDto])?
+    func titlesPassingAgeCap(_ items: [BaseItemDto], userId: String) async throws -> [BaseItemDto] {
+        try titlesPassingAgeCapHandler?(items) ?? items
+    }
     /// Fails `/Sessions` alone, the rest of the mock answering normally.
     var activeSessionsError: (any Error)?
     /// Every `getActiveSessions` call's `controllableByUserId`, in order —
@@ -851,6 +865,8 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     func getResumeItems(userId: String, limit: Int) async throws -> [BaseItemDto] {
         recordLock.withLock { getResumeItemsCallCount += 1 }
         if let resumeGate { await resumeGate.wait() }
+        // As `URLSession`: a caller that left while it waited gets nothing.
+        if Task.isCancelled { throw URLError(.cancelled) }
         if shouldThrow { throw stubbedError }
         return stubbedResumeItems
     }
@@ -876,7 +892,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     func getItems(
         userId: String, parentId: String?, includeItemTypes: [BaseItemKind]?,
         sortBy: [ItemSortBy]?, sortOrder: [JellyfinAPI.SortOrder]?,
-        genres: [String]?, years: [Int]?, isFavorite: Bool?,
+        genres: [String]?, mediaFilter: ItemMediaFilter, isFavorite: Bool?,
         filters: [ItemFilter]?, nameStartsWithOrGreater: String?,
         limit: Int?, startIndex: Int?, enableTotalRecordCount: Bool,
         fieldSet: ItemFieldSet
@@ -884,6 +900,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         recordLock.withLock {
             if isFavorite == true { favoriteFetchCount += 1 }
             lastNameAnchor = nameStartsWithOrGreater
+            mediaFilters.append(mediaFilter)
             getItemsCalls.append((startIndex: startIndex, limit: limit))
             getItemsQueries.append((
                 parentId: parentId,
@@ -893,7 +910,8 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
                 tags: nil, filters: filters, fieldSet: fieldSet
             ))
         }
-        if shouldThrow { throw stubbedError }
+        await passGate()
+        if shouldThrow || (genreItemsShouldThrow && genres != nil) { throw stubbedError }
         if let handler = getItemsHandler {
             return try await handler(startIndex)
         }
@@ -923,6 +941,7 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
                 tags: tags, filters: nil, fieldSet: fieldSet
             ))
         }
+        await passGate()
         if shouldThrow { throw stubbedError }
         return stubbedTaggedItems
     }
@@ -934,6 +953,24 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         }
         if shouldThrow { throw stubbedError }
         return stubbedGenres
+    }
+
+    /// Every `getItems` call's `mediaFilter`, in order.
+    private(set) var mediaFilters: [ItemMediaFilter] = []
+
+    var stubbedMediaLanguages = MediaLanguageCodes()
+    /// Dedicated flag, never `shouldThrow`: the list fails alone.
+    var mediaLanguagesShouldThrow = false
+    /// Holds the answer, for a sheet closed before it.
+    var mediaLanguagesGate: TestLatch?
+    private(set) var mediaLanguagesCalls: [(parentId: String?, includeItemTypes: [BaseItemKind])] = []
+    func getMediaLanguages(
+        userId: String, parentId: String?, includeItemTypes: [BaseItemKind]
+    ) async throws -> MediaLanguageCodes {
+        recordLock.withLock { mediaLanguagesCalls.append((parentId, includeItemTypes)) }
+        if let mediaLanguagesGate { await mediaLanguagesGate.wait() }
+        if mediaLanguagesShouldThrow { throw stubbedError }
+        return stubbedMediaLanguages
     }
 
     func getUserViews(userId: String) async throws -> [BaseItemDto] {
@@ -953,6 +990,16 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         }
         if shouldThrow { throw stubbedError }
         return BaseItemDto()
+    }
+
+    /// What `getUserData(itemIds:)` answers, by id — the ids asked for and
+    /// absent here are absent from the answer, as on a server.
+    var stubbedUserData: [String: UserItemDataDto] = [:]
+    private(set) var getUserDataRequests: [[String]] = []
+    func getUserData(itemIds: [String], userId: String) async throws -> [String: UserItemDataDto] {
+        recordLock.withLock { getUserDataRequests.append(itemIds) }
+        if shouldThrow { throw stubbedError }
+        return stubbedUserData.filter { itemIds.contains($0.key) }
     }
 
     /// When set, `getItemUserData` returns it — simulating a server new enough
@@ -983,6 +1030,19 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         return stubbedUpcomingItems
     }
 
+    /// The library's series, for what « Prochainement » follows.
+    var stubbedSeriesProgress: [BaseItemDto] = []
+    private(set) var getSeriesProgressCallCount = 0
+    /// Holds `getSeriesProgress` open until opened.
+    var seriesProgressGate: TestLatch?
+
+    func getSeriesProgress(userId: String) async throws -> [BaseItemDto] {
+        recordLock.withLock { getSeriesProgressCallCount += 1 }
+        if let seriesProgressGate { await seriesProgressGate.wait() }
+        if shouldThrow { throw stubbedError }
+        return stubbedSeriesProgress
+    }
+
     private(set) var getPlaylistsCallCount = 0
     /// Holds `getPlaylists` open until opened; a caller cancelled meanwhile
     /// then throws, as a cancelled `URLSession` read does.
@@ -1003,9 +1063,13 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     private(set) var moveCalls: [(entryId: String, newIndex: Int)] = []
     var shouldFailPlaylistMove = false
     func getPlaylistItems(playlistId: String, userId: String) async throws -> [BaseItemDto] {
+        await passGate()
         if shouldThrow { throw stubbedError }
         return stubbedPlaylistItems
     }
+    /// Every entry id, those an age cap hides included. `nil` = no cap.
+    var stubbedPlaylistEntryOrder: [String]?
+    func getPlaylistEntryOrder(playlistId: String, userId: String) async throws -> [String]? { stubbedPlaylistEntryOrder }
     func movePlaylistItem(playlistId: String, entryId: String, newIndex: Int) async throws {
         recordLock.withLock { moveCalls.append((entryId: entryId, newIndex: newIndex)) }
         if shouldFailPlaylistMove { throw stubbedError }
@@ -1188,10 +1252,12 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         return stubbedNextUp
     }
     var stubbedNextUpItems: [BaseItemDto] = []
+    /// Only the global « À suivre » fails, everything else answers.
+    var nextUpEpisodesShouldThrow = false
     private(set) var getNextUpEpisodesCallCount = 0
     func getNextUpEpisodes(userId: String, limit: Int) async throws -> [BaseItemDto] {
         recordLock.withLock { getNextUpEpisodesCallCount += 1 }
-        if shouldThrow { throw stubbedError }
+        if shouldThrow || nextUpEpisodesShouldThrow { throw stubbedError }
         return stubbedNextUpItems
     }
     /// (seriesId, episodeId) of every « Retirer de À suivre ».
@@ -1204,7 +1270,17 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     private(set) var markPlayedCalls: [String] = []
     private(set) var markUnplayedCalls: [String] = []
     func markItemUnplayed(itemId: String, userId: String) async throws { recordLock.withLock { markUnplayedCalls.append(itemId) } }
-    func markItemPlayed(itemId: String, userId: String) async throws { recordLock.withLock { markPlayedCalls.append(itemId) } }
+    /// The date sent with each `markPlayedCalls` entry.
+    private(set) var markPlayedDates: [Date?] = []
+    /// The mark of this item fails (never recorded).
+    var markPlayedFailingId: String?
+    func markItemPlayed(itemId: String, userId: String, datePlayed: Date?) async throws {
+        if itemId == markPlayedFailingId { throw stubbedError }
+        recordLock.withLock {
+            markPlayedCalls.append(itemId)
+            markPlayedDates.append(datePlayed)
+        }
+    }
     /// Thrown by `setFavorite` when set (after the call is recorded).
     var setFavoriteError: Error?
     /// Every `setFavorite`, in order.
@@ -1228,8 +1304,22 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
             personItemsProviderIdFlags.append(includeProviderIds)
             personItemsLimits.append(limit)
         }
-        return []
+        await passGate()
+        if shouldThrow { throw stubbedError }
+        return stubbedPersonItems
     }
+    var stubbedPersonItems: [BaseItemDto] = []
+
+    /// Holds the lists' answers: what changes on the device while a request is
+    /// out. A failure waits there too, and is decided once let through.
+    var listGate: TestLatch?
+    private(set) var isHeldAtGate = false
+    private func passGate() async {
+        guard let listGate else { return }
+        isHeldAtGate = true
+        await listGate.wait()
+    }
+    func holdLists() { isHeldAtGate = false; listGate = TestLatch() }
     /// Answers `getCollections` when set (a movie's « Fait partie de »): the
     /// BoxSets containing `containingItemId`. Unset ⇒ none.
     var getCollectionsHandler: (@Sendable (_ itemId: String, _ tmdbCollectionId: String?) async throws -> [BaseItemDto])?
@@ -1243,10 +1333,37 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     /// stands in for a 12.0 server and records which library ids were asked.
     var stubbedLibraryCollections: [BaseItemDto] = []
     private(set) var libraryCollectionsRequestedIds: [[String]] = []
+    /// Dedicated flags, never `shouldThrow`: one row fails alone.
+    var libraryCollectionsShouldThrow = false
+    var genreItemsShouldThrow = false
     func getLibraryCollections(userId: String, libraryIds: [String]) async throws -> [BaseItemDto] {
         recordLock.withLock { libraryCollectionsRequestedIds.append(libraryIds) }
-        if shouldThrow { throw stubbedError }
+        if shouldThrow || libraryCollectionsShouldThrow { throw stubbedError }
         return libraryIds.isEmpty ? [] : stubbedLibraryCollections
+    }
+
+    // MARK: - Subtitle search
+
+    var searchSubtitlesHandler: (@Sendable (_ itemId: String, _ language: String) async throws -> [RemoteSubtitleInfo])?
+    func searchRemoteSubtitles(itemId: String, language: String) async throws -> [RemoteSubtitleInfo] {
+        recordLock.withLock { searchSubtitlesCalls.append((itemId, language)) }
+        return try await searchSubtitlesHandler?(itemId, language) ?? []
+    }
+    private(set) var searchSubtitlesCalls: [(itemId: String, language: String)] = []
+
+    var downloadSubtitleHandler: (@Sendable () async throws -> Void)?
+    private(set) var downloadSubtitleCalls: [(itemId: String, subtitleId: String)] = []
+    func downloadRemoteSubtitle(itemId: String, subtitleId: String) async throws {
+        recordLock.withLock { downloadSubtitleCalls.append((itemId, subtitleId)) }
+        try await downloadSubtitleHandler?()
+    }
+
+    /// Gets the number of this read, from 1.
+    var mediaSourcesHandler: (@Sendable (_ read: Int) async throws -> [MediaSourceInfo])?
+    private(set) var mediaSourcesReadCount = 0
+    func getMediaSources(itemId: String, userId: String) async throws -> [MediaSourceInfo] {
+        let read = recordLock.withLock { mediaSourcesReadCount += 1; return mediaSourcesReadCount }
+        return try await mediaSourcesHandler?(read) ?? []
     }
 
     // MARK: - Media Segments

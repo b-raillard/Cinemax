@@ -143,6 +143,18 @@ final class AdminLiveTvViewModel {
         currentSession.map { $0() == session } ?? true
     }
 
+    /// Runs an add or a removal, then announces its outcome (toast, page
+    /// change) — in the session that asked for it only: after a switch or a
+    /// sign-out the server may well have done it, but « Source ajoutée » in
+    /// another account speaks of nothing that account did (24/12). The one
+    /// way a screen announces these four operations.
+    func announcing<Outcome>(_ operation: () async -> Outcome, _ announce: (Outcome) -> Void) async {
+        let session = currentSession?()
+        let outcome = await operation()
+        guard stillIn(session) else { return }
+        announce(outcome)
+    }
+
     /// The scheduled task that rebuilds the channel list and the guide.
     nonisolated static let refreshGuideTaskKey = "RefreshGuide"
 
@@ -730,6 +742,20 @@ final class AdminLiveTvViewModel {
         return text
     }
 
+    /// The short « Ajouter une source » form's outcome: a success always as a
+    /// toast, a failure in the form — or as a toast once nobody sees that form
+    /// (iOS « Annuler » during the add; on Apple TV Menu, another tab, or the
+    /// page rebuilt with the bar): it was said nowhere (24/12).
+    static func announceSourceAdd(ok: Bool, formShown: Bool, viewModel: AdminLiveTvViewModel,
+                                  toasts: ToastCenter, loc: LocalizationManager) {
+        if ok {
+            toasts.success(loc.localized("admin.liveTv.add.success"))
+        } else if !formShown {
+            // Already mapped (`userFacingMessage`, or « list unreadable »).
+            toasts.error(viewModel.addErrorMessage ?? loc.localized("error.generic"))
+        }
+    }
+
     /// Closes the guide form; while its add runs, marks it so the outcome is
     /// toasted when it lands (iOS « Annuler », Apple TV Menu).
     func closeAddGuideForm() {
@@ -923,6 +949,56 @@ final class AdminLiveTvViewModel {
     }
 
     // MARK: - Channel re-read
+
+    /// The server was set up from another device (`LiveTvSetupFollow`): the
+    /// channels, the whole list and a refresh in progress are read as after an
+    /// add made here.
+    func sourcesWereAddedElsewhere(using apiClient: any AdminAPI, loc: LocalizationManager) async {
+        scheduleChannelRefresh()
+        await load(using: apiClient, loc: loc)
+    }
+
+    /// The other device adds its guide AFTER its list: reads the guides until
+    /// one shows (at most `limit` reads: « Sans guide » is a choice too). The
+    /// refresh that fills it may be over by then — a short one lasts 3 s —, so
+    /// what a refresh's end re-reads is read at once, a run in progress is
+    /// watched for `settle` more turns (the links start another), and read
+    /// again at the last one. The guides too, every turn: the other device
+    /// takes an unreadable one back. Never `.expect`: « Le guide se charge… » would
+    /// stay a minute over a guide already there (seen 24/12).
+    func followGuideAddedElsewhere(
+        using apiClient: any AdminAPI, limit: Int = 24, settle: Int = 12,
+        sleep: @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(5)) }
+    ) async {
+        let session = currentSession?()
+        func isCurrent() -> Bool { stillIn(session) && !Task.isCancelled }
+        for read in 0..<limit {
+            if read > 0 { do { try await sleep() } catch { return } }
+            guard isCurrent() else { return }
+            await rereadGuides(using: apiClient, isCurrent: isCurrent)
+            guard isCurrent() else { return }
+            if !guides.isEmpty { break }
+        }
+        guard !guides.isEmpty else { return }
+        await onGuideRefreshEnded?(.notSeen)
+        for _ in 0..<settle {
+            guard isCurrent() else { return }
+            if !guideMonitor.isWatching { await followGuideRefresh(.resume, using: apiClient) }
+            do { try await sleep() } catch { return }
+            guard isCurrent() else { return }
+            await rereadGuides(using: apiClient, isCurrent: isCurrent)
+        }
+        guard isCurrent(), !guideMonitor.isWatching else { return }
+        await onGuideRefreshEnded?(.notSeen)
+    }
+
+    /// A read nobody asked for: a failure says nothing, and never writes over
+    /// a guide operation running here.
+    private func rereadGuides(using apiClient: any AdminAPI, isCurrent: () -> Bool) async {
+        guard !isGuideBusy, let fetched = try? await apiClient.getLiveTvGuides(), isCurrent(), !isGuideBusy else { return }
+        guides = fetched
+        guidesErrorMessage = nil
+    }
 
     private func scheduleChannelRefresh() {
         guard let refresh = refreshChannels else { return }

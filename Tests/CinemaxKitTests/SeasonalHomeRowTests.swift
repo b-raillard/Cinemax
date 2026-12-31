@@ -370,7 +370,7 @@ struct SeasonalHomeRowTests {
     }
 
     @Test("The row is cut AFTER the filter: 20 Harry Potter newer than Violent Night leave it in")
-    func capAfterFilter() async {
+    func capAfterFilter() async throws {
         let api = MockAPIClient()
         let potter = (0..<20).map {
             item("hp-\($0)", genres: ["Aventure", "Fantastique"], tags: Self.potterTags)
@@ -390,7 +390,7 @@ struct SeasonalHomeRowTests {
         api.stubbedTaggedItems = potter + kept + [violentNight]
         await vm.refreshSeasonRow(using: state)
         #expect(vm.seasonRowItems.map(\.id) == Array(kept.prefix(SeasonRowLoader.rowLimit)).map(\.id))
-        let all = await SeasonRowLoader.items(
+        let all = try await SeasonRowLoader.items(
             for: row, limit: SeasonRowLoader.fullLimit, userId: "user1", appState: state
         )
         #expect(all.map(\.id) == (kept + [violentNight]).map(\.id))

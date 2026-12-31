@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import CinemaxKit
 import JellyfinAPI
+import OSLog
 #if os(iOS)
 import Speech
 import AVFoundation
@@ -251,6 +252,8 @@ final class SpeechRecognitionHelper {
 
 // MARK: - ViewModel
 
+private let logger = Logger(subsystem: "com.cinemax", category: "Search")
+
 @MainActor @Observable
 final class SearchViewModel {
     var searchText = ""
@@ -267,6 +270,10 @@ final class SearchViewModel {
     /// threw) rather than legitimately returning zero matches — lets the view
     /// show a retryable error state distinct from the "no results" empty state.
     var searchFailed = false
+
+    /// The query `results` answers — not the field's text, which has moved on
+    /// while the next search runs under the results still on screen.
+    private(set) var searchedQuery = ""
 
     /// Active result-type filter (All / Movies / Series). Changing it re-runs
     /// the current query — the screen fires `search(using:)` from `.onChange`.
@@ -388,6 +395,64 @@ final class SearchViewModel {
     }
     #endif
 
+    // MARK: - Genre tiles
+
+    /// Whose genre tiles these are. A switch of account or a new age limit
+    /// changes it, and tiles built for another key are never drawn.
+    struct GenreWallKey: Hashable, Sendable {
+        let accountKey: String?
+        let maxContentAge: Int
+    }
+
+    /// Kept for the session: the pictures do not change from one visit to the
+    /// next. `needsRetry` after a failure (no tiles, no message) or a refresh:
+    /// asked again when the screen comes back.
+    private var genreWall: GenreWall?
+
+    private struct GenreWall {
+        let key: GenreWallKey
+        let tiles: [SearchGenreTile]
+        var needsRetry = false
+    }
+
+    /// The tiles to draw for `key`; `nil` while they load (placeholders), empty
+    /// when there is nothing to show.
+    func genreTiles(for key: GenreWallKey) -> [SearchGenreTile]? {
+        guard let genreWall, genreWall.key == key else { return nil }
+        return genreWall.tiles
+    }
+
+    /// ONE request for the whole wall (`SearchGenreWall.batchLimit` titles),
+    /// through `getItems`, which applies the age limit: neither a genre nor a
+    /// picture above it can come out.
+    func loadGenres(for key: GenreWallKey, using appState: AppState) async {
+        if let genreWall, genreWall.key == key, !genreWall.needsRetry { return }
+        guard let userId = appState.currentUserId else { return }
+        do {
+            let items = try await appState.apiClient.getItems(
+                userId: userId,
+                includeItemTypes: [.movie, .series],
+                sortBy: [.dateCreated],
+                sortOrder: [.descending],
+                limit: SearchGenreWall.batchLimit,
+                enableTotalRecordCount: false,
+                fieldSet: .genreArtwork
+            ).items
+            guard !Task.isCancelled else { return }
+            genreWall = GenreWall(key: key, tiles: SearchGenreWall.tiles(from: SearchGenreWall.titles(from: items)))
+        } catch {
+            guard !Task.isCancelled else { return }
+            logger.warning("Search genres fetch failed: \(error.localizedDescription, privacy: .public)")
+            genreWall = GenreWall(key: key, tiles: genreTiles(for: key) ?? [], needsRetry: true)
+        }
+    }
+
+    /// The catalogue changed (`.cinemaxShouldRefreshCatalogue`): the next
+    /// `loadGenres` asks again. The tiles on screen stay meanwhile.
+    func invalidateGenres() {
+        genreWall?.needsRetry = true
+    }
+
     // MARK: - Surprise Me
 
     /// Two specialized entry points (vs. one parameterized) so the `[BaseItemKind]`
@@ -431,6 +496,18 @@ final class SearchViewModel {
     // Input hygiene and the whole ranking path live in `LibrarySearchRanker` so
     // this screen and the App Intents entity query score candidates identically.
 
+    /// Another account, or another age cap: what is on screen was let through
+    /// for the previous one. It goes NOW, server there or not, and the query is
+    /// asked again.
+    func audienceChanged(using appState: AppState) {
+        results = []
+        personResults = []
+        hasSearched = false
+        searchedQuery = ""
+        setSeerrSection(.hidden, snapshot: nil)
+        search(using: appState)
+    }
+
     func search(using appState: AppState) {
         searchTask?.cancel()
         let query = LibrarySearchRanker.sanitize(searchText)
@@ -440,6 +517,8 @@ final class SearchViewModel {
             personResults = []
             hasSearched = false
             searchFailed = false
+            isSearching = false
+            searchedQuery = ""
             setSeerrSection(.hidden, snapshot: nil)
             return
         }
@@ -460,7 +539,11 @@ final class SearchViewModel {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
 
-            guard let userId = appState.currentUserId, let self else { return }
+            guard let self else { return }
+            guard let userId = appState.currentUserId else {
+                self.isSearching = false
+                return
+            }
             // The field moved on without telling us: SwiftUI's `onChange` can
             // skip a value when several land in one burst (tvOS, four letters
             // in 25 ms: `search()` saw « dun », the field read « dune », and
@@ -498,16 +581,18 @@ final class SearchViewModel {
 
             let outcome = await titles
             let people = await persons
-            // Off on every path, a cancelled one included (or the spinner
-            // stays stuck after a quick text change) — and BEFORE the Seerr
-            // phase: `isSearching` replaces the whole grid, so the section's
-            // skeleton would never show under the results.
-            self.isSearching = false
+            // Cancelled: the newer search — or the emptied field — owns
+            // `isSearching`. Clearing it here switched the newer one's spinner
+            // off and showed the genre tiles again between two letters.
             guard !Task.isCancelled else { return }
+            // BEFORE the Seerr phase: the results are no longer « searching »
+            // once the library has answered.
+            self.isSearching = false
             self.results = outcome.items
             self.personResults = people
             self.searchFailed = outcome.failed
             self.hasSearched = true
+            self.searchedQuery = query
             // Only remember queries that produced something — a typo midway
             // through "missio" shouldn't pollute the history, and the debounce
             // already collapses keystroke noise into the final query. A failed

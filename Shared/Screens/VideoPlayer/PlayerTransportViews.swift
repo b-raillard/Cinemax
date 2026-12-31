@@ -249,6 +249,70 @@ final class ChapterChip: UIButton {
     /// which any subview carrying the same tag would have answered.
     let thumbnailView = UIImageView()
 
+    /// A chapter with no name reads « Chapitre N ».
+    static func chapterTitle(_ name: String?, index: Int, loc: LocalizationManager) -> String {
+        (name?.isEmpty == false ? name : nil) ?? "\(loc.localized("player.chapter")) \(index + 1)"
+    }
+
+    /// The strip's cell for chapter `index` (also its `tag`), on an icon
+    /// placeholder. The presenter adds the tap action and the real thumbnail.
+    static func make(index: Int, title: String, time: String, loc: LocalizationManager) -> ChapterChip {
+        let b = ChapterChip(type: .custom)
+        b.tag = index
+        #if os(tvOS)
+        b.alpha = 0.5 // dimmed until focused — makes the focus highlight obvious
+        #else
+        b.alpha = 1.0 // touch platform: no focus dimming
+        #endif
+        b.translatesAutoresizingMaskIntoConstraints = false
+        b.isAccessibilityElement = true
+        b.accessibilityLabel = "\(loc.localized("player.chapter")): \(title), \(time)"
+        b.accessibilityTraits = .button
+
+        let thumb = b.thumbnailView
+        thumb.translatesAutoresizingMaskIntoConstraints = false
+        thumb.backgroundColor = UIColor.white.withAlphaComponent(0.12)
+        // Intentional placeholder until (if) a real thumbnail loads.
+        thumb.image = UIImage(systemName: "film",
+                              withConfiguration: UIImage.SymbolConfiguration(pointSize: 28, weight: .regular))
+        thumb.tintColor = UIColor.white.withAlphaComponent(0.35)
+        thumb.contentMode = .center
+        thumb.clipsToBounds = true
+        thumb.layer.cornerRadius = 8
+
+        let titleL = UILabel()
+        titleL.translatesAutoresizingMaskIntoConstraints = false
+        titleL.text = title
+        titleL.font = .systemFont(ofSize: 19, weight: .semibold)
+        titleL.textColor = .white
+        titleL.lineBreakMode = .byTruncatingTail
+
+        let timeL = UILabel()
+        timeL.translatesAutoresizingMaskIntoConstraints = false
+        timeL.text = time
+        timeL.font = .monospacedDigitSystemFont(ofSize: 16, weight: .regular)
+        timeL.textColor = UIColor.white.withAlphaComponent(0.7)
+
+        b.addSubview(thumb)
+        b.addSubview(titleL)
+        b.addSubview(timeL)
+        NSLayoutConstraint.activate([
+            b.widthAnchor.constraint(equalToConstant: 200),
+            b.heightAnchor.constraint(equalToConstant: 150),
+            thumb.topAnchor.constraint(equalTo: b.topAnchor),
+            thumb.leadingAnchor.constraint(equalTo: b.leadingAnchor),
+            thumb.trailingAnchor.constraint(equalTo: b.trailingAnchor),
+            thumb.heightAnchor.constraint(equalToConstant: 100),
+            titleL.topAnchor.constraint(equalTo: thumb.bottomAnchor, constant: 6),
+            titleL.leadingAnchor.constraint(equalTo: b.leadingAnchor, constant: 2),
+            titleL.trailingAnchor.constraint(equalTo: b.trailingAnchor, constant: -2),
+            timeL.topAnchor.constraint(equalTo: titleL.bottomAnchor, constant: 1),
+            timeL.leadingAnchor.constraint(equalTo: b.leadingAnchor, constant: 2),
+            timeL.bottomAnchor.constraint(lessThanOrEqualTo: b.bottomAnchor)
+        ])
+        return b
+    }
+
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
         super.didUpdateFocus(in: context, with: coordinator)
         let focused = isFocused
@@ -326,12 +390,13 @@ struct SideColumnReach: Equatable {
     }
 }
 
-/// The live player's « EN DIRECT » badge: a capsule label with padding of
-/// its own (a bare `UILabel` draws its text edge to edge). Not hit-testable,
-/// as every `UILabel`: a tap on it falls through to the video like one on
-/// the HUD's empty area.
-final class LiveBadgeLabel: UILabel {
-    private let insets = UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9)
+/// A label with padding of its own (a bare `UILabel` draws its text edge to
+/// edge). Never padded with spaces: UIKit leaves the trailing ones out when it
+/// centres, and « Résumé passé » sat to the right in its pill. Not
+/// hit-testable, as every `UILabel`: a tap on it falls through to the video
+/// like one on the HUD's empty area.
+class InsetLabel: UILabel {
+    var insets = UIEdgeInsets.zero
 
     override var intrinsicContentSize: CGSize {
         let size = super.intrinsicContentSize
@@ -342,6 +407,17 @@ final class LiveBadgeLabel: UILabel {
     override func drawText(in rect: CGRect) {
         super.drawText(in: rect.inset(by: insets))
     }
+}
+
+/// The live player's « EN DIRECT » badge: a capsule label.
+final class LiveBadgeLabel: InsetLabel {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        insets = UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -579,6 +655,92 @@ private final class TVOptionRow: UIButton {
 #endif
 
 #if os(tvOS)
+/// The « you finished {series} » card: a scrim over the whole player, a dark
+/// blur card on it and one Done button. The presenter owns when it shows, the
+/// HUD it hides, the focus and Done's action; the card starts transparent for
+/// the presenter to fade in.
+final class TVEndOfSeriesCard: UIView {
+    let doneButton = UIButton(type: .system)
+
+    init(title: String, subtitle: String, doneTitle: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = UIColor.black.withAlphaComponent(0.75)
+        alpha = 0
+
+        let card = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.layer.cornerRadius = 20
+        card.clipsToBounds = true
+
+        let icon = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.tintColor = .systemGreen
+        icon.contentMode = .scaleAspectFit
+
+        let titleLabel = UILabel()
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = .systemFont(ofSize: 38, weight: .bold)
+        titleLabel.textColor = .white
+        titleLabel.textAlignment = .center
+        titleLabel.numberOfLines = 0
+        titleLabel.text = title
+
+        let subtitleLabel = UILabel()
+        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        subtitleLabel.font = .systemFont(ofSize: 24, weight: .regular)
+        subtitleLabel.textColor = UIColor.white.withAlphaComponent(0.75)
+        subtitleLabel.textAlignment = .center
+        subtitleLabel.numberOfLines = 0
+        subtitleLabel.text = subtitle
+
+        var doneCfg = UIButton.Configuration.filled()
+        doneCfg.cornerStyle = .capsule
+        doneCfg.baseBackgroundColor = .white
+        doneCfg.baseForegroundColor = .black
+        doneCfg.title = doneTitle
+        doneButton.configuration = doneCfg
+        doneButton.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = UIStackView(arrangedSubviews: [icon, titleLabel, subtitleLabel, doneButton])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 20
+        stack.setCustomSpacing(32, after: subtitleLabel)
+
+        card.contentView.addSubview(stack)
+        addSubview(card)
+
+        NSLayoutConstraint.activate([
+            card.centerXAnchor.constraint(equalTo: centerXAnchor),
+            card.centerYAnchor.constraint(equalTo: centerYAnchor),
+            card.widthAnchor.constraint(lessThanOrEqualToConstant: 900),
+
+            icon.widthAnchor.constraint(equalToConstant: 72),
+            icon.heightAnchor.constraint(equalToConstant: 72),
+
+            stack.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 56),
+            stack.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -56),
+            stack.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor, constant: 64),
+            stack.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -64)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not used") }
+
+    /// Adds the card on top of `host`, edge to edge.
+    func pin(to host: UIView) {
+        host.addSubview(self)
+        NSLayoutConstraint.activate([
+            topAnchor.constraint(equalTo: host.topAnchor),
+            bottomAnchor.constraint(equalTo: host.bottomAnchor),
+            leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            trailingAnchor.constraint(equalTo: host.trailingAnchor)
+        ])
+    }
+}
+
 /// What a press should DO while the tvOS HUD is hidden. Every case but a zap
 /// wakes the HUD; select/Enter also toggles play/pause and left/right also
 /// skip ∓N s, so a hidden-HUD remote/keyboard isn't dead. On a channel
@@ -600,8 +762,10 @@ extension VLCStreamPresenter {
     /// arrive only as `key.keyCode` (no arrow `PressType`), which is why they
     /// once did nothing on the simulator. The keyboard's space bar stays
     /// play/pause on a channel too: it is the keyboard's play/pause key.
+    /// `livePause`: « En pause » is on screen (`showsLivePause`), and a
+    /// select resumes, as the screen asks.
     nonisolated static func hiddenHUDIntent(
-        pressType: UIPress.PressType?, keyCode: UIKeyboardHIDUsage?, isLive: Bool
+        pressType: UIPress.PressType?, keyCode: UIKeyboardHIDUsage?, isLive: Bool, livePause: Bool = false
     ) -> HiddenHUDIntent? {
         enum Input { case select, left, right, up, down }
         var input: Input?
@@ -625,7 +789,7 @@ extension VLCStreamPresenter {
             }
         }
         switch input {
-        case .select?: return isLive ? .revealWithChannels : .playPause
+        case .select?: return isLive && !livePause ? .revealWithChannels : .playPause
         case .left?: return isLive ? .revealOnly : .skipBack
         case .right?: return isLive ? .revealOnly : .skipForward
         case .up?: return isLive ? .zapPrevious : .revealOnly
@@ -633,9 +797,133 @@ extension VLCStreamPresenter {
         case nil: return nil
         }
     }
+}
 
-    static func hiddenHUDIntent(for press: UIPress, isLive: Bool) -> HiddenHUDIntent? {
-        hiddenHUDIntent(pressType: press.type, keyCode: press.key?.keyCode, isLive: isLive)
+/// Who takes a remote (or hardware keyboard) press the presenter's
+/// `pressesBegan` receives: the priority ladder alone, pure so a test can
+/// reach it (a test cannot build a `UIPress`). The presenter reads the state
+/// and carries the route out.
+enum TVPressRouting {
+    struct Press: Equatable {
+        var type: UIPress.PressType?
+        var keyCode: UIKeyboardHIDUsage?
+
+        /// The remote's click, or Enter on a hardware keyboard (the simulator).
+        var isSelect: Bool {
+            type == .select || keyCode == .keyboardReturnOrEnter || keyCode == .keypadEnter
+        }
+        var isMenu: Bool { type == .menu || keyCode == .keyboardEscape }
+        var isUp: Bool { type == .upArrow || keyCode == .keyboardUpArrow }
     }
+
+    struct State: Equatable {
+        /// An alert (any presented controller) is up over the player.
+        var alertUp = false
+        /// The end-of-series card or the option panel is up.
+        var overlayUp = false
+        var infoPanelUp = false
+        /// The next-up card is showing. `alpha > 0` as well as `!isHidden`:
+        /// `hide()` flips `isHidden` only in its animation completion, and the
+        /// skip button asks for focus the instant the card starts fading — the
+        /// model `alpha` is already 0 then.
+        var nextUpCardUp = false
+        var skipButtonFocused = false
+        /// `controlsContainer.alpha == 0`, the visual truth.
+        var hudHidden = false
+        var isLive = false
+        /// « En pause » is on screen over a released channel
+        /// (`showsLivePause`): with the HUD hidden, a select resumes.
+        var livePause = false
+        /// A channel's « Chaînes » strip is closed and the control bar holds
+        /// the focus.
+        var canReopenChannelStrip = false
+    }
+
+    enum Route: Equatable {
+        /// Up the responder chain, untouched.
+        case passOn
+        case menu
+        case playPause
+        /// Toggles without raising the HUD: the info panel is up, and the HUD
+        /// would show behind it, out of the focus engine's reach.
+        case playPauseUnderInfoPanel
+        case hiddenHUD(HiddenHUDIntent)
+        /// Dropped: neither acted on nor passed on.
+        case ignore
+        case reopenChannelStrip
+        /// HUD up: passed on, and any press keeps the HUD up.
+        case keepHUDAlive
+    }
+
+    static func route(_ presses: [Press], _ state: State) -> Route {
+        // An alert is up over the player (« Quitter la séance ? », « La chaîne
+        // ne répond plus », « Lecture impossible »…). A presented controller's
+        // next responder is the controller that presented it, so a press the
+        // alert does not consume still bubbles here — the remote's arrows and
+        // Menu, a keyboard's Return. Stand down entirely, and pass it on:
+        // passed on, Menu reaches the alert's cancel action and a keyboard
+        // Return its focused button (both measured). Swallowed here, Return
+        // revealed the HUD behind « La chaîne ne répond plus » instead of
+        // pressing « Réessayer », and Menu ran the peel's bare-video branch,
+        // whose `dismiss` took the alert away without its action and left a
+        // black player (Apple TV simulator, 2026-11-28).
+        if state.alertUp { return .passOn }
+        // Menu (or keyboard Escape on the simulator) → peel one layer. Handled
+        // HERE too (not only via the recognizer): when the HUD is hidden no
+        // control is focused, so `pressesBegan` is the path that fires. Routing
+        // through the shared, debounced `handleMenu` guarantees "hidden + Menu →
+        // quit" and stops the press from reaching the wake path below.
+        if presses.contains(where: \.isMenu) { return .menu }
+        // The end-of-series card owns the screen, and this guard must precede
+        // the play/pause branch below: that branch calls `revealControls()`,
+        // which raises the HUD to full alpha BEHIND the 0.75 scrim while
+        // `preferredFocusEnvironments` still answers with the card's Done
+        // button — a transport visible, dimmed and unreachable. It also made
+        // the NEXT Menu press see `alpha > 0` and merely hide the HUD, so
+        // leaving took two presses. Without the guard a left/right press would
+        // additionally seek an episode that has already ended.
+        if state.overlayUp { return .passOn }
+        if presses.contains(where: { $0.type == .playPause }) {
+            return state.infoPanelUp ? .playPauseUnderInfoPanel : .playPause
+        }
+        // The info panel (or a visible next-up card over bare video) owns the
+        // focus engine — let presses flow to its buttons instead of treating
+        // them as "reveal the HUD".
+        if state.infoPanelUp { return .passOn }
+        if state.nextUpCardUp, state.hudHidden { return .passOn }
+        // Same for « Passer l'intro / le générique »: the one control that takes
+        // focus over bare video (`updateSkipButton` → `setNeedsFocusUpdate`), so
+        // a select there is aimed at IT. The wake branch below read it as
+        // play/pause and revealed the HUD, which hands focus to `tvScrub` before
+        // the button's `pressesEnded` — so the button never fired: the film
+        // paused under a HUD instead of skipping (reported on Apple TV
+        // 2026-09-18). Select only: left/right keep their ∓N s skip.
+        if state.skipButtonFocused, state.hudHidden, presses.contains(where: \.isSelect) { return .passOn }
+        if state.hudHidden {
+            // HUD hidden: a recognized press performs its action AND wakes the
+            // HUD — select/Enter toggles play/pause, left/right skip ∓N s, arrows
+            // up/down just reveal; on a channel up/down zap (HUD left hidden),
+            // left/right only reveal and select reveals the info bar.
+            // Unrecognized presses are ignored (see `hiddenHUDIntent`) so they
+            // can't reveal the HUD ahead of a Menu dismiss. `revealControls()`
+            // then moves focus into the HUD (`tvScrub` — a channel's too, its
+            // timeshift bar), so the NEXT press routes normally.
+            return presses.lazy.compactMap {
+                VLCStreamPresenter.hiddenHUDIntent(pressType: $0.type, keyCode: $0.keyCode,
+                                                   isLive: state.isLive, livePause: state.livePause)
+            }.first.map(Route.hiddenHUD) ?? .ignore
+        }
+        // A channel's HUD with the strip closed (after a pick, a Down, Menu):
+        // Up from the control bar brings the strip back, on the current
+        // channel. Nothing is focusable above the bar on a channel, so the
+        // focus engine would do nothing. A film never comes here (its scrub
+        // bar is above the bar).
+        if state.isLive, state.canReopenChannelStrip, presses.contains(where: \.isUp) { return .reopenChannelStrip }
+        return .keepHUDAlive
+    }
+}
+
+extension TVPressRouting.Press {
+    @MainActor init(_ press: UIPress) { self.init(type: press.type, keyCode: press.key?.keyCode) }
 }
 #endif

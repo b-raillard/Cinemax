@@ -170,6 +170,48 @@ final class SeerrSession {
         titleMemo[SeerrMissingTitle.id(kind: kind, tmdbId: tmdbId)] = title
     }
 
+    /// What each series airs next, by TMDb id (« Prochainement »), kept here
+    /// and on disk (`UpcomingAnswers`): a series is asked again when
+    /// `UpcomingEpisodes.isDue` says so, not at every load. Forgotten with the
+    /// account, deleted when it signs out.
+    private(set) var nextEpisodes: [Int: UpcomingEpisodes.Answer] = [:]
+    @ObservationIgnored private var hasRestoredNextEpisodes = false
+
+    func isNextEpisodeDue(tmdbId: Int) -> Bool {
+        UpcomingEpisodes.isDue(nextEpisodes[tmdbId], now: now())
+    }
+
+    func rememberNextEpisodes(_ answers: [Int: UpcomingEpisodes.Answer]) {
+        nextEpisodes = UpcomingEpisodes.merged(nextEpisodes, answers, now: now())
+    }
+
+    /// An earlier launch's answers, once per account. Called by a load that
+    /// passed the gates (Pro, age cap), never before.
+    func restoreNextEpisodes() {
+        guard !hasRestoredNextEpisodes, let accountKey, let (server, user) = Self.split(accountKey) else { return }
+        hasRestoredNextEpisodes = true
+        guard let kept = snapshotStore.load(
+            UpcomingAnswers.self, serverId: server, userId: user, maxContentAge: 0, page: UpcomingAnswers.page) else { return }
+        rememberNextEpisodes(kept.answers)
+    }
+
+    func saveNextEpisodes() {
+        guard let accountKey, let (server, user) = Self.split(accountKey) else { return }
+        snapshotStore.enqueueSave(
+            UpcomingAnswers(answers: nextEpisodes), serverId: server, userId: user, maxContentAge: 0, page: UpcomingAnswers.page)
+    }
+
+    private func deleteNextEpisodes(of accountKey: String) {
+        guard let (server, user) = Self.split(accountKey) else { return }
+        snapshotStore.clear(serverId: server, userId: user, maxContentAge: 0, page: UpcomingAnswers.page)
+    }
+
+    /// `ServerRegistry.accountKey`, back to its two halves.
+    private static func split(_ accountKey: String) -> (server: String, user: String)? {
+        let parts = accountKey.split(separator: "|", maxSplits: 1).map(String.init)
+        return parts.count == 2 ? (parts[0], parts[1]) : nil
+    }
+
     func noteUnreachable() { downUntil = now().addingTimeInterval(Self.downCooldown) }
     func noteAnswered() { if downUntil != nil { downUntil = nil } }
 
@@ -187,17 +229,20 @@ final class SeerrSession {
     @ObservationIgnored private let storage: any SeerrSecretStorage
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let transport: any SeerrTransport
+    @ObservationIgnored private let snapshotStore: HomeSnapshotStore
     @ObservationIgnored private let signInPause: @Sendable () async throws -> Void
 
     init(
         storage: any SeerrSecretStorage = KeychainService(),
         defaults: UserDefaults = .standard,
         transport: (any SeerrTransport)? = nil,
+        snapshotStore: HomeSnapshotStore = .standard,
         signInPause: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }
     ) {
         self.storage = storage
         self.defaults = defaults
         self.transport = transport ?? SeerrClient.makeDefaultTransport()
+        self.snapshotStore = snapshotStore
         self.signInPause = signInPause
     }
 
@@ -227,6 +272,8 @@ final class SeerrSession {
         downUntil = nil
         unconfiguredReadAt = nil
         titleMemo.removeAll()
+        nextEpisodes.removeAll()
+        hasRestoredNextEpisodes = false
     }
 
     /// The account changed (`onChange(of: activeAccountKey)`, and the head of
@@ -768,6 +815,8 @@ final class SeerrSession {
         pendingReSignIn?.task.cancel()
         pendingReSignIn = nil
         dropCookie(nil, for: key)
+        nextEpisodes.removeAll()
+        deleteNextEpisodes(of: key)
         if !usesDeviceKey, client != nil { setConnection(.notConnected) }
         if let signedOut, let client, signedOut.isBound(to: client.baseURL), !isAgeCapped, proAllowsProvider() {
             await client.logout(cookie: signedOut.value)
@@ -828,6 +877,7 @@ final class SeerrSession {
     /// in silence).
     func forgetAccount(_ accountKey: String) {
         dropCookie(nil, for: accountKey)
+        deleteNextEpisodes(of: accountKey)
         defaults.removeObject(forKey: SettingsKey.seerrArrivalsSeen(accountKey: accountKey))
         defaults.removeObject(forKey: SettingsKey.seerrSearchPromptDismissed(accountKey: accountKey))
     }

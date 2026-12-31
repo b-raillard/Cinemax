@@ -59,11 +59,17 @@ enum HeroTextTone: Equatable, Sendable {
     /// The backdrop fills the hero (`CinemaLazyImage`, `.fill`): an image wider
     /// than the hero is cropped sideways and centred, a narrower one cropped
     /// vertically and anchored to the TOP (`heroBackdropBleed`). The text sits
-    /// in the lower 45 % of the hero, over its left 80 %.
-    nonisolated static func sampleRect(imageSize: CGSize, heroSize: CGSize) -> CGRect? {
+    /// in the lower 45 % of the hero, over its left 80 %. `topExtension`: how
+    /// far the image runs above the hero, behind the bars; `bottomExtension`:
+    /// below it (`HeroFade`), where there is no text.
+    nonisolated static func sampleRect(
+        imageSize: CGSize, heroSize: CGSize, topExtension: CGFloat = 0, bottomExtension: CGFloat = 0
+    ) -> CGRect? {
         guard imageSize.width > 0, imageSize.height > 0, heroSize.width > 0, heroSize.height > 0 else { return nil }
         let imageAspect = imageSize.width / imageSize.height
-        let heroAspect = heroSize.width / heroSize.height
+        let boxHeight = heroSize.height + topExtension + bottomExtension
+        let heroAspect = heroSize.width / boxHeight
+        let textHeight = heroSize.height * 0.45 / boxHeight
         let visible: CGRect
         if imageAspect > heroAspect {
             let width = heroAspect / imageAspect
@@ -73,9 +79,9 @@ enum HeroTextTone: Equatable, Sendable {
         }
         return CGRect(
             x: visible.minX,
-            y: visible.minY + visible.height * 0.55,
+            y: visible.minY + visible.height * (1 - textHeight - bottomExtension / boxHeight),
             width: visible.width * 0.8,
-            height: visible.height * 0.45
+            height: visible.height * textHeight
         )
     }
 
@@ -85,11 +91,29 @@ enum HeroTextTone: Equatable, Sendable {
     /// Measures the backdrop at `url` — the image the hero already shows, so
     /// Nuke serves it from its caches — and resolves the tone. Nil when the
     /// image cannot be had or measured.
-    nonisolated static func measure(url: URL, heroSize: CGSize) async -> Self? {
+    nonisolated static func measure(
+        url: URL, heroSize: CGSize, topExtension: CGFloat, bottomExtension: CGFloat
+    ) async -> Self? {
+        guard let mean = await average(url: url, sample: {
+            sampleRect(imageSize: $0, heroSize: heroSize, topExtension: topExtension, bottomExtension: bottomExtension)
+        }) else { return nil }
+        return resolve(red: mean.x, green: mean.y, blue: mean.z)
+    }
+
+    /// The mean colour of a part of the image at `url`, nil when it cannot be
+    /// had. `sample`: that part (the image's size in, a unit rectangle out) —
+    /// the Apple TV's heroes have their own.
+    nonisolated static func average(url: URL, sample: @Sendable (CGSize) -> CGRect?) async -> SIMD3<Double>? {
         guard let image = try? await ImagePipeline.shared.image(for: ImageRequest(url: url)),
               let cgImage = image.cgImage else { return nil }
+        guard let unit = sample(CGSize(width: cgImage.width, height: cgImage.height)) else { return nil }
+        return average(cgImage, over: unit)
+    }
+
+    /// The mean colour of the opaque part of `image` in `unit` (unit square,
+    /// origin top-left) as red, green, blue; nil when there is next to nothing in it.
+    nonisolated static func average(_ cgImage: CGImage, over unit: CGRect) -> SIMD3<Double>? {
         let size = CGSize(width: cgImage.width, height: cgImage.height)
-        guard let unit = sampleRect(imageSize: size, heroSize: heroSize) else { return nil }
         // Core Image's origin is bottom-left.
         let extent = CGRect(
             x: unit.minX * size.width,
@@ -105,7 +129,10 @@ enum HeroTextTone: Equatable, Sendable {
         context.render(output, toBitmap: &pixel, rowBytes: 4,
                        bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
                        format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
-        return resolve(red: Double(pixel[0]) / 255, green: Double(pixel[1]) / 255, blue: Double(pixel[2]) / 255)
+        // Premultiplied: each pixel counts for what it covers.
+        let alpha = Double(pixel[3])
+        guard alpha >= 4 else { return nil }
+        return SIMD3(min(1, Double(pixel[0]) / alpha), min(1, Double(pixel[1]) / alpha), min(1, Double(pixel[2]) / alpha))
     }
 }
 
@@ -125,19 +152,21 @@ extension View {
 
     /// The text block of Home's or the library's hero follows its backdrop in
     /// light mode on iOS — see `HeroTextTone`. Apply it to the block filling
-    /// the hero, so its size is the hero's.
-    func heroAdaptiveText(backdropURL: URL?) -> some View {
-        modifier(HeroAdaptiveText(url: backdropURL))
+    /// the hero, so its size is the hero's. `topExtension`: the backdrop's.
+    func heroAdaptiveText(backdropURL: URL?, topExtension: CGFloat = 0) -> some View {
+        modifier(HeroAdaptiveText(url: backdropURL, topExtension: topExtension))
     }
 }
 
 private struct HeroAdaptiveText: ViewModifier {
     let url: URL?
+    let topExtension: CGFloat
 
     private struct MeasureKey: Equatable {
         let url: URL?
         let width: Int
         let height: Int
+        let topExtension: Int
         let isLight: Bool
     }
 
@@ -156,14 +185,17 @@ private struct HeroAdaptiveText: ViewModifier {
             .shadow(color: .black.opacity(onDark ? 0.35 : 0), radius: 6)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { heroSize = $0 }
             .task(id: MeasureKey(url: url, width: Int(heroSize.width), height: Int(heroSize.height),
-                                 isLight: colorScheme == .light)) {
+                                 topExtension: Int(topExtension), isLight: colorScheme == .light)) {
                 guard colorScheme == .light, let url, heroSize.width > 0 else {
                     tone = .standard
                     return
                 }
                 // The previous tone stays until the new image is measured: the
                 // carousel's next backdrop is usually already cached.
-                if let measured = await HeroTextTone.measure(url: url, heroSize: heroSize) {
+                if let measured = await HeroTextTone.measure(
+                    url: url, heroSize: heroSize, topExtension: topExtension,
+                    bottomExtension: HeroFade.below(isLight: true)
+                ) {
                     tone = measured
                 }
             }

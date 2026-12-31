@@ -54,6 +54,18 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// Whether the page belongs to the signed-in account: its rights open it
+    /// and it shows what only that account may read. Closed when the account
+    /// changes (`SettingsNavCoordinator.closeAccountScopedPages`) — whatever
+    /// the next one may see, its rights being read later. The others follow
+    /// the new account by themselves.
+    var isAccountScoped: Bool {
+        switch self {
+        case .liveTV, .requests, .administration: true
+        case .pro, .appearance, .interface, .playback, .account, .server, .debug: false
+        }
+    }
+
     var icon: String {
         switch self {
         case .pro:            "star.circle"
@@ -91,21 +103,11 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         self == .liveTV ? loc.localized("settings.liveTv.short") : nil
     }
 
-    @MainActor func subtitle(_ loc: LocalizationManager, themeManager: ThemeManager) -> String? {
-        switch self {
-        case .appearance:
-            themeManager.darkModeEnabled ? loc.localized("settings.darkMode") : loc.localized("settings.lightMode")
-        default:
-            nil
-        }
-    }
-
-    /// The same, in one word (« Sombre » / « Clair »): what the tvOS pill
-    /// shows when `subtitle` does not fit (130 % text) — « Mode… » said nothing.
+    /// The category's current state beside its name: « Sombre » / « Clair ».
     @MainActor func shortSubtitle(_ loc: LocalizationManager, themeManager: ThemeManager) -> String? {
         switch self {
         case .appearance:
-            loc.localized(themeManager.darkModeEnabled ? "settings.darkMode.short" : "settings.lightMode.short")
+            loc.localized(themeManager.colorScheme == .dark ? "settings.darkMode.short" : "settings.lightMode.short")
         default:
             nil
         }
@@ -225,8 +227,23 @@ enum SettingsFocus: Hashable {
     case accentColor(String)
     case language(String)
     case rateApp
-    /// The landing's « Votre niveau » chip.
-    case tierChip
+    /// The landing's « À propos » row.
+    case about
+}
+
+/// The row a closed Réglages page gives the focus back to: the one that opened
+/// it. tvOS picked the first focusable instead — « Apparence », or the « ‹ »
+/// row of the page above (recette 2026-12-28).
+enum SettingsReturnFocus {
+    static func row(closing category: SettingsCategory) -> SettingsFocus {
+        .category(category.rawValue)
+    }
+
+    static func row(closing sub: InterfaceSubcategory) -> SettingsFocus {
+        .interfaceSub(sub.rawValue)
+    }
+
+    static let appIconRow = SettingsFocus.toggle("appIcon")
 }
 #endif
 
@@ -274,9 +291,12 @@ struct SettingsScreen: View {
     /// Whether « Demandes » is listed (both platforms) — read at render, so the
     /// row follows the account's Seerr configuration and age cap.
     @Environment(SeerrSession.self) var seerr
+    @Environment(UpcomingEpisodesModel.self) var upcoming: UpcomingEpisodesModel?
     /// Whether « TV en direct » is listed (both platforms) and, on tvOS, what
     /// its page shows — read at render, so the row follows availability.
     @Environment(LiveTvStore.self) var liveTv
+    /// « En ligne » / « Hors ligne » beside « Serveur » and under the account.
+    @Environment(NetworkMonitor.self) var network
     /// Handed to the « Nouveautés » replay, whose two menu offers act on it.
     /// Optional: without it the replay shows those pages as plain pages.
     @Environment(MenuConfigStore.self) private var menuConfig: MenuConfigStore?
@@ -406,8 +426,6 @@ struct SettingsScreen: View {
     /// Drives the Motion Effects row's "the system setting overrides this" line.
     @Environment(\.accessibilityReduceMotion) var systemReduceMotion
     #if os(iOS)
-    /// A landscape iPhone shrinks the landing header (`iOSHeader`).
-    @Environment(\.verticalSizeClass) var verticalSizeClass
     /// Never read: declaring it makes the landing redraw when the text size
     /// changes. Its row titles (`CinemaFont.dynamic*`) are point sizes computed
     /// while the body runs, so without it they kept the old size while the
@@ -419,6 +437,7 @@ struct SettingsScreen: View {
     @AppStorage(SettingsKey.autoPlayNextEpisode) var autoPlayNextEpisode: Bool = SettingsKey.Default.autoPlayNextEpisode
     @AppStorage(SettingsKey.autoSkipIntro) var autoSkipIntro: Bool = SettingsKey.Default.autoSkipIntro
     @AppStorage(SettingsKey.autoSkipCredits) var autoSkipCredits: Bool = SettingsKey.Default.autoSkipCredits
+    @AppStorage(SettingsKey.autoSkipRecap) var autoSkipRecap: Bool = SettingsKey.Default.autoSkipRecap
     @AppStorage(SettingsKey.remoteControlEnabled) var remoteControlEnabled: Bool = SettingsKey.Default.remoteControlEnabled
     @AppStorage(SettingsKey.homeShowContinueWatching) var showContinueWatching: Bool = SettingsKey.Default.homeShowContinueWatching
     @AppStorage(SettingsKey.homeShowNextUp) var showNextUp: Bool = SettingsKey.Default.homeShowNextUp
@@ -426,12 +445,14 @@ struct SettingsScreen: View {
     @AppStorage(SettingsKey.homeShowFavorites) var showFavorites: Bool = SettingsKey.Default.homeShowFavorites
     @AppStorage(SettingsKey.homeShowPlaylists) var showPlaylists: Bool = SettingsKey.Default.homeShowPlaylists
     @AppStorage(SettingsKey.homeShowUpcoming) var showUpcoming: Bool = SettingsKey.Default.homeShowUpcoming
+    @AppStorage(SettingsKey.homeUpcomingScope) var upcomingScope: String = SettingsKey.Default.homeUpcomingScope
     @AppStorage(SettingsKey.homeShowCollections) var showCollections: Bool = SettingsKey.Default.homeShowCollections
     @AppStorage(SettingsKey.homeShowBecauseYouWatched) var showBecauseYouWatched: Bool = SettingsKey.Default.homeShowBecauseYouWatched
     @AppStorage(SettingsKey.homeShowGenreRows) var showGenreRows: Bool = SettingsKey.Default.homeShowGenreRows
     @AppStorage(SettingsKey.homeShowWatchingNow) var showWatchingNow: Bool = SettingsKey.Default.homeShowWatchingNow
     @AppStorage(SettingsKey.detailShowQualityBadges) var showQualityBadges: Bool = SettingsKey.Default.detailShowQualityBadges
     @AppStorage(SettingsKey.detailShowTrailerButton) var showTrailerButton: Bool = SettingsKey.Default.detailShowTrailerButton
+    @AppStorage(SettingsKey.detailHideSpoilers) var hidesSpoilers: Bool = SettingsKey.Default.detailHideSpoilers
     @AppStorage(SettingsKey.libraryBrowseLayout) var libraryBrowseLayout: String = SettingsKey.Default.libraryBrowseLayout
     @AppStorage(SettingsKey.dimUnfocusedPosters) var dimUnfocusedPosters: Bool = SettingsKey.Default.dimUnfocusedPosters
     @AppStorage(SettingsKey.sleepTimerDefaultMinutes) var sleepTimerMinutes: Int = SettingsKey.Default.sleepTimerDefaultMinutes
@@ -450,15 +471,8 @@ struct SettingsScreen: View {
     // tvOS-only stored properties
     #if os(tvOS)
     @FocusState var focusedItem: SettingsFocus?
-    /// The « Votre niveau » chip stays out of focus until a category pill has
-    /// had it — see `tvBrandPanel`. Reset each time the landing comes back.
-    @State var tierChipFocusable = false
-    /// How far the landing has scrolled (tvOS) — the brand panel moves back
-    /// down by as much, so the logo stays put while the menu scrolls.
-    @State var tvLandingScrollY: CGFloat = 0
-    /// The landing's visible height, below the tab bar (tvOS): the brand
-    /// panel's height, so the logo is centred on the screen.
-    @State var tvLandingVisibleHeight: CGFloat = 0
+    /// What the left half says, written by the focused row (`SettingsTVFrame`).
+    @State var tvGuide = SettingsTVGuide()
     @State var serverUsers: [UserDto] = []
     /// Idempotency guard for `loadServerUsers`. tvOS `.task` re-fires every
     /// time SwiftUI re-enters the view hierarchy (which happens whenever
@@ -467,7 +481,6 @@ struct SettingsScreen: View {
     /// requests (and any toast on failure) on every menu interaction.
     @State var serverUsersLoadAttempted = false
     @State var showSleepTimerPicker = false
-    @State var showLibraryLayoutPicker = false
     /// `UIApplication.alternateIconName` is not observable: a copy for
     /// `tvAppIconPicker`, refreshed on appear and after each switch (lot D).
     @State var appIconName: String?
@@ -516,10 +529,11 @@ struct SettingsScreen: View {
         [
             .init(id: "4k", icon: "4k.tv", label: loc.localized("settings.4kRendering"), value: $render4K),
             .init(id: "autoPlayNext", icon: "play.square.stack", label: loc.localized("settings.autoPlayNextEpisode"), value: $autoPlayNextEpisode),
-            // Both opt-in: the skip button stays the default, these make it
+            // All opt-in: the skip button stays the default, these make it
             // press itself (once per segment — see `AutoSkipPolicy`).
             .init(id: "autoSkipIntro", icon: "forward.frame", label: loc.localized("settings.autoSkipIntro"), value: $autoSkipIntro),
             .init(id: "autoSkipCredits", icon: "forward.end.alt", label: loc.localized("settings.autoSkipCredits"), value: $autoSkipCredits),
+            .init(id: "autoSkipRecap", icon: "arrow.uturn.forward", label: loc.localized("settings.autoSkipRecap"), value: $autoSkipRecap),
             // Both platforms: an iPhone is a legitimate (if rarer) target too,
             // and the opt-out has to exist wherever the capability is published.
             .init(id: "remoteControl", icon: "tv.badge.wifi", label: loc.localized("settings.playback.remoteControl"), value: $remoteControlEnabled)
@@ -561,6 +575,15 @@ struct SettingsScreen: View {
         // normal player. Different mechanisms, one setting — what the user is
         // choosing is whether trailers are offered at all.
         rows.append(.init(id: "detailTrailerButton", icon: "movieclapper", label: loc.localized("settings.detailPage.trailerButton"), value: $showTrailerButton))
+        rows.append(.init(id: "detailHideSpoilers", icon: "eye.slash", label: loc.localized("settings.detailPage.hideSpoilers"), value: Binding(
+            get: { hidesSpoilers },
+            set: {
+                hidesSpoilers = $0
+                // The Apple TV shelf and the widgets read it from the session
+                // snapshot, which nothing else publishes on a settings change.
+                appState.republishExtensionSession()
+            }
+        )))
         return rows
     }
 
@@ -626,14 +649,6 @@ struct SettingsScreen: View {
             iOSLayout
             #endif
         }
-        #if os(iOS)
-        // The bar stays — empty and untitled (the header below is the title)
-        // — so the account avatar `MainTabView` puts on every tab root sits
-        // here as THE SAME toolbar item, same size and place to the pixel. A
-        // hand-placed copy over a hidden bar was always a few points off
-        // (recette 2026-10-13, C-03).
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
         // The Debug « Forcer … » switches write `debug.forcedSeason` through
         // `@AppStorage`; the controller, which re-evaluates the season, follows.
         .onChange(of: debugForcedSeason) { _, id in
@@ -865,6 +880,7 @@ struct SettingsScreen: View {
         .environment(themeManager)
         .environment(loc)
         .environment(toasts)
+        .tvCoverColorScheme()
         .onExitCommand { showProfile = false }
         #endif
     }

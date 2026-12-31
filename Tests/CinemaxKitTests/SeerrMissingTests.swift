@@ -990,6 +990,38 @@ struct ModalPresentationHostTests {
         #expect(playlists.request(for: .root)?.itemId == "item")
     }
 
+    /// « Lecture » in the card menu of a similar title or of an actor's page,
+    /// inside a fiche opened by a widget: the root asked for the player and
+    /// nothing came up until the fiche was closed.
+    @Test("a card's playback and « Lire sur… » follow the same rule")
+    func cardActionsHaveOneHost() {
+        let presenter = CardActionPresenter()
+        let playback = CardPlaybackRequest(
+            itemId: "item", title: "Film", startTime: nil, previousEpisode: nil, nextEpisode: nil, episodeNavigator: nil)
+        let remotePlay = RemotePlayIntent(itemId: "item", title: "Film", startPositionTicks: nil, mediaSourceId: nil)
+        func raise() {
+            presenter.present(playback: playback)
+            presenter.present(remotePlay: remotePlay)
+        }
+        raise()
+        #expect(presenter.playback(for: .root)?.itemId == "item")
+        #expect(presenter.remotePlay(for: .root)?.itemId == "item")
+
+        presenter.modalChanged(isUp: true)
+        #expect(presenter.playback == nil && presenter.remotePlay == nil)
+        raise()
+        #expect(presenter.playback(for: .root) == nil)
+        #expect(presenter.remotePlay(for: .root) == nil)
+        #expect(presenter.playback(for: .modal)?.itemId == "item")
+        #expect(presenter.remotePlay(for: .modal)?.itemId == "item")
+
+        presenter.modalChanged(isUp: false)
+        #expect(presenter.playback == nil && presenter.remotePlay == nil)
+        raise()
+        #expect(presenter.playback(for: .root)?.itemId == "item")
+        #expect(presenter.remotePlay(for: .root)?.itemId == "item")
+    }
+
     @Test("« Ajouter à une playlist » follows the same rule")
     func playlistRequestHasOneHost() {
         let presenter = AddToPlaylistPresenter()
@@ -1006,6 +1038,29 @@ struct ModalPresentationHostTests {
         #expect(presenter.request == nil)
         presenter.present(itemId: "item", title: "Film")
         #expect(presenter.request(for: .root)?.itemId == "item")
+    }
+
+    /// A locked « Admin » tapped in a fiche opened by a link did nothing, and
+    /// the Pro sheet came up over Accueil once the fiche was closed.
+    @Test("the Pro sheet of a refused gate follows the same rule")
+    func proSheetHasOneHost() {
+        let access = ProFeatureAccess { .free }
+        access.admit(.shortcuts)
+        // An intent refused at a cold launch raises it before the tabs mount:
+        // their first « no modal » must not take it away.
+        access.modalChanged(isUp: false)
+        #expect(access.upsell(for: .root) == .shortcuts)
+
+        access.modalChanged(isUp: true)
+        #expect(access.upsell == nil)
+        access.admit(.administration)
+        #expect(access.upsell(for: .root) == nil)
+        #expect(access.upsell(for: .modal) == .administration)
+
+        access.modalChanged(isUp: false)
+        #expect(access.upsell == nil)
+        access.admit(.administration)
+        #expect(access.upsell(for: .root) == .administration)
     }
 }
 

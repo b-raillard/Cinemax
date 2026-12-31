@@ -6,7 +6,9 @@ import CinemaxKit
 /// image, else the first airing anything, else the first) and what airs on
 /// it now. Built like `LibraryHeroSection` — a `Color.clear`
 /// sizing driver with the image and the text as overlays, the same light-mode
-/// treatment (`heroBackdropBleed(clearInLightMode: true)` + `heroAdaptiveText`)
+/// treatment (`heroAdaptiveText`), the same picture layer (iOS:
+/// `PhoneHeroPicture`, from the top edge of the iPhone's screen; tvOS: the
+/// full-screen `homeHeroStage`, hung from the page by `LiveTvScreen`)
 /// and the same button pair as Home's hero, so the tab reads as a neighbour of
 /// Accueil and the libraries.
 ///
@@ -43,6 +45,9 @@ struct LiveTvHeroSection: View {
     let onAllChannels: (() -> Void)?
     /// tvOS: the fourth, « Rechercher ». `nil` hides it (iOS: the toolbar).
     var onSearch: (() -> Void)?
+    /// What the bars take: the iPhone's picture runs up behind them. 0 on iPad
+    /// and Apple TV.
+    var topInset: CGFloat = 0
 
     /// The « EN DIRECT » pill's opacity — the missing-title card's
     /// (`liveBadgeReadsOverAnyHero` checks the accent on it over a black and a
@@ -79,22 +84,13 @@ struct LiveTvHeroSection: View {
             textColumn
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
         }
+        #if os(iOS)
         .background {
-            ZStack {
-                Group {
-                    if let url = imageURL {
-                        HeroBackdropImage(url: url)
-                            .accessibilityHidden(true)
-                    } else {
-                        // The channel is drawn above the text instead
-                        // (`channelPlate`): the film glyph said nothing.
-                        BackdropFallbackView(showsGlyph: false)
-                    }
-                }
-                .heroBackdropBleed(clearInLightMode: true)
-                SeasonalHeroFrost()
-            }
+            // Without an image the channel is drawn above the text instead
+            // (`channelPlate`): the film glyph said nothing.
+            PhoneHeroPicture(url: imageURL, topInset: topInset, foot: textBottomPadding) { BackdropFallbackView(showsGlyph: false) }
         }
+        #endif
         .overlay(alignment: .bottomLeading) {
             if !backdrop.showsLogoTile {
                 channelPlate
@@ -113,9 +109,13 @@ struct LiveTvHeroSection: View {
         }
         .padding(.top, contentSpacing)
         .padding(.horizontal, heroPadding)
-        .padding(.bottom, heroPadding + CinemaSpacing.spacing6)
+        .padding(.bottom, textBottomPadding)
         .frame(maxWidth: .infinity, alignment: .bottomLeading)
-        .heroAdaptiveText(backdropURL: imageURL)
+        #if os(tvOS)
+        .homeHeroTone()
+        #else
+        .heroAdaptiveText(backdropURL: imageURL, topExtension: topInset)
+        #endif
     }
 
     // MARK: - Text
@@ -151,6 +151,9 @@ struct LiveTvHeroSection: View {
                 .heroMetaStyle()
             }
         }
+        #if os(tvOS)
+        .homeHeroTextShadow()
+        #endif
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(heroAccessibilityLabel)
         .accessibilityAddTraits(.isHeader)
@@ -164,14 +167,17 @@ struct LiveTvHeroSection: View {
     private var liveBadge: some View {
         HStack(spacing: CinemaSpacing.spacing1) {
             Circle()
-                .fill(themeManager.accent)
                 .frame(width: badgeDotSide, height: badgeDotSide)
             Text(loc.localized("player.live.badge"))
                 .font(.system(size: metaFontSize, weight: .bold))
                 .tracking(0.6)
-                .foregroundStyle(themeManager.accent)
                 .lineLimit(1)
         }
+        #if os(tvOS)
+        .homeHeroAccent(themeManager.accent)
+        #else
+        .foregroundStyle(themeManager.accent)
+        #endif
         .padding(.horizontal, CinemaSpacing.spacing2)
         .padding(.vertical, CinemaSpacing.spacing1)
         .background(Capsule().fill(CinemaColor.surfaceContainerLowest.opacity(Self.badgePillOpacity)))
@@ -208,7 +214,11 @@ struct LiveTvHeroSection: View {
                     Image(systemName: "play.fill")
                         .font(.system(size: buttonFontSize - 2, weight: .bold))
                 }
+                #if os(tvOS)
+                .homeHeroMainButtonLabel()
+                #else
                 .foregroundStyle(themeManager.onAccentContainer)
+                #endif
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, buttonVerticalPadding)
                 .padding(.horizontal, CinemaSpacing.spacing4)
@@ -277,6 +287,8 @@ struct LiveTvHeroSection: View {
                 #if os(iOS)
                 .frame(minHeight: Self.minimumTouchTarget)
                 .heroSecondaryButtonBackground()
+                #else
+                .heroSecondaryButtonEdge()
                 #endif
         }
         #if os(tvOS)
@@ -307,10 +319,12 @@ struct LiveTvHeroSection: View {
 
     /// The programme's Primary image; nil without one (the channel's plate is
     /// drawn).
-    private var imageURL: URL? {
-        guard backdrop == .programmeImage, let programme = tile.programme,
+    private var imageURL: URL? { Self.imageURL(tile, builder: appState.imageBuilder) }
+
+    static func imageURL(_ tile: LiveTvTile, builder: ImageURLBuilder) -> URL? {
+        guard LiveTvHeroBackdrop.resolve(tile) == .programmeImage, let programme = tile.programme,
               let tag = programme.imageTag else { return nil }
-        return appState.imageBuilder.imageURL(itemId: programme.id, imageType: .primary,
+        return builder.imageURL(itemId: programme.id, imageType: .primary,
                                               maxWidth: ImageURLBuilder.backdropPixelWidth, tag: tag)
     }
 
@@ -358,6 +372,14 @@ struct LiveTvHeroSection: View {
         CinemaTVLayout.pagePadding
         #else
         AdaptiveLayout.horizontalPadding(for: form)
+        #endif
+    }
+
+    private var textBottomPadding: CGFloat {
+        #if os(tvOS)
+        CinemaTVLayout.liveHeroButtonsBottom
+        #else
+        heroPadding + CinemaSpacing.spacing6
         #endif
     }
 

@@ -16,6 +16,15 @@ enum MediaDetailEpisodeSlot: Identifiable {
         }
     }
 
+    /// The item id for an owned episode: what the row opens on, and on the
+    /// Apple TV what its focus is keyed on.
+    var episodeId: String {
+        switch self {
+        case .owned(let episode): episode.id ?? ""
+        case .missing(let episode): episode.id
+        }
+    }
+
     /// Pure: the owned episodes in the server's order, each missing episode
     /// slipped in before the first owned one with a higher number; the rest
     /// at the end. An owned episode without a number keeps its place.
@@ -37,6 +46,42 @@ enum MediaDetailEpisodeSlot: Identifiable {
         return slots
     }
 }
+
+/// The episode the row opens on: the one the fiche was opened for, else the
+/// next one to watch, else the first — of the season on screen.
+enum MediaDetailOpeningEpisode {
+    nonisolated static func id(in episodeIds: [String], requested: String?, nextUp: String?) -> String? {
+        [requested, nextUp].compactMap { $0 }.first(where: episodeIds.contains) ?? episodeIds.first
+    }
+}
+
+#if os(iOS)
+/// The carousel opens ON its episode, and on the one of each season picked. A
+/// return from the player or a pushed page keeps the row where the viewer left
+/// it: the state lives and goes with the scroll view.
+struct MediaDetailEpisodeRowOpening: ViewModifier {
+    let slotId: String?
+    let seasonSwapCount: Int
+    @State private var hasOpened = false
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content
+                .onAppear {
+                    guard !hasOpened else { return }
+                    hasOpened = true
+                    reveal(proxy)
+                }
+                .onChange(of: seasonSwapCount) { _, _ in reveal(proxy) }
+        }
+    }
+
+    private func reveal(_ proxy: ScrollViewProxy) {
+        guard let slotId else { return }
+        proxy.scrollTo(slotId, anchor: .leading)
+    }
+}
+#endif
 
 /// What a missing episode looks like, on both platforms: the language of a
 /// missing title in the search (`MissingTitleCard`) — its image under the same
@@ -137,62 +182,6 @@ struct MediaDetailMissingEpisodeCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(loc.localized(
             "seerr.missing.a11y", MediaDetailMissingEpisodesBlock.title(episode), loc.localized("seerr.episodes.missing.row")))
-    }
-}
-#endif
-
-#if os(tvOS)
-/// A missing episode in the Apple TV list, the height of the owned rows.
-/// FOCUSABLE even with nothing to do: seven unfocusable rows in a row left the
-/// focus engine no way back up from « Titres similaires » to the episodes
-/// (measured on the tvOS simulator 2026-11-11, an account without the report
-/// right). Selecting it opens the report when the account may report.
-struct MediaDetailMissingEpisodeRow: View {
-    let episode: SeerrMissingEpisode
-    let stillURL: URL?
-    let episodeThumbnailWidth: CGFloat
-    let episodeTitleFontSize: CGFloat
-    let onReport: (() -> Void)?
-
-    @Environment(ThemeManager.self) private var themeManager
-    @Environment(LocalizationManager.self) private var loc
-
-    var body: some View {
-        Button { onReport?() } label: { content }
-            .buttonStyle(TVEpisodeZoneButtonStyle(accent: themeManager.accent))
-            .accessibilityLabel(loc.localized(
-                "seerr.missing.a11y", MediaDetailMissingEpisodesBlock.title(episode), subtitle))
-    }
-
-    private var content: some View {
-        HStack(spacing: 12) {
-            MissingEpisodeLook.still(stillURL)
-                .frame(width: episodeThumbnailWidth, height: episodeThumbnailWidth * 9 / 16)
-                .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.medium))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(loc.localized("detail.episode", episode.episodeNumber))
-                    .font(CinemaFont.label(.medium))
-                    .foregroundStyle(CinemaColor.onSurfaceMuted)
-                Text(episode.name)
-                    .font(.system(size: episodeTitleFontSize, weight: .semibold))
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
-                    .lineLimit(2)
-                Text(subtitle)
-                    .font(CinemaFont.label(.medium))
-                    .foregroundStyle(CinemaColor.onSurfaceMuted)
-            }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay { MissingEpisodeLook.outline(cornerRadius: CinemaRadius.large) }
-    }
-
-    /// « Pas sur le serveur • 8 mai 2011 ».
-    private var subtitle: String {
-        let missing = loc.localized("seerr.episodes.missing.row")
-        guard let date = MissingEpisodeLook.airDate(episode.airDate, locale: loc.locale) else { return missing }
-        return missing + " • " + date
     }
 }
 #endif

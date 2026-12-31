@@ -249,13 +249,45 @@ public final class PaginatedLoader<T: Sendable>: Sendable {
         }
     }
 
+    /// Back to the first page, what is on screen staying there until it
+    /// answers. When it does not, `keeps` says whether the list stays as it
+    /// was; otherwise it empties, for the caller's error page. The newest call
+    /// wins.
+    public func reload(
+        keepsOn keeps: (any Error) -> Bool,
+        fetch: (Int) async throws -> (items: [T], total: Int)
+    ) async {
+        guard !items.isEmpty else {
+            reset()
+            await loadMore(fetch: fetch)
+            return
+        }
+        abandonPasses()
+        let generationAtStart = generation
+        do {
+            let first = try await fetch(0)
+            guard generationAtStart == generation else { return }
+            reset()
+            await loadMore { _ in first }
+        } catch {
+            guard generationAtStart == generation, !keeps(error) else { return }
+            reset()
+        }
+    }
+
     public func reset() {
-        generation += 1
         items = []
         loadedCount = 0
         totalCount = 0
-        isLoadingMore = false
         hasLoadedAll = false
+        abandonPasses()
+    }
+
+    /// Whatever is in flight describes a list on its way out: its answer is
+    /// dropped.
+    private func abandonPasses() {
+        generation += 1
+        isLoadingMore = false
         // Every parked caller described the list we just threw away: wake them
         // so they return without writing, rather than replaying onto a list that
         // no longer exists — or worse, never returning at all.

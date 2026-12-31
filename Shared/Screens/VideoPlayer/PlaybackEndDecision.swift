@@ -46,6 +46,9 @@ enum EpisodeEndAction: Equatable {
     case endOfSeries
     /// Close the player, no card.
     case close
+    /// Nothing yet: the sleep timer has just asked for a pause and the media
+    /// ran out before it landed. The end is acted on at the next play press.
+    case hold
 }
 
 enum EpisodeEndPolicy {
@@ -53,9 +56,15 @@ enum EpisodeEndPolicy {
     /// else. It used to be shown whenever a navigator existed and autoplay did
     /// not fire — so with autoplay off, or the countdown cancelled, every
     /// episode of a series ended on « Vous avez terminé {série} ».
+    ///
+    /// - Parameter sleepPausePending: the sleep timer paused the player and the
+    ///   engine has not confirmed it. Chaining there would play the next
+    ///   episode behind « Toujours là ? ».
     static func action(
-        autoPlayNext: Bool, nextUpCancelled: Bool, hasNext: Bool, hasNavigator: Bool
+        autoPlayNext: Bool, nextUpCancelled: Bool, hasNext: Bool, hasNavigator: Bool,
+        sleepPausePending: Bool = false
     ) -> EpisodeEndAction {
+        guard !sleepPausePending else { return .hold }
         guard hasNavigator else { return .close }
         guard hasNext else { return .endOfSeries }
         return autoPlayNext && !nextUpCancelled ? .playNext : .close

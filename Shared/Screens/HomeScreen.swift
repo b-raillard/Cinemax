@@ -25,17 +25,26 @@ struct HomeScreen: View {
     /// When the skeleton last gave way to content — drives `.contentReveal`.
     @State private var revealClock = ContentRevealClock()
     #if os(iOS)
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     /// Index of the hero currently shown in the rotating carousel (iOS only —
     /// tvOS keeps a single static hero; the focus engine + `.focusSection` rules
     /// make auto-advancing focusable chrome hazardous there).
     @State private var heroIndex = 0
+    /// The iPad's layout, `nil` at every other size — see `TabletLayout`.
+    @State private var tablet: TabletLayout?
+    /// What the bars take: the hero's picture runs up behind them.
+    @State private var topInset: CGFloat = 0
+    /// The iPhone hero's height, for the title in the bar (`HeroBarTitle`).
+    @State private var phoneHeroHeight: CGFloat = 0
     #endif
     #if os(tvOS)
     /// The hero's main button (« Lecture » / « Reprendre ici »). Down from the
     /// tab bar lands on it: left to the engine, it picked « Plus d'infos »,
     /// the button right under « Accueil » (integration report 2026-10-25, OBS-2).
     @FocusState private var heroPlayFocused: Bool
+    /// The « Reprendre » / « À suivre » card under the focus (`HomeCardFocusKeeper`).
+    @FocusState private var focusedCard: HomeCardFocus?
     #endif
     @State private var viewModel = HomeViewModel()
     @State private var prefetcher = PosterPrefetcher()
@@ -46,6 +55,7 @@ struct HomeScreen: View {
     @AppStorage(SettingsKey.homeShowFavorites) private var showFavorites: Bool = SettingsKey.Default.homeShowFavorites
     @AppStorage(SettingsKey.homeShowPlaylists) private var showPlaylists: Bool = SettingsKey.Default.homeShowPlaylists
     @AppStorage(SettingsKey.homeShowUpcoming) private var showUpcoming: Bool = SettingsKey.Default.homeShowUpcoming
+    @AppStorage(SettingsKey.homeUpcomingScope) private var upcomingScope: String = SettingsKey.Default.homeUpcomingScope
     @AppStorage(SettingsKey.homeShowCollections) private var showCollections: Bool = SettingsKey.Default.homeShowCollections
     @AppStorage(SettingsKey.homeShowBecauseYouWatched) private var showBecauseYouWatched: Bool = SettingsKey.Default.homeShowBecauseYouWatched
     /// Drives the "View All" push from the Favorites row to `FavoritesScreen`.
@@ -56,6 +66,8 @@ struct HomeScreen: View {
     @State private var seasonDestination: SeasonDestination?
     /// The season's films to request, shared with their « Tout voir » page.
     @State private var seasonRequests = SeasonRequestsModel()
+    /// Seerr's half of « Prochainement ».
+    @Environment(UpcomingEpisodesModel.self) private var upcoming: UpcomingEpisodesModel?
     @State private var playlistsDestination: PlaylistsDestination?
     /// One playlist, opened from a card on the rail.
     @State private var playlistDestination: PlaylistDestination?
@@ -69,6 +81,7 @@ struct HomeScreen: View {
     /// cards that fire it live.
     @State private var seriesDestination: SeriesDestination?
     @AppStorage(SettingsKey.homeShowGenreRows) private var showGenreRows: Bool = SettingsKey.Default.homeShowGenreRows
+    @AppStorage(SettingsKey.detailHideSpoilers) private var hidesSpoilers: Bool = SettingsKey.Default.detailHideSpoilers
     @AppStorage(SettingsKey.homeShowWatchingNow) private var showWatchingNow: Bool = SettingsKey.Default.homeShowWatchingNow
     /// Raw JSON of the user's picked genres. Held here only to observe changes
     /// made in Settings → Interface → Home page and refresh the rows live.
@@ -90,6 +103,13 @@ struct HomeScreen: View {
     /// rail refresh on next appear. Coalesces naturally: several while hidden
     /// collapse into one refresh on appear.
     @State private var pendingUserDataRefresh = false
+    /// When the app went to the background (`nil` on screen). Continuous, so
+    /// the time the device slept counts.
+    @State private var awaySince: ContinuousClock.Instant?
+    /// The app was away long enough for another device to have moved something,
+    /// and Home has not asked yet: hidden, under a player, or the server did
+    /// not answer. Kept until `runPendingReturnRefresh` has served it.
+    @State private var pendingReturnRefresh = false
     /// False until Home's own first appearance has been served by `load()`, so
     /// the arrival refresh below doesn't duplicate it on a cold launch.
     @State private var liveRowPrimed = false
@@ -117,6 +137,9 @@ struct HomeScreen: View {
         let skeleton = revealClock.noting(skeletonVisible: showsSkeleton, motionEnabled: motionEffects)
         ZStack {
             SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
+            #if os(iOS)
+            TabletLayoutReader(layout: $tablet, topInset: $topInset)
+            #endif
 
             if skeleton {
                 loadingSkeleton
@@ -134,11 +157,14 @@ struct HomeScreen: View {
 
             // The season's frost, in FRONT of the hero (the backdrop's is off).
             SeasonalTopDecor().ignoresSafeArea()
+            Color.clear.allowsHitTesting(false).serverAbsenceSign(hasContent: !isHomeEmpty, overPicture: true, isWaiting: skeleton)
         }
         .animation(CinemaMotion.gated(CinemaMotion.skeletonFade, enabled: motionEffects), value: skeleton)
         #if os(iOS)
         .navigationTitle(loc.localized("tab.home"))
         .navigationBarTitleDisplayMode(.inline)
+        // Beside an open sidebar the bar writes the title, dark on the hero.
+        .toolbar(removing: tablet == nil ? nil : .title)
         #endif
         .task {
             viewModel.allowsElsewhere = { [proAccess] in proAccess.allows(.resumeHere) }
@@ -150,27 +176,25 @@ struct HomeScreen: View {
             Task { await viewModel.refreshElsewhere(using: appState) }
         }
         // Back to the app (the remote picked up, the phone unlocked): what
-        // plays elsewhere is asked at once, not at the next 20 s tick.
-        .onChange(of: scenePhase) { _, phase in
-            guard phase == .active, isVisible else { return }
-            Task { await viewModel.refreshElsewhere(using: appState) }
-        }
+        // plays elsewhere is asked at once, not at the next 20 s tick — and,
+        // after a real absence, what another device watched meanwhile.
+        .onChange(of: scenePhase) { _, phase in scenePhaseDidChange(to: phase) }
         #if os(iOS)
         // Siri matches « Lis <titre> dans JellyGlass » only against the titles
         // the app handed it (`MediaItemQuery.suggestedEntities`: the resume and
         // next-up rails). Re-handed whenever those rails change.
         .onChange(of: siriSuggestionIDs) {
-            CinemaxShortcuts.updateAppShortcutParameters()
+            CinemaxShortcuts.rehandSuggestions()
         }
         #endif
         // `initial` hands the row to the view model before its first load
         // reads it (that load fetches it); a later change — the season, or
         // its row switch — re-fetches just that row.
         //
-        // ONE `onChange` for both season rows (this body is at the
-        // type-checker's limit): the key's second half is the request row's
-        // own trigger — Seerr connects AFTER Home's first load.
-        .onChange(of: seasonRowsKey, initial: true) { old, new in
+        // ONE `onChange` for both season rows and « Prochainement » (this body
+        // is at the type-checker's limit): the key's other parts are the
+        // Seerr rows' own triggers — Seerr connects AFTER Home's first load.
+        .onChange(of: seerrRowsKey, initial: true) { old, new in
             viewModel.setSeasonRow(seasonRow)
             // Its « Tout voir » goes with the row: the destination below draws
             // nothing without a row, so switching the theme or the row off in
@@ -185,6 +209,7 @@ struct HomeScreen: View {
                 }
             }
             if old == new || old.requests != new.requests { reloadSeasonRequests() }
+            if old == new || old.upcoming != new.upcoming { reloadUpcoming() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .cinemaxShouldRefreshCatalogue)) { note in
             // The route owner's launch refresh: only when Home's load went out
@@ -192,7 +217,11 @@ struct HomeScreen: View {
             if note.object is ServerRouteController,
                !viewModel.needsRouteReload(currentDial: appState.apiClient.currentDialURL()) { return }
             // Tier-1: full reload while visible, otherwise defer to next appear.
-            if isVisible { performFullReload() } else { pendingFullReload = true }
+            if !isVisible {
+                pendingFullReload = true
+            } else if !ServerAbsence.visiblePageIsFresh(note) {
+                performFullReload()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .cinemaxItemUserDataChanged)) { _ in
             // Tier-2: targeted rail refresh while visible, otherwise defer. This
@@ -205,6 +234,7 @@ struct HomeScreen: View {
             if isVisible {
                 Task {
                     await viewModel.refreshUserDataRails(using: appState)
+                    await runPendingReturnRefresh()
                     await viewModel.refreshElsewhere(using: appState)
                 }
             } else {
@@ -290,12 +320,18 @@ struct HomeScreen: View {
             // Consume any refresh deferred while hidden. A pending full reload
             // subsumes a pending targeted refresh — run only the heavier one.
             if pendingFullReload {
+                let owed = pendingUserDataRefresh || pendingReturnRefresh
                 pendingFullReload = false
                 pendingUserDataRefresh = false
-                performFullReload()
-            } else if pendingUserDataRefresh {
+                pendingReturnRefresh = false
+                performFullReload(inPlaceOfRefresh: owed)
+            } else if pendingUserDataRefresh || pendingReturnRefresh {
+                let userDataChanged = pendingUserDataRefresh
                 pendingUserDataRefresh = false
-                Task { await viewModel.refreshUserDataRails(using: appState) }
+                Task {
+                    if userDataChanged { await viewModel.refreshUserDataRails(using: appState) }
+                    await runPendingReturnRefresh()
+                }
             }
         }
         .onDisappear { isVisible = false }
@@ -344,16 +380,54 @@ struct HomeScreen: View {
     /// The poll's two passengers: « En direct » (its rail switch) and
     /// « Reprendre ici » (the Pro gate, read inside the view model).
     private func refreshPolledRows() async {
+        // An Apple TV wakes before its network: what failed then is asked again.
+        await runPendingReturnRefresh()
         if showWatchingNow { await viewModel.refreshLiveRow(using: appState) }
         await viewModel.refreshElsewhere(using: appState)
     }
 
+    private func scenePhaseDidChange(to phase: ScenePhase) {
+        if phase == .background, awaySince == nil { awaySince = .now }
+        guard phase == .active else { return }
+        let away = awaySince.map { $0.duration(to: .now) }
+        awaySince = nil
+        if HomeReturnPolicy.isAbsence(away) {
+            // Now, whoever reads first: « Reprendre » is cached for 30 s, and
+            // a Home seen again later must not be served what it held before.
+            appState.apiClient.invalidateUserDataCaches()
+            pendingReturnRefresh = true
+        }
+        guard isVisible else { return }
+        Task {
+            await runPendingReturnRefresh()
+            await viewModel.refreshElsewhere(using: appState)
+        }
+    }
+
+    /// Never through `.cinemaxItemUserDataChanged`: its handler forgets the
+    /// « Reprendre ici » hand-offs, and nothing was played here.
+    private func runPendingReturnRefresh() async {
+        guard pendingReturnRefresh, HomeReturnPolicy.refreshesNow(
+            isVisible: isVisible, playerIsUp: RemotePlaystateRouter.shared.hasActivePlayer
+        ) else { return }
+        pendingReturnRefresh = false
+        // Its own task: the poll that may be asking is cancelled and restarted
+        // as Home appears (`.task(id: isVisible)`), which cut the requests off.
+        let refresh = Task { await viewModel.refreshAfterAbsence(using: appState) }
+        if await !refresh.value { pendingReturnRefresh = true }
+    }
+
     /// Full Home reload + poster re-prefetch. Shared by the tier-1 observer and
-    /// the deferred-on-appear path.
-    private func performFullReload() {
+    /// the deferred-on-appear path. `inPlaceOfRefresh`: a lighter refresh was
+    /// due and this reload stands for it — due again if the reload falls short.
+    private func performFullReload(inPlaceOfRefresh owed: Bool = false) {
+        reloadUpcoming()
         Task {
             prefetcher.reset()
             await viewModel.reload(using: appState)
+            if HomeReturnPolicy.stillOwed(owedBefore: owed, reloadIsComplete: viewModel.lastLoadIsComplete) {
+                pendingReturnRefresh = true
+            }
             // `reload` returns after phase 1; the genre rows' posters too.
             await viewModel.reloadTask?.value
             prefetchCardImages()
@@ -384,20 +458,26 @@ struct HomeScreen: View {
         var id: String { rawValue }
     }
 
-    /// What the two season rows depend on, as ONE `onChange` value.
-    private struct SeasonRowsKey: Equatable {
+    /// What the two season rows and « Prochainement » depend on, as ONE
+    /// `onChange` value.
+    private struct SeerrRowsKey: Equatable {
         /// The season and its row switch — the library row's trigger.
         let library: String
         /// Whether the request row applies, and for which Seerr account.
         let requests: String
+        /// « Prochainement »: its switch, whose episodes, and the Seerr
+        /// account it may ask.
+        let upcoming: String
     }
 
-    private var seasonRowsKey: SeasonRowsKey {
+    private var seerrRowsKey: SeerrRowsKey {
         // No row (out of season, switch off, Seerr not visible): the account is not read.
         let account = seasonRequestRow == nil ? nil : seerr?.snapshot()
-        return SeasonRowsKey(
+        let upcomingAccount = showUpcoming && seerrVisible ? seerr?.snapshot() : nil
+        return SeerrRowsKey(
             library: "\(seasonID ?? "")-\(showSeasonRow)",
-            requests: "\(seasonRequestRow?.titleKey ?? "")-\(account?.accountKey ?? "")-\(account?.generation ?? 0)"
+            requests: "\(seasonRequestRow?.titleKey ?? "")-\(account?.accountKey ?? "")-\(account?.generation ?? 0)",
+            upcoming: "\(showUpcoming)-\(upcomingScope)-\(upcomingAccount?.accountKey ?? "")-\(upcomingAccount?.generation ?? 0)"
         )
     }
 
@@ -451,55 +531,73 @@ struct HomeScreen: View {
         let builder = appState.imageBuilder
 
         // 2:3 posters — recently added, favorites, « Parce que vous avez vu »,
-        // genre rows (all drawn by `recentlyAddedCard`, maxWidth 300).
+        // genre rows (all drawn by `recentlyAddedCard`, `posterURL`).
         var posterItems = viewModel.latestItems + viewModel.favoriteItems
             + (viewModel.becauseYouWatched?.items ?? [])
         for row in viewModel.genreRows {
             if case .items(let items) = row.state { posterItems += items }
         }
         prefetcher.prefetch(posterItems.map { item in
-            item.id.map { builder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) }
+            item.id.map { builder.posterURL(itemId: $0, tag: item.primaryImageTagValue) }
         })
 
-        // 16:9 backdrops — continue watching + next up (cards request maxWidth 600).
-        prefetcher.prefetch((viewModel.resumeItems + viewModel.nextUpItems).map { item in
+        // 16:9 backdrops — continue watching, next up, « Prochainement » (cards request maxWidth 600).
+        prefetcher.prefetch((viewModel.resumeItems + viewModel.nextUpItems + drawnUpcoming).map { item in
             item.backdropItemID.map { builder.imageURL(itemId: $0, imageType: .backdrop, maxWidth: 600, tag: item.backdropImageTagValue) }
         })
 
-        // The newer rails draw the same 2:3 poster at the same width and were
-        // simply never added here, so their cards downloaded on first scroll
-        // while every older row was already warm. « Prochainement » cards open
-        // the SERIES and show its poster like any other card. Playlists are
+        // The collections rail draws the same 2:3 poster at the same width and
+        // was simply never added here, so its cards downloaded on first scroll
+        // while every older row was already warm. Playlists are
         // NOT here any more: their cover is no longer the server's own image
         // but a stack of their first entries' posters, which the card fetches
         // itself (`PlaylistPreviewStore`) — warming the server mosaic would
         // download images nothing draws.
-        prefetcher.prefetch(
-            (viewModel.collections + viewModel.upcomingItems).map { item in
-                item.id.map { builder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) }
-            }
-        )
+        prefetcher.prefetch(viewModel.collections.map { item in
+            item.id.map { builder.posterURL(itemId: $0, tag: item.primaryImageTagValue) }
+        })
     }
 
     /// True when there's no hero, no resume items, no recently added items, and no genre rows.
     /// Happens on a fresh Jellyfin install or a server with no media.
-    private var isHomeEmpty: Bool {
-        viewModel.heroItem == nil
-            && viewModel.resumeItems.isEmpty
-            && viewModel.latestItems.isEmpty
-            && viewModel.genreRows.isEmpty
-    }
+    private var isHomeEmpty: Bool { viewModel.isHomeEmpty }
 
     /// Layout-shaped placeholder shown during the initial load — sketches the
     /// hero + continue-watching + poster rows the real content will occupy.
     private var loadingSkeleton: some View {
         MediaPageSkeleton(
-            heroHeight: heroHeight,
-            rows: [.wide, .poster],
+            rows: skeletonRows,
             posterCardWidth: posterCardWidth,
             wideCardWidth: wideCardWidth,
-            horizontalPadding: skeletonPadding
-        )
+            heroGap: heroGap,
+            seasonTitleFont: seasonalRowTitleFont
+        ) {
+            #if os(tvOS)
+            TVHeroPlaceholder(height: heroHeight)
+            #else
+            TouchHeroPlaceholder(
+                tablet: tablet, topInset: topInset, tabletHeight: heroHeight,
+                metaFontSize: metadataFontSize, buttonFontSize: heroButtonFontSize, playWidth: playButtonWidth
+            )
+            #endif
+        }
+        #if os(tvOS)
+        .heroPlaceholderStage(heroHeight: heroHeight)
+        #endif
+        .asPlaceholder()
+        #if os(iOS)
+        // As over the hero to come: the title does not flash before it.
+        .modifier(HeroBarTitle(title: loc.localized("tab.home"), heroHeight: tablet == nil ? 0 : nil))
+        #endif
+    }
+
+    /// The rows the settings will most likely draw first.
+    private var skeletonRows: [MediaPageSkeletonRow] {
+        HomeSkeletonRows.rows(showsResume: showContinueWatching, hasSeasonRow: seasonRow != nil, showsNextUp: showNextUp)
+    }
+
+    private var seasonalRowTitleFont: Font? {
+        SeasonalTypography.titleFont(for: activeSeason, size: CinemaScale.pt(seasonalRowTitleSize))
     }
 
     private var seasonalRowTitleSize: CGFloat {
@@ -541,14 +639,9 @@ struct HomeScreen: View {
 
     private func homeErrorState(_ failure: any Error) -> some View {
         ScrollView {
-            ErrorStateView(
-                message: loc.userFacingMessage(for: failure),
-                retryTitle: loc.localized("action.retry"),
-                // The cloud claims a cause; draw it only when the message
-                // itself says the server could not be reached.
-                illustration: loc.userFacingMessage(for: failure) == loc.localized("error.network") ? .offline : nil
-            ) {
-                Task { await viewModel.reload(using: appState) }
+            ServerErrorView(failure: failure) {
+                await viewModel.reload(using: appState)
+                return viewModel.loadFailure == nil
             }
             .padding(.top, CinemaSpacing.spacing20)
         }
@@ -601,7 +694,7 @@ struct HomeScreen: View {
                     if !heroCandidateList.isEmpty {
                         heroCarousel(heroCandidateList)
                             .id(scrollTopID)
-                            .padding(.bottom, CinemaSpacing.spacing6)
+                            .padding(.bottom, heroGap)
                             .contentReveal(step: 0)
                     } else {
                         Color.clear.frame(height: 0).id(scrollTopID)
@@ -610,7 +703,7 @@ struct HomeScreen: View {
                     if let hero = viewModel.heroItem {
                         heroSection(hero)
                             .id(scrollTopID)
-                            .padding(.bottom, CinemaSpacing.spacing6)
+                            .padding(.bottom, heroGap)
                             .contentReveal(step: 0)
                     } else {
                         // Keep a sentinel when there is no hero so the
@@ -652,8 +745,9 @@ struct HomeScreen: View {
                     seasonRequestsRow
 
                     // Next Up (next unwatched episode per in-progress series)
-                    if showNextUp, !viewModel.nextUpItems.isEmpty {
-                        nextUpRow
+                    let nextUp = drawnNextUp
+                    if !nextUp.isEmpty {
+                        nextUpRow(nextUp)
                             .padding(.bottom, CinemaSpacing.spacing6)
                             .contentReveal(step: 3)
                     }
@@ -684,10 +778,7 @@ struct HomeScreen: View {
                             .padding(.bottom, CinemaSpacing.spacing6)
                     }
 
-                    if showUpcoming, !viewModel.upcomingItems.isEmpty {
-                        upcomingRow
-                            .padding(.bottom, CinemaSpacing.spacing6)
-                    }
+                    upcomingRow
 
                     // « Parce que vous avez vu … » — just above the genre rows:
                     // both are discovery, and it fills in during phase 2 like
@@ -713,30 +804,43 @@ struct HomeScreen: View {
 
                     Spacer(minLength: 80)
                 }
+                #if os(tvOS)
+                .homeHeroStage(url: viewModel.heroItem.flatMap(heroBackdropURL),
+                               logoURL: viewModel.heroItem.flatMap(heroLogoURL),
+                               hasHero: viewModel.heroItem != nil, heroHeight: heroHeight)
+                #endif
             }
             #if os(iOS)
             .refreshable {
                 PlaylistPreviewStore.shared.invalidate()
                 // A Seerr that did not answer at launch is never asked again
-                // until the next foreground: in season, the pull asks it, or
-                // the request row stayed away (recette 2026-11-21, SR-4).
+                // until the next foreground: when a row of this page needs it,
+                // the pull asks it, or the row stayed away (recette
+                // 2026-11-21, SR-4).
                 // Its own task: `.refreshable` cancels its own soon after the
                 // pull, which would cancel the probe. NOT awaited: a Seerr
                 // that does not answer held the pull for its whole timeout
                 // before Home even started (owner, 2026-11-22). Coming back,
-                // it moves `seasonRowsKey`, whose `onChange` loads the row.
-                if activeSeason?.requestRow != nil, !seerrVisible, let seerr {
+                // it moves `seerrRowsKey`, whose `onChange` loads the row.
+                if activeSeason?.requestRow != nil || (showUpcoming && seerr?.config?.isEnabled == true),
+                   !seerrVisible, let seerr {
                     Task { await seerr.reload(appState: appState) }
                 }
                 reloadSeasonRequests()
+                reloadUpcoming()
                 await viewModel.reload(using: appState)
             }
+            .modifier(HeroBarTitle(
+                title: loc.localized("tab.home"),
+                heroHeight: tablet == nil && !heroCandidates.isEmpty ? phoneHeroHeight : nil))
             #endif
             #if os(tvOS)
             .scrollClipDisabled()
-            .onAppear {
-                // Returning from a deep navigation (e.g., MediaDetail → Menu) —
-                // reveal the top tab bar by scrolling to the sentinel.
+            .tvReportsPageScroll()
+            .modifier(HomeCardFocusKeeper(rails: cardRails, scroll: proxy, focusedCard: $focusedCard, heroFocused: $heroPlayFocused))
+            // The tab bar shows on entering the tab. Not on a pop: the fiche
+            // closes on the card that opened it.
+            .onTVTabEntry {
                 proxy.scrollTo(scrollTopID, anchor: .top)
             }
             #endif
@@ -745,19 +849,45 @@ struct HomeScreen: View {
 
     private var scrollTopID: String { "home.top" }
 
+    /// What « À suivre » draws; empty when its switch is off.
+    private var drawnNextUp: [BaseItemDto] {
+        guard showNextUp else { return [] }
+        return HomeViewModel.visibleNextUp(
+            viewModel.nextUpItems, hidden: viewModel.nextUpHiddenIds,
+            resume: viewModel.resumeItems, showsResume: showContinueWatching
+        )
+    }
+
+    #if os(tvOS)
+    /// The two rails a playback changes, as drawn.
+    private var cardRails: HomeCardRails {
+        HomeCardRails(resume: showContinueWatching ? viewModel.resumeItems : [], nextUp: drawnNextUp)
+    }
+    #endif
+
     private var activeSeason: SeasonalTheme? { SeasonalThemeCatalogue.theme(id: seasonID) }
     private var seasonRow: SeasonRow? { showSeasonRow ? activeSeason?.row : nil }
 
     // MARK: - Season request row (« À demander pour Noël »)
 
     /// Seerr shows its browse surfaces to this account right now.
-    private var seerrVisible: Bool {
+    private var seerrVisible: Bool { seerrVisible(isOnline: network?.isOnline ?? false) }
+
+    private func seerrVisible(isOnline: Bool) -> Bool {
         guard let seerr, seerrRequests != nil else { return false }
         // Read FIRST: `isVisible` tests the (unobserved) account before them,
         // and Home is drawn before Seerr has one — it must redraw on connect.
         _ = seerr.connection
         _ = seerr.config
-        return seerr.isVisible(proAllows: proAccess.allows(.requests), isOnline: network?.isOnline ?? false)
+        return seerr.isVisible(proAllows: proAccess.allows(.requests), isOnline: isOnline)
+    }
+
+    /// The same, asked again by a load under way.
+    private var seerrGate: @MainActor () -> Bool {
+        { [seerr, seerrRequests, proAccess, network] in
+            guard let seerr, seerrRequests != nil else { return false }
+            return seerr.isVisible(proAllows: proAccess.allows(.requests), isOnline: network?.isOnline ?? false)
+        }
     }
 
     /// The row's configuration behind ALL its gates; `nil` asks nothing.
@@ -768,11 +898,18 @@ struct HomeScreen: View {
 
     private func reloadSeasonRequests() {
         seasonRequests.seerr = seerr
-        seasonRequests.allowsSeerr = { [seerr, seerrRequests, proAccess, network] in
-            guard let seerr, seerrRequests != nil else { return false }
-            return seerr.isVisible(proAllows: proAccess.allows(.requests), isOnline: network?.isOnline ?? false)
-        }
+        seasonRequests.allowsSeerr = seerrGate
         seasonRequests.load(seasonRequestRow)
+    }
+
+    /// Asks Seerr only what it has not answered for hours, and nothing at all
+    /// while it may not be asked — what is drawn then stays.
+    private func reloadUpcoming() {
+        guard let upcoming else { return }
+        guard showUpcoming, let userId = appState.currentUserId else { return upcoming.clear() }
+        upcoming.seerr = seerr
+        upcoming.allowsSeerr = seerrGate
+        upcoming.load(using: appState.apiClient, userId: userId, scope: UpcomingScope(stored: upcomingScope))
     }
 
     /// Drawn only once it holds cards — no skeleton: the row is decorative,
@@ -786,7 +923,7 @@ struct HomeScreen: View {
                     title: loc.localized(row.titleKey),
                     showViewAll: true,
                     onViewAll: { seasonDestination = .requests },
-                    titleFont: SeasonalTypography.titleFont(for: activeSeason, size: CinemaScale.pt(seasonalRowTitleSize)),
+                    titleFont: seasonalRowTitleFont,
                     data: Array(titles.prefix(SeasonRequests.rowLimit)), id: \.id,
                     itemView: { missing in
                         MissingTitleButton(missing: missing, onRequest: requestSeasonTitle)
@@ -822,7 +959,7 @@ struct HomeScreen: View {
             onViewAll: { seasonDestination = .library },
             // The season's face at the size of every other rail title
             // (`AdaptiveLayout.sectionTitleFont`: 24 on iPhone, 32 elsewhere).
-            titleFont: SeasonalTypography.titleFont(for: activeSeason, size: CinemaScale.pt(seasonalRowTitleSize)),
+            titleFont: seasonalRowTitleFont,
             data: items, id: \.id,
             itemView: { item in
                 recentlyAddedCard(item, surface: "home.season")
@@ -868,7 +1005,7 @@ struct HomeScreen: View {
             .buttonStyle(.plain)
             #endif
             // The page margin `ContentRow` uses, so a failed row's title stays in
-            // the column of its neighbours (it sat 80 pt left of them on tvOS).
+            // the column of its neighbours.
             .padding(.horizontal, skeletonPadding)
         }
     }
@@ -927,7 +1064,7 @@ struct HomeScreen: View {
         }
         // Simultaneous (not exclusive) so button taps inside the hero still
         // land; the direction guard keeps vertical scrolls from switching heroes.
-        .simultaneousGesture(heroSwipeGesture(count: candidates.count))
+        .simultaneousGesture(heroSwipeGesture(count: candidates.count), isEnabled: tablet == nil)
         // VoiceOver pages the carousel through the page dots, an ADJUSTABLE
         // element (« À la une, 2 sur 5 »). It was an `accessibilityScrollAction`
         // on the whole hero, which also took the VERTICAL three-finger swipe —
@@ -945,12 +1082,14 @@ struct HomeScreen: View {
         HStack(spacing: CinemaSpacing.spacing1) {
             ForEach(0..<count, id: \.self) { i in
                 Circle()
-                    .fill(i == active ? themeManager.accent : CinemaColor.onSurfaceVariant.opacity(0.4))
+                    .fill(i == active ? themeManager.accent(onDarkImage: tablet != nil) : CinemaColor.onSurfaceVariant.opacity(0.4))
                     .frame(width: 7, height: 7)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.bottom, heroPadding)
+        // The iPad's stand low on the shaded picture, in its light tone.
+        .environment(\.colorScheme, tablet == nil ? colorScheme : .dark)
+        .padding(.bottom, tablet == nil ? heroPadding : 16)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(loc.localized("home.hero.a11y"))
@@ -1011,198 +1150,176 @@ struct HomeScreen: View {
 
     /// Layout-bound — see `CinemaDynamicType`.
     private func heroSection(_ item: BaseItemDto) -> some View {
-        heroSectionContent(item).layoutBoundDynamicType()
+        #if os(tvOS)
+        tvHeroContent(item)
+        #else
+        touchHero(item).layoutBoundDynamicType()
+        #endif
+    }
+
+    #if os(iOS)
+    /// The hero, from the top edge of the screen: the iPad's (`TabletHero`) or
+    /// the iPhone's (`PhoneHero`), with the same pieces.
+    @ViewBuilder
+    private func touchHero(_ item: BaseItemDto) -> some View {
+        let elsewhere = elsewhereEntry(for: item)
+        if let tablet {
+            TabletHero(
+                title: item.heroTitle, logoURL: heroLogoURL(item), backdropURL: heroBackdropURL(item),
+                overview: heroOverview(item), height: heroHeight, layout: tablet
+            ) {
+                if let elsewhere {
+                    elsewherePill(elsewhere, onHero: true)
+                }
+            } meta: {
+                heroMeta(item)
+            } stateLine: {
+                heroStateLine(elsewhere, accent: themeManager.accent(onDarkImage: true))
+                    .padding(.top, CinemaSpacing.spacing2)
+            } buttons: {
+                heroButtons(item, elsewhere: elsewhere)
+            }
+            .gesture(TabletHeroSwipe { advanceHero(forward: $0, count: heroCandidates.count) })
+        } else {
+            PhoneHero(title: item.heroTitle, backdropURL: heroBackdropURL(item), topInset: topInset) {
+                if let elsewhere {
+                    elsewherePill(elsewhere)
+                }
+            } meta: {
+                heroMeta(item)
+            } stateLine: {
+                heroStateLine(elsewhere, accent: themeManager.accent)
+            } buttons: {
+                heroButtons(item, elsewhere: elsewhere)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { phoneHeroHeight = $0 }
+        }
+    }
+
+    private func heroMeta(_ item: BaseItemDto) -> some View {
+        HStack(spacing: 8) {
+            if let rating = item.officialRating {
+                RatingBadge(rating: rating)
+            }
+            metadataText(for: item)
+        }
     }
 
     @ViewBuilder
-    private func heroSectionContent(_ item: BaseItemDto) -> some View {
-        // `Color.clear` sizing driver pinned to `heroHeight`, with backdrop, gradient,
-        // and content layered as overlays. Overlays can't grow the parent frame — so
-        // the hero is guaranteed to be exactly `heroHeight` regardless of what the
-        // backdrop or content try to do. Prevents the iPad-landscape regression where
-        // ZStack sized from the CinemaLazyImage's natural dimensions and pushed the
-        // action buttons off-screen.
-        Color.clear
-            .frame(maxWidth: .infinity)
-            #if os(tvOS)
-            .frame(height: heroHeight)
-            #else
-            // iPad hardening: in a short window (Stage Manager, Split View
-            // landscape) a fixed 500pt hero can swallow the whole viewport.
-            // Clamp to ~60% of the scroll viewport's height; full-screen
-            // iPhone/iPad resolve to the regular `heroHeight` (the min wins).
-            .containerRelativeFrame(.vertical) { length, _ in
-                min(heroHeight, length * 0.62)
+    private func heroStateLine(_ elsewhere: ElsewherePlayback?, accent: Color) -> some View {
+        if let elsewhere {
+            Text(elsewhereStateLine(elsewhere))
+                .font(.system(size: heroButtonFontSize, weight: .semibold))
+                .foregroundStyle(accent)
+                .lineLimit(1)
+        }
+    }
+    #endif
+
+    /// An episode not watched yet says « Résumé masqué » when spoilers are
+    /// hidden; its page shows the text on demand.
+    private func heroOverview(_ item: BaseItemDto) -> String? {
+        guard item.overview?.isEmpty == false,
+              EpisodeSpoilers.make(for: item, enabled: hidesSpoilers).hidesSynopsis else { return item.overview }
+        return loc.localized("detail.synopsis.hidden")
+    }
+
+    private func heroLogoURL(_ item: BaseItemDto) -> URL? {
+        item.titleLogo?.url(appState.imageBuilder)
+    }
+
+    #if os(tvOS)
+    /// The Apple TV hero: only its text and buttons, on `homeHeroHeight` points
+    /// — the backdrop fills the whole screen from BEHIND the page's rows
+    /// (`homeHeroStage`, on the scroll content). The block itself is shared
+    /// with Films and Séries (`TVHeroBlock`).
+    private func tvHeroContent(_ item: BaseItemDto) -> some View {
+        let elsewhere = elsewhereEntry(for: item)
+        return TVHeroBlock(
+            title: item.heroTitle, logoURL: heroLogoURL(item), rating: item.officialRating, overview: heroOverview(item),
+            height: heroHeight, landsOn: $heroPlayFocused
+        ) {
+            if let elsewhere {
+                elsewherePill(elsewhere, scale: 1.6, onHero: true)
+                    .padding(.bottom, CinemaSpacing.spacing2)
             }
-            #endif
-            .overlay {
-                Group {
-                    if let url = heroBackdropURL(item) {
-                        HeroBackdropImage(url: url)
-                        .accessibilityHidden(true)
-                    } else {
-                        BackdropFallbackView()
-                    }
+        } meta: {
+            metadataText(for: item)
+        } stateLine: {
+            if let elsewhere {
+                Text(elsewhereStateLine(elsewhere))
+                    .font(.system(size: heroButtonFontSize, weight: .semibold))
+                    .homeHeroAccent(themeManager.accent)
+                    .lineLimit(1)
+                    .padding(.top, CinemaSpacing.spacing1)
+            }
+        } buttons: {
+            heroButtons(item, elsewhere: elsewhere)
+        }
+    }
+    #endif
+
+    /// « Lecture » / « Reprendre ici » and « Plus d'infos ».
+    private func heroButtons(_ item: BaseItemDto, elsewhere: ElsewherePlayback?) -> some View {
+        HStack(spacing: 12) {
+            if let id = item.id {
+                let heroNav = viewModel.resumeNavigation[id]
+                // Through the resolver, not a local expression: it is
+                // the SSOT of what counts as a resume, and this card's
+                // context menu reads the same rule for its Resume /
+                // Play label.
+                // « Reprendre ici »: from where the other device is.
+                let heroStart = elsewhere?.startSeconds ?? CardPlayTargetResolver.resumeSeconds(
+                    positionTicks: item.userData?.playbackPositionTicks ?? 0
+                )
+                // « Andor, saison 1, épisode 2, … », like the cards.
+                let spokenTitle = item.spokenCardLabel(localize: loc.localized)
+                let playTitle = elsewhere == nil ? loc.localized("action.play") : loc.localized("elsewhere.resumeHere")
+                PlayLink(
+                    itemId: id, title: item.name ?? "",
+                    startTime: heroStart,
+                    previousEpisode: heroNav?.previous, nextEpisode: heroNav?.next,
+                    episodeNavigator: heroNav?.navigator,
+                    onStart: elsewhere.map { entry in { @MainActor in startHandOff(entry) } },
+                    startTimeAtOpen: elsewhere.map { entry in { @MainActor in entry.startSeconds(at: Date()) } }
+                ) {
+                    HeroPlayLabel(title: playTitle, fontSize: heroButtonFontSize)
                 }
-                .heroBackdropBleed(clearInLightMode: true)
-            }
-            // The season's frost on the image's edges, under the text.
-            .overlay { SeasonalHeroFrost() }
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: heroPadding > 60 ? 16 : 10) {
-                    let elsewhere = elsewhereEntry(for: item)
-                    if let elsewhere {
-                        #if os(tvOS)
-                        elsewherePill(elsewhere, scale: 1.6)
-                        #else
-                        elsewherePill(elsewhere)
-                        #endif
+                #if os(tvOS)
+                .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .accent))
+                .focused($heroPlayFocused)
+                #else
+                .buttonStyle(.plain)
+                #endif
+                // « Reprendre ici » is wider than « Lecture »:
+                // it takes its own width instead of the fixed one.
+                .frame(width: elsewhere == nil ? playButtonWidth : nil)
+                .fixedSize(horizontal: elsewhere != nil, vertical: false)
+                .accessibilityLabel(elsewhere == nil
+                    ? String(format: loc.localized("accessibility.playItem"), spokenTitle)
+                    : "\(playTitle), \(spokenTitle)")
+
+                NavigationLink {
+                    DeferredView {
+                        MediaDetailScreen(itemId: id, itemType: item.type ?? .movie)
                     }
-                    HStack(spacing: 8) {
-                        if let rating = item.officialRating {
-                            RatingBadge(rating: rating)
-                        }
-
-                        metadataText(for: item)
-                    }
-                    .heroMetaStyle()
-
-                    Text(item.name ?? "")
-
-                        .heroTitleStyle(size: heroTitleSize, uppercase: true)
-                        .foregroundStyle(CinemaColor.onSurface)
-                        .lineLimit(2)
-
-                    if let elsewhere {
-                        Text(elsewhereStateLine(elsewhere))
-                            .font(.system(size: heroButtonFontSize, weight: .semibold))
-                            .foregroundStyle(themeManager.accent)
-                            .lineLimit(1)
-                    }
-
-                    #if os(tvOS)
-                    if let overview = item.overview {
-                        Text(overview)
-                            .font(.system(size: overviewFontSize))
-                            .foregroundStyle(CinemaColor.onSurfaceVariant)
-                            .lineLimit(3)
-                            .frame(maxWidth: maxOverviewWidth, alignment: .leading)
-                    }
-                    #endif
-
-                    HStack(spacing: 12) {
-                        if let id = item.id {
-                            let heroNav = viewModel.resumeNavigation[id]
-                            // Through the resolver, not a local expression: it is
-                            // the SSOT of what counts as a resume, and this card's
-                            // context menu reads the same rule for its Resume /
-                            // Play label.
-                            // « Reprendre ici »: from where the other device is.
-                            let heroStart = elsewhere?.startSeconds ?? CardPlayTargetResolver.resumeSeconds(
-                                positionTicks: item.userData?.playbackPositionTicks ?? 0
-                            )
-                            let playTitle = elsewhere == nil ? loc.localized("action.play") : loc.localized("elsewhere.resumeHere")
-                            PlayLink(
-                                itemId: id, title: item.name ?? "",
-                                startTime: heroStart,
-                                previousEpisode: heroNav?.previous, nextEpisode: heroNav?.next,
-                                episodeNavigator: heroNav?.navigator,
-                                onStart: elsewhere.map { entry in { startHandOff(entry) } },
-                                startTimeAtOpen: elsewhere.map { entry in { entry.startSeconds(at: Date()) } }
-                            ) {
-                                HStack(spacing: CinemaSpacing.spacing2) {
-                                    Text(playTitle)
-                                        .font(.system(size: heroButtonFontSize, weight: .bold))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.8)
-                                    Image(systemName: "play.fill")
-                                        .font(.system(size: heroButtonFontSize - 2, weight: .bold))
-                                }
-                                .foregroundStyle(themeManager.onAccentContainer)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, heroPadding > 60 ? CinemaSpacing.spacing4 : CinemaSpacing.spacing2)
-                                .padding(.horizontal, CinemaSpacing.spacing4)
-                                #if os(iOS)
-                                .background(themeManager.accentContainer)
-                                .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
-                                #endif
-                            }
-                            #if os(tvOS)
-                            .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .accent))
-                            .focused($heroPlayFocused)
-                            #else
-                            .buttonStyle(.plain)
-                            #endif
-                            // « Reprendre ici » is wider than « Lecture »:
-                            // it takes its own width instead of the fixed one.
-                            .frame(width: elsewhere == nil ? playButtonWidth : nil)
-                            .fixedSize(horizontal: elsewhere != nil, vertical: false)
-                            .accessibilityLabel(elsewhere == nil
-                                ? String(format: loc.localized("accessibility.playItem"), item.name ?? "")
-                                : "\(playTitle), \(item.name ?? "")")
-
-                            NavigationLink {
-                                DeferredView {
-                                    MediaDetailScreen(itemId: id, itemType: item.type ?? .movie)
-                                }
-                            } label: {
-                                // « Plus d'infos », or the ⓘ alone when it does
-                                // not fit (« Reprendre ici » at 130 % text) —
-                                // a truncated « Plus… » said nothing (user,
-                                // 2026-10-27). The link keeps its label.
-                                ViewThatFits(in: .horizontal) {
-                                    HStack(spacing: CinemaSpacing.spacing2) {
-                                        Text(loc.localized("action.moreInfo"))
-                                            .font(.system(size: heroButtonFontSize, weight: .bold))
-                                            .lineLimit(1)
-                                        Image(systemName: "info.circle")
-                                            .font(.system(size: heroButtonFontSize - 2, weight: .bold))
-                                    }
-                                    Image(systemName: "info.circle")
-                                        .font(.system(size: heroButtonFontSize, weight: .bold))
-                                }
-                                .foregroundStyle(CinemaColor.onSurface)
-                                .padding(.vertical, heroPadding > 60 ? CinemaSpacing.spacing4 : CinemaSpacing.spacing2)
-                                .padding(.horizontal, CinemaSpacing.spacing4)
-                                #if os(iOS)
-                                .heroSecondaryButtonBackground()
-                                #endif
-                            }
-                            #if os(tvOS)
-                            .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
-                            .fixedSize()
-                            #else
-                            .buttonStyle(.plain)
-                            // Next to « Reprendre ici » at 130 % text, a fixed
-                            // width ran off the right edge (recette
-                            // 2026-10-26, FIC-14-A1): the label gives way.
-                            .fixedSize(horizontal: false, vertical: true)
-                            #endif
-                            .accessibilityLabel(String(format: loc.localized("accessibility.moreInfoAbout"), item.name ?? ""))
-                        }
-                    }
-                    #if os(tvOS)
-                    // Discrete focus section so up-presses from Play / More Info
-                    // can escape the bottom-aligned overlay and reach the tab
-                    // bar instead of getting trapped inside the hero bounds.
-                    // Entering it (Down from the tab bar) lands on the main
-                    // button, whichever button sits under the focused tab.
-                    // Full width, so Up from ANY « Reprendre » card reaches it:
-                    // only the first card sat under the buttons, the others'
-                    // beam found nothing and Up did nothing (user, 2026-10-25).
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .defaultFocus($heroPlayFocused, true, priority: .userInitiated)
-                    .focusSection()
-                    #endif
+                } label: {
+                    HeroInfoLabel(fontSize: heroButtonFontSize)
                 }
-                .padding(.horizontal, heroPadding)
-                .padding(.bottom, heroPadding + CinemaSpacing.spacing6)
-                // Filled and clipped to the hero: the driver no longer clips —
-                // the backdrop clips itself, wider than it (`heroBackdropBleed`).
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                .clipped()
-                .heroAdaptiveText(backdropURL: heroBackdropURL(item))
+                .opensOnServer()
+                #if os(tvOS)
+                .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
+                .fixedSize()
+                #else
+                .buttonStyle(.plain)
+                // Next to « Reprendre ici » at 130 % text, a fixed
+                // width ran off the right edge (recette
+                // 2026-10-26, FIC-14-A1): the label gives way.
+                .fixedSize(horizontal: false, vertical: true)
+                #endif
+                .accessibilityLabel(String(format: loc.localized("accessibility.moreInfoAbout"), spokenTitle))
             }
+        }
     }
 
     /// The hero's backdrop, or nil for the fallback — the one URL both the
@@ -1364,6 +1481,7 @@ struct HomeScreen: View {
                 )
                 .overlay(alignment: .topLeading) { livePill(isTogether: false) }
             }
+            .opensOnServer()
             #if os(tvOS)
             .buttonStyle(CinemaTVCardButtonStyle())
             #else
@@ -1505,7 +1623,7 @@ struct HomeScreen: View {
         ContentRow(
             title: loc.localized("home.continueWatching"),
             data: viewModel.resumeItems,
-            id: \.id
+            id: \.resumeCard
         ) { item in
             continueWatchingPlayLink(item)
         }
@@ -1518,22 +1636,20 @@ struct HomeScreen: View {
             // Same SSOT as the hero above and as this card's own context menu —
             // unless the film is open on another device (« Reprendre ici »):
             // then from where THAT device is, and it stops as the player opens.
+            // One value for OK, Play/Pause and the menu.
             let elsewhere = elsewhereEntry(for: item)
-            let startSeconds = elsewhere?.startSeconds ?? CardPlayTargetResolver.resumeSeconds(
-                positionTicks: item.userData?.playbackPositionTicks ?? 0
-            )
-            let resumePercent: Int? = {
-                guard let position = item.userData?.playbackPositionTicks,
-                      let total = item.runTimeTicks, total > 0, position > 0 else { return nil }
-                return Int((Double(position) / Double(total) * 100).rounded())
-            }()
+            let handOff = elsewhere.map { entry in
+                CardHandOff(startSeconds: { entry.startSeconds(at: Date()) }, onStart: { startHandOff(entry) })
+            }
             PlayLink(
                 itemId: id, title: item.name ?? "",
-                startTime: startSeconds,
+                startTime: CardPlayTargetResolver.resumeSeconds(
+                    positionTicks: item.userData?.playbackPositionTicks ?? 0
+                ),
                 previousEpisode: nav?.previous, nextEpisode: nav?.next,
                 episodeNavigator: nav?.navigator,
-                onStart: elsewhere.map { entry in { startHandOff(entry) } },
-                startTimeAtOpen: elsewhere.map { entry in { entry.startSeconds(at: Date()) } }
+                onStart: handOff?.onStart,
+                startTimeAtOpen: handOff?.startSeconds
             ) {
                 continueWatchingCard(item)
                     // Decorative: no new focusable on tvOS, said by the
@@ -1547,6 +1663,7 @@ struct HomeScreen: View {
             }
             #if os(tvOS)
             .buttonStyle(CinemaTVCardButtonStyle())
+            .focused($focusedCard, equals: HomeCardFocus(rail: .resume, itemId: id))
             #else
             .buttonStyle(.plain)
             #endif
@@ -1561,6 +1678,7 @@ struct HomeScreen: View {
                 // image than the card the finger is on.
                 artwork: .backdrop,
                 navigation: CardPlaybackNavigation(nav),
+                handOff: handOff,
                 onRemoveFromResume: {
                     Task { await viewModel.removeResumeItem(item, using: appState, toast: toast, loc: loc) }
                 },
@@ -1568,10 +1686,18 @@ struct HomeScreen: View {
             )
             .accessibilityLabel(item.spokenCardLabel(localize: loc.localized))
             .accessibilityValue(
-                [elsewhere.map(elsewhereStateLine), resumePercent.map { String(format: loc.localized("accessibility.resumeProgress"), $0) }]
+                [elsewhere.map(elsewhereStateLine), spokenProgress(item)]
                     .compactMap { $0 }.joined(separator: ", ")
             )
         }
+    }
+
+    /// « 50 % regardé » — the spoken twin of the card's progress bar.
+    private func spokenProgress(_ item: BaseItemDto) -> String? {
+        guard let position = item.userData?.playbackPositionTicks,
+              let total = item.runTimeTicks, total > 0, position > 0 else { return nil }
+        let percent = Int((Double(position) / Double(total) * 100).rounded())
+        return String(format: loc.localized("accessibility.resumeProgress"), percent)
     }
 
     // MARK: - « Reprendre ici » (spec 2026-10-24)
@@ -1597,7 +1723,9 @@ struct HomeScreen: View {
 
     /// « SUR APPLE TV » — same chrome as the « En direct » pill, in the accent.
     /// `scale` enlarges it on the Apple TV hero, where the card size read tiny.
-    private func elsewherePill(_ entry: ElsewherePlayback, scale: CGFloat = 1) -> some View {
+    /// `onHero`: a plain fill instead of the material (a live blur over the
+    /// drifting full-screen backdrop), and the hero's own accent rule.
+    private func elsewherePill(_ entry: ElsewherePlayback, scale: CGFloat = 1, onHero: Bool = false) -> some View {
         HStack(spacing: CinemaSpacing.spacing1) {
             Image(systemName: entry.isPaused ? "pause.fill" : "play.fill")
                 .font(.system(size: CinemaScale.pt(8) * scale, weight: .bold))
@@ -1606,10 +1734,14 @@ struct HomeScreen: View {
                 .tracking(0.5)
                 .lineLimit(1)
         }
-        .foregroundStyle(themeManager.accent)
+        #if os(tvOS)
+        .homeHeroAccent(themeManager.accent, onHero: onHero)
+        #else
+        .foregroundStyle(themeManager.accent(onDarkImage: onHero))
+        #endif
         .padding(.horizontal, 6 * scale)
         .padding(.vertical, 3 * scale)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(onHero ? AnyShapeStyle(CinemaColor.surfaceContainerHigh) : AnyShapeStyle(.ultraThinMaterial), in: Capsule())
         .accessibilityHidden(true)
     }
 
@@ -1657,13 +1789,13 @@ struct HomeScreen: View {
 
     // MARK: - Next Up
 
-    /// Next unwatched episode for each in-progress series. Tapping a card plays
-    /// the episode from the start (these are unwatched, so no resume offset).
-    private var nextUpRow: some View {
+    /// Next unwatched episode for each in-progress series, minus those
+    /// « Reprendre » already shows (`HomeViewModel.visibleNextUp`).
+    private func nextUpRow(_ items: [BaseItemDto]) -> some View {
         ContentRow(
             title: loc.localized("home.nextUp"),
-            data: viewModel.nextUpItems,
-            id: \.id
+            data: items,
+            id: \.nextUpCard
         ) { item in
             nextUpPlayLink(item)
         }
@@ -1675,18 +1807,26 @@ struct HomeScreen: View {
             let nav = viewModel.nextUpNavigation[id]
             PlayLink(
                 itemId: id, title: item.name ?? "",
+                // The server's next up may be an episode in progress: same
+                // SSOT as the « Reprendre » cards and this card's own menu.
+                startTime: CardPlayTargetResolver.resumeSeconds(
+                    positionTicks: item.userData?.playbackPositionTicks ?? 0
+                ),
                 previousEpisode: nav?.previous, nextEpisode: nav?.next,
                 episodeNavigator: nav?.navigator
             ) {
-                nextUpCard(item)
+                // The same card as « Reprendre », progress bar included.
+                continueWatchingCard(item)
                     .frame(width: wideCardWidth)
             }
             #if os(tvOS)
             .buttonStyle(CinemaTVCardButtonStyle())
+            .focused($focusedCard, equals: HomeCardFocus(rail: .nextUp, itemId: id))
             #else
             .buttonStyle(.plain)
             #endif
             .accessibilityLabel(item.spokenCardLabel(localize: loc.localized))
+            .accessibilityValue(spokenProgress(item) ?? "")
             // On the PlayLink (the focusable button), never its label, so
             // tvOS focus is untouched.
             .mediaCardContextMenu(
@@ -1700,18 +1840,6 @@ struct HomeScreen: View {
                 onGoToSeries: { seriesDestination = SeriesDestination(id: $0) }
             )
         }
-    }
-
-    @ViewBuilder
-    private func nextUpCard(_ item: BaseItemDto) -> some View {
-        let cardTitle = item.seriesName ?? item.name ?? ""
-        let cardSubtitle = item.episodeLabel
-
-        WideCard(
-            title: cardTitle,
-            imageURL: item.backdropItemID.map { appState.imageBuilder.imageURL(itemId: $0, imageType: .backdrop, maxWidth: 600, tag: item.backdropImageTagValue) },
-            subtitle: cardSubtitle
-        )
     }
 
     // MARK: - Recently Added
@@ -1770,14 +1898,14 @@ struct HomeScreen: View {
             }
         } label: {
             HStack(spacing: CinemaSpacing.spacing2) {
-                // 300 + tag: byte-identical to every poster card, so the
+                // `posterURL`: byte-identical to every poster card, so the
                 // seed's artwork comes out of Nuke's cache when the user has
                 // just seen it on Home.
                 Color.clear
                     .frame(width: CinemaScale.pt(32), height: CinemaScale.pt(48))
                     .overlay {
                         CinemaLazyImage(
-                            url: appState.imageBuilder.imageURL(itemId: seed.id, imageType: .primary, maxWidth: 300, tag: seed.imageTag),
+                            url: appState.imageBuilder.posterURL(itemId: seed.id, tag: seed.imageTag),
                             fallbackIcon: "film"
                         )
                     }
@@ -1809,6 +1937,7 @@ struct HomeScreen: View {
             #endif
             .contentShape(Rectangle())
         }
+        .opensOnServer()
         #if os(tvOS)
         .buttonStyle(TVFilterRowButtonStyle(accent: themeManager.accent))
         .focusEffectDisabled()
@@ -1885,15 +2014,13 @@ struct HomeScreen: View {
             PosterCard(
                 title: collection.name ?? "",
                 imageURL: collection.id.map {
-                    appState.imageBuilder.imageURL(
-                        itemId: $0, imageType: .primary,
-                        maxWidth: 300, tag: collection.primaryImageTagValue
-                    )
+                    appState.imageBuilder.posterURL(itemId: $0, tag: collection.primaryImageTagValue)
                 },
                 subtitle: collection.childCount.map { loc.collectionCount($0) },
                 zoomSource: zoom
             )
         }
+        .opensOnServer()
         #if os(tvOS)
         .buttonStyle(CinemaTVCardButtonStyle())
         #else
@@ -1905,35 +2032,38 @@ struct HomeScreen: View {
         // cards have the playlist's own rename / delete menu instead).
     }
 
-    /// Episodes the server expects to air soon.
+    /// What « Prochainement » draws. Offline, the dates already known stay.
+    private var drawnUpcoming: [BaseItemDto] {
+        guard showUpcoming else { return [] }
+        let announced = seerrVisible(isOnline: true) ? upcoming?.episodes(for: seerr?.snapshot()) ?? [] : []
+        return UpcomingEpisodes.rail(server: viewModel.upcomingItems, announced: announced)
+    }
+
+    /// The next episode of the library's series, or of the followed ones.
     ///
     /// A calendar, not a queue: none of this exists yet, so the cards carry no
     /// Play, no progress and no context menu — only the series, the episode and
     /// the date. They still open the series fiche, which is the one useful
     /// thing to do with a title you are waiting for.
+    @ViewBuilder
     private var upcomingRow: some View {
-        ContentRow(
-            title: loc.localized("home.upcoming"),
-            data: viewModel.upcomingItems,
-            id: \.id
-        ) { episode in
-            upcomingCard(episode)
-                .frame(width: wideCardWidth)
+        let episodes = drawnUpcoming
+        if !episodes.isEmpty {
+            ContentRow(
+                title: loc.localized("home.upcoming"),
+                data: episodes,
+                id: \.id
+            ) { episode in
+                upcomingCard(episode)
+                    .frame(width: wideCardWidth)
+            }
+            .padding(.bottom, CinemaSpacing.spacing6)
         }
     }
 
     @ViewBuilder
     private func upcomingCard(_ episode: BaseItemDto) -> some View {
-        let subtitle: String = {
-            guard let date = episode.premiereDate else { return episode.name ?? "" }
-            return String(
-                format: loc.localized("home.upcoming.airs"),
-                date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(loc.locale))
-            )
-        }()
-
-        // Keyed on the EPISODE (the card), not the series it opens: two
-        // upcoming episodes of one show are two cards on this rail.
+        let label = UpcomingEpisodeLabel(episode, loc: loc)
         let zoom = CardZoom(zoomNamespace, surface: "home.upcoming", itemId: episode.id)
         NavigationLink {
             DeferredView {
@@ -1953,10 +2083,14 @@ struct HomeScreen: View {
                         maxWidth: 600, tag: episode.backdropImageTagValue
                     )
                 },
-                subtitle: subtitle,
+                subtitle: label.subtitles.first,
+                shorterSubtitles: Array(label.subtitles.dropFirst()),
                 zoomSource: zoom
             )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label.spoken)
         }
+        .opensOnServer()
         #if os(tvOS)
         .buttonStyle(CinemaTVCardButtonStyle())
         #else
@@ -1993,12 +2127,13 @@ struct HomeScreen: View {
         } label: {
             PosterCard(
                 title: item.name ?? "",
-                imageURL: item.id.map { appState.imageBuilder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) },
+                imageURL: item.id.map { appState.imageBuilder.posterURL(itemId: $0, tag: item.primaryImageTagValue) },
                 subtitle: subtitle,
                 status: status,
                 zoomSource: zoom
             )
         }
+        .opensOnServer()
         #if os(tvOS)
         .buttonStyle(CinemaTVCardButtonStyle())
         #else
@@ -2013,40 +2148,56 @@ struct HomeScreen: View {
 
     // MARK: - Helpers
 
+    /// « 2026 · 2h · Science-fiction » — an episode's says which one it is,
+    /// « S01:E02 - Titre · 30m », the title below naming its series. On one
+    /// line: a long episode title is cut, never the runtime after it.
     private func metadataText(for item: BaseItemDto) -> some View {
-        let parts: [String] = [
-            item.productionYear.map(String.init),
-            item.runTimeTicks.map { loc.runtime(minutes: $0.jellyfinMinutes) },
-            item.genres?.first
-        ].compactMap { $0 }
-
-        return Text(parts.joined(separator: " · "))
-            .font(.system(size: metadataFontSize, weight: .medium))
+        let runtime = item.runTimeTicks.map { loc.runtime(minutes: $0.jellyfinMinutes) }
+        return Group {
+            if let episode = item.heroEpisodeLine {
+                HStack(spacing: 0) {
+                    Text(episode).lineLimit(1)
+                    if let runtime { Text(verbatim: " · \(runtime)").fixedSize() }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel([episode, runtime].compactMap { $0 }.joined(separator: ", "))
+            } else {
+                Text([item.productionYear.map(String.init), runtime, item.genres?.first]
+                    .compactMap { $0 }.joined(separator: " · "))
+            }
+        }
+        .font(.system(size: metadataFontSize, weight: .medium))
     }
 
     // MARK: - Adaptive Sizing
 
     private var heroHeight: CGFloat {
         #if os(tvOS)
-        CinemaTVLayout.heroHeight
+        HomeHeroGeometry.heroHeight(firstRow: firstRow, textScale: themeManager.uiScale)
         #else
-        AdaptiveLayout.heroHeight(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
+        tablet?.homeHeroHeight(textScale: themeManager.uiScale) ?? AdaptiveLayout.heroHeight(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
         #endif
     }
 
-    private var heroTitleSize: CGFloat {
-        #if os(tvOS)
-        CinemaScale.pt(72)
-        #else
-        CinemaScale.pt(20)
-        #endif
+    #if os(tvOS)
+    /// The row under the hero, in the order `content` draws them; the
+    /// skeleton's own while nothing is known yet.
+    private var firstRow: HomeFirstRow {
+        if showWatchingNow, !viewModel.liveEntries.isEmpty { return .live }
+        if isHomeEmpty { return skeletonRows.first == .wide ? .wide : .poster }
+        if showContinueWatching, !viewModel.resumeItems.isEmpty { return .wide }
+        if seasonRow != nil, !viewModel.seasonRowItems.isEmpty { return .poster }
+        if seasonRequestRow != nil, !seasonRequests.titles(for: seerr?.snapshot()).isEmpty { return .poster }
+        return showNextUp && !viewModel.nextUpItems.isEmpty ? .wide : .poster
     }
+    #endif
 
-    private var overviewFontSize: CGFloat {
+    /// Between the hero and the first row.
+    private var heroGap: CGFloat {
         #if os(tvOS)
-        CinemaScale.pt(18)
+        CinemaSpacing.spacing6
         #else
-        CinemaScale.pt(14)
+        tablet == nil ? CinemaSpacing.spacing6 : TabletLayout.heroGap(isLight: colorScheme == .light)
         #endif
     }
 
@@ -2055,27 +2206,18 @@ struct HomeScreen: View {
         CinemaTVLayout.pagePadding
         #else
         // The page column the rails and grids share, so the hero title lines up
-        // with the rail headers under it (it was 22 pt over 32 pt rails on
-        // iPhone). Under 60 — the "big-button" branch above 60 is tvOS only.
+        // with the rail headers under it.
         AdaptiveLayout.horizontalPadding(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
         #endif
     }
 
-    /// Mirrors `LibraryHeroSection.heroButtonFontSize` / `MediaDetailScreen.buttonFontSize`.
+    /// Mirrors `MediaDetailScreen.buttonFontSize`.
     /// tvOS 28 is the documented Play-label exception (bare literal inside a computed var).
     private var heroButtonFontSize: CGFloat {
         #if os(tvOS)
         CinemaTVLayout.ctaLabelFontSize
         #else
         CinemaScale.pt(18)
-        #endif
-    }
-
-    private var maxOverviewWidth: CGFloat {
-        #if os(tvOS)
-        CinemaTVLayout.heroOverviewMaxWidth
-        #else
-        300
         #endif
     }
 
@@ -2091,7 +2233,7 @@ struct HomeScreen: View {
         #if os(tvOS)
         CinemaTVLayout.wideCardWidth
         #else
-        AdaptiveLayout.wideCardWidth(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
+        tablet?.wideCardWidth ?? AdaptiveLayout.wideCardWidth(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
         #endif
     }
 
@@ -2099,15 +2241,15 @@ struct HomeScreen: View {
         #if os(tvOS)
         CinemaTVLayout.posterCardWidth
         #else
-        AdaptiveLayout.posterCardWidth(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass))
+        tablet == nil ? AdaptiveLayout.posterCardWidth(for: AdaptiveLayout.form(horizontalSizeClass: sizeClass)) : TabletLayout.posterCardWidth
         #endif
     }
 
     private var metadataFontSize: CGFloat {
         #if os(tvOS)
-        16
+        CinemaScale.pt(20)
         #else
-        13
+        CinemaScale.pt(13)
         #endif
     }
 }

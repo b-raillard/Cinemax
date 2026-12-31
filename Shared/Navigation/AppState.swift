@@ -481,6 +481,17 @@ final class AppState {
     /// Consumed by `MainTabView`, which switches tabs and clears it.
     var pendingDeepLinkTabId: String?
 
+    /// The Apple TV's setup QR code was scanned (`jellyglass://live-tv-setup/{id}`,
+    /// iOS). Consumed at the ROOT, not by `MainTabView`: it must also answer on
+    /// the login and server screens (`LiveTvSetupLinkHost`).
+    var pendingLiveTvSetupLink: LiveTvSetupLink?
+
+    /// One scan. The token makes a second scan of the same code a new request.
+    struct LiveTvSetupLink: Equatable {
+        let serverId: String
+        let token = UUID()
+    }
+
     /// Item an App Intent asked to **play**, as opposed to merely open.
     ///
     /// Deliberately separate from `pendingDeepLinkItemId`, and written only
@@ -518,6 +529,13 @@ final class AppState {
     /// runs the search; `pendingDeepLinkTabId` gets the user to that tab.
     var pendingIntentSearchQuery: String?
 
+    /// Asks again for the tab of a search raised while « Qui regarde ? » was up
+    /// at launch (tvOS): it waited for the profile, whose age cap applies.
+    func reraiseHeldIntentSearch() {
+        guard pendingIntentSearchQuery != nil else { return }
+        pendingDeepLinkTabId = MenuEntry.searchID
+    }
+
     /// Both carriers — the custom scheme the app's own extensions emit and the
     /// Universal Links form (`https://<host>/item/{id}`, delivered by iOS only
     /// after the host's AASA verified this app) — read through the one pure
@@ -530,6 +548,14 @@ final class AppState {
             pendingDeepLinkItemId = id
         case .home:
             pendingDeepLinkTabId = "home"
+        case .liveTvSetup(let serverId):
+            // iPhone / iPad only: the Apple TV SHOWS that code, and reads the
+            // link without acting on it (plan of 24/12).
+            #if os(iOS)
+            pendingLiveTvSetupLink = LiveTvSetupLink(serverId: serverId)
+            #else
+            break
+            #endif
         case nil:
             break
         }
@@ -892,6 +918,24 @@ final class AppState {
         return ServerTrustDelegate.shared.isPinned(trustKey: key) ? .trusted : .unknown
     }
 
+    /// The ACTIVE server's Jellyfin id: what it answered, else what the
+    /// registry keeps of it. nil until one of them knows (never guessed).
+    var activeJellyfinServerID: String? {
+        if let id = serverInfo?.serverID, !id.isEmpty { return id }
+        guard let activeServerId, let id = servers.first(where: { $0.id == activeServerId })?.serverID,
+              !id.isEmpty else { return nil }
+        return id
+    }
+
+    /// Asks the active server for its id (public, unauthenticated) and keeps it.
+    func learnActiveServerID() async -> String? {
+        guard let url = serverURL else { return nil }
+        let id = await learnedServerID(of: url)
+        guard serverURL == url, let id, !id.isEmpty else { return nil }
+        if let activeServerId { updateServerMetadata(id: activeServerId, serverID: id) }
+        return id
+    }
+
     private func learnedServerID(of url: URL) async -> String? {
         guard case .online(_, _, let serverID) = await publicPing(url) else { return nil }
         return serverID
@@ -1160,7 +1204,8 @@ final class AppState {
             // own pin (https only, keyed on the LAN host:port).
             localServerURL: localURL,
             serverID: entry?.serverID,
-            localPinnedCertificateSHA256: localURL.flatMap(ServerTrustDelegate.shared.pinnedFingerprint(for:))
+            localPinnedCertificateSHA256: localURL.flatMap(ServerTrustDelegate.shared.pinnedFingerprint(for:)),
+            hidesSpoilers: UserDefaults.standard.bool(forKey: SettingsKey.detailHideSpoilers)
         )
     }
 
@@ -1221,7 +1266,7 @@ final class AppState {
         keychain.clearAll()     // legacy mirror only — the registry survives (RULE)
         ExtensionSessionBridge.publish(
             serverURL: nil, accessToken: nil, userId: nil, maxContentAge: nil, pinnedCertificateSHA256: nil,
-            localServerURL: nil, serverID: nil, localPinnedCertificateSHA256: nil
+            localServerURL: nil, serverID: nil, localPinnedCertificateSHA256: nil, hidesSpoilers: nil
         )
         serverTransitionGeneration &+= 1
         isAuthenticated = false

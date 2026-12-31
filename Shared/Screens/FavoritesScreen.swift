@@ -20,6 +20,7 @@ final class FavoritesViewModel {
     var loadFailed = false
 
     private var hasLoaded = false
+    @ObservationIgnored private var loads = ContentLoads()
 
     /// First load — no-op once content is loaded (screen reappearance).
     func loadInitial(using appState: AppState) async {
@@ -28,14 +29,26 @@ final class FavoritesViewModel {
     }
 
     /// Full reload from page 0 — pull-to-refresh, and every catalogue /
-    /// favorites / userData notification. Resets the paginator first so a
-    /// stale page 2+ never survives under a changed favorites set.
+    /// favorites / userData notification. The list stays until the first
+    /// page answers.
     func load(using appState: AppState) async {
         guard let userId = appState.currentUserId else { return }
         hasLoaded = true
         isLoading = true
-        loader.reset()
-        await fetchNextPage(using: appState, userId: userId)
+        let pass = loads.begin(ContentScope(appState))
+        if pass.replacesAnother { loader.reset() }
+        await loader.reload(keepsOn: {
+            self.loads.verdict(of: pass, failure: $0, now: ContentScope(appState)) == .keep
+        }, fetch: { startIndex in
+            try await self.page(using: appState, userId: userId, startIndex: startIndex, limit: self.loader.pageSize)
+        })
+        switch loads.verdict(of: pass, now: ContentScope(appState)) {
+        case .drop: return
+        case .clear:
+            loader.reset()
+            hasLoaded = false
+        case .show, .keep, .fail: break
+        }
         isLoading = false
     }
 
@@ -211,8 +224,12 @@ struct FavoritesScreen: View {
     }
     #endif
 
-    @ViewBuilder
     private var content: some View {
+        states.serverAbsenceSign(hasContent: !viewModel.loader.items.isEmpty)
+    }
+
+    @ViewBuilder
+    private var states: some View {
         if viewModel.isLoading && viewModel.loader.items.isEmpty {
             LoadingStateView()
         } else if viewModel.loadFailed && viewModel.loader.items.isEmpty {
@@ -317,12 +334,13 @@ struct FavoritesScreen: View {
         } label: {
             PosterCard(
                 title: item.name ?? "",
-                imageURL: item.id.map { appState.imageBuilder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) },
+                imageURL: item.id.map { appState.imageBuilder.posterURL(itemId: $0, tag: item.primaryImageTagValue) },
                 subtitle: subtitle,
                 status: status,
                 zoomSource: zoom
             )
         }
+        .opensOnServer()
         #if os(tvOS)
         .buttonStyle(CinemaTVCardButtonStyle())
         #else
@@ -336,12 +354,12 @@ struct FavoritesScreen: View {
     }
 
     /// Warms Nuke for every card — URLs mirror the card's own request exactly
-    /// (primary, maxWidth 300, tag) so the prefetch and render hit the same
+    /// (`posterURL`) so the prefetch and render hit the same
     /// cache entry. See `PosterPrefetcher`.
     private func prefetchPosters() {
         let builder = appState.imageBuilder
         prefetcher.prefetch(viewModel.loader.items.map { item in
-            item.id.map { builder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue) }
+            item.id.map { builder.posterURL(itemId: $0, tag: item.primaryImageTagValue) }
         })
     }
 
@@ -378,5 +396,8 @@ struct FavoritesSheet: View {
         NavigationStack {
             FavoritesScreen(isModal: true)
         }
+        #if os(tvOS)
+        .tvCoverColorScheme()
+        #endif
     }
 }

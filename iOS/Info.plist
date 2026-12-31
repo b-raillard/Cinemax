@@ -28,6 +28,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>cinemax</string>
+				<string>jellyglass</string>
 			</array>
 		</dict>
 	</array>

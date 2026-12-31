@@ -4,6 +4,74 @@ import JellyfinAPI
 
 // MARK: - Person Detail
 
+@MainActor @Observable
+final class PersonDetailViewModel {
+    private(set) var person: BaseItemDto?
+    private(set) var movies: [BaseItemDto] = []
+    private(set) var series: [BaseItemDto] = []
+    private(set) var isLoading = true
+    private(set) var errorMessage: String?
+    @ObservationIgnored private var hasLoaded = false
+    @ObservationIgnored private var loads = ContentLoads()
+
+    func load(
+        personId: String, force: Bool, seerr seerrModel: PersonDetailSeerrModel,
+        using appState: AppState, loc: LocalizationManager
+    ) async {
+        // Seen again under another account or age cap: read again.
+        if hasLoaded && !force && loads.current == ContentScope(appState) { return }
+        hasLoaded = true
+        guard let userId = appState.currentUserId else { return }
+        let pass = loads.begin(ContentScope(appState))
+        if pass.replacesAnother { clearContent() }
+        isLoading = true
+        errorMessage = nil
+        seerrModel.reset()
+        let withProviderIds: Bool
+        do {
+            async let personTask = appState.apiClient.getItem(userId: userId, itemId: personId)
+            async let filmographyTask = seerrModel.filmography(
+                personId: personId, userId: userId, using: appState.apiClient)
+            let answer = try? await personTask
+            let filmography = try await filmographyTask
+            guard settle(loads.verdict(of: pass, now: ContentScope(appState))) else { return }
+            if let answer { person = answer }
+            withProviderIds = filmography.withProviderIds
+            movies = filmography.items.filter { $0.type == .movie }
+            series = filmography.items.filter { $0.type == .series }
+        } catch {
+            // Jellyfin decides what is « in the library »: no answer, no Seerr.
+            let hasContent = !movies.isEmpty || !series.isEmpty
+            let verdict = loads.verdict(of: pass, failure: error, hasContent: hasContent, now: ContentScope(appState))
+            guard settle(verdict) else { return }
+            if verdict == .fail { errorMessage = loc.userFacingMessage(for: error) }
+            isLoading = false
+            return
+        }
+        isLoading = false
+        // Once the owned filmography is on screen, a side task of its own.
+        seerrModel.load(
+            tmdbId: person.flatMap(SeerrMissing.tmdbId(of:)),
+            owned: SeerrMissing.ownedTmdbIds(movies + series),
+            fetchedProviderIds: withProviderIds)
+    }
+
+    /// `false`: the page is not this load's to write.
+    private func settle(_ verdict: ContentLoads.Verdict) -> Bool {
+        if verdict == .clear {
+            clearContent()
+            hasLoaded = false
+        }
+        return verdict != .clear && verdict != .drop
+    }
+
+    private func clearContent() {
+        person = nil
+        movies = []
+        series = []
+    }
+}
+
 /// Person page reached from the cast carousel: portrait + bio + filmography
 /// (persons are Jellyfin items, so the bio comes from a regular `getItem` and
 /// the filmography from `getPersonItems`). Shared iOS/tvOS — the layout is a
@@ -23,12 +91,7 @@ struct PersonDetailScreen: View {
     @Environment(ProFeatureAccess.self) private var proAccess: ProFeatureAccess?
 
     @State private var seerrModel = PersonDetailSeerrModel()
-    @State private var person: BaseItemDto?
-    @State private var movies: [BaseItemDto] = []
-    @State private var series: [BaseItemDto] = []
-    @State private var isLoading = true
-    @State private var errorMessage: String?
-    @State private var hasLoaded = false
+    @State private var viewModel = PersonDetailViewModel()
     /// Card → fiche zoom (iOS) — see `CardZoom`.
     @Namespace private var zoomNamespace
     #if os(tvOS)
@@ -42,13 +105,15 @@ struct PersonDetailScreen: View {
     private let cardWidth: CGFloat = CinemaTVLayout.filmographyCardWidth
     /// The page margin, so the portrait, the biography and the filmography
     /// rails share one left edge. `ContentRow` draws its rails at the tvOS page
-    /// margin; leaving this page's own content at `spacing5` (28 pt) would set
-    /// the header 84 pt inboard of the rows under it.
+    /// margin; this page's own content sits on the same one.
     private let pagePadding: CGFloat = CinemaTVLayout.pagePadding
     #else
     @Environment(\.horizontalSizeClass) private var sizeClass
     private let portraitSize: CGFloat = 132
-    private let cardWidth: CGFloat = 130
+    /// The iPad takes the posters' usual width; the iPhone keeps its own.
+    private var cardWidth: CGFloat {
+        sizeClass == .regular ? AdaptiveLayout.posterCardWidth(for: .regular) : 130
+    }
     /// The page column `ContentRow` draws its filmography rails at — 16 pt on
     /// iPhone, 32 on iPad. A fixed 28 pt left the header and biography on
     /// another left edge than the rails under them (recette 2026-10-08, M3-01).
@@ -65,16 +130,19 @@ struct PersonDetailScreen: View {
                     Text(overview)
                         .font(CinemaFont.dynamicBody)
                         .foregroundStyle(CinemaColor.onSurfaceVariant)
+                        #if os(tvOS)
+                        .frame(maxWidth: CinemaTVLayout.readingMaxWidth, alignment: .leading)
+                        #endif
                         .padding(.horizontal, pagePadding)
                 }
-                if let errorMessage {
+                if let errorMessage = viewModel.errorMessage {
                     ErrorStateView(
                         message: errorMessage,
                         retryTitle: loc.localized("action.retry")
                     ) {
                         Task { await load(force: true) }
                     }
-                } else if isLoading && movies.isEmpty && series.isEmpty {
+                } else if viewModel.isLoading && movies.isEmpty && series.isEmpty {
                     LoadingStateView()
                         .frame(maxWidth: .infinity)
                 } else {
@@ -103,6 +171,7 @@ struct PersonDetailScreen: View {
         // vertical scroll clips that growth at its own edges.
         .scrollClipDisabled()
         #endif
+        .serverAbsenceSign(hasContent: !movies.isEmpty || !series.isEmpty) { await load(force: true) }
         .background(CinemaColor.surface)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -203,7 +272,7 @@ struct PersonDetailScreen: View {
                 PosterCard(
                     title: item.name ?? "",
                     imageURL: item.id.map {
-                        appState.imageBuilder.imageURL(itemId: $0, imageType: .primary, maxWidth: 300, tag: item.primaryImageTagValue)
+                        appState.imageBuilder.posterURL(itemId: $0, tag: item.primaryImageTagValue)
                     },
                     subtitle: item.productionYear.map(String.init),
                     status: status,
@@ -211,6 +280,7 @@ struct PersonDetailScreen: View {
                 )
                 .frame(width: cardWidth)
             }
+            .opensOnServer()
             #if os(tvOS)
             .buttonStyle(CinemaTVCardButtonStyle())
             #else
@@ -224,35 +294,12 @@ struct PersonDetailScreen: View {
         }
     }
 
+    private var person: BaseItemDto? { viewModel.person }
+    private var movies: [BaseItemDto] { viewModel.movies }
+    private var series: [BaseItemDto] { viewModel.series }
+
     private func load(force: Bool) async {
-        if hasLoaded && !force { return }
-        hasLoaded = true
-        guard let userId = appState.currentUserId else { return }
-        isLoading = true
-        errorMessage = nil
-        seerrModel.reset()
-        let withProviderIds: Bool
-        do {
-            async let personTask = appState.apiClient.getItem(userId: userId, itemId: personId)
-            async let filmographyTask = seerrModel.filmography(
-                personId: personId, userId: userId, using: appState.apiClient)
-            person = try? await personTask
-            let filmography = try await filmographyTask
-            withProviderIds = filmography.withProviderIds
-            movies = filmography.items.filter { $0.type == .movie }
-            series = filmography.items.filter { $0.type == .series }
-        } catch {
-            // Jellyfin decides what is « in the library »: no answer, no Seerr.
-            errorMessage = loc.userFacingMessage(for: error)
-            isLoading = false
-            return
-        }
-        isLoading = false
-        // Once the owned filmography is on screen, a side task of its own.
-        seerrModel.load(
-            tmdbId: person.flatMap(SeerrMissing.tmdbId(of:)),
-            owned: SeerrMissing.ownedTmdbIds(movies + series),
-            fetchedProviderIds: withProviderIds)
+        await viewModel.load(personId: personId, force: force, seerr: seerrModel, using: appState, loc: loc)
     }
 
     // MARK: - Missing titles (Seerr)

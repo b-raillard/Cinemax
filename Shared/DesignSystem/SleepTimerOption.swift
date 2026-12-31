@@ -45,3 +45,34 @@ enum SleepTimerOption: Int, CaseIterable, Identifiable {
         return currentDefault.seconds
     }
 }
+
+/// When the player's sleep timer starts over, and when it may fire.
+enum SleepTimerPolicy {
+    /// Whether the count starts over when the player moves to another item.
+    ///
+    /// Only an episode the viewer CHOSE (previous / next, « Lire maintenant »,
+    /// a remote command) proves somebody is awake. One that starts by itself
+    /// keeps the count: 30 min over 22 min episodes never fired otherwise. A
+    /// channel zap keeps it too (`docs/rules/live-tv.md`). A timer that has
+    /// already fired (`isRunning` false) is armed again by an automatic change:
+    /// playback only got there because somebody resumed it.
+    static func rearmsOnItemChange(isAutomatic: Bool, leavingLive: Bool, isRunning: Bool) -> Bool {
+        guard !leavingLive else { return false }
+        return !isAutomatic || !isRunning
+    }
+
+    /// Out of time while a media is opening, the timer waits for it: a pause
+    /// sent then is lost (the open plays), and the prompt would sit over an
+    /// episode playing on its own.
+    static func fires(remaining: TimeInterval, isOpening: Bool) -> Bool {
+        remaining <= 0 && !isOpening
+    }
+
+    /// Back in the app after leaving it mid-playback: whether the player is
+    /// rebuilt where it was left. A stopped engine is a dead stream — unless
+    /// the media ENDED behind the timer's pause (`EpisodeEndAction.hold`):
+    /// a rebuild would replay it and forget the end the next play press owes.
+    static func rebuildsOnReturn(engineStopped: Bool, sleptLong: Bool, endHeld: Bool) -> Bool {
+        !endHeld && (engineStopped || sleptLong)
+    }
+}

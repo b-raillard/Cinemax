@@ -121,6 +121,23 @@ struct TVBackCoordinatorTests {
         #expect(!coordinator.canGoBack(in: "home"))
     }
 
+    @Test("a scrolled page hides the avatar on its own tab, and only speaks for itself")
+    func scrolledPagePerTab() {
+        let coordinator = TVBackCoordinator(), root = UUID(), pushed = UUID()
+        coordinator.setPageScrolled(true, root, in: "films")
+        coordinator.setPageScrolled(true, root, in: "")
+        #expect(coordinator.pageIsScrolled(in: "films"))
+        #expect(!coordinator.pageIsScrolled(in: "home"))
+        #expect(!coordinator.pageIsScrolled(in: ""))
+        // A pop: the root is back before the pushed page is gone.
+        coordinator.setPageScrolled(true, pushed, in: "films")
+        coordinator.setPageScrolled(true, root, in: "films")
+        coordinator.setPageScrolled(false, pushed, in: "films")
+        #expect(coordinator.pageIsScrolled(in: "films"))
+        coordinator.setPageScrolled(false, root, in: "films")
+        #expect(!coordinator.pageIsScrolled(in: "films"))
+    }
+
     @Test("registration is scoped to its own tab")
     func perTabScoping() {
         // The whole point: Menu on Films must never pop something on Accueil.
@@ -394,4 +411,39 @@ struct TVBackCoordinatorTests {
 /// synchronously, on this thread, inside the write.
 private final class SubMenuChanges: @unchecked Sendable {
     var count = 0
+}
+
+@MainActor
+@Suite("tvOS tab entry or return")
+struct TVPageReturnTests {
+
+    /// The order SwiftUI drives (see `TVBackCoordinator`): the pushed screen
+    /// registers, then the page disappears; the page appears, then the pushed
+    /// screen unregisters.
+    @Test("a popped fiche is a return, a tab switch an entry")
+    func pushAndPop() {
+        let coordinator = TVBackCoordinator()
+        var page = TVPageReturn()
+        let first = page.appeared()
+        #expect(first, "the first appearance enters the tab")
+
+        let fiche = UUID()
+        coordinator.register(fiche, tabID: "movies", action: {})
+        page.disappeared(underPushedScreen: coordinator.canGoBack(in: "movies"))
+        let afterPop = page.appeared()
+        #expect(!afterPop, "the page must stay on the card that opened the fiche")
+        coordinator.unregister(fiche, tabID: "movies")
+
+        page.disappeared(underPushedScreen: coordinator.canGoBack(in: "movies"))
+        let afterTabSwitch = page.appeared()
+        #expect(afterTabSwitch, "another tab and back is an entry")
+    }
+
+    @Test("a return is told once")
+    func returnIsConsumed() {
+        var page = TVPageReturn()
+        page.disappeared(underPushedScreen: true)
+        let told = [page.appeared(), page.appeared()]
+        #expect(told == [false, true])
+    }
 }

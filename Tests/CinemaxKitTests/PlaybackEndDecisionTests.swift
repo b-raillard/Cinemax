@@ -695,6 +695,16 @@ struct EpisodeEndPolicyTests {
         #expect(EpisodeEndPolicy.action(autoPlayNext: true, nextUpCancelled: false,
                                         hasNext: false, hasNavigator: false) == .close)
     }
+
+    @Test("The sleep timer's pause came too late: the end waits, whatever it would have done")
+    func theSleepTimerHoldsTheEnd() {
+        for hasNext in [true, false] {
+            for hasNavigator in [true, false] {
+                #expect(EpisodeEndPolicy.action(autoPlayNext: true, nextUpCancelled: false, hasNext: hasNext,
+                                                hasNavigator: hasNavigator, sleepPausePending: true) == .hold)
+            }
+        }
+    }
 }
 
 /// `DamagedFilePolicy` — « Fichier endommagé » instead of « Lecture

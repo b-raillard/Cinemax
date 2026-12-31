@@ -152,7 +152,8 @@ extension ProFeatureGate {
 
 /// The gate sites' one entry point (lot B): asks `ProFeatureGate.allows` for
 /// THIS user, and — through `admit` — raises the contextual Pro sheet, which
-/// the root presents (`ProUpsellPresentation`). A process singleton
+/// the root presents, or the deep-link fiche over it
+/// (`ProUpsellPresentation`). A process singleton
 /// (`AppNavigation.sharedProAccess`), injected through the environment and
 /// reached directly by the App Intents, which have no environment.
 ///
@@ -163,8 +164,26 @@ extension ProFeatureGate {
 /// gated entries like any other observed value.
 @MainActor @Observable
 final class ProFeatureAccess {
-    /// The feature whose contextual sheet the root shows; `nil` = none.
+    /// The feature whose contextual sheet is asked for; `nil` = none.
     var upsell: ProFeatureID?
+
+    /// The sheet as `host` should present it: the deep-link modal fiche while
+    /// it is up, the root otherwise — see `PresentationHost`.
+    func upsell(for host: PresentationHost) -> ProFeatureID? {
+        host == .modal || !modalIsUp ? upsell : nil
+    }
+
+    /// Whether the deep-link modal fiche is up — assigned by `MainTabView`
+    /// from `deepLinkFallback`, as `CardActionPresenter.modalIsUp`.
+    private(set) var modalIsUp = false
+    /// The modal came, went or was replaced: the open sheet goes with it.
+    /// « Still no modal » keeps it — the tabs' first signal comes AFTER an
+    /// intent refused at a cold launch has raised it.
+    func modalChanged(isUp: Bool) {
+        if isUp || modalIsUp { upsell = nil }
+        modalIsUp = isUp
+    }
+
     @ObservationIgnored private let tier: @MainActor () -> ProTier
 
     /// `tier` is a test seam; the app uses `init(entitlements:earlyAdopter:)`.

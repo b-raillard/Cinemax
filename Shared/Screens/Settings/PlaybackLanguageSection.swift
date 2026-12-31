@@ -49,7 +49,7 @@ struct PlaybackLanguageSection: View {
         // already scrolls this one-liner into view, and a focus stop on a
         // hint would be a dead press.
         .focusable(!model.preferencesLoaded)
-        .padding(.horizontal, CinemaSpacing.spacing2)
+        .padding(.horizontal, SettingsTVMetrics.rowPadding)
         #else
         text
             .foregroundStyle(model.loadFailed ? CinemaColor.error : CinemaColor.onSurfaceVariant)
@@ -60,11 +60,7 @@ struct PlaybackLanguageSection: View {
     @ViewBuilder
     private var header: some View {
         #if os(tvOS)
-        Text(loc.localized("settings.playback.languages").uppercased())
-            .font(.system(size: CinemaScale.pt(17), weight: .bold))
-            .foregroundStyle(CinemaColor.onSurfaceVariant)
-            .tracking(1.5)
-            .accessibilityAddTraits(.isHeader)
+        SettingsTVSectionLabel(title: loc.localized("settings.playback.languages"))
         #else
         iOSSettingsSectionHeader(loc.localized("settings.playback.languages"))
         #endif
@@ -73,7 +69,7 @@ struct PlaybackLanguageSection: View {
     @ViewBuilder
     private var rows: some View {
         #if os(tvOS)
-        VStack(alignment: .leading, spacing: CinemaSpacing.spacing3) {
+        VStack(alignment: .leading, spacing: SettingsTVMetrics.rowSpacing) {
             audioRow
             subtitleRow
             subtitleModeRow
@@ -86,13 +82,13 @@ struct PlaybackLanguageSection: View {
             iOSSettingsDivider
             subtitleModeRow
         }
-        .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+        .settingsGroup()
         #endif
     }
 
     private var audioRow: some View {
         valueRow(
-            icon: "waveform", label: loc.localized("profile.audioLanguage"),
+            Row(id: "audioLanguage", icon: "waveform", label: loc.localized("profile.audioLanguage")),
             options: languageOptions, selectedCode: model.preferences.audioLanguage ?? ""
         ) { code in
             save { $0.audioLanguage = code }
@@ -101,7 +97,7 @@ struct PlaybackLanguageSection: View {
 
     private var subtitleRow: some View {
         valueRow(
-            icon: "captions.bubble", label: loc.localized("profile.subtitleLanguage"),
+            Row(id: "subtitleLanguage", icon: "captions.bubble", label: loc.localized("profile.subtitleLanguage")),
             options: languageOptions, selectedCode: model.preferences.subtitleLanguage ?? ""
         ) { code in
             save { $0.subtitleLanguage = code }
@@ -114,12 +110,18 @@ struct PlaybackLanguageSection: View {
             ($0.rawValue, loc.localized("profile.subtitleMode.\($0.rawValue)"))
         }
         return valueRow(
-            icon: "text.bubble", label: loc.localized("profile.subtitleMode"),
+            Row(id: "subtitleMode", icon: "text.bubble", label: loc.localized("profile.subtitleMode")),
             options: options, selectedCode: mode.rawValue
         ) { raw in
             guard let raw, let next = UserPlaybackPreferences.SubtitleMode(rawValue: raw) else { return }
             save { $0.subtitleMode = next }
         }
+    }
+
+    private struct Row {
+        let id: String
+        let icon: String
+        let label: String
     }
 
     /// One value row: a `Menu` with a `Picker` on iOS (the system checkmark on
@@ -129,7 +131,7 @@ struct PlaybackLanguageSection: View {
     /// list does not carry it (an empty culture list).
     @ViewBuilder
     private func valueRow(
-        icon: String, label: String, options: [(String, String)],
+        _ row: Row, options: [(String, String)],
         selectedCode: String, onSelect: @escaping (String?) -> Void
     ) -> some View {
         // Jellyfin Web stores a language in three letters (`fra`), the
@@ -142,21 +144,21 @@ struct PlaybackLanguageSection: View {
         let code = current?.0 ?? selectedCode
         #if os(tvOS)
         LanguageTVPickerRow(
-            icon: icon, label: label, value: value, options: options,
+            icon: row.icon, label: row.label, help: SettingsHelp.text(row.id, loc), value: value, options: options,
             selectedCode: code, onSelect: onSelect
         )
         #else
         iOSSettingsRow {
             SettingsRowAdaptiveLayout {
                 HStack(spacing: 0) {
-                    iOSRowIcon(systemName: icon, color: themeManager.accent)
-                    Text(label)
+                    iOSRowIcon(systemName: row.icon, color: themeManager.accent)
+                    Text(row.label)
                         .font(CinemaFont.dynamicLabel(.large))
                         .foregroundStyle(CinemaColor.onSurface)
                 }
             } control: {
                 Menu {
-                    Picker(label, selection: Binding(
+                    Picker(row.label, selection: Binding(
                         get: { code },
                         set: { onSelect($0.isEmpty ? nil : $0) }
                     )) {
@@ -212,6 +214,8 @@ struct PlaybackLanguageSection: View {
 private struct LanguageTVPickerRow: View {
     let icon: String
     let label: String
+    /// What the left half says of it.
+    let help: String
     let value: String
     /// `(code, display)`. An empty code means "no preference".
     let options: [(String, String)]
@@ -221,43 +225,18 @@ private struct LanguageTVPickerRow: View {
 
     @Environment(ThemeManager.self) private var themeManager
     @Environment(LocalizationManager.self) private var loc
-    @Environment(\.motionEffectsEnabled) private var motionEffects
-    @FocusState private var isFocused: Bool
     @State private var showPicker = false
 
     var body: some View {
         Button {
             showPicker = true
         } label: {
-            HStack(spacing: CinemaSpacing.spacing3) {
-                Image(systemName: icon)
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(themeManager.accent)
-                    .frame(width: 24)
-                Text(label)
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(CinemaColor.onSurface)
-                Spacer()
-                Text(value)
-                    .font(.system(size: CinemaScale.pt(17), weight: .semibold))
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
-                Image(systemName: "chevron.right")
-                    .font(CinemaFont.label(.small))
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
+            SettingsTVRow(icon: icon, label: label, help: help, chevron: "chevron.right") {
+                SettingsTVValueText(value)
             }
-            .padding(.horizontal, CinemaSpacing.spacing4)
-            .frame(maxWidth: .infinity, minHeight: 80)
-            .tvSettingsFocusable(
-                isFocused: isFocused,
-                accent: themeManager.accent,
-                animated: motionEffects,
-                colorScheme: themeManager.darkModeEnabled ? .dark : .light
-            )
         }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
-        .focused($isFocused)
+        .settingsTVRowButton()
+        .accessibilityHint(help)
         .fullScreenCover(isPresented: $showPicker) {
             LanguageTVOptionList(title: label, options: options, selectedCode: selectedCode) { code in
                 onSelect(code.isEmpty ? nil : code)
@@ -269,11 +248,12 @@ private struct LanguageTVPickerRow: View {
     }
 }
 
-/// The option list behind `LanguageTVPickerRow`: the standard cover chrome
-/// (title + accent Cancel, `onExitCommand`), one focusable row per option, a
-/// check and `.isSelected` on the current one, and focus + scroll starting
-/// THERE rather than at the top of 190 languages.
-private struct LanguageTVOptionList: View {
+/// The option list behind `LanguageTVPickerRow` and the subtitle search's
+/// language: the standard cover chrome (title + accent Cancel,
+/// `onExitCommand`), one focusable row per option, a check and `.isSelected`
+/// on the current one, and focus + scroll starting THERE rather than at the
+/// top of 190 languages.
+struct LanguageTVOptionList: View {
     let title: String
     let options: [(String, String)]
     let selectedCode: String
@@ -318,6 +298,7 @@ private struct LanguageTVOptionList: View {
         }
         .background(CinemaColor.surface.ignoresSafeArea())
         .defaultFocus($focused, selectedCode)
+        .tvCoverColorScheme()
         .onExitCommand { dismiss() }
     }
 

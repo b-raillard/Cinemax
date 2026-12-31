@@ -32,6 +32,12 @@ public protocol ServerAPI: Sendable {
     /// bridge through `NotificationCenter` if it needs to mutate UI state.
     func setOnUnauthorized(_ callback: @escaping @Sendable () -> Void)
 
+    /// Installs the app-wide witness of the server's presence, told `false` by
+    /// every request of the current connection that found nobody
+    /// (`ServerOutage`), then `true` by the first one that gets an answer
+    /// again. Same rules as `setOnUnauthorized` for the callback.
+    func setOnServerOutcome(_ callback: @escaping @Sendable (_ wasThere: Bool) -> Void)
+
     /// Authoritatively re-checks whether the current access token is still
     /// valid, by hitting an authenticated endpoint (`GET /Users/Me`). This is
     /// the "confirm before logout" probe: a single ambiguous 401 from a hot
@@ -93,6 +99,9 @@ public extension ServerAPI {
     /// Default no-op so test mocks that don't care about 401 flow keep
     /// compiling without an explicit override.
     func setOnUnauthorized(_ callback: @escaping @Sendable () -> Void) {}
+
+    /// Default no-op: a mock has no connection to speak of.
+    func setOnServerOutcome(_ callback: @escaping @Sendable (_ wasThere: Bool) -> Void) {}
 
     /// Default no-op: mocks and headless conformers have no HTTP session to
     /// tag, and the app never reads the value back through the protocol.
@@ -200,11 +209,15 @@ public protocol AuthAPI: Sendable {
 /// `.cardWithMatchFields` is `.card` plus `Tags`, `Genres` and `OriginalTitle`:
 /// what a season row's filter reads on the device (« Films de Noël »,
 /// `SeasonRowFilter`), asked only by that row's one keyword query.
+/// `.genreArtwork` is `Genres` and the backdrop tag, WITHOUT the userData nor
+/// the other images: the one batch the search screen's genre tiles are built
+/// from (`SearchGenreWall`). Never for something drawn as a card.
 public enum ItemFieldSet: Sendable, Equatable {
     case detail
     case card
     case cardWithProviderIds
     case cardWithMatchFields
+    case genreArtwork
 }
 
 /// What one `searchItems` pass asks for beyond the items themselves.
@@ -246,7 +259,8 @@ public protocol LibraryAPI: Sendable {
         sortBy: [ItemSortBy]?,
         sortOrder: [JellyfinAPI.SortOrder]?,
         genres: [String]?,
-        years: [Int]?,
+        /// Years, 4K, minimum rating, languages — see `ItemMediaFilter`.
+        mediaFilter: ItemMediaFilter,
         isFavorite: Bool?,
         filters: [ItemFilter]?,
         nameStartsWithOrGreater: String?,
@@ -271,6 +285,13 @@ public protocol LibraryAPI: Sendable {
         userId: String, tags: [String], includeItemTypes: [BaseItemKind], limit: Int, fieldSet: ItemFieldSet
     ) async throws -> [BaseItemDto]
     func getGenres(userId: String, parentId: String?, includeItemTypes: [BaseItemKind]?) async throws -> [String]
+    /// The audio and subtitle languages present in a library (a series' are its
+    /// episodes'), for « Trier et filtrer ». Asked ONLY of a server known to be
+    /// 12.0+ (`ServerVersion.mediaLanguageFilters`): below it, and while the
+    /// version is unknown, the answer is empty without a request. It reads every
+    /// track of the library: never on the path of a page or of the sheet.
+    /// Cached 10 min per user, library and kind. The default lists none.
+    func getMediaLanguages(userId: String, parentId: String?, includeItemTypes: [BaseItemKind]) async throws -> MediaLanguageCodes
     func getUserViews(userId: String) async throws -> [BaseItemDto]
     func getItem(userId: String, itemId: String) async throws -> BaseItemDto
     func getSimilarItems(itemId: String, userId: String, limit: Int) async throws -> [BaseItemDto]
@@ -309,6 +330,14 @@ public protocol LibraryAPI: Sendable {
     /// mocks need not stub a rail they don't exercise — the `SyncPlayAPI`
     /// pattern.
     func getUpcomingEpisodes(userId: String, limit: Int) async throws -> [BaseItemDto]
+    /// Every series of the library with what says whether the user follows it:
+    /// its status, TMDb id, favourite mark and episode counts (all / unwatched).
+    func getSeriesProgress(userId: String) async throws -> [BaseItemDto]
+    /// `items` without what the age cap hides, an episode judged on its series'
+    /// rating too — for a list that is not one of these queries (« En direct »:
+    /// what other people watch). Throws when a series' rating could not be read. The
+    /// default hides nothing: test mocks have no cap.
+    func titlesPassingAgeCap(_ items: [BaseItemDto], userId: String) async throws -> [BaseItemDto]
     /// Server-held trailers for an item. Same default-no-op reasoning.
     func getLocalTrailers(itemId: String, userId: String) async throws -> [BaseItemDto]
 
@@ -319,8 +348,12 @@ public protocol LibraryAPI: Sendable {
 
     /// Marks the item as fully played (watched). For a series or season the
     /// server cascades the state to every child episode. Counterpart to
-    /// `markItemUnplayed`.
-    func markItemPlayed(itemId: String, userId: String) async throws
+    /// `markItemUnplayed`. `datePlayed` is the day it was watched: with `nil`
+    /// the server keeps the date the item already has, or takes its own clock.
+    /// A date also counts as one more play. The REQUIREMENT carries the date
+    /// (callers without one use the two-argument form of the extension): on
+    /// the extension alone, a mock or an existential would lose it.
+    func markItemPlayed(itemId: String, userId: String, datePlayed: Date?) async throws
 
     /// Marks/unmarks the item as a user favorite (heart).
     func setFavorite(itemId: String, userId: String, favorite: Bool) async throws
@@ -334,6 +367,17 @@ public protocol LibraryAPI: Sendable {
     /// Carries a default implementation returning `nil` so hand-written mocks
     /// keep compiling and transparently exercise the full-item fallback.
     func getItemUserData(itemId: String, userId: String) async throws -> UserItemDataDto?
+
+    /// Fresh userData of SEVERAL items by id, in one light request (per 100
+    /// ids), uncached — what puts a page of posters' watched marks right
+    /// without re-running the queries behind its rows. An id the server does
+    /// not answer for is absent.
+    func getUserData(itemIds: [String], userId: String) async throws -> [String: UserItemDataDto]
+
+    /// Drops every cached answer that carries userData (watched marks, resume
+    /// positions, next up). For a change made ELSEWHERE — another device while
+    /// this app was away — and what a watched mark drops.
+    func invalidateUserDataCaches()
 
     /// Filmography for a person (persons are items — fetch the person's own
     /// bio via `getItem` with the person id). `includeProviderIds`: each
@@ -810,10 +854,16 @@ public protocol PlaylistAPI: Sendable {
     /// ids — an item can appear twice and each occurrence is addressed
     /// separately. Only `getPlaylistItems` populates them.
     func removeFromPlaylist(playlistId: String, entryIds: [String]) async throws
-    /// Moves an entry to `newIndex` (0-based). Entry id, as above.
+    /// Moves an entry to `newIndex` (0-based), its final place among ALL the
+    /// playlist's entries — those the age cap hides included, see
+    /// `getPlaylistEntryOrder`. Entry id, as above.
     func movePlaylistItem(playlistId: String, entryId: String, newIndex: Int) async throws
     /// A playlist's contents in playlist order, each carrying its entry id.
     func getPlaylistItems(playlistId: String, userId: String) async throws -> [BaseItemDto]
+    /// Every entry id in playlist order, those the age cap hides included: what
+    /// a move is counted in. `nil` without a cap — `getPlaylistItems` hides
+    /// nothing then, and nothing is asked.
+    func getPlaylistEntryOrder(playlistId: String, userId: String) async throws -> [String]?
     /// The first `limit` entries of a playlist and how many it holds in all —
     /// what a playlist card needs for its cover and its count, without reading
     /// the whole playlist.
@@ -846,6 +896,7 @@ public extension PlaylistAPI {
     func removeFromPlaylist(playlistId: String, entryIds: [String]) async throws {}
     func movePlaylistItem(playlistId: String, entryId: String, newIndex: Int) async throws {}
     func getPlaylistItems(playlistId: String, userId: String) async throws -> [BaseItemDto] { [] }
+    func getPlaylistEntryOrder(playlistId: String, userId: String) async throws -> [String]? { nil }
     func getPlaylistPreview(playlistId: String, userId: String, limit: Int) async throws -> PlaylistPreviewPage {
         PlaylistPreviewPage(items: [], totalCount: 0)
     }
@@ -903,21 +954,64 @@ public extension LiveTvAPI {
     func getChannelPrograms(channelId: String, userId: String, until: Date) async throws -> [LiveProgramme] { [] }
 }
 
+// MARK: - Subtitle search
+
+/// Finding a missing subtitle through the server's own providers. Open to an
+/// administrator or an account with `EnableSubtitleManagement`; anyone else is
+/// answered 403 (`JellyfinError.forbidden`). Implemented in
+/// `JellyfinAPIClient+Subtitles.swift`.
+public protocol SubtitleSearchAPI: Sendable {
+    /// What the server's providers hold for one file, in the server's order.
+    /// `itemId` names the FILE: a version is a video of its own on the server,
+    /// whose id is its media source id. `language` is a three-letter code.
+    /// An empty list says nothing of why: nothing found, no provider installed
+    /// and a provider in error all answer it.
+    func searchRemoteSubtitles(itemId: String, language: String) async throws -> [RemoteSubtitleInfo]
+    /// Asks the server to fetch one result and put it beside the file. Success
+    /// means « request received » only: the server answers it even when the
+    /// provider refused, so the caller reads `getMediaSources` for the track.
+    func downloadRemoteSubtitle(itemId: String, subtitleId: String) async throws
+    /// An item's versions with their tracks as the server holds them NOW: never
+    /// cached, unlike `getItem`.
+    func getMediaSources(itemId: String, userId: String) async throws -> [MediaSourceInfo]
+}
+
+public extension SubtitleSearchAPI {
+    func searchRemoteSubtitles(itemId: String, language: String) async throws -> [RemoteSubtitleInfo] { [] }
+    func downloadRemoteSubtitle(itemId: String, subtitleId: String) async throws {}
+    func getMediaSources(itemId: String, userId: String) async throws -> [MediaSourceInfo] { [] }
+}
+
 // MARK: - Aggregate
 
 /// Umbrella protocol kept as the default dependency type — view models and
 /// screens that touch multiple domains (e.g. `HomeViewModel`,
 /// `MediaDetailViewModel`) depend on this. Leaf components should prefer the
 /// narrower sub-protocol they actually need.
-public typealias APIClientProtocol = ServerAPI & AuthAPI & LibraryAPI & PlaybackAPI & AdminAPI & SyncPlayAPI & RemoteControlAPI & PlaylistAPI & UserPreferencesAPI & LiveTvAPI
+public typealias APIClientProtocol = ServerAPI & AuthAPI & LibraryAPI & PlaybackAPI & AdminAPI & SyncPlayAPI & RemoteControlAPI & PlaylistAPI & UserPreferencesAPI & LiveTvAPI & SubtitleSearchAPI
 
 // MARK: - Default arguments
 
 public extension LibraryAPI {
+    func markItemPlayed(itemId: String, userId: String) async throws {
+        try await markItemPlayed(itemId: itemId, userId: userId, datePlayed: nil)
+    }
+
     /// Default: pretend the lightweight endpoint doesn't exist. Every mock
     /// inherits this and therefore exercises `fetchUserData`'s fallback, which
     /// is the branch that must keep working on every supported server.
     func getItemUserData(itemId: String, userId: String) async throws -> UserItemDataDto? { nil }
+
+    func getMediaLanguages(
+        userId: String, parentId: String?, includeItemTypes: [BaseItemKind]
+    ) async throws -> MediaLanguageCodes { MediaLanguageCodes() }
+
+    /// Default: nothing known (mocks stub what they need).
+    func getUserData(itemIds: [String], userId: String) async throws -> [String: UserItemDataDto] { [:] }
+
+    /// No-op default (mocks cache nothing). A requirement of the protocol, so
+    /// a call on an existential reaches the real client's witness.
+    func invalidateUserDataCaches() {}
 
     /// Fresh userData for `itemId`, whatever the server supports: the
     /// lightweight read when available, a full `getItem` otherwise.
@@ -946,7 +1040,7 @@ public extension LibraryAPI {
         sortBy: [ItemSortBy]? = nil,
         sortOrder: [JellyfinAPI.SortOrder]? = nil,
         genres: [String]? = nil,
-        years: [Int]? = nil,
+        mediaFilter: ItemMediaFilter = ItemMediaFilter(),
         isFavorite: Bool? = nil,
         filters: [ItemFilter]? = nil,
         nameStartsWithOrGreater: String? = nil,
@@ -957,7 +1051,7 @@ public extension LibraryAPI {
     ) async throws -> (items: [BaseItemDto], totalCount: Int) {
         try await getItems(
             userId: userId, parentId: parentId, includeItemTypes: includeItemTypes,
-            sortBy: sortBy, sortOrder: sortOrder, genres: genres, years: years,
+            sortBy: sortBy, sortOrder: sortOrder, genres: genres, mediaFilter: mediaFilter,
             isFavorite: isFavorite, filters: filters,
             nameStartsWithOrGreater: nameStartsWithOrGreater,
             limit: limit, startIndex: startIndex,
@@ -976,7 +1070,9 @@ public extension LibraryAPI {
         try await getSimilarItems(itemId: itemId, userId: userId, limit: limit)
     }
     func getUpcomingEpisodes(userId: String, limit: Int) async throws -> [BaseItemDto] { [] }
+    func getSeriesProgress(userId: String) async throws -> [BaseItemDto] { [] }
     func getLocalTrailers(itemId: String, userId: String) async throws -> [BaseItemDto] { [] }
+    func titlesPassingAgeCap(_ items: [BaseItemDto], userId: String) async throws -> [BaseItemDto] { items }
 
     func getNextUpEpisodes(userId: String, limit: Int = 20) async throws -> [BaseItemDto] {
         try await getNextUpEpisodes(userId: userId, limit: limit)

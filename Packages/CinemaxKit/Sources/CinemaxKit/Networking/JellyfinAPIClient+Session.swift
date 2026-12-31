@@ -80,7 +80,10 @@ public extension JellyfinAPIClient {
             let response = try await client.send(Paths.getCultures)
             let cultures: [ServerCulture] = response.value.compactMap { culture -> ServerCulture? in
                 guard let code = culture.twoLetterISOLanguageName, !code.isEmpty else { return nil }
-                return ServerCulture(code: code, displayName: culture.displayName ?? code)
+                return ServerCulture(
+                    code: code, displayName: culture.displayName ?? code,
+                    threeLetterCode: culture.threeLetterISOLanguageName
+                )
             }
             // The server returns several entries per language (regional
             // variants share a two-letter code); collapse them so the picker

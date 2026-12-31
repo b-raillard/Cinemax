@@ -161,6 +161,10 @@ struct LiveTvScreen: View {
     @Environment(LiveTvStore.self) private var store
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var tablet: TabletLayout?
+    /// What the bars take, and the hero's height (`HeroBarTitle`).
+    @State private var topInset: CGFloat = 0
+    @State private var phoneHeroHeight: CGFloat = 0
     #endif
 
     @State private var destination: LiveTvDestination?
@@ -191,10 +195,14 @@ struct LiveTvScreen: View {
     var body: some View {
         ZStack {
             SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
+            #if os(iOS)
+            TabletLayoutReader(layout: $tablet, topInset: $topInset)
+            #endif
             content
             // The season's frost, in FRONT of the hero (the backdrop's is off).
             SeasonalTopDecor().ignoresSafeArea()
         }
+        .serverAbsenceSign(hasContent: showsPage, overPicture: true) { await reloadAll() }
         #if os(iOS)
         .navigationTitle(loc.localized("tab.liveTV"))
         .navigationBarTitleDisplayMode(.inline)
@@ -292,20 +300,17 @@ struct LiveTvScreen: View {
             // The server said no and the user asked for the tab (spec § 9);
             // never on an unknown, which keeps the two states below.
             LiveTvAbsentState()
-        } else if channels.isEmpty {
-            if firstReadDone {
-                // `LiveTvStore` keeps no error of its own (a failed read keeps
-                // the last list), so there is nothing to map through
-                // `userFacingMessage`: the generic message, and a retry.
-                ErrorStateView(message: loc.localized("error.generic"),
-                               retryTitle: loc.localized("action.retry")) {
-                    Task { await reloadAll() }
-                }
-            } else {
-                LoadingStateView()
-            }
-        } else if !store.airingLoaded && !firstReadDone {
+        } else if !firstReadDone && (channels.isEmpty || !store.airingLoaded) {
+            // One branch for both reads: one loading (`SlowServerLine`).
             LoadingStateView()
+        } else if channels.isEmpty {
+            // `LiveTvStore` keeps no error of its own (a failed read keeps
+            // the last list), so there is nothing to map through
+            // `userFacingMessage`: the generic message, and a retry.
+            ErrorStateView(message: loc.localized("error.generic"),
+                           retryTitle: loc.localized("action.retry")) {
+                Task { await reloadAll() }
+            }
         } else {
             page(shownPage ?? LiveTvPage.build(channels: channels, airing: store.airing, now: now),
                  channels: channels)
@@ -327,9 +332,11 @@ struct LiveTvScreen: View {
                             provider: provider,
                             onSchedule: scheduleAction(for: hero.channel),
                             onAllChannels: allChannelsHeroAction,
-                            onSearch: searchHeroAction
+                            onSearch: searchHeroAction,
+                            topInset: heroTopInset
                         )
                         #if os(iOS)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { phoneHeroHeight = $0 }
                         // The hero's menu: iOS only (tvOS keeps its four
                         // buttons and its focus section as they are).
                         .liveChannelContextMenu(
@@ -379,14 +386,28 @@ struct LiveTvScreen: View {
 
                     Spacer(minLength: 80)
                 }
+                #if os(tvOS)
+                .homeHeroStage(
+                    url: page.hero.flatMap { LiveTvHeroSection.imageURL($0, builder: appState.imageBuilder) },
+                    logoURL: nil, hasHero: page.hero != nil, heroHeight: CinemaTVLayout.heroHeight,
+                    // The text sits at the foot of a tall hero, the channel's
+                    // plate above it: no glyph, and the picture's tone is read
+                    // under the text.
+                    textTop: CinemaTVLayout.heroHeight * 0.55, showsGlyph: false
+                )
+                #endif
             }
             #if os(iOS)
             .refreshable { await reloadAll() }
+            .modifier(HeroBarTitle(
+                title: loc.localized("tab.liveTV"),
+                heroHeight: tablet == nil && page.hero != nil ? phoneHeroHeight : nil))
             #endif
             #if os(tvOS)
             .scrollClipDisabled()
-            .onAppear {
-                // Back from a push: the tab bar above the hero stays reachable.
+            .tvReportsPageScroll()
+            // Not on a pop: the page closes on the tile that opened it.
+            .onTVTabEntry {
                 proxy.scrollTo(scrollTopID, anchor: .top)
             }
             #endif
@@ -394,6 +415,15 @@ struct LiveTvScreen: View {
     }
 
     private var scrollTopID: String { "liveTv.top" }
+
+    /// The iPhone's hero stands behind the bars, the iPad's under them.
+    private var heroTopInset: CGFloat {
+        #if os(iOS)
+        tablet == nil ? topInset : 0
+        #else
+        0
+        #endif
+    }
 
     /// tvOS: « Rechercher » is a hero button; iOS: the toolbar magnifier.
     private var searchHeroAction: (() -> Void)? {

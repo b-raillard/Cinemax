@@ -200,11 +200,11 @@ These four cover every "not the happy path" surface. Use them — don't build ad
 - **File**: `Shared/DesignSystem/Components/LoadingStateView.swift`
 - **Signature**:
   ```swift
-  LoadingStateView(tint: Color = CinemaColor.onSurfaceVariant)
+  LoadingStateView(tint: Color = CinemaColor.onSurfaceVariant, isPage: Bool = true)
   ```
 - **Purpose**: Full-area spinner. Use while a screen is fetching its first payload.
-- **Anatomy**: centered `ProgressView` scaled `1.5×`.
-- **Notes**: pass `.white` (or `.onAccent`) when placed on a saturated / dark overlay.
+- **Anatomy**: centered `ProgressView` scaled `1.5×`; after 10 s, « Le serveur met du temps à répondre » under it (`SlowServerLine`).
+- **Notes**: pass `.white` (or `.onAccent`) when placed on a saturated / dark overlay; `isPage: false` for a spinner that is one piece among others.
 
 ### `EmptyStateView`
 
@@ -229,11 +229,11 @@ These four cover every "not the happy path" surface. Use them — don't build ad
 - **File**: `Shared/DesignSystem/Components/ErrorStateView.swift`
 - **Signature**:
   ```swift
-  ErrorStateView(message: String, retryTitle: String, illustration: CinemaIllustration? = nil, onRetry: @escaping () -> Void)
+  ErrorStateView(message: String, retryTitle: String, illustration: CinemaIllustration? = nil, note: String? = nil, onRetry: @escaping () -> Void)
   ```
 - **Purpose**: A request failed and the user should retry.
-- **Anatomy**: 48 pt `exclamationmark.triangle` in `CinemaColor.error` (or a `CinemaIllustration`) → message text → 160 pt ghost retry button.
-- **Notes**: For per-row inline errors (e.g. one failed genre row on Home), render an inline retry capsule — not this full-area view. Pass `illustration: .offline` only when the message itself says the server can't be reached.
+- **Anatomy**: 48 pt `exclamationmark.triangle` in `CinemaColor.error` (or a `CinemaIllustration`) → message text → optional `note`, smaller → 160 pt ghost retry button.
+- **Notes**: For per-row inline errors (e.g. one failed genre row on Home), render an inline retry capsule — not this full-area view. Pass `illustration: .offline` only when the message itself says the server can't be reached. A page fed by the server uses `ServerErrorView` (`Shared/Navigation/ServerReconnect.swift`), which wraps this one and comes back by itself.
 
 ### `CinemaIllustration`
 
@@ -339,7 +339,7 @@ These four cover every "not the happy path" surface. Use them — don't build ad
   ```swift
   FlowLayout(spacing: CGFloat = 8) { /* children */ }
   ```
-- **Purpose**: Custom `Layout` that wraps children left-to-right, breaking to a new row when the next child would exceed the container width.
+- **Purpose**: Custom `Layout` that wraps children left-to-right, breaking to a new row when the next child would exceed the container width. A child wider than the whole line takes the line and wraps its own text.
 - **Platform**: both.
 - **Usage**: genre chip rows, decade chip rows, tag pills — any multi-line capsule cluster.
 - **Notes**: Pure `Layout` conformance — no cache, trivial memory footprint. Default `spacing: 8` is tighter than `CinemaSpacing.spacing3`; pass `spacing: CinemaSpacing.spacing3` for "roomy" variants.

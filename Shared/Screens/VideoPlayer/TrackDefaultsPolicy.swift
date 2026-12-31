@@ -27,6 +27,13 @@ enum LanguageKey {
         if let alpha2 = Locale.LanguageCode(raw).identifier(.alpha2) { return alpha2 }
         return raw
     }
+
+    /// « Français »: the name of a key in `locale`, capitalised as in a list.
+    /// `nil` for a code nobody can name.
+    static func name(of key: String, locale: Locale) -> String? {
+        guard let name = locale.localizedString(forLanguageCode: key), !name.isEmpty, name != key else { return nil }
+        return name.prefix(1).uppercased(with: locale) + name.dropFirst()
+    }
 }
 
 /// The tracks a media opens on when nothing restores them (owner, 2026-11-24),

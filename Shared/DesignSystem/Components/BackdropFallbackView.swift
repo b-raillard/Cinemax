@@ -14,10 +14,24 @@ struct BackdropFallbackView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.seasonID) private var seasonID
+    @Environment(\.redactionReasons) private var redactionReasons
 
     var showsGlyph = true
+    /// Where the glyph's centre sits — moved to the right on the Apple TV's
+    /// full-screen Home hero, whose text would run over it.
+    var glyphCenter = UnitPoint(x: 0.5, y: 0.35)
 
     var body: some View {
+        // The hero of a page's placeholder (`asPlaceholder`): the backdrop is
+        // on its way, not missing.
+        if redactionReasons.contains(.placeholder) {
+            SkeletonBlock(cornerRadius: 0)
+        } else {
+            fallback
+        }
+    }
+
+    private var fallback: some View {
         GeometryReader { proxy in
             ZStack {
                 if colorScheme == .light, SeasonalThemeCatalogue.theme(id: seasonID)?.backdrop == .winterSky {
@@ -50,7 +64,7 @@ struct BackdropFallbackView: View {
                             width: min(proxy.size.width, proxy.size.height) * 0.42,
                             height: min(proxy.size.width, proxy.size.height) * 0.42
                         )
-                        .position(x: proxy.size.width / 2, y: proxy.size.height * 0.35)
+                        .position(x: proxy.size.width * glyphCenter.x, y: proxy.size.height * glyphCenter.y)
                 }
             }
         }

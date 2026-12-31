@@ -40,8 +40,9 @@ struct SeerrAccountPage: View, SeerrSettingsChrome {
             content
                 .padding(.horizontal, CinemaSpacing.spacing3)
                 .padding(.bottom, CinemaSpacing.spacing8)
+                .settingsReadableWidth()
         }
-        .background(CinemaColor.surface.ignoresSafeArea())
+        .settingsPageBackground()
         .navigationTitle(line?.name ?? "")
         .navigationBarTitleDisplayMode(.large)
         #else

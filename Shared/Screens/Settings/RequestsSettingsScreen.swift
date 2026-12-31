@@ -88,6 +88,8 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
     @State private var openedUser: OpenedSeerrUser?
     #if os(tvOS)
     @Environment(SettingsNavCoordinator.self) private var settingsNav
+    #else
+    @Environment(\.settingsInColumn) private var inColumn
     #endif
     /// The address this device's key was entered for (`nil` = no key). Read
     /// from the Keychain on appear and after each change, never per render.
@@ -187,13 +189,22 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
         // here with the state it shows.
         lifecycle(
             ScrollView(showsIndicators: false) {
-                page
-                    .padding(.horizontal, CinemaSpacing.spacing3)
-                    .padding(.bottom, CinemaSpacing.spacing8)
+                VStack(alignment: .trailing, spacing: 0) {
+                    // No navigation bar over the right column to hold it.
+                    if inColumn, showsRefresh {
+                        refreshBarButton
+                            .buttonStyle(.plain)
+                            .foregroundStyle(themeManager.accent)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    page
+                }
+                .padding(.horizontal, CinemaSpacing.spacing3)
+                .padding(.bottom, CinemaSpacing.spacing8)
             }
-            .background(CinemaColor.surface.ignoresSafeArea())
-            .navigationTitle(SettingsCategory.requests.localizedName(loc))
-            .navigationBarTitleDisplayMode(.large)
+            .settingsPageBackground()
+            .settingsPageTitle(SettingsCategory.requests.localizedName(loc))
             // Not awaited: while the pull's own spinner runs, the bar does not
             // redraw (measured: the button kept its arrow over the skeleton). The
             // pull lets go at once; the bar button and the skeleton show the rest.
@@ -535,7 +546,7 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
             openPage(target)
         } label: {
             rowChrome(id: id) {
-                HStack(spacing: CinemaSpacing.spacing3) {
+                HStack(spacing: Self.iconSpacing) {
                     rowIcon(target.icon, tint: themeManager.accent)
                     VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
                         Text(title)
@@ -631,8 +642,9 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
             subpageContent(target)
                 .padding(.horizontal, CinemaSpacing.spacing3)
                 .padding(.bottom, CinemaSpacing.spacing8)
+                .settingsReadableWidth()
         }
-        .background(CinemaColor.surface.ignoresSafeArea())
+        .settingsPageBackground()
         .navigationTitle(loc.localized(target.titleKey))
         .navigationBarTitleDisplayMode(.large)
         .modifier(PullToRefresh(action: isList ? { Task { await refresh() } } : nil))
@@ -820,17 +832,15 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
 
     @ViewBuilder
     private func requestRowContent(_ row: SeerrRequestRow, action: RequestRowAction) -> some View {
-        let text = HStack(spacing: CinemaSpacing.spacing3) {
+        requestRowLayout {
             requestPoster(row)
-            VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
-                requestTitleText(row)
-                Text(loc.localized(SeerrMyRequestsModel.statusKey(row.request)))
-                    .font(rowDetailFont)
-                    .foregroundStyle(statusTint(row.request))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        let watch = Group {
+        } text: {
+            requestTitleText(row)
+            Text(loc.localized(SeerrMyRequestsModel.statusKey(row.request)))
+                .font(rowDetailFont)
+                .foregroundStyle(statusTint(row.request))
+                .fixedSize(horizontal: false, vertical: true)
+        } control: {
             switch action {
             case .watch:
                 Label(loc.localized("seerr.myRequests.watch"), systemImage: "play.fill")
@@ -849,17 +859,29 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
                 EmptyView()
             }
         }
+    }
+
+    /// Poster, title and status, then what pressing the row does. The
+    /// placeholder's too (`skeletonPanel`).
+    @ViewBuilder
+    private func requestRowLayout(
+        @ViewBuilder poster: () -> some View, @ViewBuilder text: () -> some View, @ViewBuilder control: () -> some View
+    ) -> some View {
+        let row = HStack(spacing: CinemaSpacing.spacing3) {
+            poster()
+            VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) { text() }
+        }
         #if os(tvOS)
         HStack(spacing: CinemaSpacing.spacing3) {
-            text.padding(.vertical, CinemaSpacing.spacing2)
+            row.padding(.vertical, CinemaSpacing.spacing2)
             Spacer(minLength: CinemaSpacing.spacing3)
-            watch
+            control()
         }
         #else
         SettingsRowAdaptiveLayout {
-            text
+            row
         } control: {
-            watch
+            control()
         }
         #endif
     }
@@ -1022,7 +1044,7 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
             press()
         } label: {
             rowChrome(id: id) {
-                HStack(spacing: CinemaSpacing.spacing2) {
+                HStack(spacing: Self.iconSpacing) {
                     rowIcon(isApprove ? "checkmark.circle.fill" : "xmark.circle",
                             tint: isApprove ? themeManager.accent : CinemaColor.error)
                     Text(current)
@@ -1254,7 +1276,7 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
             press()
         } label: {
             rowChrome(id: id) {
-                HStack(spacing: CinemaSpacing.spacing2) {
+                HStack(spacing: Self.iconSpacing) {
                     rowIcon(action == .resolve ? "checkmark.circle.fill" : "arrow.up.forward.app",
                             tint: themeManager.accent)
                     Text(current)
@@ -1316,47 +1338,24 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
 
     // MARK: - Shared states
 
-    /// A list on its way: rows sketched as they will come (poster, title,
-    /// status), the shimmer Home's skeleton uses. Never focusable on tvOS —
-    /// the focus stays where it is (the « Actualiser » row, typically).
+    /// A list on its way: request rows on sample texts. Never focusable on
+    /// tvOS — the focus stays where it is (the « Actualiser » row, typically).
     private func skeletonPanel(rows: Int) -> some View {
         panel {
             ForEach(0..<rows, id: \.self) { index in
-                skeletonRow(index)
+                rowChrome(id: "seerr.skeleton") {
+                    requestRowLayout {
+                        poster(path: nil, kind: .movie)
+                    } text: {
+                        Text(PlaceholderSample.meta).font(rowLabelFont)
+                        Text(PlaceholderSample.title).font(rowDetailFont)
+                    } control: {
+                    }
+                }
                 if index < rows - 1 { divider }
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(loc.localized("seerr.settings.loading"))
-    }
-
-    @ViewBuilder
-    private func skeletonRow(_ index: Int) -> some View {
-        let widths: [CGFloat] = [0.7, 0.5, 0.62]
-        let line = widths[index % widths.count]
-        #if os(tvOS)
-        let base = CinemaScale.pt(520), lineHeight = CinemaScale.pt(20)
-        #else
-        let base = CinemaScale.pt(220), lineHeight = CinemaScale.pt(14)
-        #endif
-        let content = HStack(spacing: CinemaSpacing.spacing3) {
-            SkeletonBlock(cornerRadius: CinemaRadius.small)
-                .frame(width: requestPosterWidth, height: requestPosterWidth * 1.5)
-            VStack(alignment: .leading, spacing: CinemaSpacing.spacing2) {
-                SkeletonBlock(cornerRadius: lineHeight / 2)
-                    .frame(width: base * line, height: lineHeight)
-                SkeletonBlock(cornerRadius: lineHeight / 2)
-                    .frame(width: base * 0.45, height: lineHeight * 0.8)
-            }
-            Spacer(minLength: 0)
-        }
-        #if os(tvOS)
-        content
-            .padding(.horizontal, CinemaSpacing.spacing4)
-            .padding(.vertical, CinemaSpacing.spacing2)
-        #else
-        iOSSettingsRow { content }
-        #endif
+        .asPlaceholder(label: loc.localized("seerr.settings.loading"))
     }
 
     /// A list Seerr did not serve: say so, and offer « Réessayer » (R30).
@@ -1513,7 +1512,11 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
         }
         .padding(CinemaSpacing.spacing4)
         .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(iOS)
+        .settingsGroup()
+        #else
         .glassPanel(cornerRadius: CinemaRadius.extraLarge)
+        #endif
         // One element per line for VoiceOver, read in order.
         .accessibilityElement(children: .contain)
     }
@@ -1892,7 +1895,7 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
 
     private func infoRow(icon: String, text: String, tint: Color? = nil) -> some View {
         contentRow {
-            HStack(spacing: CinemaSpacing.spacing3) {
+            HStack(spacing: Self.iconSpacing) {
                 rowIcon(icon, tint: tint ?? themeManager.accent)
                 Text(text)
                     .font(rowLabelFont)
@@ -1903,6 +1906,13 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
         }
         .accessibilityElement(children: .combine)
     }
+
+    /// Between `rowIcon` and its label: on iOS the symbol brings its own gap.
+    #if os(tvOS)
+    private static let iconSpacing = CinemaSpacing.spacing3
+    #else
+    private static let iconSpacing: CGFloat = 0
+    #endif
 
     @ViewBuilder
     private func rowIcon(_ name: String, tint: Color) -> some View {
@@ -1924,7 +1934,7 @@ struct RequestsSettingsScreen: View, SeerrSettingsChrome {
     ) -> some View {
         Button(action: action) {
             rowChrome(id: id) {
-                HStack(spacing: CinemaSpacing.spacing3) {
+                HStack(spacing: Self.iconSpacing) {
                     rowIcon(icon, tint: tint ?? themeManager.accent)
                     Text(label)
                         .font(rowLabelFont)

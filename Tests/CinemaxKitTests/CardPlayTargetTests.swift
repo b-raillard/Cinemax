@@ -253,3 +253,201 @@ struct ResumeSourceTests {
         #expect(CardPlayTargetResolver.sourceToOpen(itemId: "sintel", explicitSourceId: nil, startTime: 0) == nil)
     }
 }
+
+@Suite("Carte ouverte sur un autre appareil")
+@MainActor
+struct CardHandOffTests {
+    @Test("Lecture / Reprendre part de l'autre appareil et l'arrête")
+    func playTakesOver() {
+        var stopped = 0
+        let handOff = CardHandOff(startSeconds: { 742 }, onStart: { stopped += 1 })
+        let opening = CardHandOff.opening(fromStart: false, ownStart: 60, handOff: handOff)
+        #expect(opening.startTime == 742)
+        #expect(stopped == 0, "seulement une fois la lecture partie ici")
+        opening.onStart?()
+        #expect(stopped == 1)
+    }
+
+    @Test("Sans position rapportée, la sienne ; l'autre appareil est quand même arrêté")
+    func unknownPositionFallsBack() {
+        let handOff = CardHandOff(startSeconds: { nil }, onStart: {})
+        let opening = CardHandOff.opening(fromStart: false, ownStart: 60, handOff: handOff)
+        #expect(opening.startTime == 60)
+        #expect(opening.onStart != nil)
+    }
+
+    @Test("Depuis le début part de 0 et laisse l'autre appareil")
+    func fromStartStaysAtZero() {
+        let handOff = CardHandOff(startSeconds: { 742 }, onStart: {})
+        let opening = CardHandOff.opening(fromStart: true, ownStart: 60, handOff: handOff)
+        #expect(opening.startTime == nil)
+        #expect(opening.onStart == nil)
+    }
+
+    @Test("Rien ailleurs : la carte garde sa propre reprise")
+    func nothingElsewhere() {
+        let opening = CardHandOff.opening(fromStart: false, ownStart: 60, handOff: nil)
+        #expect(opening.startTime == 60)
+        #expect(opening.onStart == nil)
+    }
+}
+
+@Suite("Lecture depuis une carte, bouton Lecture/Pause")
+struct CardRemoteStartTests {
+    private let start = CardRemoteStart(itemId: "a", playersEnded: 3, at: .now)
+
+    @Test("Un second appui sur la même carte est la même lecture, tant que rien ne s'est fermé")
+    func secondPressIsTheSameStart() {
+        #expect(start.covers(itemId: "a", playersEnded: 3, at: start.at))
+        #expect(start.covers(itemId: "a", playersEnded: 3, at: start.at + .seconds(9)))
+    }
+
+    @Test("Une autre carte, un lecteur fermé ou une attente trop longue repartent")
+    func aNewPressStartsOver() {
+        #expect(!start.covers(itemId: "b", playersEnded: 3, at: start.at))
+        #expect(!start.covers(itemId: "a", playersEnded: 4, at: start.at))
+        #expect(!start.covers(itemId: "a", playersEnded: 3, at: start.at + CardRemoteStart.patience))
+    }
+
+    #if os(tvOS)
+    /// What a card still resolving compares before it opens a player.
+    @Test("Toute lecture demandée ailleurs se voit, avant même que son lecteur s'ouvre")
+    @MainActor
+    func anotherPlaybackIsNoticed() {
+        let coordinator = VideoPlayerCoordinator()
+        coordinator.localizationManager = LocalizationManager()
+        let before = coordinator.currentGeneration
+        // Signed out: `play` stops before any request.
+        coordinator.play(itemId: "b", title: "B", using: .forTesting(api: MockAPIClient(), userId: nil))
+        #expect(coordinator.currentGeneration != before)
+    }
+    #endif
+}
+
+#if os(tvOS)
+/// The veil on the card whose player is on its way (`CardActionPresenter.opening`).
+@Suite("Carte en cours d'ouverture")
+@MainActor
+struct CardOpeningTests {
+    /// A player whose opening ends when the test says so.
+    private final class Player: CardPlayerOpening {
+        private(set) var currentGeneration: UInt = 0
+        var playersEnded = 0
+        private(set) var plays = 0
+        var latch = TestLatch()
+
+        func play() {
+            plays += 1
+            currentGeneration &+= 1
+        }
+        func openingEnded() async { await latch.wait() }
+    }
+
+    private let player = Player()
+    private let presenter = CardActionPresenter()
+    /// Held: the 0.4 s have not passed. Opened: they have.
+    private let delay = TestLatch()
+
+    init() {
+        presenter.wait = { [delay] _ in await delay.wait() }
+    }
+
+    private func press(_ item: String = "a", card: String = "rail/a", resolving: TestLatch? = nil) {
+        presenter.startFromRemote(itemId: item, card: card, player: player) { [player] in
+            await resolving?.wait()
+            guard !Task.isCancelled else { return false }
+            player.play()
+            return true
+        }
+    }
+
+    private func isOpening(_ card: String = "rail/a") -> Bool { presenter.isOpening(card, player: player) }
+
+    @Test("Un serveur rapide ne montre rien")
+    func fastServer() async {
+        press()
+        player.latch.open()
+        await presenter.remoteStartTask?.value
+        #expect(player.plays == 1)
+        delay.open()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(presenter.opening == nil)
+    }
+
+    @Test("Une attente qui dure se montre, sur la carte pressée seulement, et finit avec l'ouverture")
+    func slowServer() async {
+        press()
+        await eventually { player.plays == 1 }
+        #expect(!isOpening(), "not before the delay")
+        delay.open()
+        #expect(await eventually { isOpening() })
+        #expect(!isOpening("autre rail/a"), "the same title in another rail")
+        player.latch.open()
+        #expect(await eventually { !isOpening() })
+        #expect(presenter.opening == nil)
+    }
+
+    @Test("Elle se montre aussi pendant que la série cherche son épisode, sans clignoter ensuite")
+    func whileResolving() async {
+        let resolving = TestLatch()
+        delay.open()
+        press(resolving: resolving)
+        #expect(await eventually { isOpening() })
+        #expect(player.plays == 0)
+        resolving.open()
+        #expect(await eventually { player.plays == 1 && isOpening() })
+        player.latch.open()
+        #expect(await eventually { !isOpening() })
+    }
+
+    @Test("Un second appui pendant l'attente ne lance pas deux fois")
+    func secondPress() async {
+        delay.open()
+        press()
+        #expect(await eventually { isOpening() })
+        press()
+        await Task.yield()
+        #expect(player.plays == 1)
+        #expect(isOpening())
+        player.latch.open()
+        #expect(await eventually { !isOpening() })
+    }
+
+    @Test("Une autre carte reprend la main : la première s'éteint aussitôt")
+    func anotherCard() async {
+        delay.open()
+        let resolving = TestLatch()
+        press(resolving: resolving)
+        #expect(await eventually { isOpening() })
+        press("b", card: "rail/b")
+        #expect(!isOpening())
+        #expect(await eventually { isOpening("rail/b") })
+        resolving.open()
+        player.latch.open()
+        #expect(await eventually { presenter.opening == nil })
+        #expect(player.plays == 1, "the first card opened nothing")
+    }
+
+    @Test("Une lecture lancée ailleurs l'éteint aussitôt")
+    func anotherPlayback() async {
+        delay.open()
+        press()
+        #expect(await eventually { isOpening() })
+        player.play()
+        #expect(!isOpening())
+        player.latch.open()
+    }
+
+    @Test("Rien à lire : la carte s'éteint et se laisse represser")
+    func nothingToPlay() async {
+        delay.open()
+        var presses = 0
+        for _ in 0..<2 {
+            presenter.startFromRemote(itemId: "a", card: "rail/a", player: player) { presses += 1; return false }
+            await presenter.remoteStartTask?.value
+        }
+        #expect(presses == 2)
+        #expect(!isOpening())
+    }
+}
+#endif

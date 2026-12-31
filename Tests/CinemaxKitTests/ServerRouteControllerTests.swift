@@ -112,6 +112,26 @@ struct ServerRouteControllerTests {
         #expect(refreshes.count == 1)
     }
 
+    /// A page in error tries again (`ServerAbsence`): the LAN address that
+    /// was silent at launch is taken once it answers, and left when it goes.
+    @Test func retryChoosesTheAddressAgain() async {
+        let api = MockAPIClient()
+        let app = makeApp(api: api, entries: [entry()])
+        let stub = ProbeStub(.failed(localNetworkDenied: false))
+        let controller = makeController(stub, app: app)
+        await controller.evaluate(.launch)
+        #expect(controller.activeDialURL == identity)
+
+        stub.set(outcome: .answered(serverID: "S", connectedAddressIsLocal: true))
+        await controller.evaluate(.retry)
+        #expect(controller.activeDialURL == lan)
+        #expect(api.dialURLs.last == lan)
+
+        stub.set(outcome: .failed(localNetworkDenied: false))
+        await controller.evaluate(.retry)
+        #expect(controller.activeDialURL == identity)
+    }
+
     /// R17 — signed out, nothing reads a stale « Local »: the route, the dial,
     /// the memo and the images go back to the identity at logout.
     @Test func logoutResetsRoute() async {
@@ -586,6 +606,26 @@ struct ServerRouteControllerTests {
             await refreshed.wait()
         }
         #expect(controller.route == .local)
+    }
+
+    /// Home asks its rails again in the turn the app comes back: it waits for
+    /// the route this return is about to choose, not the one it left.
+    @Test func foregroundEvaluationIsRecordedForWaiters() async {
+        let api = MockAPIClient()
+        let app = makeApp(api: api, entries: [entry()])
+        let latch = TestLatch()
+        let stub = ProbeStub(.answered(serverID: "S", connectedAddressIsLocal: true))
+        stub.set(latch: latch)
+        let controller = makeController(stub, app: app)
+
+        controller.scheduleForegroundEvaluation()
+        let waiter = Task { @MainActor in
+            await controller.awaitPendingProbe()
+            return api.dialURLs.last
+        }
+        latch.open()
+
+        #expect(await waiter.value == .some(lan))
     }
 
     /// The login screen that follows a session's end dials the public URL.

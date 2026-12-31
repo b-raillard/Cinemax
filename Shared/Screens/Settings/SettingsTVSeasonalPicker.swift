@@ -17,51 +17,29 @@ extension SettingsScreen {
         let isFocused = focusedItem == .toggle("seasonalTheme")
         let selected = seasonal.effectiveSetting
         let forcedLocked = proAccess?.allows(.seasonalAllYear) == false
+        // « Halloween du 1 oct. au 2 nov. … », the dates of each theme.
+        let help = SettingsHelp.text("seasonalTheme", loc) + "\n" + SeasonalSettingsText.catalogueSummary(loc: loc)
 
         return Button {
             tvStepSeasonal(by: 1)
         } label: {
-            HStack(spacing: CinemaSpacing.spacing3) {
-                Image(systemName: "calendar")
-                    .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                    .foregroundStyle(themeManager.accent)
-                    .frame(width: 24)
-
-                VStack(alignment: .leading, spacing: CinemaSpacing.spacing1) {
-                    Text(loc.localized("settings.seasonal.toggle"))
-                        .font(.system(size: CinemaScale.pt(20), weight: .medium))
-                        .foregroundStyle(CinemaColor.onSurface)
-                    Text(SeasonalSettingsText.catalogueSummary(loc: loc))
-                        .font(CinemaFont.label(.medium))
-                        .foregroundStyle(CinemaColor.onSurfaceVariant)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, CinemaSpacing.spacing2)
-
-                Spacer()
-
-                HStack(spacing: CinemaSpacing.spacing2) {
-                    ForEach(SeasonalSetting.choices, id: \.self) { choice in
-                        tvSeasonalChip(
-                            choice,
-                            isSelected: choice == selected,
-                            isLocked: choice.forcedSeasonID != nil && forcedLocked
-                        )
-                    }
-                }
+            SettingsTVRow(icon: "calendar", label: loc.localized("settings.seasonal.toggle"),
+                          help: help, stacksWhenTight: true) {
+                SettingsTVChips(
+                    options: SeasonalSetting.choices.map {
+                        .init(id: $0, label: loc.localized($0.labelKey),
+                              isLocked: $0.forcedSeasonID != nil && forcedLocked)
+                    },
+                    selected: selected
+                )
             }
-            .padding(.horizontal, CinemaSpacing.spacing4)
-            .frame(maxWidth: .infinity, minHeight: 80)
-            .tvSettingsFocusable(isFocused: isFocused, accent: themeManager.accent, animated: motionEffects, colorScheme: themeManager.darkModeEnabled ? .dark : .light)
         }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .hoverEffectDisabled()
+        .settingsTVRowButton()
         // One element: « Thème éphémère, Automatique ».
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(loc.localized("settings.seasonal.toggle"))
         .accessibilityValue(loc.localized(selected.labelKey))
-        .accessibilityHint(SeasonalSettingsText.catalogueSummary(loc: loc))
+        .accessibilityHint(help)
         .focused($focusedItem, equals: .toggle("seasonalTheme"))
         .onMoveCommand { direction in
             guard isFocused else { return }
@@ -78,24 +56,6 @@ extension SettingsScreen {
             choice.forcedSeasonID == nil || proAccess?.admit(.seasonalAllYear) != false
         }
         seasonal.setSetting(next)
-    }
-
-    func tvSeasonalChip(_ choice: SeasonalSetting, isSelected: Bool, isLocked: Bool) -> some View {
-        HStack(spacing: CinemaSpacing.spacing1) {
-            if isLocked {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: CinemaScale.pt(14), weight: .bold))
-            }
-            Text(loc.localized(choice.labelKey))
-                .font(.system(size: CinemaScale.pt(20), weight: isSelected ? .bold : .medium))
-        }
-        .foregroundStyle(isSelected ? themeManager.onAccent : CinemaColor.onSurfaceVariant)
-        .padding(.horizontal, CinemaSpacing.spacing4)
-        .padding(.vertical, CinemaSpacing.spacing2)
-        .background(
-            RoundedRectangle(cornerRadius: CinemaRadius.medium)
-                .fill(isSelected ? themeManager.accent : CinemaColor.surfaceContainerHigh)
-        )
     }
 }
 

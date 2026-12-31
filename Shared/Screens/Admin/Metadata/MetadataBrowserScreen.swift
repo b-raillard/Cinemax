@@ -157,12 +157,7 @@ struct MetadataLibraryItemsScreen: View {
                 .frame(maxWidth: .infinity)
                 .overlay {
                     CinemaLazyImage(
-                        url: appState.imageBuilder.imageURL(
-                            itemId: item.id ?? "",
-                            imageType: .primary,
-                            maxWidth: 300,
-                            tag: item.primaryImageTagValue
-                        ),
+                        url: appState.imageBuilder.posterURL(itemId: item.id ?? "", tag: item.primaryImageTagValue),
                         fallbackIcon: "film"
                     )
                 }
@@ -195,7 +190,6 @@ struct MetadataLibraryItemsScreen: View {
                 sortBy: [.sortName],
                 sortOrder: nil,
                 genres: nil,
-                years: nil,
                 isFavorite: nil,
                 filters: nil,
                 limit: 500,

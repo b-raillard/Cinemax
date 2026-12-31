@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import Get
 import JellyfinAPI
 import CinemaxKit
 @testable import Cinemax
@@ -126,6 +127,23 @@ struct HomeViewModelTests {
         await vm.refreshLiveRow(using: appState)
 
         #expect(vm.activeSessions.map(\.id) == ["s-lea"])
+    }
+
+    @Test("Ratings that cannot be read keep the row too; without a cap a title with no id stays")
+    func liveRowAndTheAgeCap() async {
+        let (api, appState) = makeLiveRowFixture()
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        api.stubbedActiveSessions[0].nowPlayingItem?.id = nil
+        await vm.refreshLiveRow(using: appState)
+        #expect(vm.activeSessions.map(\.id) == ["s-lea"])
+
+        api.titlesPassingAgeCapHandler = { _ in throw URLError(.timedOut) }
+        await vm.refreshLiveRow(using: appState)
+        #expect(vm.activeSessions.map(\.id) == ["s-lea"])
+
+        api.titlesPassingAgeCapHandler = { _ in [] }
+        await vm.refreshLiveRow(using: appState)
+        #expect(vm.activeSessions.isEmpty)
     }
 
     @Test("Before the account is known, « En direct » asks nothing and writes nothing")
@@ -832,6 +850,85 @@ struct HomeResumeRemovalTests {
         #expect(vm.nextUpItems.map(\.id) == ["s2e23", "e8"])
     }
 
+    // The server's next up names the episode in progress: it sat in both rails.
+    @Test("Un épisode visible dans « Reprendre » n'est pas répété dans « À suivre »")
+    func nextUpLeavesOutWhatResumeShows() {
+        let nextUp = [
+            makeNextUpEpisode(id: "started", seriesId: "chrono"),
+            makeNextUpEpisode(id: "e8", seriesId: "silo"),
+            makeNextUpEpisode(id: "beyond-the-resume-limit", seriesId: "arrow"),
+        ]
+        // Another episode of a series in « Reprendre » hides nothing.
+        let resume = [
+            makeItem(id: "dune", isPlayed: false, positionTicks: 10),
+            makeNextUpEpisode(id: "started", seriesId: "chrono"),
+            makeNextUpEpisode(id: "e2-rewatched", seriesId: "silo"),
+        ]
+        let atLoad = Set(resume.compactMap(\.id))
+        func visible(_ resume: [BaseItemDto], hidden: Set<String>? = nil, shown: Bool = true) -> [String?] {
+            HomeViewModel.visibleNextUp(nextUp, hidden: hidden ?? atLoad, resume: resume, showsResume: shown).map(\.id)
+        }
+        #expect(visible(resume) == ["e8", "beyond-the-resume-limit"])
+        // Started since the last full load: its card stays.
+        #expect(visible(resume, hidden: ["dune"]) == nextUp.map(\.id))
+        // « Reprendre » switched off in Settings, or empty: nothing is a repeat.
+        #expect(visible(resume, shown: false) == nextUp.map(\.id))
+        #expect(visible([]) == nextUp.map(\.id))
+        // Items without an id match nothing.
+        #expect(HomeViewModel.visibleNextUp([BaseItemDto()], hidden: atLoad, resume: [BaseItemDto()], showsResume: true).count == 1)
+    }
+
+    private func drawnNextUp(_ vm: HomeViewModel) -> [String?] {
+        HomeViewModel.visibleNextUp(
+            vm.nextUpItems, hidden: vm.nextUpHiddenIds, resume: vm.resumeItems, showsResume: true
+        ).map(\.id)
+    }
+
+    @Test("Retiré de « Reprendre », l'épisode revient dans « À suivre »")
+    func removedFromResumeComesBackInNextUp() async {
+        let api = MockAPIClient()
+        let started = makeNextUpEpisode(id: "started", seriesId: "chrono")
+        api.stubbedResumeItems = [started]
+        api.stubbedNextUpItems = [started, makeNextUpEpisode(id: "e8", seriesId: "silo")]
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        let appState = AppState.forTesting(api: api)
+        await vm.load(using: appState)
+        #expect(drawnNextUp(vm) == ["e8"])
+        await vm.removeResumeItem(vm.resumeItems[0], using: appState, toast: ToastCenter(), loc: LocalizationManager())
+        #expect(drawnNextUp(vm) == ["started", "e8"])
+    }
+
+    // tvOS : une carte qui a le focus et qu'on retire le perd (21/12).
+    @Test("Lancé depuis « À suivre », l'épisode y garde sa carte jusqu'au prochain chargement complet")
+    func startedFromNextUpKeepsItsCardUntilAFullLoad() async {
+        let api = MockAPIClient()
+        let e8 = makeNextUpEpisode(id: "e8", seriesId: "silo")
+        let started = makeNextUpEpisode(id: "started", seriesId: "chrono")
+        api.stubbedResumeItems = [started]
+        api.stubbedNextUpItems = [started, e8]
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        let appState = AppState.forTesting(api: api)
+        await vm.load(using: appState)
+        #expect(drawnNextUp(vm) == ["e8"])
+
+        // e8 played part-way: the light refresh lists it in both rails.
+        api.stubbedResumeItems = [e8, started]
+        await vm.refreshUserDataRails(using: appState, showNextUp: true, showFavorites: false)
+        #expect(vm.resumeItems.map(\.id) == ["e8", "started"])
+        #expect(drawnNextUp(vm) == ["e8"])
+
+        // One that left « Reprendre » and is started again from « À suivre ».
+        api.stubbedResumeItems = [e8]
+        await vm.refreshUserDataRails(using: appState, showNextUp: true, showFavorites: false)
+        #expect(drawnNextUp(vm) == ["started", "e8"])
+        api.stubbedResumeItems = [started, e8]
+        await vm.refreshUserDataRails(using: appState, showNextUp: true, showFavorites: false)
+        #expect(drawnNextUp(vm) == ["started", "e8"])
+
+        await vm.load(using: appState)
+        #expect(drawnNextUp(vm).isEmpty)
+    }
+
     @Test("Retirer un titre non vu de la reprise efface sa progression (MarkUnplayed)")
     func removingAnUnwatchedItemClearsIt() async {
         let api = MockAPIClient()
@@ -866,6 +963,186 @@ struct HomeResumeRemovalTests {
         #expect(api.getItemsQueries.contains {
             $0.includeItemTypes == [.movie, .series] && $0.isFavorite == nil
         } == false)
+    }
+}
+
+// MARK: - Back in the app after an absence
+
+@MainActor
+@Suite("Accueil — retour dans l'app")
+struct HomeReturnTests {
+
+    private func makeItem(id: String, isPlayed: Bool = false, positionTicks: Int = 0) -> BaseItemDto {
+        var item = BaseItemDto()
+        item.id = id
+        item.name = id
+        item.type = .movie
+        item.userData = userData(id, isPlayed: isPlayed, positionTicks: positionTicks)
+        return item
+    }
+
+    private func userData(_ id: String, isPlayed: Bool, positionTicks: Int = 0) -> UserItemDataDto {
+        var data = UserItemDataDto(key: id)
+        data.isPlayed = isPlayed
+        data.playbackPositionTicks = positionTicks
+        return data
+    }
+
+    @Test("Seul un passage en arrière-plan d'au moins 10 s compte comme une absence")
+    func onlyARealAbsenceCounts() {
+        #expect(!HomeReturnPolicy.isAbsence(nil))
+        #expect(!HomeReturnPolicy.isAbsence(.zero))
+        #expect(!HomeReturnPolicy.isAbsence(.milliseconds(9_999)))
+        #expect(HomeReturnPolicy.isAbsence(.seconds(10)))
+        #expect(HomeReturnPolicy.isAbsence(.seconds(3600)))
+    }
+
+    @Test("Rien n'est demandé derrière un autre onglet ni sous un lecteur")
+    func waitsUntilHomeIsSeen() {
+        #expect(HomeReturnPolicy.refreshesNow(isVisible: true, playerIsUp: false))
+        #expect(!HomeReturnPolicy.refreshesNow(isVisible: false, playerIsUp: false))
+        #expect(!HomeReturnPolicy.refreshesNow(isVisible: true, playerIsUp: true))
+        #expect(!HomeReturnPolicy.refreshesNow(isVisible: false, playerIsUp: true))
+    }
+
+    @Test("Au retour : les deux rangées sont relues, les marques corrigées sur place, aucune rangée redemandée")
+    func returnRefreshesRailsAndMarks() async {
+        let api = MockAPIClient()
+        api.stubbedResumeItems = [makeItem(id: "half", positionTicks: 42)]
+        api.stubbedNextUpItems = [makeItem(id: "next")]
+        api.stubbedUserData = [
+            "latest": userData("latest", isPlayed: true), "fav": userData("fav", isPlayed: true),
+            "season": userData("season", isPlayed: true), "similar": userData("similar", isPlayed: true),
+            "genre": userData("genre", isPlayed: true),
+        ]
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        vm.resumeItems = [makeItem(id: "finished-elsewhere", positionTicks: 7)]
+        vm.latestItems = [makeItem(id: "latest"), makeItem(id: "gone-from-server")]
+        vm.favoriteItems = [makeItem(id: "fav")]
+        vm.seasonRowItems = [makeItem(id: "season")]
+        vm.becauseYouWatched = BecauseYouWatchedRail(
+            seed: BecauseYouWatchedSeed(id: "seed", title: "Seed", kind: .movie, imageTag: nil),
+            items: [makeItem(id: "similar")]
+        )
+        vm.genreRows = [
+            GenreRow(genre: "Action", state: .items([makeItem(id: "genre")])),
+            GenreRow(genre: "Drame", state: .failed),
+        ]
+
+        let read = await vm.refreshAfterAbsence(using: .forTesting(api: api))
+
+        #expect(read)
+        #expect(vm.resumeItems.map(\.id) == ["half"])
+        #expect(vm.nextUpItems.map(\.id) == ["next"])
+        #expect(vm.heroItem?.id == "half")
+        // Same cards, same order: only the marks moved.
+        #expect(vm.latestItems.map(\.id) == ["latest", "gone-from-server"])
+        #expect(vm.latestItems.map(\.userData?.isPlayed) == [true, false])
+        #expect(vm.favoriteItems.first?.userData?.isPlayed == true)
+        #expect(vm.seasonRowItems.first?.userData?.isPlayed == true)
+        #expect(vm.becauseYouWatched?.items.map(\.id) == ["similar"])
+        #expect(vm.becauseYouWatched?.items.first?.userData?.isPlayed == true)
+        guard case .items(let action) = vm.genreRows[0].state else {
+            Issue.record("the genre row lost its cards")
+            return
+        }
+        #expect(action.first?.userData?.isPlayed == true)
+        #expect(vm.genreRows[1] == GenreRow(genre: "Drame", state: .failed))
+        // One request for all the marks; no list is asked again.
+        #expect(api.getUserDataRequests == [["fav", "genre", "gone-from-server", "latest", "season", "similar"]])
+        #expect(api.getItemsQueries.isEmpty)
+        #expect(api.getGenresCallCount == 0)
+    }
+
+    @Test("Serveur muet au retour : la page reste telle quelle, à redemander")
+    func failedReturnKeepsThePage() async {
+        let api = MockAPIClient()
+        api.shouldThrow = true
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        vm.resumeItems = [makeItem(id: "r", positionTicks: 7)]
+        vm.nextUpItems = [makeItem(id: "n")]
+        vm.latestItems = [makeItem(id: "l")]
+
+        let read = await vm.refreshAfterAbsence(using: .forTesting(api: api))
+
+        #expect(!read)
+        #expect(vm.resumeItems.map(\.id) == ["r"])
+        #expect(vm.nextUpItems.map(\.id) == ["n"])
+        #expect(vm.latestItems.map(\.id) == ["l"])
+        #expect(vm.loadFailure == nil)
+    }
+
+    @Test("« À suivre » seul en échec : « Reprendre » est à jour, et l'ensemble reste à redemander")
+    func oneSilentRailIsAskedAgain() async {
+        let api = MockAPIClient()
+        api.nextUpEpisodesShouldThrow = true
+        api.stubbedResumeItems = [makeItem(id: "half", positionTicks: 42)]
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        vm.nextUpItems = [makeItem(id: "n")]
+
+        let read = await vm.refreshAfterAbsence(using: .forTesting(api: api))
+
+        #expect(!read)
+        #expect(vm.resumeItems.map(\.id) == ["half"])
+        #expect(vm.nextUpItems.map(\.id) == ["n"])
+    }
+
+    @Test("Rechargement en échec sous des rangées affichées : le retour les relit quand même")
+    func returnRefreshesRowsAFailedReloadLeft() async {
+        let api = MockAPIClient()
+        api.stubbedResumeItems = [makeItem(id: "before", positionTicks: 7)]
+        let appState = AppState.forTesting(api: api)
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        await vm.load(using: appState)
+        #expect(vm.lastLoadIsComplete)
+
+        api.shouldThrow = true
+        api.seriesWithRecentEpisodesShouldThrow = true
+        await vm.load(using: appState)
+        #expect(vm.loadFailure != nil, "pré-condition : tout a échoué")
+        #expect(!vm.isHomeEmpty, "pré-condition : les rangées sont restées")
+        #expect(!vm.lastLoadIsComplete)
+
+        api.shouldThrow = false
+        api.stubbedResumeItems = [makeItem(id: "after", positionTicks: 9)]
+        let read = await vm.refreshAfterAbsence(using: appState)
+
+        #expect(read)
+        #expect(vm.resumeItems.map(\.id) == ["after"])
+    }
+
+    @Test("Rechargement incomplet : ce qu'il remplaçait reste dû")
+    func anIncompleteReloadLeavesTheRefreshOwed() async {
+        #expect(HomeReturnPolicy.stillOwed(owedBefore: true, reloadIsComplete: false))
+        #expect(!HomeReturnPolicy.stillOwed(owedBefore: true, reloadIsComplete: true))
+        #expect(!HomeReturnPolicy.stillOwed(owedBefore: false, reloadIsComplete: false))
+
+        // One silent rail is enough, though the page itself loaded.
+        let api = MockAPIClient()
+        api.nextUpEpisodesShouldThrow = true
+        api.stubbedResumeItems = [makeItem(id: "r", positionTicks: 7)]
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        await vm.load(using: .forTesting(api: api))
+        #expect(vm.loadFailure == nil)
+        #expect(!vm.lastLoadIsComplete)
+    }
+
+    @Test("Page d'erreur : elle garde sa propre relance")
+    func errorPageIsLeftAlone() async {
+        let api = MockAPIClient()
+        api.shouldThrow = true
+        api.seriesWithRecentEpisodesShouldThrow = true
+        let appState = AppState.forTesting(api: api)
+        let vm = HomeViewModel(defaults: .isolatedForTesting())
+        await vm.load(using: appState)
+        #expect(vm.loadFailure != nil)
+        let asked = api.getResumeItemsCallCount
+
+        let read = await vm.refreshAfterAbsence(using: appState)
+
+        #expect(read)
+        #expect(api.getResumeItemsCallCount == asked)
+        #expect(vm.loadFailure != nil)
     }
 }
 
@@ -916,6 +1193,94 @@ struct HomeSnapshotTests {
         #expect(store.load(serverId: "srv", userId: "user1", maxContentAge: 12) == nil,
                 "a different cap must never read another cap's rails")
         #expect(store.load(serverId: "other", userId: "user1", maxContentAge: 0) == nil)
+    }
+
+    @Test("A library's file is its own: neither Home's nor another library's, and it goes with the server")
+    func librarySeparation() {
+        let store = makeStore()
+        let films = LibrarySnapshot.page(itemType: .movie, parentId: nil)
+        let snapshot = LibrarySnapshot(
+            heroItem: makeSnapshotItem("h"), totalCount: 12, genres: ["Drama"],
+            itemsByGenre: ["Drama": [makeSnapshotItem("d")]], collections: [makeSnapshotItem("c")])
+        store.save(snapshot, serverId: "srv", userId: "user1", maxContentAge: 0, page: films)
+        func library(_ page: String, user: String = "user1", cap: Int = 0) -> LibrarySnapshot? {
+            store.load(LibrarySnapshot.self, serverId: "srv", userId: user, maxContentAge: cap, page: page)
+        }
+        #expect(library(films) == snapshot)
+        #expect(library(LibrarySnapshot.page(itemType: .series, parentId: nil)) == nil)
+        #expect(library(LibrarySnapshot.page(itemType: .movie, parentId: "view")) == nil)
+        #expect(library(films, user: "user2") == nil)
+        #expect(library(films, cap: 10) == nil)
+        #expect(store.load(serverId: "srv", userId: "user1", maxContentAge: 0) == nil, "Home has none")
+        store.clear(serverId: "srv")
+        #expect(library(films) == nil)
+    }
+
+    private func libraryAPI(hero: String) -> MockAPIClient {
+        let api = MockAPIClient()
+        api.stubbedItems = [makeSnapshotItem(hero)]
+        api.stubbedGenres = ["Drama"]
+        return api
+    }
+
+    @Test("Films opens on its last known page when nobody answers; the first answer replaces it whole")
+    func libraryShownInAnOutage() async {
+        let store = makeStore()
+        let api = libraryAPI(hero: "old")
+        let appState = makeAppState(api: api)
+        appState.settingsDefaults = UserDefaults.isolatedForTesting()
+        let loc = LocalizationManager()
+        let first = MediaLibraryViewModel(itemType: .movie, snapshotStore: store)
+        await first.loadInitial(using: appState, loc: loc)
+        await first.snapshotSave?.value
+        store.clear(serverId: "none")   // waits for the queued save
+
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        let cold = MediaLibraryViewModel(itemType: .movie, snapshotStore: store)
+        await cold.loadInitial(using: appState, loc: loc)
+        #expect(cold.isShowingSnapshot && cold.hasPresentedContent && !cold.isLoading)
+        #expect(cold.loadFailure == nil)
+        #expect(cold.heroItem?.id == "old")
+        #expect(cold.itemsByGenre["Drama"]?.map(\.id) == ["old"])
+        #expect(cold.snapshotSave == nil, "never saved again from itself")
+
+        // Another library has none: the error page.
+        let series = MediaLibraryViewModel(itemType: .series, snapshotStore: store)
+        await series.loadInitial(using: appState, loc: loc)
+        #expect(!series.hasPresentedContent && series.loadFailure != nil)
+
+        // The server is there and refuses: not the time for an old page.
+        api.stubbedError = APIError.unacceptableStatusCode(500)
+        await cold.reload(using: appState, loc: loc)
+        #expect(cold.heroItem == nil && cold.loadFailure != nil)
+
+        api.shouldThrow = false
+        api.stubbedItems = [makeSnapshotItem("new")]
+        api.stubbedGenres = ["Comedy"]
+        await cold.reload(using: appState, loc: loc)
+        #expect(!cold.isShowingSnapshot)
+        #expect(cold.heroItem?.id == "new")
+        #expect(cold.itemsByGenre.keys.sorted() == ["Comedy"])
+    }
+
+    @Test("A page with a hole in it is not kept: a row of genre, or the collections, unanswered")
+    func partialLibraryNotSaved() async {
+        for failsOnGenre in [true, false] {
+            let store = makeStore()
+            let api = libraryAPI(hero: "h")
+            if failsOnGenre { api.genreItemsShouldThrow = true } else { api.libraryCollectionsShouldThrow = true }
+            let appState = makeAppState(api: api)
+            appState.settingsDefaults = UserDefaults.isolatedForTesting()
+            let vm = MediaLibraryViewModel(itemType: .movie, snapshotStore: store)
+            await vm.loadInitial(using: appState, loc: LocalizationManager())
+            await vm.snapshotSave?.value
+            store.clear(serverId: "none")   // waits for the queued save
+            #expect(vm.heroItem?.id == "h")
+            #expect(store.load(
+                LibrarySnapshot.self, serverId: "srv", userId: "user1", maxContentAge: 0,
+                page: LibrarySnapshot.page(itemType: .movie, parentId: nil)) == nil)
+        }
     }
 
     @Test("A snapshot of another format version is ignored")
@@ -975,6 +1340,31 @@ struct HomeSnapshotTests {
         #expect(saved, "a clean phase 1 becomes the next cold start's snapshot")
     }
 
+    @Test("Leaving Home during its very first load does not empty it for good")
+    func leavingDuringTheFirstLoad() async {
+        let api = MockAPIClient()
+        api.stubbedResumeItems = [makeSnapshotItem("film")]
+        let gate = TestLatch()
+        api.resumeGate = gate
+        let vm = HomeViewModel(defaults: .isolatedForTesting(), snapshotStore: makeStore())
+        let appState = makeAppState(api: api)
+
+        // The page's `.task`, which SwiftUI cancels on a tab switch.
+        let page = Task { await vm.loadInitial(using: appState) }
+        let asked = await eventually { api.getResumeItemsCallCount == 1 }
+        #expect(asked)
+        page.cancel()
+        gate.open()
+        await page.value
+
+        // Back on the page: the same load, never a second one.
+        await vm.loadInitial(using: appState)
+        #expect(vm.resumeItems.map(\.id) == ["film"])
+        #expect(vm.heroItem?.id == "film")
+        #expect(vm.loadFailure == nil)
+        #expect(api.getResumeItemsCallCount == 1)
+    }
+
     @Test("A phase 1 failing everywhere drops the snapshot for the error state")
     func totalFailureDropsSnapshot() async {
         let store = makeStore()
@@ -996,7 +1386,108 @@ struct HomeSnapshotTests {
 
         #expect(vm.resumeItems.isEmpty)
         #expect(vm.heroItem == nil)
-        #expect(vm.loadFailure != nil, "an unreachable server shows the error, not yesterday's Home")
+        #expect(vm.loadFailure != nil, "a server that answers no shows the error, not yesterday's Home")
+    }
+
+    /// Fails as fast as a refused connection does: before the disk is read.
+    @Test("Nobody there: the last known Home stays, is not saved again, and the first real answer replaces it whole")
+    func outageKeepsSnapshot() async {
+        let store = makeStore()
+        let known = HomeSnapshot(resumeItems: [makeSnapshotItem("old")], favoriteItems: [makeSnapshotItem("fav-old")])
+        store.save(known, serverId: "srv", userId: "user1", maxContentAge: 0)
+        let api = MockAPIClient()
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        api.seriesWithRecentEpisodesShouldThrow = true
+        let appState = makeAppState(api: api)
+        let vm = HomeViewModel(defaults: .isolatedForTesting(), snapshotStore: store)
+
+        await vm.load(using: appState)
+        #expect(vm.resumeItems.map(\.id) == ["old"])
+        #expect(vm.heroItem?.id == "old")
+        #expect(vm.isShowingSnapshot)
+        #expect(!vm.isLoading && !vm.isHomeEmpty)
+        #expect(vm.loadFailure != nil, "it did fail: the refresh of the return is owed")
+
+        // A second failure, then two rails that would refresh alone: no change.
+        await vm.reload(using: appState)
+        #expect(vm.favoriteItems.map(\.id) == ["fav-old"])
+        #expect(await vm.refreshAfterAbsence(using: appState))
+        store.clear(serverId: "another")
+        #expect(store.load(serverId: "srv", userId: "user1", maxContentAge: 0) == known)
+
+        api.shouldThrow = false
+        api.stubbedResumeItems = [makeSnapshotItem("new")]
+        await vm.reload(using: appState)
+        #expect(vm.resumeItems.map(\.id) == ["new"])
+        #expect(vm.favoriteItems.isEmpty, "nothing read from disk outlives the first real answer")
+        #expect(!vm.isShowingSnapshot)
+        #expect(vm.loadFailure == nil)
+    }
+
+    /// A child is handed the device while the server is away: what was read
+    /// without a cap must not stay, wherever it came from.
+    @Test("The age cap changes, then nobody answers: what another cap let through goes", arguments: [true, false])
+    func capChangeDuringAnOutage(fromDisk: Bool) async {
+        let store = makeStore()
+        store.save(HomeSnapshot(resumeItems: [makeSnapshotItem("adult")], nextUpItems: [makeSnapshotItem("adult-next")]),
+                   serverId: "srv", userId: "user1", maxContentAge: 0)
+        store.save(HomeSnapshot(resumeItems: [makeSnapshotItem("child")]),
+                   serverId: "srv", userId: "user1", maxContentAge: 10)
+        let api = MockAPIClient()
+        api.stubbedError = URLError(.cannotConnectToHost)
+        api.stubbedResumeItems = [makeSnapshotItem("adult")]
+        api.shouldThrow = fromDisk
+        api.seriesWithRecentEpisodesShouldThrow = fromDisk
+        let appState = makeAppState(api: api)
+        let defaults = UserDefaults.isolatedForTesting()
+        let vm = HomeViewModel(defaults: defaults, snapshotStore: store)
+        await vm.load(using: appState)
+        #expect(vm.resumeItems.map(\.id) == ["adult"])
+
+        api.shouldThrow = true
+        api.seriesWithRecentEpisodesShouldThrow = true
+        defaults.set(10, forKey: SettingsKey.privacyMaxContentAge)
+        await vm.reload(using: appState)
+        #expect(vm.resumeItems.map(\.id) == ["child"], "that cap's own last known Home")
+        #expect(vm.heroItem?.id == "child")
+        #expect(vm.nextUpItems.isEmpty)
+
+        // A cap that has none: the error page.
+        defaults.set(6, forKey: SettingsKey.privacyMaxContentAge)
+        await vm.reload(using: appState)
+        #expect(vm.isHomeEmpty)
+        #expect(vm.loadFailure != nil)
+    }
+
+    @Test("Nobody there and no known Home: the error page")
+    func outageWithoutSnapshot() async {
+        let api = MockAPIClient()
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        api.seriesWithRecentEpisodesShouldThrow = true
+        let vm = HomeViewModel(defaults: .isolatedForTesting(), snapshotStore: makeStore())
+        await vm.load(using: makeAppState(api: api))
+        #expect(vm.isHomeEmpty)
+        #expect(vm.loadFailure.flatMap { ServerOutage($0) } == .unreachable)
+    }
+
+    @Test("One rail that failed: the snapshot on disk stays, never replaced by a short one")
+    func partialFailureKeepsTheSavedSnapshot() async {
+        let store = makeStore()
+        let saved = HomeSnapshot(resumeItems: [makeSnapshotItem("old")], nextUpItems: [makeSnapshotItem("next-old")])
+        store.save(saved, serverId: "srv", userId: "user1", maxContentAge: 0)
+        let api = MockAPIClient()
+        api.stubbedResumeItems = [makeSnapshotItem("new")]
+        api.nextUpEpisodesShouldThrow = true
+        let vm = HomeViewModel(defaults: .isolatedForTesting(), snapshotStore: store)
+
+        await vm.load(using: makeAppState(api: api))
+
+        #expect(vm.resumeItems.map(\.id) == ["new"])
+        // Waits for any save already queued.
+        store.clear(serverId: "another")
+        #expect(store.load(serverId: "srv", userId: "user1", maxContentAge: 0) == saved)
     }
 
     @Test("No active server, no snapshot: the test-host path never touches the disk")
@@ -1200,5 +1691,90 @@ struct ContentRevealTests {
         clock.noteSkeleton(visible: true, motionEnabled: false, now: t.addingTimeInterval(10))
         clock.noteSkeleton(visible: false, motionEnabled: false, now: t.addingTimeInterval(11))
         #expect(clock.startedAt == nil)              // motion off: no reveal
+    }
+}
+
+// MARK: - tvOS focus when a rail card goes
+
+/// Un épisode terminé quitte sa rangée pendant qu'il a le focus : tvOS ne lui
+/// donne pas de successeur (OK mort, ou focus sur le bandeau — 22/12).
+@Suite("Home card focus")
+struct HomeCardFocusPolicyTests {
+    private typealias Card = HomeCardRails.Card
+
+    /// "e8@silo" is an episode of silo, "dune" a film.
+    private func rail(_ cards: String) -> [Card] {
+        cards.split(separator: " ").map { card in
+            let parts = card.split(separator: "@").map(String.init)
+            return Card(id: parts[0], seriesId: parts.count > 1 ? parts[1] : nil)
+        }
+    }
+
+    private func rails(resume: String = "", nextUp: String = "") -> HomeCardRails {
+        HomeCardRails(resume: rail(resume), nextUp: rail(nextUp))
+    }
+
+    private func destination(
+        _ rail: HomeCardFocus.Rail, _ id: String, from old: HomeCardRails, to new: HomeCardRails
+    ) -> HomeCardFocusPolicy.Destination? {
+        HomeCardFocusPolicy.destination(leaving: HomeCardFocus(rail: rail, itemId: id), from: old, to: new)
+    }
+
+    private func card(_ rail: HomeCardFocus.Rail, _ id: String) -> HomeCardFocusPolicy.Destination {
+        .card(HomeCardFocus(rail: rail, itemId: id))
+    }
+
+    @Test("La carte est toujours là : le focus n'est pas touché, même si la rangée a changé")
+    func cardStillThere() {
+        let old = rails(resume: "dune", nextUp: "e1@arrow e8@silo")
+        #expect(destination(.nextUp, "e8", from: old, to: rails(nextUp: "e8@silo e2@arrow")) == nil)
+        // Its twin of the other rail leaving is not its business.
+        let both = rails(resume: "e8@silo", nextUp: "e8@silo")
+        #expect(destination(.nextUp, "e8", from: both, to: rails(nextUp: "e8@silo")) == nil)
+        // A card that was not in the rail either.
+        #expect(destination(.nextUp, "gone", from: old, to: rails()) == nil)
+    }
+
+    @Test("À suivre : l'épisode suivant de la série, où que le serveur l'ait rangé")
+    func nextEpisodeOfTheSeries() {
+        let old = rails(nextUp: "e1@arrow e3@fargo e8@silo")
+        #expect(destination(.nextUp, "e8", from: old, to: rails(nextUp: "e1@arrow e3@fargo e9@silo")) == card(.nextUp, "e9"))
+        #expect(destination(.nextUp, "e8", from: old, to: rails(nextUp: "e9@silo e1@arrow e3@fargo")) == card(.nextUp, "e9"))
+    }
+
+    @Test("Reprendre après un enchaînement : l'épisode laissé en cours")
+    func chainedEpisodeInResume() {
+        let old = rails(resume: "dune e1@silo heat")
+        #expect(destination(.resume, "e1", from: old, to: rails(resume: "e2@silo dune heat")) == card(.resume, "e2"))
+    }
+
+    @Test("Sans épisode suivant : la carte d'après, sinon celle d'avant")
+    func neighbour() {
+        let old = rails(resume: "dune heat alien", nextUp: "e1@arrow e8@silo")
+        #expect(destination(.resume, "heat", from: old, to: rails(resume: "dune alien")) == card(.resume, "alien"))
+        #expect(destination(.resume, "alien", from: old, to: rails(resume: "dune heat")) == card(.resume, "heat"))
+        #expect(destination(.nextUp, "e8", from: old, to: rails(nextUp: "e1@arrow")) == card(.nextUp, "e1"))
+        // Two films are not « the same series » for having none.
+        #expect(destination(.resume, "dune", from: old, to: rails(resume: "new heat alien")) == card(.resume, "heat"))
+        // Nothing left of the old rail: its new first card.
+        #expect(destination(.resume, "dune", from: old, to: rails(resume: "new other")) == card(.resume, "new"))
+    }
+
+    @Test("Rangée vidée : l'autre rangée, sinon le bouton du bandeau")
+    func emptiedRail() {
+        let old = rails(resume: "dune", nextUp: "e8@silo")
+        #expect(destination(.resume, "dune", from: old, to: rails(nextUp: "e8@silo")) == card(.nextUp, "e8"))
+        #expect(destination(.nextUp, "e8", from: old, to: rails(resume: "dune")) == card(.resume, "dune"))
+        #expect(destination(.resume, "dune", from: old, to: rails()) == .hero)
+    }
+
+    @Test("Un même épisode a une identité par rangée ; sans id, aucune carte")
+    func railIdentities() {
+        var item = BaseItemDto()
+        item.id = "e8"
+        item.seriesID = "silo"
+        #expect(item.resumeCard != item.nextUpCard)
+        #expect(BaseItemDto().resumeCard == nil)
+        #expect(HomeCardRails(resume: [item, BaseItemDto()], nextUp: []) == rails(resume: "e8@silo"))
     }
 }
