@@ -986,6 +986,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// cleared by both of its actions: the tvOS Menu peel and `pressesBegan`
     /// read it to stand down behind the alert, so it must not outlive it.
     private weak var leaveConfirmationAlert: UIAlertController?
+    /// The iOS track / speed / delay menu while it is on screen (tvOS raises
+    /// its own panel, `optionPanel`).
+    private weak var pickerSheet: UIAlertController?
 
     init(
         itemId: String, info: PlaybackInfo, title: String, startTime: Double?,
@@ -2716,7 +2719,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.lastMenuHandledAt = Date()
             self.closePlayer(.user)
         })
-        present(alert, animated: true)
+        presentPlayerAlert(alert)
     }
 
     // MARK: - UI
@@ -4942,6 +4945,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             pop.sourceView = sv
             pop.sourceRect = sv.bounds
         }
+        pickerSheet = sheet
         present(sheet, animated: true)
         #endif
     }
@@ -6373,10 +6377,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // previous, the lock screen): its open would take the alert down and
         // play behind it. « Réessayer » or « Fermer » first.
         if info.isLive, errorAlert != nil { return }
-        #if os(tvOS)
-        // The panel's rows address the outgoing episode's tracks.
+        // The menu's rows address the outgoing episode's tracks.
         closeOptionPanelForMediaChange()
-        #endif
         navGeneration += 1
         // A retry in flight is abandoned by this nav; if the nav then fails,
         // nothing is playing and nothing would end the retry's spinner.
@@ -6656,7 +6658,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             alert.addAction(UIAlertAction(title: loc.localized("playback.error.close"), style: .runByMenu(iOS: .default)) { [weak self] _ in
                 self?.closePlayer(.system)
             })
-            present(alert, animated: true)
+            presentPlayerAlert(alert, isWanted: { [weak self] in gen == self?.navGeneration })
             return
         }
         // "The episode on screen keeps playing" does not hold when this nav
@@ -8296,10 +8298,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// gate and no watchdog is armed, so nothing else would end the spinner.
     private func reopenLive(reason: String) {
         guard !isTearingDown else { return }
-        #if os(tvOS)
-        // The panel's rows address the outgoing stream's tracks.
+        // The menu's rows address the outgoing stream's tracks.
         closeOptionPanelForMediaChange()
-        #endif
         navGeneration += 1
         pendingRetryToken = nil
         let gen = navGeneration
@@ -8472,34 +8472,43 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         presentLiveAlert(alert)
     }
 
-    /// Shows the give-up alert even when the player is already presenting
-    /// something — the iOS track picker, the sleep prompt, « Quitter la
-    /// séance ? »: UIKit refused the alert then, while `errorAlert` was set
-    /// anyway, and every zap was refused behind an alert nobody could see.
-    /// That controller is dismissed first (not animated; its actions do not
-    /// run — a picker is ended by hand); `errorAlert` is set only once the
-    /// alert is really presented, synchronously when UIKit accepts it at once
-    /// (no hole in the zap / play guards), else in its completion.
-    ///
-    /// A controller already being dismissed is waited for (its transition's
-    /// completion), never presented over mid-flight (review M-3); a zap that
-    /// lands before the alert is on screen wins, and an alert that landed
-    /// behind one is taken back down. Only the player's OWN presentations
-    /// are dismissed (the picker, « Quitter la séance ? »): anything else —
-    /// the tvOS coordinator's « Lecture impossible » for a newer request — is
-    /// kept, and the alert goes over it (review M-4).
+    /// A live give-up: `errorAlert` is set only once the alert is really
+    /// presented (`presentPlayerAlert`), so a zap is never refused behind an
+    /// alert nobody can see; a zap that lands before it is on screen wins.
     private func presentLiveAlert(_ alert: UIAlertController) {
         let gen = navGeneration
+        presentPlayerAlert(
+            alert, isWanted: { [weak self] in gen == self?.navGeneration },
+            onShown: { [weak self] in self?.errorAlert = alert }
+        )
+    }
+
+    /// The ONE door for an alert the player raises by itself (failure, sleep
+    /// prompt, end of the series, failed autoplay). UIKit refuses a `present`
+    /// while the player already presents something — the iOS menu, « Quitter
+    /// la séance ? » — and nothing retried: the message was lost for good, on
+    /// a paused or black player (A10). That controller is dismissed first (not
+    /// animated; its actions do not run — a picker is ended by hand).
+    ///
+    /// A controller already being dismissed is waited for (its transition's
+    /// completion), never presented over mid-flight (review M-3). `isWanted`
+    /// is asked before presenting AND once presented: an alert that landed
+    /// behind a zap or a recovery is taken back down. `onShown` runs
+    /// synchronously when UIKit accepts at once, else in the completion. Only
+    /// the player's OWN presentations are dismissed: anything else — the tvOS
+    /// coordinator's « Lecture impossible » for a newer request — is kept, and
+    /// the alert goes over it (review M-4).
+    private func presentPlayerAlert(
+        _ alert: UIAlertController, isWanted: @escaping () -> Bool = { true }, onShown: @escaping () -> Void = {}
+    ) {
         let show = { [weak self] (host: UIViewController) in
-            // Closed, or a zap took over meanwhile (it re-opens a channel):
-            // nothing left to say.
-            guard let self, !self.isTearingDown, gen == self.navGeneration else { return }
-            host.present(alert, animated: true) { [weak self] in
-                guard let self, alert.presentingViewController != nil else { return }
-                guard gen == self.navGeneration else { alert.dismiss(animated: false); return }
-                self.errorAlert = alert
+            guard let self, !self.isTearingDown, isWanted() else { return }
+            host.present(alert, animated: true) {
+                guard alert.presentingViewController != nil else { return }
+                guard isWanted() else { alert.dismiss(animated: false); return }
+                onShown()
             }
-            if alert.presentingViewController != nil { self.errorAlert = alert }
+            if alert.presentingViewController != nil { onShown() }
         }
         guard let presented = presentedViewController else { show(self); return }
         if presented.isBeingDismissed {
@@ -8510,12 +8519,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             show(self)
             return
         }
-        guard pickerPresented || presented === leaveConfirmationAlert else {
+        let endsPicker = presented === pickerSheet
+        guard endsPicker || presented === leaveConfirmationAlert else {
             show(presented)
             return
         }
-        logger.notice("live alert: dismissing \(String(describing: type(of: presented)), privacy: .public) first")
-        let endsPicker = pickerPresented
+        logger.notice("player alert: dismissing \(String(describing: type(of: presented)), privacy: .public) first")
         dismiss(animated: false) { [weak self] in
             guard let self else { return }
             if endsPicker { self.endPicker() }
@@ -9148,20 +9157,24 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         }
     }
 
-    #if os(tvOS)
-    /// Closes the option panel (and « Épisodes ») when the media underneath it
-    /// changes.
+    /// Closes the option menu (and « Épisodes » on tvOS) when the media
+    /// underneath it changes.
     ///
     /// Its rows address the tracks of the media that raised it, and a panel that
     /// survives an episode swap keeps both `preferredRow` — so the end-of-series
     /// card's Done button is unreachable — and `pickerPresented`, which pins the
     /// HUD open for the rest of the session.
     private func closeOptionPanelForMediaChange() {
+        #if os(tvOS)
         if episodePanelOpen { closeEpisodePanel() }
         guard optionPanel != nil else { return }
+        #else
+        // Being dismissed: a row was tapped, its action ends the picker.
+        guard let sheet = pickerSheet, sheet.presentingViewController != nil, !sheet.isBeingDismissed else { return }
+        sheet.dismiss(animated: true)
+        #endif
         endPicker()
     }
-    #endif
 
     private func showEndOfSeriesOverlay() {
         // Gated on `episodeNavigator != nil` (series playback only).
@@ -9201,7 +9214,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             alert.addAction(UIAlertAction(title: self.loc.localized("player.finishedSeries.done"), style: .default) { [weak self] _ in
                 self?.closePlayer(.user)
             })
-            self.present(alert, animated: true)
+            self.presentPlayerAlert(alert)
             #endif
         }
     }
@@ -9478,8 +9491,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 self?.closePlayer(.system)
             })
         }
-        present(alert, animated: true)
+        // Set first: a second signal of this failure is judged on it, whether
+        // or not a menu has to leave before the alert shows.
         errorAlert = alert
+        presentPlayerAlert(alert, isWanted: { [weak self] in self?.errorAlert === alert })
     }
 
     /// `DamagedFilePolicy`'s inputs, read from the attempt that just failed:
