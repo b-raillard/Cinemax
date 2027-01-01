@@ -1894,7 +1894,16 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // the task kept the whole controller — engine, 1 s timer, HUD — alive
         // for as long as the stream stayed open, i.e. for ever if a dismissal
         // path ever skipped `teardown`.
-        eventsTask = Task { @MainActor [weak self, events = player.events] in
+        // Unbounded, and only what is read below: the default stream keeps the
+        // newest 64, and while the main thread is busy opening a film the
+        // ticks pushed out the one `.playing`, `.lengthChanged` or `.stopped`.
+        let events = player.events(policy: .unbounded) { event in
+            switch event {
+            case .lengthChanged, .timeChanged, .stateChanged, .tracksChanged, .encounteredError: true
+            default: false
+            }
+        }
+        eventsTask = Task { @MainActor [weak self, events] in
             for await event in events {
                 guard let self else { return }
                 switch event {
