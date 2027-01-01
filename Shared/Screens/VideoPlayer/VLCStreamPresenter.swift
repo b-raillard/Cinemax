@@ -5211,7 +5211,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #if os(iOS)
         defer { refreshTabletopValues() }
         #endif
-        let anchor = currentMs
+        let anchor = rebuildPositionMs
         // The engine rate goes FIRST: a TrueHD decoder must never feed the
         // output 40-frame blocks (mute), and the re-anchor seek below then
         // flushes whatever the previous track had queued.
@@ -5258,7 +5258,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #if os(iOS)
         defer { refreshTabletopValues() }
         #endif
-        let anchor = currentMs
+        let anchor = rebuildPositionMs
         player.selectedSubtitleTrack = track
         // A transcode's subtitles are whole FILES (`LateSubtitles`), read from
         // the playhead at once: nothing was dropped at demux time, and a
@@ -5379,7 +5379,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         refreshTabletopValues()
         #endif
         guard mediaConfirmedOpen, lengthMs > 0 else { return }
-        let anchor = currentMs
+        let anchor = rebuildPositionMs
         logger.notice("CINEMAX-RATE ▸ vitesse \(rate, privacy: .public), réancrage à \(anchor, privacy: .public) ms")
         seeks.engineSeek(anchor)
     }
@@ -5575,7 +5575,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         selectEngineAudio(player.audioTracks[ordinal], reason: "piste annoncée")
         logger.notice("CINEMAX-AUDIO ▸ piste [\(ordinal, privacy: .public)] annoncée après coup, appliquée")
         guard hasValidTime, lengthMs > 0, !isLive, !startSeekPending, !seeks.isSettling else { return }
-        seeks.engineSeek(currentMs)
+        seeks.engineSeek(rebuildPositionMs)
     }
 
     /// The subtitles libVLC lists, in its order. DirectPlay: the embedded
@@ -6306,8 +6306,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         )
     }
 
-    /// Where a rebuild net, a feed re-anchor and the wake path take the
-    /// viewer back to — the reports' held position, never the raw clock (see
+    /// Where a rebuild net, a feed re-anchor, a track or speed change and the
+    /// wake path take the viewer back to, and what the HUD shows — the reports'
+    /// held position, never the raw clock (see
     /// `PlaybackRetryPolicy.netRebuildFromMs`) — less a given-up resume.
     private var rebuildPositionMs: Int32 {
         PlaybackRetryPolicy.netRebuildFromMs(
