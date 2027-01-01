@@ -72,16 +72,11 @@ struct MainTabView: View {
         let restarts: Int
     }
 
-    /// The account each tab was last on screen under. A tab out of sight keeps
-    /// its stack until it is opened again: rebuilt behind another tab, its
-    /// screen hears `onAppear`, and Home then polled the server unseen.
-    @State private var stackAccounts: [String: String] = [:]
+    @State private var tabAccounts = TabAccounts()
 
-    /// A tab never opened answers the account in place already: the system
-    /// builds its page just before `selectedTabID` moves, and a page rebuilt
-    /// there sent every request of its first load twice.
-    private func stackAccount(_ tabID: String) -> String? {
-        tabID == selectedTabID ? appState.activeAccountKey : stackAccounts[tabID] ?? appState.activeAccountKey
+    /// A closed tab has NO stack until it is selected (`TabAccounts`).
+    private func isClosed(_ tabID: String) -> Bool {
+        tabAccounts.isClosed(tabID, selected: selectedTabID, account: appState.activeAccountKey)
     }
 
     private struct DeepLinkFallback: Identifiable, Hashable {
@@ -236,14 +231,16 @@ struct MainTabView: View {
             // so the near ambiance plane stays away (`SeasonalAmbianceOverlay`).
             .onChange(of: selectedTabID, initial: true) { _, id in
                 seasonal.setCalmZone(id == MenuEntry.searchID || id == MenuEntry.settingsID)
-                stackAccounts[id] = appState.activeAccountKey
+                tabAccounts.opened(id, by: appState.activeAccountKey)
                 #if os(tvOS)
                 // Behind a link's page it is never the person leaving
                 // (`repairSelection`, at launch): its player still opens.
                 if deepLinkFallback == nil { cancelOpening() }
                 #endif
             }
-            .onChange(of: appState.activeAccountKey) { _, account in stackAccounts[selectedTabID] = account }
+            .onChange(of: appState.activeAccountKey) { _, account in
+                tabAccounts.accountChanged(to: account, selected: selectedTabID)
+            }
             // The « Bibliothèque » tab left or (re)joined the bar: the kept
             // models are dropped either way (`LibraryHubCoordinator.reset`).
             // Leaving: nothing forwards a refresh to them any more. Joining,
@@ -640,22 +637,25 @@ struct MainTabView: View {
         TabView(selection: $selectedTabID) {
             ForEach(tabs) { tab in
                 Tab(value: tab.id) {
-                    NavigationStack {
-                        // `tvTabRoot` clears this tab's back registration: the
-                        // root being on screen is the one moment we know for
-                        // certain nothing is stacked on it.
-                        destinationView(for: tab)
-                            .tvTabRoot(tab.id)
-                    }
                     // Not Réglages: nothing is pushed there on tvOS, and the
                     // switch itself (« Changer de compte », « Mes serveurs »)
                     // is presented from its page.
-                    .id(TabStackID(account: tab.destination == .settings ? nil : stackAccount(tab.id),
-                                   restarts: tab.id == MenuEntry.searchID ? searchStack : 0))
-                    // On the STACK, not the root screen, so pushed
-                    // destinations inherit it and can register against the
-                    // right tab.
-                    .environment(\.tvTabID, tab.id)
+                    let isSettings = tab.destination == .settings
+                    if isSettings || !isClosed(tab.id) {
+                        NavigationStack {
+                            // `tvTabRoot` clears this tab's back registration: the
+                            // root being on screen is the one moment we know for
+                            // certain nothing is stacked on it.
+                            destinationView(for: tab)
+                                .tvTabRoot(tab.id)
+                        }
+                        .id(TabStackID(account: isSettings ? nil : appState.activeAccountKey,
+                                       restarts: tab.id == MenuEntry.searchID ? searchStack : 0))
+                        // On the STACK, not the root screen, so pushed
+                        // destinations inherit it and can register against the
+                        // right tab.
+                        .environment(\.tvTabID, tab.id)
+                    }
                 } label: {
                     Label(tvTabTitle(tab), systemImage: tab.icon)
                         // The tab bar sets no font of its own, so it is
@@ -881,21 +881,23 @@ struct MainTabView: View {
     /// name.
     private func standardTab(_ tab: ResolvedTab, isPinned: Bool) -> some TabContent<String> {
         Tab(value: tab.id) {
-            NavigationStack {
-                destinationView(for: tab)
-                    // Who is watching, on every tab root but Réglages (its
-                    // profile card is the same door), leading: the
-                    // avatar opens the profile switcher (multi-account),
-                    // or the account change without the Pro. On the root
-                    // only — a pushed page's leading slot is its back
-                    // button, and the player hides the bar anyway.
-                    .toolbar { if tab.destination != .settings { AccountAvatarToolbarItem() } }
-                    .navigationDestination(item: openPlaceBinding(tab.id)) { opened in
-                        SidebarPlaceScreen(place: opened.place) { shownPlaces[opened.id] = $0 }
-                            .id(opened.id)
-                    }
+            if !isClosed(tab.id) {
+                NavigationStack {
+                    destinationView(for: tab)
+                        // Who is watching, on every tab root but Réglages (its
+                        // profile card is the same door), leading: the
+                        // avatar opens the profile switcher (multi-account),
+                        // or the account change without the Pro. On the root
+                        // only — a pushed page's leading slot is its back
+                        // button, and the player hides the bar anyway.
+                        .toolbar { if tab.destination != .settings { AccountAvatarToolbarItem() } }
+                        .navigationDestination(item: openPlaceBinding(tab.id)) { opened in
+                            SidebarPlaceScreen(place: opened.place) { shownPlaces[opened.id] = $0 }
+                                .id(opened.id)
+                        }
+                }
+                .id(TabStackID(account: appState.activeAccountKey, restarts: tab.destination == .libraryHub ? hubStack : 0))
             }
-            .id(TabStackID(account: stackAccount(tab.id), restarts: tab.destination == .libraryHub ? hubStack : 0))
         } label: {
             Label(tab.displayTitle(loc), systemImage: tab.icon)
                 // The tab bar sets no font of its own, so it is
@@ -976,6 +978,31 @@ struct MainTabView: View {
         case .libraryHub:
             LibraryHubScreen()
         }
+    }
+}
+
+// MARK: - The account behind each tab
+
+/// A tab out of sight whose account has left is CLOSED until it is selected.
+/// Rebuilt behind another tab, its screen hears `onAppear`, and Home polled the
+/// server unseen; kept, the system showed it again just before the selection
+/// moved, and its first load went out twice. A tab never opened is not one: the
+/// system builds its page once.
+struct TabAccounts {
+    /// The account each tab was last on screen under, `""` once it has left.
+    private var accounts: [String: String] = [:]
+
+    func isClosed(_ tab: String, selected: String, account: String?) -> Bool {
+        guard tab != selected, let opener = accounts[tab] else { return false }
+        return opener != account
+    }
+
+    mutating func opened(_ tab: String, by account: String?) { accounts[tab] = account }
+
+    /// The others for good: a switch back must not rebuild them out of sight.
+    mutating func accountChanged(to account: String?, selected: String) {
+        accounts = accounts.mapValues { _ in "" }
+        accounts[selected] = account
     }
 }
 
