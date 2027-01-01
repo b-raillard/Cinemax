@@ -375,8 +375,10 @@ struct WatchTogetherSheet: View {
             model.busy = false
             if ok {
                 dismiss()
-                let queued = SyncPlayController.shared.currentItemId
-                if SyncPlayJoinStart.opensLobby(groupState: group.state, queuedItemId: queued) { onStart() }
+                let session = SyncPlayController.shared
+                if SyncPlayJoinStart.opensLobby(groupState: session.groupState, queuedItemId: session.currentItemId) {
+                    onStart()
+                }
             }
         }
     }

@@ -36,6 +36,9 @@ final class SyncPlayController {
     private(set) var groupState: SyncPlayGroupState = .idle
     /// The item the group is watching, learned from `PlayQueue`.
     private(set) var currentItemId: String?
+    /// The title the group has just made this device open (`onQueueChanged`) —
+    /// never one queued from here. What is up on a fiche gives way to it.
+    private(set) var openingItemId: String?
     /// The queue ENTRY the group is on. Quoted back in every `Ready` /
     /// `Buffering` report: Jellyfin matches a report against this, so sending
     /// `nil` — which this client always did — means the report names no entry,
@@ -199,6 +202,10 @@ final class SyncPlayController {
         }
     }
 
+    /// How long a join waits for the server's `GroupJoined` (1 s).
+    private static let groupJoinedPolls = 20
+    @ObservationIgnored private var isJoining = false
+
     /// Joins an existing group and starts a session.
     func joinGroup(
         _ target: SyncPlayGroup,
@@ -209,10 +216,24 @@ final class SyncPlayController {
     ) async -> Bool {
         prepare(api: api, loc: loc, toast: toast, currentUserName: currentUserName)
         startSession()
+        let session = outboundSession
+        isJoining = true
+        defer { isJoining = false }
         do {
             try await api.syncPlayJoinGroup(groupId: target.id)
-            group = target
-            participants = target.participants
+            // `GroupJoined` says what the group is doing NOW, and comes within
+            // milliseconds of this answer, before or after it. `target` is the
+            // list's copy, as old as the sheet: used only if nothing comes.
+            for _ in 0..<Self.groupJoinedPolls where group?.id != target.id && session == outboundSession {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            // Refused, or left, in the meantime: already torn down.
+            guard session == outboundSession else { return false }
+            if group?.id != target.id {
+                group = target
+                participants = target.participants
+                applyState(target.state)
+            }
             trace("groupe rejoint id=\(target.id) participants=\(target.participants.count)")
             notifySessionChanged()
             toast.info(loc.localized("syncplay.joined"))
@@ -496,6 +517,7 @@ final class SyncPlayController {
         participants = []
         groupState = .idle
         currentItemId = nil
+        openingItemId = nil
         currentPlaylistItemId = nil
         selfQueuedItemId = nil
         scheduledCommandTask?.cancel(); scheduledCommandTask = nil
@@ -800,13 +822,14 @@ final class SyncPlayController {
             syncLogger.notice("SyncPlay: group moved to a different item while a player was open — not switching in v1")
             return
         }
+        openingItemId = itemId
         onQueueChanged?(itemId, ticks)
     }
 
     /// The server removed us (group disbanded, kicked, we left elsewhere, or
     /// the library is out of reach).
     private func handleServerRemoval(message key: String) {
-        let wasIn = isInGroup
+        let wasIn = isInGroup || isJoining
         teardownSession()
         if wasIn, let loc, let toast {
             toast.info(loc.localized(key))
