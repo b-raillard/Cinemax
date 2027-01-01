@@ -220,6 +220,9 @@ struct HomeScreen: View {
             // Tier-1: full reload while visible, otherwise defer to next appear.
             if !isVisible {
                 pendingFullReload = true
+            } else if AppState.followsAccountChange(note) {
+                // « En direct » alone waited for the new account's rights.
+                Task { await viewModel.refreshLiveRow(using: appState) }
             } else if !ServerAbsence.visiblePageIsFresh(note) {
                 performFullReload()
             }

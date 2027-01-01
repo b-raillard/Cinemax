@@ -778,7 +778,8 @@ final class AppState {
         await refreshCurrentUser()
 
         // 6. Tier-1: every mounted screen reloads against the new server.
-        NotificationCenter.default.post(name: .cinemaxShouldRefreshCatalogue, object: nil)
+        NotificationCenter.default.post(
+            name: .cinemaxShouldRefreshCatalogue, object: previousAccountKey == activeAccountKey ? nil : self)
 
         // 7. Background: the real name / version, written back into the entry so
         //    the servers list stops showing the placeholder.
@@ -793,6 +794,11 @@ final class AppState {
             self.updateServerMetadata(id: used.id, name: info.name, version: info.version, serverID: info.serverID)
         }
     }
+
+    /// Whether this refresh follows a change of ACCOUNT: the tab on screen was
+    /// rebuilt with it (`TabStackID`) and has just asked for everything; only
+    /// what was mounted before is behind.
+    nonisolated static func followsAccountChange(_ note: Notification) -> Bool { note.object is Self }
 
     /// Write-back for metadata discovered about a registered server — the
     /// `fetchServerInfo` after a switch, or the servers list's reachability
