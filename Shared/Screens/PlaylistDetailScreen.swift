@@ -125,6 +125,9 @@ struct PlaylistDetailScreen: View {
             // Its last entry removed while sorting: the button that ends the
             // sort is gone, and « Ajouter des titres » waits for that end.
             .onChange(of: canSort) { _, canSort in if !canSort { editMode = .inactive } }
+            #else
+            // Its last entry removed while sorting: nothing left to sort.
+            .onChange(of: canSort) { _, canSort in if !canSort { isSorting = false } }
             #endif
             .serverAbsenceSign(hasContent: viewModel.isLoaded) {
                 await viewModel.load(playlistId: playlistId, using: appState)
@@ -643,6 +646,12 @@ struct PlaylistDetailScreen: View {
                 step(entryId, from: index, to: index + 2, control: index + 1 >= viewModel.items.count - 1 ? "up" : "down")
             }
             sortControl("minus.circle", label: "playlist.removeItem", id: entryId + "|remove", disabled: false) {
+                // To the next row's button BEFORE this one goes with its row:
+                // left to the system, the focus was lost or sent to the header.
+                let neighbour = isLast ? index - 1 : index + 1
+                if viewModel.items.indices.contains(neighbour) {
+                    focusedSortControl = (viewModel.items[neighbour].playlistItemID ?? "") + "|remove"
+                }
                 Task { await remove(item) }
             }
         }
