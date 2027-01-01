@@ -545,10 +545,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// over the picture in the rect `placeChannelsPanel` gives it.
     private var channelsPanelHost: UIHostingController<LiveChannelPanel>?
     private var channelsPanelConstraints: [NSLayoutConstraint] = []
-    /// Whether the active regular set put a channel's title under the cluster.
+    /// Whether the active regular set put the title under the cluster.
     private var regularTitleStacked: Bool?
-    /// The title's own top (safe area + `titleTop`): off only while a
-    /// channel's title is stacked under the cluster.
+    /// The title's own top (safe area + `titleTop`): off only while the
+    /// title is stacked under the cluster.
     private var titleTopConstraint: NSLayoutConstraint?
     /// The title block's leading edge, moved past the iPad's window buttons
     /// (`applyWindowControlsInset`).
@@ -3064,8 +3064,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         contextLabelGap = contextGap
         NSLayoutConstraint.activate([contextGap, titleLead2])
         #else
-        // Required, as always. Stored: a channel's title in a narrow window
-        // goes UNDER the cluster instead, and only then is this deactivated
+        // Required, as always. Stored: in a narrow window the title goes
+        // UNDER the cluster instead, and only then is this deactivated
         // (`makeRegularHUDConstraints`, `LiveTitlePlacement`).
         let topConstraint = titleLabel.topAnchor.constraint(equalTo: safe.topAnchor, constant: titleTop)
         topConstraint.isActive = true
@@ -3412,15 +3412,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Duo closed (`applySideColumnReach`).
         let liveRow = liveRowConstraints(leading: slider.leadingAnchor, trailing: slider.trailingAnchor,
                                          centerY: timeLabel.centerYAnchor, inset: 0)
-        // A channel in a narrow window: the title block goes under the
-        // cluster, at full width — beside six icons it was cut to « Ba… »
-        // (owner: a short label, never a truncation). Anything else keeps the
-        // title beside the cluster, which it must never run under.
-        let stacked = LiveTitlePlacement.stacksBelowCluster(isLive: isLive, viewWidth: size.width,
-                                                            windowControlsInset: windowControlsInset)
+        // In a narrow window the title block goes under the cluster, at full
+        // width — beside six icons it was cut to « Piste… ». A wide one keeps
+        // the title beside the cluster, which it must never run under.
+        let stacked = LiveTitlePlacement.stacksBelowCluster(viewWidth: size.width)
         regularTitleStacked = stacked
-        // Films and episodes keep exactly their own top; only a stacked
-        // channel title hangs from the cluster instead.
+        // Beside the cluster the title keeps its own top; stacked, it hangs
+        // from the cluster instead.
         titleTopConstraint?.isActive = !stacked
         let titleRow: [NSLayoutConstraint] = stacked
             ? [titleLabel.topAnchor.constraint(equalTo: closeButton.bottomAnchor, constant: 4)]
@@ -4441,8 +4439,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private func applyWindowControlsInset() {
         let inset = windowControlsInset
         if layoutMode == .regular, let stacked = regularTitleStacked,
-           stacked != LiveTitlePlacement.stacksBelowCluster(isLive: isLive, viewWidth: view.bounds.width,
-                                                           windowControlsInset: inset) {
+           stacked != LiveTitlePlacement.stacksBelowCluster(viewWidth: view.bounds.width) {
             applyLayoutMode(size: view.bounds.size)
         }
         let leading = Self.titleLeading + (regularTitleStacked == true ? 0 : inset)
@@ -4520,10 +4517,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             simulateTabletop: UIDevice.current.userInterfaceIdiom == .phone
                 && UserDefaults.standard.bool(forKey: SettingsKey.debugSimulateTabletop))
         let mode = PlayerPostureLayout.mode(hinge: hinge, viewSize: size ?? view.bounds.size)
-        // A channel's title moves under the cluster in a narrow window: a
+        // The title moves under the cluster in a narrow window: a
         // rotation inside the regular mode rebuilds the set when that flips.
         let titleFlips = mode == .regular && regularTitleStacked != LiveTitlePlacement.stacksBelowCluster(
-            isLive: isLive, viewWidth: (size ?? view.bounds.size).width, windowControlsInset: windowControlsInset)
+            viewWidth: (size ?? view.bounds.size).width)
         guard force || mode != layoutMode || titleFlips else { return }
         // Never under a finger on the slider: the swap moves and resizes it,
         // and re-arming the auto-hide would fade the HUD mid-drag.

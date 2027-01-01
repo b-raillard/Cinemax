@@ -168,15 +168,14 @@ struct LiveChannelPanelTests {
         #expect(LiveChannelPanelPlacement.placement(tabletop: true, regularWidth: false, viewSize: portrait) == .lowerHalf)
     }
 
-    @Test func channelTitleGoesUnderTheClusterInANarrowWindowOnly() {
-        #expect(LiveTitlePlacement.stacksBelowCluster(isLive: true, viewWidth: 402))
-        #expect(!LiveTitlePlacement.stacksBelowCluster(isLive: true, viewWidth: 874))
-        #expect(!LiveTitlePlacement.stacksBelowCluster(isLive: false, viewWidth: 402))
+    @Test func titleGoesUnderTheClusterInANarrowWindowOnly() {
+        // Film, episode or channel alike: the width alone decides.
+        #expect(LiveTitlePlacement.stacksBelowCluster(viewWidth: 402))
+        #expect(!LiveTitlePlacement.stacksBelowCluster(viewWidth: 874))
+        #expect(LiveTitlePlacement.stacksBelowCluster(viewWidth: 499))
+        #expect(!LiveTitlePlacement.stacksBelowCluster(viewWidth: 500))
         // Before the first layout: nothing decided yet.
-        #expect(!LiveTitlePlacement.stacksBelowCluster(isLive: true, viewWidth: 0))
-        // A film goes under it only beside an iPad's window buttons (A35).
-        #expect(LiveTitlePlacement.stacksBelowCluster(isLive: false, viewWidth: 375, windowControlsInset: 60))
-        #expect(!LiveTitlePlacement.stacksBelowCluster(isLive: false, viewWidth: 800, windowControlsInset: 60))
+        #expect(!LiveTitlePlacement.stacksBelowCluster(viewWidth: 0))
     }
     #endif
 }
