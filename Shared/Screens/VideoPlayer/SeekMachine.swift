@@ -63,6 +63,10 @@ final class SeekMachine {
     // MARK: Engine readings
 
     private let currentMs: () -> Int32
+    /// Where the viewer is: the clock, or the position held while the clock
+    /// does not say it (a resume on its way or missed, a rebuild negotiating —
+    /// it reads ~0 there). What the HUD shows and a skip adds to.
+    private let viewerMs: () -> Int32
     private let lengthMs: () -> Int32
     private let engineState: () -> EngineState
     private let now: () -> Date
@@ -160,6 +164,7 @@ final class SeekMachine {
 
     init(
         currentMs: @escaping () -> Int32,
+        viewerMs: (() -> Int32)? = nil,
         lengthMs: @escaping () -> Int32,
         engineState: @escaping () -> EngineState,
         now: @escaping () -> Date = Date.init,
@@ -168,6 +173,7 @@ final class SeekMachine {
         }
     ) {
         self.currentMs = currentMs
+        self.viewerMs = viewerMs ?? currentMs
         self.lengthMs = lengthMs
         self.engineState = engineState
         self.now = now
@@ -233,7 +239,7 @@ final class SeekMachine {
             return false
         }
         return accumulate(toAbsoluteMs: SeekCoalescer.relativeTarget(
-            deltaSeconds: delta, pendingMs: pendingTargetMs ?? heldTargetMs, currentMs: currentMs()))
+            deltaSeconds: delta, pendingMs: pendingTargetMs ?? heldTargetMs, currentMs: viewerMs()))
     }
 
     /// Set an absolute pending target, paint it immediately, and (re)arm the
@@ -283,7 +289,7 @@ final class SeekMachine {
 
     /// The position the HUD should show now: the pending target until the live
     /// position comes within `targetReachedToleranceMs` of it (at which point
-    /// the target is dropped), the live position otherwise.
+    /// the target is dropped), where the viewer is otherwise.
     func displayPosition() -> Int32 {
         let live = currentMs()
         if let target = pendingTargetMs {
@@ -293,7 +299,7 @@ final class SeekMachine {
                 return target
             }
         }
-        return live
+        return viewerMs()
     }
 
     /// Fire the one accumulated seek. The pending target stays set so the HUD

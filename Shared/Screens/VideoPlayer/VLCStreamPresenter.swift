@@ -1327,6 +1327,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 guard let self else { return 0 }
                 return self.isLive ? self.livePositionMs : self.currentMs
             },
+            viewerMs: { [weak self] in
+                guard let self else { return 0 }
+                return self.isLive ? self.livePositionMs : self.rebuildPositionMs
+            },
             lengthMs: { [weak self] in
                 guard let self else { return 0 }
                 return self.isLive ? self.liveSeekLengthMs : self.lengthMs
