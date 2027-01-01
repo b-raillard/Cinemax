@@ -1243,6 +1243,7 @@
 "syncplay.participants.one" = "%d participant";
 "syncplay.joined" = "Groupe rejoint";
 "syncplay.left" = "Groupe quitté";
+"syncplay.movedTo" = "Le groupe passe à « %@ »";
 "syncplay.groupEnded" = "Le groupe s'est terminé";
 "syncplay.error" = "Échec de la synchronisation";
 "syncplay.you" = "Vous";

@@ -109,6 +109,12 @@ final class VideoPlayerCoordinator {
         vlcPresenter = nil
         currentGeneration &+= 1
         let generation = currentGeneration
+        // A Watch Together group that moves on meanwhile opens its new title:
+        // this player, landing after that, would be closed at once.
+        let titleCount = SyncPlayController.shared.titleCount
+        let isWanted: @MainActor () -> Bool = { [weak self] in
+            self?.currentGeneration == generation && SyncPlayController.shared.titleCount == titleCount
+        }
         opening = generation
         resolving = nil
         if forSession { opensSession = true }
@@ -176,14 +182,14 @@ final class VideoPlayerCoordinator {
                         self.playerDismissals &+= 1
                     }
                 )
-                guard self.currentGeneration == generation else {
+                guard isWanted() else {
                     self.releaseSupersededNegotiation(info, apiClient: apiClient)
                     return
                 }
                 v.onPlaybackStarted = onPlaybackStarted
                 // Re-asked if the present has to wait behind another
                 // player's: a newer `play()` wins (review M-1).
-                v.isStillWanted = { [weak self] in self?.currentGeneration == generation }
+                v.isStillWanted = isWanted
                 self.vlcPresenter = v
                 self.opensSession = false
                 v.present(info: info)
@@ -195,7 +201,7 @@ final class VideoPlayerCoordinator {
                 // launched" report on tvOS. tvOS never mounts VideoPlayerView, so
                 // there's no SwiftUI error surface here; present a native alert.
                 logger.error("tvOS playback error: \(error.localizedDescription)")
-                guard self.currentGeneration == generation else { return }
+                guard isWanted() else { return }
                 self.playbackFailures &+= 1
                 // Nobody there: the message of a press while it is known.
                 if ServerOutage(error) != nil {

@@ -4,8 +4,8 @@ import Foundation
 ///
 /// **RULE — ask only for a close the USER asked for, and only inside a group.**
 /// The player's teardown leaves the Watch Together group
-/// (`SyncPlayController.playbackDidDismiss` — v1 ties the group's lifetime to
-/// the player), so a swipe-down on iOS or a Menu press on tvOS used to walk the
+/// (`SyncPlayController.playerDidClose` — v1 ties the group's lifetime to the
+/// player, unless the group itself moved to another title), so a swipe-down on iOS or a Menu press on tvOS used to walk the
 /// viewer out of a session in silence, the lobby being the only other exit
 /// (issue #175). The fix keeps that coupling and puts a question in front of
 /// it: « Quitter la séance » closes exactly as before, « Annuler » leaves the

@@ -242,7 +242,8 @@ enum PlayerPresentation {
     ///
     /// A replacement is a SYSTEM close: no « Quitter la séance ? » (it does
     /// not go through `closePlayer`), and the replaced player's teardown
-    /// leaves a Watch Together group as any dismissal does.
+    /// leaves a Watch Together group as any dismissal does — unless it is the
+    /// group that moved to another title (`SyncPlayController.playerDidClose`).
     static func presentPlayer(
         _ label: String,
         info: PlaybackInfo,

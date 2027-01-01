@@ -831,6 +831,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     // and never after teardown (which would restart the engine and re-arm a
     // progress timer nothing will ever invalidate).
     private var navGeneration = 0
+    /// The episode previous / next is negotiating; `itemId` still names the one left.
+    private var episodeOnItsWay: String? { episodeNavTarget?.gen == navGeneration ? episodeNavTarget?.id : nil }
+    private var episodeNavTarget: (id: String, gen: Int)?
 
     // MARK: Live TV channel state
 
@@ -988,6 +991,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     // echoes the command and THAT is what moves the playhead) instead of
     // touching the local engine.
     private let syncPlay = SyncPlayController.shared
+    /// The group's count as this player was opened — see its own comment.
+    private let syncPlayTitleCount = SyncPlayController.shared.titleCount
     /// Presence + waiting + event chrome. All three are information-only and
     /// non-interactive — see the RULE at the top of `SyncPlayHUD.swift`.
     private let syncPlayPresence = SyncPlayPresenceStrip()
@@ -6250,8 +6255,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 guard let self else { return 0 }
                 if self.startSeekPending { return Int((self.startTime ?? 0) * 1000) }
                 return Int(self.seeks.pendingTargetMs ?? self.seeks.settlingTargetMs ?? self.currentMs)
-            }
-        ))
+            },
+            itemId: { [weak self] in self?.episodeOnItsWay ?? self?.itemId ?? "" }
+        ), openedAt: syncPlayTitleCount)
         syncPlay.onSessionChanged = { [weak self] in self?.refreshSyncPlayHUD() }
         refreshSyncPlayHUD()
     }
@@ -6260,6 +6266,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// that IS where it starts: a seek sent to the engine then was lost, or
     /// undone by the start seek.
     private func seekForGroup(_ ms: Int) {
+        // The engine still holds the episode left.
+        guard episodeOnItsWay == nil else { return }
         guard SyncPlayJoinStart.movesTheStart(hasTicked: hasValidTime, startSeekPending: startSeekPending) else {
             seeks.engineSeek(Int32(clamping: ms))
             return
@@ -6433,7 +6441,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// presentation whose own dismissal is its own (`isBeingDismissed` is true
     /// on the ALERT, never on this controller), and presenting it does not
     /// take the player's view out of the hierarchy, so `viewWillDisappear`'s
-    /// teardown — and with it `playbackDidDismiss` → `leaveGroup` — runs only
+    /// teardown — and with it `playerDidClose` → `leaveGroup` — runs only
     /// when « Quitter la séance » calls the same `dismiss` as before. That
     /// handler runs after the alert has gone, which is what lets `dismiss`
     /// target this controller rather than the alert (the error and sleep
@@ -6473,17 +6481,17 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     /// Detaches from the controller and, since v1 ties the group's lifetime to
-    /// the player, leaves the group. Called from `teardown`, i.e. on EVERY
+    /// the player, leaves the group — unless the group moved to another title,
+    /// whose player takes over. Called from `teardown`, i.e. on EVERY
     /// close — a user close has been confirmed upstream by `closePlayer`.
     private func unbindSyncPlay() {
         syncPlay.onSessionChanged = nil
-        syncPlay.unbindPlayback()
         syncPlayWaitingWork?.cancel()
         syncPlayWaitingWork = nil
         syncPlayWaiting.setVisible(false, animated: false)
         syncPlayEvents.cancel()
         syncPlayLastParticipants = []
-        syncPlay.playbackDidDismiss()
+        syncPlay.playerDidClose(openedAt: syncPlayTitleCount)
     }
 
     /// A user-initiated seek. In a group it becomes a server Seek request (the
@@ -6526,6 +6534,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // The menu's rows address the outgoing episode's tracks.
         closeOptionPanelForMediaChange()
         navGeneration += 1
+        episodeNavTarget = (ref.id, navGeneration)
         // A retry in flight is abandoned by this nav; if the nav then fails,
         // nothing is playing and nothing would end the retry's spinner.
         let abandonedRetry = pendingRetryToken != nil
@@ -6625,6 +6634,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // handed the focus back to) was built on the outgoing episode (A23).
             self.closeOptionPanelForMediaChange()
             self.itemId = ref.id
+            self.episodeNavTarget = nil
             self.onScreenTitle = ref.title
             // The heading channel is the one on screen from here on.
             self.liveZapTarget = nil
@@ -6773,6 +6783,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // A teardown, or a newer nav that already re-armed the timers, owns the
         // session now — recovering here would double-arm / resurrect state.
         guard !isTearingDown, gen == navGeneration else { return }
+        episodeNavTarget = nil
         // Refused by the age cap (`getPlaybackInfo`): in a Watch Together group
         // this participant can never follow the group onto that episode, and
         // the group would wait for its `Ready` for ever — leave, as the fiche

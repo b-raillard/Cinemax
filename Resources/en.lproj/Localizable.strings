@@ -1241,6 +1241,7 @@
 "syncplay.participants.one" = "%d participant";
 "syncplay.joined" = "Joined group";
 "syncplay.left" = "Left group";
+"syncplay.movedTo" = "The group is now watching “%@”";
 "syncplay.groupEnded" = "The group has ended";
 "syncplay.error" = "Sync failed";
 "syncplay.you" = "You";

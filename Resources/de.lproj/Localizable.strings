@@ -1241,6 +1241,7 @@
 "syncplay.participants.one" = "%d Teilnehmer";
 "syncplay.joined" = "Gruppe beigetreten";
 "syncplay.left" = "Gruppe verlassen";
+"syncplay.movedTo" = "Die Gruppe schaut jetzt „%@“";
 "syncplay.groupEnded" = "Die Gruppe wurde beendet";
 "syncplay.error" = "Synchronisierung fehlgeschlagen";
 "syncplay.you" = "Du";

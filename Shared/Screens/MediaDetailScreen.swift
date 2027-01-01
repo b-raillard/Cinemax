@@ -16,6 +16,8 @@ struct WatchTogetherIntent: Identifiable, Hashable {
     /// rather than converted from `startTime` so the queue and the creator's own
     /// player cannot round differently.
     let startTicks: Int?
+    /// See `VideoPlayerView.syncPlayTitleCount`.
+    var syncPlayTitleCount: Int?
 }
 
 /// Playback started programmatically rather than by a tap — an App Intent
@@ -30,6 +32,8 @@ struct SiriPlaybackRoute: Identifiable, Hashable {
     let startTime: Double?
     /// The group this device has joined asked for it.
     var forSession = false
+    /// See `VideoPlayerView.syncPlayTitleCount`.
+    var syncPlayTitleCount: Int?
 }
 
 /// What an inbound playback of a live TV CHANNEL needs on top of its route:
@@ -419,7 +423,8 @@ struct MediaDetailScreen: View {
         #if os(iOS)
         .navigationDestination(item: $watchTogetherPlay) { intent in
             VideoPlayerView(
-                itemId: intent.itemId, title: intent.title, startTime: intent.startTime, forSession: true
+                itemId: intent.itemId, title: intent.title, startTime: intent.startTime, forSession: true,
+                syncPlayTitleCount: intent.syncPlayTitleCount
             )
         }
         .navigationDestination(item: $siriPlayback) { route in
@@ -490,7 +495,8 @@ struct MediaDetailScreen: View {
                 nextEpisode: nav.next,
                 episodeNavigator: nav.navigator,
                 mediaSourceId: viewModel.item.flatMap { selectedSourceId(forPlaying: route.itemId, in: $0) },
-                forSession: route.forSession
+                forSession: route.forSession,
+                syncPlayTitleCount: route.syncPlayTitleCount
             )
         }
     }
@@ -531,6 +537,7 @@ struct MediaDetailScreen: View {
         )
         #else
         watchTogetherPlay = intent
+        watchTogetherPlay?.syncPlayTitleCount = SyncPlayController.shared.titleCount
         #endif
     }
 
@@ -1809,6 +1816,11 @@ struct MediaDetailScreen: View {
             return
         }
 
+        if groupTicks != nil, SyncPlayController.shared.movedToAnotherTitle {
+            let moved = requestedEpisode ?? item
+            toast.info(loc.localized("syncplay.movedTo", moved.heroTitle), message: moved.heroEpisodeLine)
+        }
+
         // A request naming an episode plays THAT episode — the view model has
         // resolved the screen up to the parent series, so the Play button's
         // next-up target would be the wrong one here.
@@ -1874,6 +1886,7 @@ struct MediaDetailScreen: View {
         )
         #else
         siriPlayback = route
+        siriPlayback?.syncPlayTitleCount = SyncPlayController.shared.titleCount
         #endif
     }
 
