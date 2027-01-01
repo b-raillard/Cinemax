@@ -107,9 +107,10 @@ struct WatchedUpToPlanTests {
 @MainActor
 @Suite("Fiche: marking several episodes")
 struct EpisodeMarksViewModelTests {
-    private func episode(_ id: String, played: Bool = false, ticks: Int = 0) -> BaseItemDto {
+    private func episode(_ id: String, season: String? = nil, played: Bool = false, ticks: Int = 0) -> BaseItemDto {
         var dto = BaseItemDto()
         dto.id = id
+        dto.seasonID = season
         dto.type = .episode
         var data = UserItemDataDto(itemID: id, key: id)
         data.isPlayed = played
@@ -141,7 +142,7 @@ struct EpisodeMarksViewModelTests {
             dto.indexNumber = season.number
             return dto
         }
-        vm.episodes = [episode("s3e1"), episode("s3e2")]
+        vm.episodes = [episode("s3e1", season: "S3"), episode("s3e2", season: "S3")]
         return (vm, api, appState)
     }
 
@@ -216,6 +217,32 @@ struct EpisodeMarksViewModelTests {
         #expect(api.markPlayedDates.first == .some(nil))
         let sent = try #require(api.markPlayedDates.compactMap { $0 }.last)
         #expect(sent > .now.addingTimeInterval(-60))
+    }
+
+    /// The season is named before its episodes arrive, and a failed request
+    /// leaves the old ones: marking it wrote on the season still on screen.
+    @Test("A season marked while another one's episodes are on screen leaves those alone")
+    func staleEpisodesAreNotTheSeasons() async {
+        let (vm, api, appState) = await fiche()
+        vm.episodes[1].userData?.lastPlayedDate = Date(timeIntervalSince1970: 100)
+        vm.episodes[1].userData?.playbackPositionTicks = 500
+        api.getEpisodesHandler = { _ in throw URLError(.timedOut) }
+        await vm.selectSeason("S2", seriesId: "series-1", using: appState)
+        #expect(vm.selectedSeasonId == "S2" && vm.episodes.map(\.id) == ["s3e1", "s3e2"])
+
+        await vm.markSeason(seasonId: "S2", played: true, using: appState, toast: ToastCenter(), loc: LocalizationManager())
+        #expect(api.markPlayedCalls == ["S2"])
+        #expect(vm.episodes.allSatisfy { $0.userData?.isPlayed == false })
+        #expect(vm.episodes[1].userData?.playbackPositionTicks == 500)
+    }
+
+    @Test("A special listed after a season's last episode is not that season's end")
+    func aSpecialDoesNotEndTheSeason() async {
+        let (vm, api, appState) = await fiche()
+        vm.episodes.append(episode("sp1", season: "S0"))
+        for index in vm.episodes.indices { vm.episodes[index].userData?.lastPlayedDate = Date(timeIntervalSince1970: 100) }
+        await vm.markSeason(seasonId: "S3", played: true, using: appState, toast: ToastCenter(), loc: LocalizationManager())
+        #expect(api.markPlayedCalls == ["S3", "s3e2"])
     }
 
     @Test("A refused mark puts the episode back, its position included, and is reported")

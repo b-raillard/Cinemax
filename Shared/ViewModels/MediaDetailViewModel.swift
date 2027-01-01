@@ -887,14 +887,18 @@ final class MediaDetailViewModel {
     ) async {
         guard let userId = appState.currentUserId else { return }
 
-        // Optimistic: flip every loaded episode of the visible season.
+        // Optimistic: flip every loaded episode of THAT season. The ones on
+        // screen may still be the previous season's (`selectSeason` names the
+        // season first, and keeps the old list on a failure), and a special can
+        // be listed inside a season without being its own.
         let previous = (episodes: episodes, nextUp: nextUpEpisode, nextUpEpisodes: nextUpEpisodes)
-        for id in episodes.compactMap(\.id) { setEpisodePlayed(id: id, played: played) }
+        let seasonEpisodes = episodes.filter { $0.seasonID == seasonId }
+        for id in seasonEpisodes.compactMap(\.id) { setEpisodePlayed(id: id, played: played) }
 
         do {
             if played {
                 try await appState.apiClient.markItemPlayed(itemId: seasonId, userId: userId)
-                await dateSeasonEnd(previous.episodes, userId: userId, apiClient: appState.apiClient)
+                await dateSeasonEnd(seasonEpisodes, userId: userId, apiClient: appState.apiClient)
             } else {
                 try await appState.apiClient.markItemUnplayed(itemId: seasonId, userId: userId)
             }
@@ -903,7 +907,7 @@ final class MediaDetailViewModel {
             await refreshAfterPlayback(using: appState)
         } catch {
             logger.error("Season mark failed: \(error.localizedDescription, privacy: .public)")
-            if selectedSeasonId == seasonId { episodes = previous.episodes }
+            if selectedSeasonId == seasonId, !seasonEpisodes.isEmpty { episodes = previous.episodes }
             nextUpEpisode = previous.nextUp
             nextUpEpisodes = previous.nextUpEpisodes
             toast.error(loc.userFacingMessage(for: error))

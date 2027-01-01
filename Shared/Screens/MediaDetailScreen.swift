@@ -1714,7 +1714,8 @@ struct MediaDetailScreen: View {
         guard !Task.isCancelled else { return }
         guard appState.pendingIntentPlaybackItemId == viewModel.itemId else { return }
         // An episode's next one may be in the next season. Before the request
-        // is taken: a fiche closed meanwhile leaves it, as during the load.
+        // is taken: a fiche closed meanwhile leaves it, as during the load; a
+        // player opened by hand meanwhile drops it (`dropPlaybackRequest`).
         await viewModel.waitForSeriesNavigation()
         guard !Task.isCancelled, appState.pendingIntentPlaybackItemId == viewModel.itemId else { return }
         appState.pendingIntentPlaybackItemId = nil

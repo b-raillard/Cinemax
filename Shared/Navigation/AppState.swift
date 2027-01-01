@@ -518,6 +518,15 @@ final class AppState {
     /// `SyncPlayJoinStart` for the rule and the measurement.
     var pendingIntentPlaybackStartTicks: Int?
 
+    /// A player is opening: a request still armed is over. Its own fiche clears
+    /// it before it plays, so what is left here is one the person got ahead of
+    /// by pressing « Lecture » — it would replace their player (tvOS), or start
+    /// when they close it (iOS).
+    func dropPlaybackRequest() {
+        pendingIntentPlaybackItemId = nil
+        pendingIntentPlaybackStartTicks = nil
+    }
+
     // NOTE — `isPendingIntentPlayback(_:)` lived here as the routing SSOT that
     // kept two deep-link observers in step: `MainTabView` sent playback
     // requests to its modal and `HomeScreen.consumeDeepLink` skipped them. Both
