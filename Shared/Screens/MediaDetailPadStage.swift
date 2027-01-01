@@ -218,7 +218,16 @@ struct MediaDetailPadStage<Content: View>: View {
         }
         .environment(\.colorScheme, onDark ? .dark : colorScheme)
         .environment(\.heroTextTone, onDark ? .onDark : .standard)
-        .background { MediaDetailPadBackdrop(url: backdropURL, topExtension: topInset) }
+        .background {
+            let picture = MediaDetailPadBackdrop(url: backdropURL, topExtension: topInset)
+            // « Clair 1 »'s straight edge is a picture's: the bare fallback's
+            // drew a step across a seasonal sky.
+            if backdropURL == nil {
+                picture.heroShadeEnd(topInset: topInset, foot: MediaDetailPadLayout.bottomPadding)
+            } else {
+                picture
+            }
+        }
         .loadsTitleLogo(logoURL, into: $logo)
         .task(id: key) {
             await judgeLogo(key, box: CGSize(width: viewport.width, height: pictureHeight), onDark: onDark)
