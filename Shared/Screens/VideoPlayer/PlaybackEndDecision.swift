@@ -492,6 +492,35 @@ struct ReResolveGate {
         dialAtStart != dialNow
     }
 
+    /// The old engine's clock over a negotiation, judged by `carriedOnMs`.
+    struct OldClock {
+        var atStartMs: Int32
+        var lastTickMs: Int32
+        var picturesShown: UInt64
+        var elapsed: TimeInterval
+        var rate: Float
+    }
+
+    /// Where the new media opens when the old one went on playing its buffer
+    /// while the server answered: the last position SEEN, not the one the
+    /// rebuild started from — the film jumped back 6 to 15 s (2027-01-01).
+    ///
+    /// Only a clock that proves itself: it stood where the rebuild started
+    /// (a resume not landed, a wake, a seek in flight do not), it moved no
+    /// faster than the time elapsed, pictures were really shown for it (a
+    /// wedged decoder's clock climbs over a still one), and it is short of the
+    /// end. Anything else opens at `resumeMs`, as before.
+    static func carriedOnMs(from resumeMs: Int32, clock: OldClock, lengthMs: Int32) -> Int32 {
+        let advance = Double(clock.lastTickMs) - Double(resumeMs)
+        guard advance > 0,
+              abs(Double(clock.atStartMs) - Double(resumeMs)) <= 1_000,
+              advance <= clock.elapsed * 1000 * Double(clock.rate) + 1_000,
+              Double(clock.picturesShown) >= advance / 1000 * 10,
+              lengthMs <= 0 || clock.lastTickMs < lengthMs - 10_000
+        else { return resumeMs }
+        return clock.lastTickMs
+    }
+
     static func onNegotiationFailed(
         supersededRetry: Bool,
         surfacingFailure: Bool,

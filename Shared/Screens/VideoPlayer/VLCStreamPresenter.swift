@@ -9950,6 +9950,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let keptSubtitleIsPick = heldSubtitleIsPick
         logger.notice("VLC wake re-resolve for \(resumeItemId, privacy: .public) @ \(Int(resumeSeconds))s")
         let negotiationStart = Date()
+        let clockAtStartMs = currentMs
+        let picturesAtStart = player.statistics?.displayedPictures
         Task { [weak self] in
             guard let self else { return }
             defer { self.reResolve.end() }
@@ -10032,8 +10034,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // A skip made DURING the negotiation went to the old engine; it is
             // where the viewer wants to be (M6-08: resumed at P−1 instead of
             // P−11), landed there from its buffer too (2027-01-01: 340, not 355).
-            let resumeAtMs = self.seeks.pendingTargetMs ?? self.seeks.settlingTargetMs
-                ?? self.seeks.lastUserTargetMs ?? resumeMs
+            let oldClock = ReResolveGate.OldClock(
+                atStartMs: clockAtStartMs, lastTickMs: self.lastKnownPositionMs,
+                picturesShown: Self.picturesShown(since: picturesAtStart, now: self.player.statistics?.displayedPictures),
+                elapsed: Date().timeIntervalSince(negotiationStart), rate: self.playbackRate
+            )
+            let resumeAtMs = self.seeks.pendingTargetMs ?? self.seeks.settlingTargetMs ?? self.seeks.lastUserTargetMs
+                ?? ReResolveGate.carriedOnMs(from: resumeMs, clock: oldClock, lengthMs: self.lengthMs)
             self.seeks.cancelPending()
             let resumeAtSeconds = Double(resumeAtMs) / 1000.0
             // The negotiation we're replacing holds its own play session AND a
@@ -10086,6 +10093,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.refreshTimeUISoon()
         }
         return true
+    }
+
+    /// 0 without both counts: nothing proves a picture was shown.
+    private static func picturesShown(since start: UInt64?, now: UInt64?) -> UInt64 {
+        guard let start, let now, now > start else { return 0 }
+        return now - start
     }
 
     /// Seconds elapsed since the `play()` of the open being judged — what the
