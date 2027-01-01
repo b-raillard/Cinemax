@@ -221,31 +221,25 @@ private struct MediaCardContextMenu: ViewModifier {
             .contextMenu { forwardingEnvironment(menuContent) }
             // The remote's Play/Pause on the focused card = the menu's
             // « Lecture / Reprendre ». `nil` leaves the press alone.
-            .onPlayPauseCommand(perform: playback.isAvailable ? { playFromRemote() } : nil)
+            .onPlayPauseCommand(perform: playback.isAvailable ? {
+                playback.press(
+                    fromStart: false,
+                    positionTicks: CardPlayback.effectiveTicks(of: item, playedOverride: playedOverride)
+                )
+            } : nil)
         #endif
     }
 
     private var playback: CardPlayback {
         #if os(tvOS)
-        CardPlayback(item: item, navigation: navigation, handOff: handOff, appState: appState, coordinator: coordinator)
+        CardPlayback(
+            item: item, navigation: navigation, handOff: handOff, appState: appState,
+            coordinator: coordinator, cardActions: cardActions, card: cardKey
+        )
         #else
         CardPlayback(item: item, navigation: navigation, handOff: handOff, appState: appState, cardActions: cardActions)
         #endif
     }
-
-    #if os(tvOS)
-    private func playFromRemote() {
-        guard let id = item.id, let coordinator else { return }
-        let playback = playback
-        let ticks = CardPlayback.effectiveTicks(of: item, playedOverride: playedOverride)
-        let start: @MainActor () async -> Bool = { await playback.start(fromStart: false, positionTicks: ticks) }
-        guard let cardActions else {
-            Task { _ = await start() }
-            return
-        }
-        cardActions.startFromRemote(itemId: id, card: cardKey, player: coordinator, start: start)
-    }
-    #endif
 
     /// Re-injects the objects the menu's own presentation context drops.
     private func forwardingEnvironment(_ view: some View) -> some View {
@@ -278,6 +272,9 @@ private struct CardPlayback {
     let appState: AppState
     #if os(tvOS)
     let coordinator: VideoPlayerCoordinator?
+    let cardActions: CardActionPresenter?
+    /// The card whose picture shows the wait (`cardOpeningVeil`).
+    let card: AnyHashable
     #else
     let cardActions: CardActionPresenter?
     #endif
@@ -300,6 +297,21 @@ private struct CardPlayback {
         CardPlayTargetResolver.effectivePositionTicks(
             item.positionTicks, isPlayed: item.isPlayed, playedOverride: playedOverride
         )
+    }
+
+    /// The menu's two entries and the remote's Play/Pause: the same start, and
+    /// on tvOS the same wait on the card. « Depuis le début » is not the press
+    /// « Reprendre » was: it takes over from it.
+    func press(fromStart: Bool, positionTicks: Int) {
+        #if os(tvOS)
+        if let id = item.id, let coordinator, let cardActions {
+            cardActions.startFromRemote(itemId: fromStart ? "\(id)|start" : id, card: card, player: coordinator) {
+                await start(fromStart: fromStart, positionTicks: positionTicks)
+            }
+            return
+        }
+        #endif
+        Task { await start(fromStart: fromStart, positionTicks: positionTicks) }
     }
 
     /// Starts playback. tvOS goes through `VideoPlayerCoordinator` (already a
@@ -456,7 +468,7 @@ private struct CardMenuContent: View {
             if item.isPlayable {
                 if playback.isAvailable {
                     Button {
-                        Task { await playback.start(fromStart: false, positionTicks: effectiveTicks) }
+                        playback.press(fromStart: false, positionTicks: effectiveTicks)
                     } label: {
                         Label(
                             // `detail.*` rather than a card-scoped twin: these are
@@ -469,7 +481,7 @@ private struct CardMenuContent: View {
                     }
                     if localResume {
                         Button {
-                            Task { await playback.start(fromStart: true, positionTicks: effectiveTicks) }
+                            playback.press(fromStart: true, positionTicks: effectiveTicks)
                         } label: {
                             Label(loc.localized("detail.playFromBeginning"), systemImage: "gobackward")
                         }
