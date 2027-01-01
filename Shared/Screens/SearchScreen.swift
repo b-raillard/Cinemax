@@ -199,10 +199,10 @@ struct SearchScreen: View {
         .autocorrectionDisabled()
         .toolbar {
             // Voice mic — trailing toolbar item, paired with the native search
-            // field's clear button. The mic is a separate `ToolbarItem` so it
+            // field's clear button. The mic is a separate toolbar item so it
             // sits above the search drawer and isn't tied to the field's
             // trailing accessory area.
-            ToolbarItem(placement: .topBarTrailing) {
+            PageActionToolbarItem {
                 Button {
                     viewModel.toggleListening(using: appState)
                 } label: {

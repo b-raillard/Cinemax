@@ -205,7 +205,7 @@ struct MediaLibraryScreen: View {
         // hero, twice over the grid. In the hub, `LibraryHubScreen` decides.
         .toolbar(removing: tablet == nil || inHub ? nil : .title)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            PageActionToolbarItem {
                 filterButton
             }
         }

@@ -411,6 +411,30 @@ struct AccountAvatarToolbarItem: ToolbarContent {
     }
 }
 
+/// A tab root's trailing action, drawn as an icon. The vertical bar of a closed iPhone Duo on its side has ONE
+/// place, the avatar's: left to the system, both folded into a « ••• » whose menu leaves out a button without a
+/// title, and the action could not be reached (2027-01-01). There it stays in the horizontal bar, where the
+/// system already puts the filter button once it carries its count. Upright, the column has room for both.
+struct PageActionToolbarItem<Content: View>: ToolbarContent {
+    @ViewBuilder let content: () -> Content
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    var body: some ToolbarContent {
+        #if NO_HINGE_API
+        ToolbarItem(placement: .topBarTrailing, content: content)
+        #else
+        // Two items, never one whose behavior changes: turned with the page
+        // open, that one went to a bar at the bottom of the screen.
+        if #available(iOS 27.1, *), verticalSizeClass == .compact {
+            ToolbarItem(placement: .topBarTrailing, content: content)
+                .axisBehavior(.horizontalOnly)
+        } else {
+            ToolbarItem(placement: .topBarTrailing, content: content)
+        }
+        #endif
+    }
+}
+
 /// The avatar leading every tab root's navigation bar (iOS, `MainTabView`). A toolbar item: iOS 26 draws its
 /// Liquid Glass itself — never `.buttonStyle(.glass)` on it (root RULE).
 struct AccountAvatarToolbarButton: View {
