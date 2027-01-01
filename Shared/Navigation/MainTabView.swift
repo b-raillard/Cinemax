@@ -77,8 +77,11 @@ struct MainTabView: View {
     /// screen hears `onAppear`, and Home then polled the server unseen.
     @State private var stackAccounts: [String: String] = [:]
 
+    /// A tab never opened answers the account in place already: the system
+    /// builds its page just before `selectedTabID` moves, and a page rebuilt
+    /// there sent every request of its first load twice.
     private func stackAccount(_ tabID: String) -> String? {
-        tabID == selectedTabID ? appState.activeAccountKey : stackAccounts[tabID]
+        tabID == selectedTabID ? appState.activeAccountKey : stackAccounts[tabID] ?? appState.activeAccountKey
     }
 
     private struct DeepLinkFallback: Identifiable, Hashable {
