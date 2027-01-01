@@ -28,6 +28,10 @@ struct VideoPlayerView: View {
     /// A live TV channel's list, re-fetched on demand — `nil` for anything
     /// else.
     var liveChannels: LiveChannelProvider?
+    /// The playback of the Watch Together group this device is in: given up
+    /// before its player is up, it leaves the group (tvOS:
+    /// `VideoPlayerCoordinator.play(forSession:)`).
+    var forSession = false
 
     #if os(iOS)
     /// The player — VLC is the only online engine.
@@ -117,9 +121,13 @@ struct VideoPlayerView: View {
         // 1 s delay — see `ReviewPromptTracker.playerDidOpen`.
         .onAppear {
             presence.isOnScreen = true
+            presence.sessionItemId = SyncPlayController.shared.currentItemId
             reviewPrompt?.playerDidOpen()
         }
-        .onDisappear { presence.isOnScreen = false }
+        .onDisappear {
+            presence.isOnScreen = false
+            leaveUnopenedSession()
+        }
         .background(ShellWindowProbe(presence: presence))
         .task(id: attempt) { await startIOSPlayback() }
         #endif
@@ -198,6 +206,17 @@ struct VideoPlayerView: View {
     private func closeShell() {
         if !PlayerPresentation.isReplacingPlayer { reviewPrompt?.playerDidClose() }
         dismiss()
+    }
+
+    /// Closed with no player up (still preparing, or on its error): nobody will
+    /// send the group this device's « Ready ». A failure alone keeps the place,
+    /// for « Réessayer »; a player that was up leaves by itself. Nor when the
+    /// group moved to another title meanwhile: its player replaces this shell.
+    private func leaveUnopenedSession() {
+        guard forSession, !didPresent || errorMessage != nil,
+              presence.sessionItemId == nil
+                || presence.sessionItemId == SyncPlayController.shared.currentItemId else { return }
+        SyncPlayController.shared.playbackDidDismiss()
     }
 
     /// Nothing was presented (`PlayerPresentation`, its session released).
@@ -314,6 +333,8 @@ struct VideoPlayerView: View {
 @MainActor
 private final class ShellPresence {
     var isOnScreen = true
+    /// What the Watch Together group was on as this shell came up.
+    var sessionItemId: String?
     weak var probe: UIView?
     /// `onAppear` runs before UIKit brings the cover up (behind a sheet still
     /// closing, for one): the window says when it is really there.

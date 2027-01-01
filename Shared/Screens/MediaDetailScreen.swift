@@ -28,6 +28,8 @@ struct SiriPlaybackRoute: Identifiable, Hashable {
     let itemId: String
     let title: String
     let startTime: Double?
+    /// The group this device has joined asked for it.
+    var forSession = false
 }
 
 /// What an inbound playback of a live TV CHANNEL needs on top of its route:
@@ -390,7 +392,9 @@ struct MediaDetailScreen: View {
         }
         #if os(iOS)
         .navigationDestination(item: $watchTogetherPlay) { intent in
-            VideoPlayerView(itemId: intent.itemId, title: intent.title, startTime: intent.startTime)
+            VideoPlayerView(
+                itemId: intent.itemId, title: intent.title, startTime: intent.startTime, forSession: true
+            )
         }
         .navigationDestination(item: $siriPlayback) { route in
             siriPlaybackDestination(route)
@@ -459,7 +463,8 @@ struct MediaDetailScreen: View {
                 previousEpisode: nav.previous,
                 nextEpisode: nav.next,
                 episodeNavigator: nav.navigator,
-                mediaSourceId: viewModel.item.flatMap { selectedSourceId(forPlaying: route.itemId, in: $0) }
+                mediaSourceId: viewModel.item.flatMap { selectedSourceId(forPlaying: route.itemId, in: $0) },
+                forSession: route.forSession
             )
         }
     }
@@ -1783,8 +1788,9 @@ struct MediaDetailScreen: View {
                 itemId: viewModel.itemId,
                 title: episode.name ?? item.name ?? "",
                 startTime: SyncPlayJoinStart.startSeconds(
-                    groupStartTicks: groupTicks, localResumeSeconds: localResume)
-            ), forSession: groupTicks != nil)
+                    groupStartTicks: groupTicks, localResumeSeconds: localResume),
+                forSession: groupTicks != nil
+            ))
             return
         }
 
@@ -1797,8 +1803,9 @@ struct MediaDetailScreen: View {
             itemId: target.itemId,
             title: target.title,
             startTime: SyncPlayJoinStart.startSeconds(
-                groupStartTicks: groupTicks, localResumeSeconds: target.startSeconds)
-        ), forSession: groupTicks != nil)
+                groupStartTicks: groupTicks, localResumeSeconds: target.startSeconds),
+            forSession: groupTicks != nil
+        ))
     }
 
     /// Routes a resolved request to whichever player entry point the platform
@@ -1807,8 +1814,7 @@ struct MediaDetailScreen: View {
     /// `navigationDestination`. Episode navigation and the version override are
     /// resolved here for tvOS because the coordinator takes them up front,
     /// whereas the iOS destination closure resolves them at push time.
-    /// `forSession`: the group this device has joined asked for it.
-    private func startIntentPlayback(_ route: SiriPlaybackRoute, forSession: Bool = false) {
+    private func startIntentPlayback(_ route: SiriPlaybackRoute) {
         intentPlaybackInFlight = true
         #if os(tvOS)
         if let live = channelPlayback, live.channelId == route.itemId {
@@ -1832,7 +1838,7 @@ struct MediaDetailScreen: View {
             nextEpisode: nav.next,
             episodeNavigator: nav.navigator,
             mediaSourceId: viewModel.item.flatMap { selectedSourceId(forPlaying: route.itemId, in: $0) },
-            forSession: forSession,
+            forSession: route.forSession,
             using: appState
         )
         #else
