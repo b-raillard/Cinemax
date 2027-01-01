@@ -19,6 +19,8 @@ struct SeekMachineTests {
     @MainActor
     final class Bench {
         var position: Int32 = 0
+        /// Position tenue par le contrôleur quand l'horloge ne dit rien.
+        var held: Int32?
         var length: Int32 = 3_600_000
         var state: SeekMachine.EngineState = .playing
         var clock = Date(timeIntervalSinceReferenceDate: 0)
@@ -37,6 +39,7 @@ struct SeekMachineTests {
         lazy var machine: SeekMachine = {
             let machine = SeekMachine(
                 currentMs: { [unowned self] in position },
+                viewerMs: { [unowned self] in held ?? position },
                 lengthMs: { [unowned self] in length },
                 engineState: { [unowned self] in state },
                 now: { [unowned self] in clock },
@@ -421,6 +424,37 @@ struct SeekMachineTests {
         bench.machine.sampleSettle()
         #expect(bench.machine.heldTargetMs == nil)
         #expect(over == [300_000])
+    }
+
+    @Test("Le compteur et un +10 s partent de la position tenue, pas d'une horloge restée à 0")
+    func heldPositionIsShown() {
+        // Serveur muet plus de 30 s à la reprise : « 0:00 / -9:59 » au lieu de 5:00.
+        let bench = Bench()
+        bench.position = 248
+        bench.held = 300_000
+        #expect(bench.machine.displayPosition() == 300_000)
+        bench.machine.skip(bySeconds: 10)
+        #expect(bench.paints == [310_000])
+        // Le film repart : l'horloge reprend la main.
+        bench.held = nil
+        bench.position = 309_500
+        #expect(bench.machine.displayPosition() == 309_500)
+    }
+
+    @Test("Un saut de l'utilisateur fait pendant une renégociation reste connu une fois arrivé")
+    func userTargetOutlivesLanding() {
+        // Recette 2027-01-01 : arrivé à 355 s depuis le tampon de l'ancien
+        // moteur, le film rouvert à 340 s.
+        let bench = Bench()
+        bench.machine.engineSeek(340_000) // le réancrage de l'app ne compte pas
+        #expect(bench.machine.lastUserTargetMs == nil)
+        bench.machine.engineSeek(355_000, byUser: true)
+        bench.state = .paused
+        bench.machine.sampleSettle()
+        #expect(bench.machine.heldTargetMs == nil)
+        #expect(bench.machine.lastUserTargetMs == 355_000)
+        bench.machine.cancelPending()
+        #expect(bench.machine.lastUserTargetMs == nil)
     }
 
     @Test("Rien n'est tenu après un saut à la main vers 0, une recherche de l'utilisateur, ni sur une chaîne")

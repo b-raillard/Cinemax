@@ -801,6 +801,12 @@ public protocol RemoteControlAPI: RealtimeSocketAPI {
     /// caller's own sessions and nothing else.
     func sendMessage(sessionId: String, header: String, text: String, timeoutMs: Int?) async throws
 
+    /// A message that also carries a Watch Together invitation, which another
+    /// JellyGlass says in its own language; any other client shows `text`.
+    func sendInvitation(
+        _ invitation: SessionInvitation, sessionId: String, header: String, text: String, timeoutMs: Int
+    ) async throws
+
     /// Declares this device's capabilities so the server marks the session
     /// remote-controllable. The receiving counterpart of `playOnSession`, and a
     /// prerequisite for this app appearing in ANY client's target list —
@@ -831,6 +837,9 @@ public extension RemoteControlAPI {
     ) async throws {}
     func publishCapabilities(supportsMediaControl: Bool) async throws {}
     func sendMessage(sessionId: String, header: String, text: String, timeoutMs: Int?) async throws {}
+    func sendInvitation(
+        _ invitation: SessionInvitation, sessionId: String, header: String, text: String, timeoutMs: Int
+    ) async throws {}
     func stopSession(sessionId: String) async throws {}
 }
 

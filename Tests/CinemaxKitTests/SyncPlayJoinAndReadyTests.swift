@@ -89,6 +89,11 @@ private final class RecordingSyncPlayAPI: SyncPlayAPI, @unchecked Sendable {
     }
     func syncPlayLeaveGroup() async throws { leaves.withLock { $0 += 1 } }
 
+    /// What the socket delivers before the creation's own answer.
+    private let echo = OSAllocatedUnfairLock<(@MainActor @Sendable () -> Void)?>(initialState: nil)
+    func beforeNewGroupAnswers(_ deliver: @escaping @MainActor @Sendable () -> Void) { echo.withLock { $0 = deliver } }
+    func syncPlayNewGroup(name: String) async throws { await echo.withLock { $0 }?() }
+
     func syncPlayReady(positionTicks: Int, isPlaying: Bool, playlistItemId: String?) async throws {
         store.withLock { $0.append(Report(ticks: positionTicks, isPlaying: isPlaying, entry: playlistItemId)) }
     }
@@ -201,6 +206,28 @@ struct SyncPlaySeekSettleReadyTests {
         c.applyState("Playing")
         api.reset()
         return c
+    }
+
+    /// Banc 2027-01-01 : 2 coupures sur 3 sans retour dans le groupe. L'écho
+    /// était passé avant la réponse de la création, qui effaçait son identifiant.
+    @Test("Groupe créé, écho reçu avant la réponse : la coupure suivante le rejoint")
+    func creationKeepsTheEchoedGroup() async {
+        let api = RecordingSyncPlayAPI()
+        let c = SyncPlayController.shared
+        api.beforeNewGroupAnswers {
+            SyncPlayController.shared.apply(SyncPlayGroupUpdate(
+                type: .groupJoined, rawType: "GroupJoined", groupId: "g1",
+                group: SyncPlayGroup(id: "g1", name: "test", participants: ["moi"]), userName: nil, state: nil,
+                playlist: [], playlistItemIds: [], playingItemIndex: nil, startPositionTicks: nil, isPlaying: nil
+            ))
+        }
+        _ = await c.createGroup(
+            named: "test", api: api, loc: LocalizationManager(), toast: ToastCenter(), currentUserName: "moi"
+        )
+        defer { c.leaveGroup() }
+        c.socketDidReconnect()
+        await settle(until: { !api.joined.isEmpty })
+        #expect(api.joined == ["g1"])
     }
 
     /// Tracé sur Jellyfin 10.11.0 le 2026-11-19 : le serveur retire du groupe
@@ -505,6 +532,24 @@ struct SyncPlayOutboundOrderTests {
         await c.drainOutbound()
 
         #expect(api.calls == ["pause", "seek", "unpause"])
+    }
+}
+/// La fiche d'une séance reçue, fermée avant que son lecteur parte.
+@MainActor
+@Suite("Séance reçue : une fiche fermée avant la lecture rend la place")
+struct SyncPlayUnopenedFicheTests {
+    @Test("Seulement la sienne, et seulement si une séance l'attend encore")
+    func dropsItsOwnSessionRequest() {
+        let appState = AppState.forTesting(api: MockAPIClient(), userId: "u")
+        appState.pendingIntentPlaybackItemId = "a"
+        #expect(!appState.dropSessionRequest(of: "a")) // un « Lire sur… » n'est pas une séance
+        #expect(appState.pendingIntentPlaybackItemId == "a")
+        appState.pendingIntentPlaybackStartTicks = 0
+        #expect(!appState.dropSessionRequest(of: "b")) // le groupe est passé à un autre titre
+        #expect(appState.dropSessionRequest(of: "a"))
+        #expect(appState.pendingIntentPlaybackItemId == nil)
+        #expect(appState.pendingIntentPlaybackStartTicks == nil)
+        #expect(!appState.dropSessionRequest(of: "a")) // déjà prise par le lecteur
     }
 }
 #if os(tvOS)

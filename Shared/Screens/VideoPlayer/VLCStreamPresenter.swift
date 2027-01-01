@@ -1327,6 +1327,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 guard let self else { return 0 }
                 return self.isLive ? self.livePositionMs : self.currentMs
             },
+            viewerMs: { [weak self] in
+                guard let self else { return 0 }
+                return self.isLive ? self.livePositionMs : self.rebuildPositionMs
+            },
             lengthMs: { [weak self] in
                 guard let self else { return 0 }
                 return self.isLive ? self.liveSeekLengthMs : self.lengthMs
@@ -1890,7 +1894,16 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // the task kept the whole controller — engine, 1 s timer, HUD — alive
         // for as long as the stream stayed open, i.e. for ever if a dismissal
         // path ever skipped `teardown`.
-        eventsTask = Task { @MainActor [weak self, events = player.events] in
+        // Unbounded, and only what is read below: the default stream keeps the
+        // newest 64, and while the main thread is busy opening a film the
+        // ticks pushed out the one `.playing`, `.lengthChanged` or `.stopped`.
+        let events = player.events(policy: .unbounded) { event in
+            switch event {
+            case .lengthChanged, .timeChanged, .stateChanged, .tracksChanged, .encounteredError: true
+            default: false
+            }
+        }
+        eventsTask = Task { @MainActor [weak self, events] in
             for await event in events {
                 guard let self else { return }
                 switch event {
@@ -5207,7 +5220,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #if os(iOS)
         defer { refreshTabletopValues() }
         #endif
-        let anchor = currentMs
+        let anchor = rebuildPositionMs
         // The engine rate goes FIRST: a TrueHD decoder must never feed the
         // output 40-frame blocks (mute), and the re-anchor seek below then
         // flushes whatever the previous track had queued.
@@ -5254,7 +5267,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #if os(iOS)
         defer { refreshTabletopValues() }
         #endif
-        let anchor = currentMs
+        let anchor = rebuildPositionMs
         player.selectedSubtitleTrack = track
         // A transcode's subtitles are whole FILES (`LateSubtitles`), read from
         // the playhead at once: nothing was dropped at demux time, and a
@@ -5375,7 +5388,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         refreshTabletopValues()
         #endif
         guard mediaConfirmedOpen, lengthMs > 0 else { return }
-        let anchor = currentMs
+        let anchor = rebuildPositionMs
         logger.notice("CINEMAX-RATE ▸ vitesse \(rate, privacy: .public), réancrage à \(anchor, privacy: .public) ms")
         seeks.engineSeek(anchor)
     }
@@ -5571,7 +5584,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         selectEngineAudio(player.audioTracks[ordinal], reason: "piste annoncée")
         logger.notice("CINEMAX-AUDIO ▸ piste [\(ordinal, privacy: .public)] annoncée après coup, appliquée")
         guard hasValidTime, lengthMs > 0, !isLive, !startSeekPending, !seeks.isSettling else { return }
-        seeks.engineSeek(currentMs)
+        seeks.engineSeek(rebuildPositionMs)
     }
 
     /// The subtitles libVLC lists, in its order. DirectPlay: the embedded
@@ -6302,8 +6315,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         )
     }
 
-    /// Where a rebuild net, a feed re-anchor and the wake path take the
-    /// viewer back to — the reports' held position, never the raw clock (see
+    /// Where a rebuild net, a feed re-anchor, a track or speed change and the
+    /// wake path take the viewer back to, and what the HUD shows — the reports'
+    /// held position, never the raw clock (see
     /// `PlaybackRetryPolicy.netRebuildFromMs`) — less a given-up resume.
     private var rebuildPositionMs: Int32 {
         PlaybackRetryPolicy.netRebuildFromMs(
@@ -10018,8 +10032,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 return
             }
             // A skip made DURING the negotiation went to the old engine; it is
-            // where the viewer wants to be (M6-08: resumed at P−1 instead of P−11).
-            let resumeAtMs = self.seeks.pendingTargetMs ?? self.seeks.settlingTargetMs ?? resumeMs
+            // where the viewer wants to be (M6-08: resumed at P−1 instead of
+            // P−11), landed there from its buffer too (2027-01-01: 340, not 355).
+            let resumeAtMs = self.seeks.pendingTargetMs ?? self.seeks.settlingTargetMs
+                ?? self.seeks.lastUserTargetMs ?? resumeMs
             self.seeks.cancelPending()
             let resumeAtSeconds = Double(resumeAtMs) / 1000.0
             // The negotiation we're replacing holds its own play session AND a

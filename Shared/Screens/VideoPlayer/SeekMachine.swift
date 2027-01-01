@@ -63,6 +63,10 @@ final class SeekMachine {
     // MARK: Engine readings
 
     private let currentMs: () -> Int32
+    /// Where the viewer is: the clock, or the position held while the clock
+    /// does not say it (a resume on its way or missed, a rebuild negotiating —
+    /// it reads ~0 there). What the HUD shows and a skip adds to.
+    private let viewerMs: () -> Int32
     private let lengthMs: () -> Int32
     private let engineState: () -> EngineState
     private let now: () -> Date
@@ -154,12 +158,16 @@ final class SeekMachine {
     /// the rebuild that follows took it. Kept until the playhead moves or
     /// another seek, or a reload, replaces it. A user seek has `onStranded`.
     private var missedTargetMs: Int32?
+    /// The last place the viewer asked for since `cancelPending`, landed or
+    /// not: asked while a rebuild negotiates, where the new media must open.
+    private(set) var lastUserTargetMs: Int32?
     /// Where the engine is being taken, arrived or not: what reports, rebuilds
     /// and the next skip read instead of the clock.
     var heldTargetMs: Int32? { settlingTargetMs ?? missedTargetMs }
 
     init(
         currentMs: @escaping () -> Int32,
+        viewerMs: (() -> Int32)? = nil,
         lengthMs: @escaping () -> Int32,
         engineState: @escaping () -> EngineState,
         now: @escaping () -> Date = Date.init,
@@ -168,6 +176,7 @@ final class SeekMachine {
         }
     ) {
         self.currentMs = currentMs
+        self.viewerMs = viewerMs ?? currentMs
         self.lengthMs = lengthMs
         self.engineState = engineState
         self.now = now
@@ -233,7 +242,7 @@ final class SeekMachine {
             return false
         }
         return accumulate(toAbsoluteMs: SeekCoalescer.relativeTarget(
-            deltaSeconds: delta, pendingMs: pendingTargetMs ?? heldTargetMs, currentMs: currentMs()))
+            deltaSeconds: delta, pendingMs: pendingTargetMs ?? heldTargetMs, currentMs: viewerMs()))
     }
 
     /// Set an absolute pending target, paint it immediately, and (re)arm the
@@ -278,12 +287,13 @@ final class SeekMachine {
         commitWork = nil
         pendingTargetMs = nil
         missedTargetMs = nil
+        lastUserTargetMs = nil
         endSettle() // a superseded seek must not keep holding the spinner
     }
 
     /// The position the HUD should show now: the pending target until the live
     /// position comes within `targetReachedToleranceMs` of it (at which point
-    /// the target is dropped), the live position otherwise.
+    /// the target is dropped), where the viewer is otherwise.
     func displayPosition() -> Int32 {
         let live = currentMs()
         if let target = pendingTargetMs {
@@ -293,7 +303,7 @@ final class SeekMachine {
                 return target
             }
         }
-        return live
+        return viewerMs()
     }
 
     /// Fire the one accumulated seek. The pending target stays set so the HUD
@@ -316,6 +326,7 @@ final class SeekMachine {
         settlingTargetMs = target
         missedTargetMs = nil
         settlingIsUserSeek = byUser
+        if byUser { lastUserTargetMs = target }
         settle.reset()
         progressTicks = 0
         settleStartedAt = now()

@@ -271,15 +271,14 @@ struct WatchTogetherLobby: View {
     /// costs the recipient a nudge, never the session.
     private func notify(_ target: InviteTarget) {
         notified.insert(target.id)
+        let invitation = SessionInvitation(host: appState.currentUser?.name ?? "", title: title)
         Task {
             do {
-                try await appState.apiClient.sendMessage(
+                try await appState.apiClient.sendInvitation(
+                    invitation,
                     sessionId: target.id,
                     header: loc.localized("syncplay.title"),
-                    text: String(
-                        format: loc.localized("syncplay.lobby.invite.message"),
-                        appState.currentUser?.name ?? "", title
-                    ),
+                    text: loc.localized("syncplay.lobby.invite.message", invitation.host, invitation.title),
                     timeoutMs: 15_000
                 )
                 toast.success(loc.localized("syncplay.lobby.invite.sentToast", target.userName))

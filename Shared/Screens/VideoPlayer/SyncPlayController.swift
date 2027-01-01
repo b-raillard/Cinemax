@@ -180,11 +180,15 @@ final class SyncPlayController {
     ) async -> Bool {
         prepare(api: api, loc: loc, toast: toast, currentUserName: currentUserName)
         startSession()
+        let previous = group
         do {
             try await api.syncPlayNewGroup(name: name)
-            // Optimistic placeholder until the socket's GroupJoined refines it.
-            group = SyncPlayGroup(id: "", name: name, participants: currentUserName.map { [$0] } ?? [])
-            participants = group?.participants ?? []
+            // Optimistic placeholder until the socket's GroupJoined refines it —
+            // unless it came first: without its id, no re-join after a cut.
+            if group == previous {
+                group = SyncPlayGroup(id: "", name: name, participants: currentUserName.map { [$0] } ?? [])
+                participants = group?.participants ?? []
+            }
             trace("groupe créé « \(name) » — en attente de l'écho GroupJoined")
             notifySessionChanged()
             return true

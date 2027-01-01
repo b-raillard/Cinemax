@@ -28,6 +28,8 @@ struct SiriPlaybackRoute: Identifiable, Hashable {
     let itemId: String
     let title: String
     let startTime: Double?
+    /// The group this device has joined asked for it.
+    var forSession = false
 }
 
 /// What an inbound playback of a live TV CHANNEL needs on top of its route:
@@ -309,7 +311,7 @@ struct MediaDetailScreen: View {
                 return
             }
             if ServerAbsence.visiblePageIsFresh(note) { return }
-            Task { await viewModel.load(using: appState, loc: loc, cardActions: cardActions) }
+            Task { await reload() }
         }
         // tvOS `.sheet` renders a cramped narrow modal — same split as every
         // other modal on this screen (`WatchTogetherPresentation`, the version
@@ -390,7 +392,9 @@ struct MediaDetailScreen: View {
         }
         #if os(iOS)
         .navigationDestination(item: $watchTogetherPlay) { intent in
-            VideoPlayerView(itemId: intent.itemId, title: intent.title, startTime: intent.startTime)
+            VideoPlayerView(
+                itemId: intent.itemId, title: intent.title, startTime: intent.startTime, forSession: true
+            )
         }
         .navigationDestination(item: $siriPlayback) { route in
             siriPlaybackDestination(route)
@@ -459,7 +463,8 @@ struct MediaDetailScreen: View {
                 previousEpisode: nav.previous,
                 nextEpisode: nav.next,
                 episodeNavigator: nav.navigator,
-                mediaSourceId: viewModel.item.flatMap { selectedSourceId(forPlaying: route.itemId, in: $0) }
+                mediaSourceId: viewModel.item.flatMap { selectedSourceId(forPlaying: route.itemId, in: $0) },
+                forSession: route.forSession
             )
         }
     }
@@ -1733,6 +1738,10 @@ struct MediaDetailScreen: View {
         // player opened by hand meanwhile drops it (`dropPlaybackRequest`).
         await viewModel.waitForSeriesNavigation()
         guard !Task.isCancelled, appState.pendingIntentPlaybackItemId == viewModel.itemId else { return }
+        // A session's request outlives a failed load: the next one takes it
+        // (`reload`), and closing the fiche gives the place back
+        // (`AppState.dropSessionRequest`).
+        if viewModel.item == nil, appState.pendingIntentPlaybackStartTicks != nil { return }
         appState.pendingIntentPlaybackItemId = nil
         // Taken with the item id and cleared on EVERY path below, including the
         // early returns: a group position left behind would silently seek the
@@ -1784,8 +1793,9 @@ struct MediaDetailScreen: View {
                 itemId: viewModel.itemId,
                 title: episode.name ?? item.name ?? "",
                 startTime: SyncPlayJoinStart.startSeconds(
-                    groupStartTicks: groupTicks, localResumeSeconds: localResume)
-            ), forSession: groupTicks != nil)
+                    groupStartTicks: groupTicks, localResumeSeconds: localResume),
+                forSession: groupTicks != nil
+            ))
             return
         }
 
@@ -1798,8 +1808,9 @@ struct MediaDetailScreen: View {
             itemId: target.itemId,
             title: target.title,
             startTime: SyncPlayJoinStart.startSeconds(
-                groupStartTicks: groupTicks, localResumeSeconds: target.startSeconds)
-        ), forSession: groupTicks != nil)
+                groupStartTicks: groupTicks, localResumeSeconds: target.startSeconds),
+            forSession: groupTicks != nil
+        ))
     }
 
     /// Routes a resolved request to whichever player entry point the platform
@@ -1808,8 +1819,7 @@ struct MediaDetailScreen: View {
     /// `navigationDestination`. Episode navigation and the version override are
     /// resolved here for tvOS because the coordinator takes them up front,
     /// whereas the iOS destination closure resolves them at push time.
-    /// `forSession`: the group this device has joined asked for it.
-    private func startIntentPlayback(_ route: SiriPlaybackRoute, forSession: Bool = false) {
+    private func startIntentPlayback(_ route: SiriPlaybackRoute) {
         intentPlaybackInFlight = true
         #if os(tvOS)
         if let live = channelPlayback, live.channelId == route.itemId {
@@ -1833,7 +1843,7 @@ struct MediaDetailScreen: View {
             nextEpisode: nav.next,
             episodeNavigator: nav.navigator,
             mediaSourceId: viewModel.item.flatMap { selectedSourceId(forPlaying: route.itemId, in: $0) },
-            forSession: forSession,
+            forSession: route.forSession,
             using: appState
         )
         #else
@@ -2801,13 +2811,20 @@ struct MediaDetailScreen: View {
 
     // MARK: - Error
 
+    /// The whole fiche again. A Watch Together session's request the first load
+    /// could not serve is still armed: it plays now.
+    @discardableResult
+    private func reload() async -> Bool {
+        await viewModel.load(using: appState, loc: loc, cardActions: cardActions)
+        guard viewModel.loadFailure == nil else { return false }
+        if viewModel.item != nil { Task { await consumeIntentPlaybackRequest() } }
+        return true
+    }
+
     private func errorView(_ failure: any Error) -> some View {
         // Scrolls when the text is too large for the page; centred otherwise.
         ScrollView {
-            ServerErrorView(failure: failure) {
-                await viewModel.load(using: appState, loc: loc, cardActions: cardActions)
-                return viewModel.loadFailure == nil
-            }
+            ServerErrorView(failure: failure) { await reload() }
         }
         .defaultScrollAnchor(.center, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
