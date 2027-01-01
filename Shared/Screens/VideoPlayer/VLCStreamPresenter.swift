@@ -1471,8 +1471,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     private var pauseWaitsForResume: Bool {
         ResumeSeekPolicy.pauseWaits(
-            resumePending: startSeekPending, isSettlingOwnSeek: seeks.isSettlingOwnSeek,
-            isLive: isLive, inSyncPlayGroup: syncPlay.isInGroup
+            resumePending: startSeekPending, isSettlingOwnSeek: seeks.isSettlingOwnSeek, isLive: isLive
         )
     }
 

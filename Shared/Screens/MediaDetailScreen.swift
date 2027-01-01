@@ -345,8 +345,22 @@ struct MediaDetailScreen: View {
             // main-actor slice because the sheet calls `dismiss()` immediately
             // before this, and raising a second presentation inside the first
             // one's dismissal is how SwiftUI drops it silently.
-            onStart: { intent in Task { @MainActor in watchTogetherLobby = intent } }
+            onStart: { intent in
+                Task { @MainActor in
+                    guard SyncPlayController.shared.openingItemId == nil else { return }
+                    watchTogetherLobby = intent
+                }
+            }
         ))
+        // The group's film opens from the root, which closes what is up here
+        // through UIKit (`dismissPresentations`). These two are told first:
+        // still set when the film's fiche went up, SwiftUI drew the lobby again
+        // in its place, and nothing could be presented from this tab afterwards.
+        .onChange(of: SyncPlayController.shared.openingItemId) { _, opening in
+            guard opening != nil else { return }
+            watchTogetherSheet = nil
+            watchTogetherLobby = nil
+        }
         .fullScreenCover(item: $watchTogetherLobby) { intent in
             WatchTogetherLobby(
                 itemId: intent.itemId,
@@ -387,7 +401,19 @@ struct MediaDetailScreen: View {
             .onDisappear {
                 guard let pending = pendingWatchTogetherStart else { return }
                 pendingWatchTogetherStart = nil
-                Task { @MainActor in startWatchTogether(pending) }
+                Task { @MainActor in
+                    let session = SyncPlayController.shared
+                    // A group joined idle has no film yet: this one. Without
+                    // it the server never left Idle, and nothing told the
+                    // player to start (black screen, endless spinner).
+                    if session.currentItemId == nil {
+                        await session.setQueue(
+                            itemId: pending.itemId,
+                            startPositionTicks: SyncPlayJoinStart.queueStartTicks(resumeTicks: pending.startTicks))
+                    }
+                    guard session.openingItemId == nil else { return }
+                    startWatchTogether(pending)
+                }
             }
         }
         #if os(iOS)

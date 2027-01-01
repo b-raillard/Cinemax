@@ -45,10 +45,10 @@ struct SyncPlayJoinStartTests {
     /// Ouverte en même temps que le titre du groupe, la salle d'attente faisait
     /// fermer la fiche qui portait le lecteur : il jouait hors d'atteinte.
     @Test("Rejoindre n'ouvre la salle d'attente que si le groupe n'a rien à lire", arguments: [
-        ("Idle", nil, true), ("Idle", "film", false), ("Waiting", nil, false),
-        ("Playing", nil, false), ("Paused", nil, false), (nil, nil, false)
-    ] as [(String?, String?, Bool)])
-    func joinOpensTheLobbyOnlyForAnIdleGroup(state: String?, queued: String?, opens: Bool) {
+        (.idle, nil, true), (.idle, "film", false), (.waiting, nil, false),
+        (.playing, nil, false), (.paused, nil, false)
+    ] as [(SyncPlayGroupState, String?, Bool)])
+    func joinOpensTheLobbyOnlyForAnIdleGroup(state: SyncPlayGroupState, queued: String?, opens: Bool) {
         #expect(SyncPlayJoinStart.opensLobby(groupState: state, queuedItemId: queued) == opens)
     }
 
@@ -96,7 +96,12 @@ private final class RecordingSyncPlayAPI: SyncPlayAPI, @unchecked Sendable {
             return true
         }
         if fails { throw URLError(.badServerResponse) }
+        await joinEcho.withLock { $0 }?()
     }
+
+    /// What the socket delivers before a join's own answer.
+    private let joinEcho = OSAllocatedUnfairLock<(@MainActor @Sendable () -> Void)?>(initialState: nil)
+    func beforeJoinAnswers(_ deliver: @escaping @MainActor @Sendable () -> Void) { joinEcho.withLock { $0 = deliver } }
     func syncPlayLeaveGroup() async throws { leaves.withLock { $0 += 1 } }
 
     /// What the socket delivers before the creation's own answer.
@@ -204,9 +209,78 @@ struct SyncPlaySeekSettleReadyTests {
         )
     }
 
+    private nonisolated static func update(
+        _ type: SyncPlayGroupUpdate.Kind, state: String? = nil
+    ) -> SyncPlayGroupUpdate {
+        SyncPlayGroupUpdate(
+            type: type, rawType: type.rawValue, groupId: "g1",
+            group: type == .groupJoined
+                ? SyncPlayGroup(id: "g1", name: "test", participants: ["lea", "moi"], state: state) : nil,
+            userName: nil, state: nil, playlist: [], playlistItemIds: [], playingItemIndex: nil,
+            startPositionTicks: nil, isPlaying: nil
+        )
+    }
+
+    /// Recette 2027-01-01 : la feuille montrait le groupe au repos, l'hôte
+    /// avait lancé le film depuis — la salle s'ouvrait sur le film.
+    @Test("Rejoindre : l'état dit par le serveur l'emporte sur celui de la liste", arguments: [
+        ("Idle", "Playing"), ("Playing", "Idle")
+    ])
+    func joinKeepsTheServersState(listed: String, now: String) async {
+        let api = RecordingSyncPlayAPI()
+        let c = SyncPlayController.shared
+        api.beforeJoinAnswers { SyncPlayController.shared.apply(Self.update(.groupJoined, state: now)) }
+        let joined = await c.joinGroup(
+            SyncPlayGroup(id: "g1", name: "test", participants: ["lea"], state: listed), api: api,
+            loc: LocalizationManager(), toast: ToastCenter(), currentUserName: "moi"
+        )
+        defer { c.leaveGroup() }
+        #expect(joined)
+        #expect(c.groupState.rawValue == now)
+        #expect(c.participants == ["lea", "moi"])
+    }
+
+    /// La salle se ferme sur ce signal : jamais pour le film lancé d'ici, dont
+    /// l'écho arrive pendant qu'elle est ouverte.
+    @Test("Le film du groupe s'annonce ; celui que cet appareil a mis en file, non")
+    func onlyTheOthersFilmAnnouncesItself() async {
+        let api = RecordingSyncPlayAPI()
+        let c = SyncPlayController.shared
+        api.beforeJoinAnswers { SyncPlayController.shared.apply(Self.update(.groupJoined, state: "Idle")) }
+        _ = await c.joinGroup(
+            SyncPlayGroup(id: "g1", name: "test", participants: []), api: api,
+            loc: LocalizationManager(), toast: ToastCenter(), currentUserName: "moi"
+        )
+        c.unbindPlayback() // un lecteur ouvert garde son film
+        await c.setQueue(itemId: "mien", startPositionTicks: 0)
+        c.apply(queue(item: "mien", ticks: 0))
+        #expect(c.currentItemId == "mien")
+        #expect(c.openingItemId == nil)
+        c.apply(queue(item: "autre", ticks: 0))
+        #expect(c.openingItemId == "autre")
+        c.leaveGroup()
+        #expect(c.openingItemId == nil)
+    }
+
+    @Test("Rejoindre un groupe refusé par le serveur : dit, et on n'y est pas")
+    func refusedJoinIsSaid() async {
+        let api = RecordingSyncPlayAPI()
+        let c = SyncPlayController.shared
+        let toast = ToastCenter()
+        api.beforeJoinAnswers { SyncPlayController.shared.apply(Self.update(.libraryAccessDenied)) }
+        let joined = await c.joinGroup(
+            SyncPlayGroup(id: "g1", name: "test", participants: ["lea"]), api: api,
+            loc: LocalizationManager(), toast: toast, currentUserName: "moi"
+        )
+        #expect(!joined)
+        #expect(!c.isInGroup)
+        #expect(toast.current != nil)
+    }
+
     /// Un participant en lecture dans le groupe `g1`, sur l'élément `film`.
     private func watching(api: RecordingSyncPlayAPI, seeks: @escaping @MainActor (Int) -> Void) async -> SyncPlayController {
         let c = SyncPlayController.shared
+        api.beforeJoinAnswers { SyncPlayController.shared.apply(Self.update(.groupJoined)) }
         _ = await c.joinGroup(
             SyncPlayGroup(id: "g1", name: "test", participants: ["moi"]), api: api,
             loc: LocalizationManager(), toast: ToastCenter(), currentUserName: "moi"
