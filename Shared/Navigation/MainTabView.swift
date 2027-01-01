@@ -418,7 +418,12 @@ struct MainTabView: View {
         // The root-hosted flows stand down while the modal is up, told by
         // ASSIGNMENT from the one source of truth (`initial`: a remount never
         // inherits a modal that is gone) — see `deepLinkDetail`.
-        .onChange(of: deepLinkFallback, initial: true) { _, target in
+        .onChange(of: deepLinkFallback, initial: true) { old, target in
+            // A Watch Together fiche gone before its playback started: nobody
+            // will answer the group, as for a player given up.
+            if let old, old.itemId != target?.itemId, appState.dropSessionRequest(of: old.itemId) {
+                SyncPlayController.shared.playbackDidDismiss()
+            }
             playlists.modalChanged(isUp: target != nil)
             seerrRequests.modalChanged(isUp: target != nil)
             cardActions.modalChanged(isUp: target != nil)

@@ -527,6 +527,14 @@ final class AppState {
         pendingIntentPlaybackStartTicks = nil
     }
 
+    /// Drops the request of a Watch Together session still waiting for the
+    /// fiche of `itemId`, which has just gone. `true`: the group is to be left.
+    func dropSessionRequest(of itemId: String) -> Bool {
+        guard pendingIntentPlaybackItemId == itemId, pendingIntentPlaybackStartTicks != nil else { return false }
+        dropPlaybackRequest()
+        return true
+    }
+
     // NOTE — `isPendingIntentPlayback(_:)` lived here as the routing SSOT that
     // kept two deep-link observers in step: `MainTabView` sent playback
     // requests to its modal and `HomeScreen.consumeDeepLink` skipped them. Both

@@ -311,7 +311,7 @@ struct MediaDetailScreen: View {
                 return
             }
             if ServerAbsence.visiblePageIsFresh(note) { return }
-            Task { await viewModel.load(using: appState, loc: loc, cardActions: cardActions) }
+            Task { await reload() }
         }
         // tvOS `.sheet` renders a cramped narrow modal — same split as every
         // other modal on this screen (`WatchTogetherPresentation`, the version
@@ -1737,6 +1737,10 @@ struct MediaDetailScreen: View {
         // player opened by hand meanwhile drops it (`dropPlaybackRequest`).
         await viewModel.waitForSeriesNavigation()
         guard !Task.isCancelled, appState.pendingIntentPlaybackItemId == viewModel.itemId else { return }
+        // A session's request outlives a failed load: the next one takes it
+        // (`reload`), and closing the fiche gives the place back
+        // (`AppState.dropSessionRequest`).
+        if viewModel.item == nil, appState.pendingIntentPlaybackStartTicks != nil { return }
         appState.pendingIntentPlaybackItemId = nil
         // Taken with the item id and cleared on EVERY path below, including the
         // early returns: a group position left behind would silently seek the
@@ -2806,13 +2810,20 @@ struct MediaDetailScreen: View {
 
     // MARK: - Error
 
+    /// The whole fiche again. A Watch Together session's request the first load
+    /// could not serve is still armed: it plays now.
+    @discardableResult
+    private func reload() async -> Bool {
+        await viewModel.load(using: appState, loc: loc, cardActions: cardActions)
+        guard viewModel.loadFailure == nil else { return false }
+        if viewModel.item != nil { Task { await consumeIntentPlaybackRequest() } }
+        return true
+    }
+
     private func errorView(_ failure: any Error) -> some View {
         // Scrolls when the text is too large for the page; centred otherwise.
         ScrollView {
-            ServerErrorView(failure: failure) {
-                await viewModel.load(using: appState, loc: loc, cardActions: cardActions)
-                return viewModel.loadFailure == nil
-            }
+            ServerErrorView(failure: failure) { await reload() }
         }
         .defaultScrollAnchor(.center, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)

@@ -507,6 +507,24 @@ struct SyncPlayOutboundOrderTests {
         #expect(api.calls == ["pause", "seek", "unpause"])
     }
 }
+/// La fiche d'une séance reçue, fermée avant que son lecteur parte.
+@MainActor
+@Suite("Séance reçue : une fiche fermée avant la lecture rend la place")
+struct SyncPlayUnopenedFicheTests {
+    @Test("Seulement la sienne, et seulement si une séance l'attend encore")
+    func dropsItsOwnSessionRequest() {
+        let appState = AppState.forTesting(api: MockAPIClient(), userId: "u")
+        appState.pendingIntentPlaybackItemId = "a"
+        #expect(!appState.dropSessionRequest(of: "a")) // un « Lire sur… » n'est pas une séance
+        #expect(appState.pendingIntentPlaybackItemId == "a")
+        appState.pendingIntentPlaybackStartTicks = 0
+        #expect(!appState.dropSessionRequest(of: "b")) // le groupe est passé à un autre titre
+        #expect(appState.dropSessionRequest(of: "a"))
+        #expect(appState.pendingIntentPlaybackItemId == nil)
+        #expect(appState.pendingIntentPlaybackStartTicks == nil)
+        #expect(!appState.dropSessionRequest(of: "a")) // déjà prise par le lecteur
+    }
+}
 #if os(tvOS)
 /// A session's player that never comes: the group would wait for this
 /// device's « Ready » for good (review of the combined fixes, 2027-01-01).
