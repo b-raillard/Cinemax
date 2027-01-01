@@ -1180,6 +1180,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             logger.info("VLC player view disappearing without its own dismissal")
             return
         }
+        #if os(iOS)
+        view.window?.windowScene?.askStatusBarAgain()
+        #endif
         if !isTearingDown {
             reporter?.reportStop()
             teardown()
@@ -8906,6 +8909,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if dismissIfReleasedBeforeLoad() { return }
+        view.window?.windowScene?.askStatusBarAgain()
         becomeFirstResponder()
         // The hinge's first reading can land before the view has its size.
         applyLayoutMode()

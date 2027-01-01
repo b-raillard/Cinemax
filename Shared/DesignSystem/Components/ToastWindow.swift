@@ -111,7 +111,8 @@ final class ToastHostingController: UIHostingController<AnyView> {
     #if os(iOS)
     fileprivate var appTop: UIViewController? {
         var top = appWindow?.rootViewController
-        while let presented = top?.presentedViewController { top = presented }
+        // One on its way out no longer answers: the player's closing asks here.
+        while let presented = top?.presentedViewController, !presented.isBeingDismissed { top = presented }
         return top
     }
 
@@ -120,6 +121,18 @@ final class ToastHostingController: UIHostingController<AnyView> {
     override var prefersHomeIndicatorAutoHidden: Bool { appTop?.prefersHomeIndicatorAutoHidden ?? false }
     #endif
 }
+
+#if os(iOS)
+extension UIWindowScene {
+    /// The player opens and closes in the app's window; with a toast up, the
+    /// TOP window answers for the status bar and iPad does not re-ask it: the
+    /// clock stayed over the film for the toast's whole stay, and was missing
+    /// from Home as long once the player had closed (2027-01-01).
+    func askStatusBarAgain() {
+        for window in windows { window.rootViewController?.setNeedsStatusBarAppearanceUpdate() }
+    }
+}
+#endif
 
 /// Lets every touch that does not land on the toast itself reach the app's
 /// window below.
