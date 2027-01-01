@@ -323,7 +323,11 @@ public actor JellyfinSocket {
         guard let text = (arguments["Text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !text.isEmpty else { return nil }
         let header = (arguments["Header"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return RemoteDisplayMessage(header: (header?.isEmpty == false) ? header : nil, text: text)
+        return RemoteDisplayMessage(
+            header: (header?.isEmpty == false) ? header : nil, text: text,
+            timeoutMs: (arguments["TimeoutMs"] as? String).flatMap(Int.init),
+            invitation: SessionInvitation(arguments: arguments)
+        )
     }
 
     /// `Playstate` → `{ Command, SeekPositionTicks, ControllingUserId }`

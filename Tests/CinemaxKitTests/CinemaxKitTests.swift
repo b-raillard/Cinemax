@@ -394,6 +394,30 @@ struct JellyfinSocketParsingTests {
         #expect(plain.message == "Bonjour")
     }
 
+    /// Recette 2027-01-01 : 15 s demandées, 2,5 affichées, et en français sur
+    /// un appareil en allemand.
+    @MainActor
+    @Test("An invitation stays as long as asked, in the recipient's language; a plain message keeps its text")
+    func invitationToast() throws {
+        let invite = try #require(JellyfinSocket.parseDisplayMessage([
+            "Name": "DisplayMessage",
+            "Arguments": ["Header": "Regarder ensemble", "Text": "texte de l'émetteur", "TimeoutMs": "15000",
+                          "JellyGlassInviteHost": "lea", "JellyGlassInviteTitle": "Relais"]
+        ]))
+        let loc = LocalizationManager()
+        #expect(RemoteControlListener.displayMessageToast(invite, loc: loc).message
+            == loc.localized("syncplay.lobby.invite.message", "lea", "Relais"))
+        #expect(RemoteControlListener.displayMessageDuration(invite) == 15)
+
+        func duration(_ ms: Int?) -> TimeInterval {
+            RemoteControlListener.displayMessageDuration(RemoteDisplayMessage(header: nil, text: "a", timeoutMs: ms))
+        }
+        #expect(duration(nil) == 2.5)
+        #expect(duration(6_000) == 6)
+        #expect(duration(100) == 2.5) // jamais un éclair
+        #expect(duration(3_600_000) == 15) // ni un toast imposé une heure
+    }
+
     @Test("Parses every Playstate command the app honours")
     func parsesPlaystate() throws {
         for kind in RemotePlaystateCommand.Kind.allCases where kind != .seek {

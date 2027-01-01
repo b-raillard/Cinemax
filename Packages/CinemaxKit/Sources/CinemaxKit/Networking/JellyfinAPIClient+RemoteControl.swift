@@ -160,6 +160,26 @@ extension JellyfinAPIClient: RemoteControlAPI {
         }
     }
 
+    /// The same message through the general-command route, whose free-form
+    /// arguments the server hands over untouched (`/Message` keeps three).
+    public func sendInvitation(
+        _ invitation: SessionInvitation, sessionId: String, header: String, text: String, timeoutMs: Int
+    ) async throws {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        let arguments = ["Header": header, "Text": text, "TimeoutMs": String(timeoutMs)]
+        do {
+            _ = try await client.send(Paths.sendFullGeneralCommand(
+                sessionID: sessionId,
+                GeneralCommand(
+                    arguments: arguments.merging(invitation.arguments) { own, _ in own }, name: .displayMessage
+                )
+            ))
+        } catch {
+            notifyIfUnauthorized(error)
+            throw error
+        }
+    }
+
     /// `POST /Sessions/{id}/Playing/Stop` — « Reprendre ici ». The receiver
     /// (`RemotePlaystateRouter` on a JellyGlass) closes its player as for any
     /// close, so its stop report and teardown run normally.
