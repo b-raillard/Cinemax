@@ -302,7 +302,8 @@ struct HomeScreen: View {
             LibraryFolderBrowseScreen(
                 source: .playlists,
                 title: loc.localized("home.playlists"),
-                isPlaylist: true
+                isPlaylist: true,
+                isPushed: true
             )
             // Marked HERE, not inside the screen: the same view doubles as the
             // root of a Collections / Playlists tab, where it must not register

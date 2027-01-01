@@ -44,6 +44,10 @@ struct LibraryFolderBrowseScreen: View {
     /// carries « Nouvelle playlist » (raised through the model's
     /// `managementRequest`).
     let inHub: Bool
+    /// Opened by Home's « Tout voir ». On Apple TV a pushed page stands on the
+    /// system's grey and its navigation title is drawn above the in-scroll
+    /// one: this one draws the backdrop, and no navigation title.
+    let isPushed: Bool
 
     @Environment(AppState.self) private var appState
     @Environment(LocalizationManager.self) private var loc
@@ -58,12 +62,14 @@ struct LibraryFolderBrowseScreen: View {
         title: String,
         isPlaylist: Bool,
         viewModel: FolderBrowseViewModel? = nil,
-        inHub: Bool = false
+        inHub: Bool = false,
+        isPushed: Bool = false
     ) {
         self.source = source
         self.title = title
         self.isPlaylist = isPlaylist
         self.inHub = inHub
+        self.isPushed = isPushed
         _viewModel = State(initialValue: viewModel ?? FolderBrowseViewModel())
     }
     /// Hoisted out of the `LazyVGrid` so `navigationDestination(item:)` is honored
@@ -93,6 +99,8 @@ struct LibraryFolderBrowseScreen: View {
                     }
                 }
             }
+            #else
+            .background { if isPushed { SeasonalBackdrop().ignoresSafeArea() } }
             #endif
             .navigationDestination(item: $selection) { sel in
                 // A playlist is ORDERED, and only `getPlaylistItems` returns it
@@ -128,11 +136,12 @@ struct LibraryFolderBrowseScreen: View {
     /// hub: there tvOS DRAWS it (a large grey « Playlists » centred above the
     /// page, seen 2026-12-01), above the hub's pinned pill row, which it
     /// pushed ~150 pt lower on Playlists than on Films. The pills name the
-    /// rubrique already.
+    /// rubrique already. Nor on the page Home pushes (`isPushed`), which has
+    /// its in-scroll title.
     @ViewBuilder
     private func titled(_ page: some View) -> some View {
         #if os(tvOS)
-        if inHub {
+        if inHub || isPushed {
             page
         } else {
             page.navigationTitle(title)
