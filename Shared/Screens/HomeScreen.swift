@@ -43,6 +43,7 @@ struct HomeScreen: View {
     /// tab bar lands on it: left to the engine, it picked « Plus d'infos »,
     /// the button right under « Accueil » (integration report 2026-10-25, OBS-2).
     @FocusState private var heroPlayFocused: Bool
+    @FocusState private var heroInfoFocused: Bool
     /// The « Reprendre » / « À suivre » card under the focus (`HomeCardFocusKeeper`).
     @FocusState private var focusedCard: HomeCardFocus?
     #endif
@@ -843,6 +844,12 @@ struct HomeScreen: View {
             .onTVTabEntry {
                 proxy.scrollTo(scrollTopID, anchor: .top)
             }
+            // Up from the first row: the focus engine leaves the page where it
+            // is when the button is already in view, the tab bar out of reach.
+            .onChange(of: heroPlayFocused || heroInfoFocused) { _, heroHasFocus in
+                guard heroHasFocus else { return }
+                withAnimation(CinemaMotion.gated(.default, enabled: motionEffects)) { proxy.scrollTo(scrollTopID, anchor: .top) }
+            }
             #endif
         }
     }
@@ -1316,6 +1323,7 @@ struct HomeScreen: View {
                 .opensOnServer()
                 #if os(tvOS)
                 .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
+                .focused($heroInfoFocused)
                 .fixedSize()
                 #else
                 .buttonStyle(.plain)
