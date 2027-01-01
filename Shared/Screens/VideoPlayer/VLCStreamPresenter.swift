@@ -6375,13 +6375,18 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 title: loc.localized("syncplay.waiting.title"),
                 subtitle: loc.localized("syncplay.waiting.subtitle")
             )
-            let work = DispatchWorkItem { [weak self] in self?.syncPlayWaiting.setVisible(true) }
+            let work = DispatchWorkItem { [weak self] in self?.showSyncPlayWaiting(true) }
             syncPlayWaitingWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.syncPlayWaitingDelay, execute: work)
         } else {
-            syncPlayWaiting.setVisible(false)
+            showSyncPlayWaiting(false)
         }
         if !inGroup { syncPlayEvents.cancel() }
+    }
+
+    private func showSyncPlayWaiting(_ visible: Bool) {
+        syncPlayWaiting.setVisible(visible)
+        refreshSpinnerVisibility()
     }
 
     /// The player is a fixed dark surface with no `ThemeManager` in reach, so
@@ -7851,9 +7856,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     /// The spinner hides exactly while the screen's WORDS are drawn (their
     /// line is the sign then); yielded to the HUD, or gone, the spinner is.
+    /// And under « En attente d'un participant », whose own bar is the sign
+    /// (it turned on top of the sentence, 2027-01-01).
     private func refreshSpinnerVisibility() {
         let hidden = OpeningLoaderPolicy.coversSpinner(drawn: openingLoader.isOnScreen,
                                                            yieldsToHUD: openingLoader.wordsYielded)
+            || syncPlayWaiting.alpha > 0
         let alpha: CGFloat = hidden ? 0 : 1
         if loadingIndicator.alpha != alpha { loadingIndicator.alpha = alpha }
     }
