@@ -312,6 +312,8 @@ private struct CardPlayback {
     func start(fromStart: Bool, positionTicks: Int) async -> Bool {
         #if os(tvOS)
         let generation = coordinator?.currentGeneration
+        let resolving = coordinator?.beginResolving()
+        defer { if let resolving { coordinator?.endResolving(resolving) } }
         #endif
         guard let target = await target(positionTicks: positionTicks) else { return false }
         // The screen's own trio when it has one (Home's two rails), else
@@ -335,7 +337,7 @@ private struct CardPlayback {
 
         #if os(tvOS)
         // Another card's Play/Pause, or any playback started elsewhere, took
-        // over while this one resolved: it opens nothing.
+        // over while this one resolved, or Menu gave it up: it opens nothing.
         guard !Task.isCancelled, coordinator?.currentGeneration == generation else { return false }
         coordinator?.play(
             itemId: nav?.episodeId ?? target.itemId, title: target.title, startTime: opening.startTime,

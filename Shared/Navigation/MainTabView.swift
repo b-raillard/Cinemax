@@ -218,7 +218,7 @@ struct MainTabView: View {
 
     /// A player is on its way: from « Lecture », or from a card still looking
     /// for what to play.
-    private var isOpeningPlayer: Bool { playerCoordinator.opening != nil || cardActions.opening != nil }
+    private var isOpeningPlayer: Bool { playerCoordinator.isOpening || cardActions.opening != nil }
 
     /// The user went elsewhere: what was on its way does not open over it.
     private func cancelOpening() {

@@ -48,6 +48,12 @@ final class VideoPlayerCoordinator {
     /// Menu gives up, and what the button pressed shows (`PlayLink`).
     private(set) var opening: UInt?
     private(set) var slowOpening: UInt?
+    /// A card's start still working out WHAT to play, before its `play()`
+    /// (`CardPlayback.start`). Menu gives it up too.
+    private(set) var resolving: UInt?
+    private var resolveCount: UInt = 0
+    /// A player is on its way, from the press on.
+    var isOpening: Bool { opening != nil || resolving != nil }
     /// A Watch Together session waits for this device's player. Until one is up
     /// or the opening is given up: whichever `play()` comes next — one that
     /// takes over, or « Lecture » again after a failure — its player is the group's.
@@ -103,6 +109,7 @@ final class VideoPlayerCoordinator {
         currentGeneration &+= 1
         let generation = currentGeneration
         opening = generation
+        resolving = nil
         if forSession { opensSession = true }
         // Pressed again after a wait that showed: it still shows, no blink.
         if slowOpening != nil { slowOpening = generation }
@@ -199,12 +206,27 @@ final class VideoPlayerCoordinator {
         }
     }
 
+    /// A card starts working out what to play. Hand the answer back to
+    /// `endResolving`, whatever came of it.
+    func beginResolving() -> UInt {
+        resolveCount &+= 1
+        resolving = resolveCount
+        return resolveCount
+    }
+
+    func endResolving(_ token: UInt) {
+        if resolving == token { resolving = nil }
+    }
+
     /// Gives up the player on its way — Menu, or another tab. As a newer
-    /// `play()` does: the negotiation lands, and its session is released.
+    /// `play()` does: the negotiation lands, and its session is released. A
+    /// card still resolving sees the generation move, and opens nothing.
     func cancelOpening() {
+        guard isOpening else { return }
+        currentGeneration &+= 1
+        resolving = nil
         guard let generation = opening else { return }
         playTask?.cancel()
-        currentGeneration &+= 1
         playbackFailures &+= 1
         leaveUnopenedSession()
         endOpening(generation)
