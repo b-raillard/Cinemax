@@ -366,6 +366,43 @@ struct CardRemoteStartTests {
         coordinator.cancelOpening()
         #expect(coordinator.playbackFailures == failures + 1)
     }
+
+    /// Menu before a card knows what it plays: a series asks for its next
+    /// episode first, and no `play()` has run yet.
+    @Test("Une carte qui cherche encore quoi lire s'abandonne aussi, dès l'appui")
+    @MainActor
+    func givenUpWhileResolving() {
+        let coordinator = VideoPlayerCoordinator()
+        let before = coordinator.currentGeneration
+        let first = coordinator.beginResolving()
+        #expect(coordinator.isOpening, "Menu is ours from the press on")
+        coordinator.cancelOpening()
+        #expect(coordinator.currentGeneration != before, "what `CardPlayback.start` compares")
+        #expect(!coordinator.isOpening, "the next Menu goes back")
+        #expect(coordinator.playbackFailures == 0, "no playback was asked for")
+
+        // The one given up lands late: the card pressed since is untouched.
+        let second = coordinator.beginResolving()
+        coordinator.endResolving(first)
+        #expect(coordinator.isOpening)
+        coordinator.endResolving(second)
+        #expect(!coordinator.isOpening)
+
+        // Nothing on its way: a player on screen keeps its generation.
+        let idle = coordinator.currentGeneration
+        coordinator.cancelOpening()
+        #expect(coordinator.currentGeneration == idle)
+    }
+
+    @Test("La lecture demandée prend le relais de la recherche")
+    @MainActor
+    func playEndsResolving() {
+        let coordinator = VideoPlayerCoordinator()
+        coordinator.localizationManager = LocalizationManager()
+        _ = coordinator.beginResolving()
+        coordinator.play(itemId: "a", title: "A", using: .forTesting(api: MockAPIClient(), userId: nil))
+        #expect(coordinator.resolving == nil && coordinator.opening != nil)
+    }
     #endif
 }
 

@@ -173,6 +173,9 @@ struct MediaDetailScreen: View {
     /// the tab bar unreachable, is the presentation outliving its reason. A
     /// screen the user actually navigated to passes nothing and keeps standing.
     private let onIntentPlaybackFinished: (() -> Void)?
+    /// Called each time a load that had failed starts over: « Réessayer », or
+    /// the server back by itself.
+    private let onReloadAfterFailure: (() -> Void)?
     /// True between an intent-driven playback starting and its player going
     /// away — so an ordinary Play press, which shares the same players, never
     /// fires the callback above.
@@ -204,10 +207,12 @@ struct MediaDetailScreen: View {
     init(
         itemId: String,
         itemType: BaseItemKind = .movie,
-        onIntentPlaybackFinished: (() -> Void)? = nil
+        onIntentPlaybackFinished: (() -> Void)? = nil,
+        onReloadAfterFailure: (() -> Void)? = nil
     ) {
         _viewModel = State(initialValue: MediaDetailViewModel(itemId: itemId, itemType: itemType))
         self.onIntentPlaybackFinished = onIntentPlaybackFinished
+        self.onReloadAfterFailure = onReloadAfterFailure
     }
 
     var body: some View {
@@ -238,6 +243,9 @@ struct MediaDetailScreen: View {
         .serverAbsenceSign(
             hasContent: !viewModel.isLoading && viewModel.loadFailure == nil && viewModel.item != nil, overPicture: true)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topBarInset = $0 }
+        .onChange(of: viewModel.loadFailure == nil) { _, isCleared in
+            if isCleared { onReloadAfterFailure?() }
+        }
         #if os(iOS)
         .onGeometryChange(for: CGSize.self) {
             CGSize(width: $0.size.width, height: $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom)
@@ -399,11 +407,14 @@ struct MediaDetailScreen: View {
             intentPlaybackInFlight = false
             onIntentPlaybackFinished?()
         }
-        // A channel's negotiation failed: the coordinator raised its alert and
-        // no player will ever close — the fiche stops spinning and shows what
-        // it shows for that item.
+        // Given up, or its negotiation failed (the coordinator raised its
+        // alert): no player will ever close. The fiche stops spinning and
+        // shows what it shows for that item, and the next playback, started
+        // from it by hand, is nobody else's. The host is not told: closing it
+        // would take the alert down, and Menu already goes back from it.
         .onChange(of: coordinator.playbackFailures) { _, _ in
             channelPlaybackPending = false
+            intentPlaybackInFlight = false
         }
         #else
         .onChange(of: siriPlayback) { _, new in
@@ -483,7 +494,10 @@ struct MediaDetailScreen: View {
     /// drives the coordinator (its normal play path); iOS pushes `VideoPlayerView`.
     private func startWatchTogether(_ intent: WatchTogetherIntent) {
         #if os(tvOS)
-        coordinator.play(itemId: intent.itemId, title: intent.title, startTime: intent.startTime, using: appState)
+        coordinator.play(
+            itemId: intent.itemId, title: intent.title, startTime: intent.startTime,
+            forSession: true, using: appState
+        )
         #else
         watchTogetherPlay = intent
         #endif
@@ -1770,7 +1784,7 @@ struct MediaDetailScreen: View {
                 title: episode.name ?? item.name ?? "",
                 startTime: SyncPlayJoinStart.startSeconds(
                     groupStartTicks: groupTicks, localResumeSeconds: localResume)
-            ))
+            ), forSession: groupTicks != nil)
             return
         }
 
@@ -1784,7 +1798,7 @@ struct MediaDetailScreen: View {
             title: target.title,
             startTime: SyncPlayJoinStart.startSeconds(
                 groupStartTicks: groupTicks, localResumeSeconds: target.startSeconds)
-        ))
+        ), forSession: groupTicks != nil)
     }
 
     /// Routes a resolved request to whichever player entry point the platform
@@ -1793,7 +1807,8 @@ struct MediaDetailScreen: View {
     /// `navigationDestination`. Episode navigation and the version override are
     /// resolved here for tvOS because the coordinator takes them up front,
     /// whereas the iOS destination closure resolves them at push time.
-    private func startIntentPlayback(_ route: SiriPlaybackRoute) {
+    /// `forSession`: the group this device has joined asked for it.
+    private func startIntentPlayback(_ route: SiriPlaybackRoute, forSession: Bool = false) {
         intentPlaybackInFlight = true
         #if os(tvOS)
         if let live = channelPlayback, live.channelId == route.itemId {
@@ -1817,6 +1832,7 @@ struct MediaDetailScreen: View {
             nextEpisode: nav.next,
             episodeNavigator: nav.navigator,
             mediaSourceId: viewModel.item.flatMap { selectedSourceId(forPlaying: route.itemId, in: $0) },
+            forSession: forSession,
             using: appState
         )
         #else

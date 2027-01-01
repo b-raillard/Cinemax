@@ -507,4 +507,95 @@ struct SyncPlayOutboundOrderTests {
         #expect(api.calls == ["pause", "seek", "unpause"])
     }
 }
+#if os(tvOS)
+/// A session's player that never comes: the group would wait for this
+/// device's « Ready » for good (review of the combined fixes, 2027-01-01).
+@MainActor
+@Suite("SyncPlayController — une ouverture qui n'aboutit pas quitte la séance")
+struct SyncPlayUnopenedSessionTests {
+    private let session = RecordingSyncPlayAPI()
+    private let api = MockAPIClient()
+    private let gate = TestLatch()
+    private let coordinator = VideoPlayerCoordinator()
+    private let sync = SyncPlayController.shared
+
+    init() {
+        api.playbackInfoGate = gate
+        coordinator.localizationManager = LocalizationManager()
+    }
+
+    private func enterGroup() async {
+        _ = await sync.createGroup(
+            named: "test", api: session, loc: LocalizationManager(), toast: ToastCenter(), currentUserName: "moi"
+        )
+    }
+
+    private func play(_ itemId: String, forSession: Bool) {
+        coordinator.play(
+            itemId: itemId, title: itemId, forSession: forSession, using: .forTesting(api: api, userId: "u")
+        )
+    }
+
+    private func land() async {
+        gate.open()
+        await coordinator.openingEnded()
+    }
+
+    @Test("Abandonnée par Menu : le groupe est quitté")
+    func givenUp() async {
+        await enterGroup()
+        play("a", forSession: true)
+        #expect(sync.isInGroup)
+        coordinator.cancelOpening()
+        #expect(!sync.isInGroup)
+        #expect(await eventually { session.left == 1 })
+        await land()
+    }
+
+    @Test("Une lecture sans rapport, abandonnée, ne quitte pas le groupe qui attend sa file")
+    func unrelatedOpening() async {
+        await enterGroup()
+        defer { sync.leaveGroup() }
+        play("b", forSession: false)
+        coordinator.cancelOpening()
+        #expect(sync.isInGroup)
+        await land()
+        #expect(session.left == 0)
+    }
+
+    /// Its player would be the group's: nothing else can answer « Ready ».
+    @Test("Une lecture qui prend la place de celle de la séance en hérite")
+    func takenOver() async {
+        await enterGroup()
+        play("a", forSession: true)
+        play("b", forSession: false)
+        #expect(sync.isInGroup)
+        coordinator.cancelOpening()
+        #expect(!sync.isInGroup)
+        // And no later opening does.
+        await enterGroup()
+        defer { sync.leaveGroup() }
+        play("c", forSession: false)
+        coordinator.cancelOpening()
+        #expect(sync.isInGroup)
+        await land()
+    }
+
+    @Test("Négociation en échec : la place est gardée pour « Lecture » à nouveau, qui la rend si on l'abandonne")
+    func failed() async {
+        await enterGroup()
+        // A network error: its message is the absent server's, no alert.
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        play("a", forSession: true)
+        await land()
+        #expect(sync.isInGroup)
+        #expect(session.left == 0)
+        play("a", forSession: false)
+        coordinator.cancelOpening()
+        #expect(!sync.isInGroup)
+        #expect(await eventually { session.left == 1 })
+    }
+}
+#endif
 }
