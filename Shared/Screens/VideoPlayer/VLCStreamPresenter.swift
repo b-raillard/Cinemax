@@ -1376,6 +1376,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.givenUpResumeSeconds = PlaybackReporter.givenUpResumeKept(self.givenUpResumeSeconds, playheadMs: target)
         }
         machine.acceptsUserSeek = { [weak self] in self?.userSeeksAllowed ?? false }
+        machine.holdsMissedTarget = { [weak self] in self?.isLive == false }
+        // Playing below it, the resume is lost: held like one given up, under
+        // the same exclusion (`ResumeSeekPolicy.decide`).
+        machine.onMissedSeekOver = { [weak self] target in
+            guard let self, !self.syncPlay.isInGroup else { return }
+            self.givenUpResumeSeconds = PlaybackReporter.givenUpResumeKept(Double(target) / 1000, playheadMs: self.currentMs)
+        }
         return machine
     }
 
@@ -6285,7 +6292,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 pending: startSeekPending ? startTime : nil,
                 givenUp: holdingGivenUpResume ? givenUpResumeSeconds : nil
             ),
-            settlingTargetMs: seeks.uncommittedTargetMs ?? seeks.settlingTargetMs,
+            settlingTargetMs: seeks.uncommittedTargetMs ?? seeks.heldTargetMs,
             engineClockReliable: PlaybackReporter.engineClockReliable(
                 mediaConfirmedOpen: mediaConfirmedOpen,
                 rebuildNegotiating: reResolve.isNegotiating,
@@ -9126,7 +9133,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // where the engine was, and the clock may say 0 by now.
             let stopPositionMs = PlaybackEndPolicy.stopPositionMs(
                 engineMs: currentMs, lastKnownMs: lastKnownPositionMs,
-                settlingSeekTargetMs: seeks.settlingTargetMs
+                settlingSeekTargetMs: seeks.heldTargetMs
             )
             seeks.endSettle() // no frames are coming — a pending settle is moot
             // Diagnostics: libVLC has no distinct `.ended`, so every teardown,
@@ -9378,7 +9385,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // loop guard and the retry's resume read `lastKnownPositionMs`.
         lastKnownPositionMs = PlaybackRetryPolicy.failurePositionMs(
             stopPositionMs: failureStopPositionMs,
-            settlingTargetMs: seeks.settlingTargetMs,
+            settlingTargetMs: seeks.heldTargetMs,
             lastKnownMs: lastKnownPositionMs
         )
         failureStopPositionMs = nil
@@ -9907,6 +9914,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // `seeks.cancelPending()` that `startPlayback`/`navigateToEpisode` do.
         let resumeMs = seeks.pendingTargetMs ?? ms
         seeks.cancelPending()
+        // What the reports hold while this negotiates, and a retry or
+        // « Lecture impossible » after it: a seek never landed left ~0 here.
+        if resumeMs > 1000 { lastKnownPositionMs = resumeMs }
         navGeneration += 1
         let supersededRetry = pendingRetryToken != nil
         pendingRetryToken = nil // a retry of the media being replaced is moot
