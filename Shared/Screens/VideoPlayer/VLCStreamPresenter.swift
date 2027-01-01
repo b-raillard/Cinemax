@@ -2009,8 +2009,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // ...and a second chance to REPAINT, for exactly the same reason.
         // `refreshTimeUI()` was reachable only from `onEngineTimeChanged`, so
         // while libVLC was silent during a seek settle the two labels stayed
-        // wherever their two different authors had left them: `scrubberChanged`
-        // writes `timeLabel` alone, `writeTimeLabels` writes both — giving an
+        // wherever their two different authors had left them (`scrubberChanged`
+        // wrote `timeLabel` alone until 2027-01-01) — giving an
         // impossible pair (measured 2/2 on 2026-08-24: `1:53:14 / -1:21:30` on
         // a 2 h 06 film, i.e. a 3 h 14 total, at the precise moment the user is
         // asking themselves why the picture is frozen). The pending-target
@@ -8973,10 +8973,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             updateScrubPreview()
             return
         }
-        timeLabel.text = PlayerTimeFormat.ms(target)
-        // Only `timeLabel` is written here, so the mirror no longer describes the
-        // screen — drop it rather than record a half-truth.
-        lastPaintedPosition = nil
+        // Both labels: the time left stayed at the old position for the drag.
+        writeTimeLabels(position: target, lengthMs: length)
         updateScrubPreview()
     }
 
