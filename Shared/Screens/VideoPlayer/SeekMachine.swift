@@ -436,7 +436,10 @@ final class SeekMachine {
             // from hiding the spinner the recovery now owns.
             return onStranded(target)
         }
-        return false
+        // Held and nothing moves: the spinner stays until the playhead does
+        // (`sampleMissedSeek`) or the stall watchdog rebuilds — it went off
+        // over a still picture (Apple TV, 2027-01-01).
+        return missedTargetMs != nil
     }
 
     private func sampleMissedSeek() {

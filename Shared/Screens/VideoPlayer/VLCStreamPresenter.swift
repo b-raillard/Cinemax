@@ -2211,6 +2211,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // the shape: a wedged decoder (clock moving) or a whole pipeline
             // stalled (clock frozen, sound gone too).
             DiagnosticsUploader.send(reason: clockMoved ? "picture-stall" : "playback-freeze", engine: "vlc")
+            // The picture is proven still: say so while the server answers.
+            setLoading(true)
             // Surfacing: a refused negotiation otherwise left a frozen picture
             // under an endless spinner, with no alert (M6-07).
             _ = reResolveAndResume(from: rebuildPositionMs, surfacingFailure: true)

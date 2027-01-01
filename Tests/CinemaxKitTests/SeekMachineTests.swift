@@ -380,7 +380,8 @@ struct SeekMachineTests {
         bench.clock += SeekMachine.maxHold - 1
         #expect(bench.machine.sampleSettle())
         bench.clock += 2
-        #expect(!bench.machine.sampleSettle())
+        #expect(bench.machine.sampleSettle()) // le loader reste : rien n'a bougé
+        #expect(!bench.machine.isSettling)
         // Un groupe bloqué en `Waiting` vaut moins qu'un rapport tardif.
         #expect(bench.settledReports == [true])
     }
@@ -391,7 +392,7 @@ struct SeekMachineTests {
         bench.machine.engineSeek(300_000)
         bench.machine.sampleSettle()
         bench.clock += SeekMachine.maxHold + 1
-        #expect(!bench.machine.sampleSettle())
+        #expect(bench.machine.sampleSettle() == bench.machine.holdsMissedTarget())
     }
 
     @Test("Une reprise jamais arrivée reste tenue après l'attente, jusqu'à ce que la lecture bouge")
@@ -520,9 +521,24 @@ struct SeekMachineTests {
     @Test("Une recherche de l'app (reprise, recalage, piste, écho) ne déclenche jamais le filet")
     func appSeekIsNeverReported() {
         let bench = Bench()
-        #expect(!strand(bench, byUser: false))
+        // Le loader reste : rien ne bouge encore à l'écran (Apple TV, 2027-01-01).
+        #expect(strand(bench, byUser: false))
         #expect(bench.strandedTargets.isEmpty)
         #expect(bench.settledReports == [true])
+    }
+
+    @Test("Le loader d'une reprise jamais posée s'éteint dès que l'image repart, et tout de suite sur une chaîne")
+    func missedResumeSpinnerEndsWithThePicture() {
+        let bench = Bench()
+        #expect(strand(bench, byUser: false))
+        bench.position += SeekMachine.landedProgressMs
+        #expect(!bench.machine.sampleSettle()) // référence
+        bench.position += SeekMachine.landedProgressMs
+        #expect(!bench.machine.sampleSettle())
+        #expect(bench.machine.heldTargetMs == nil)
+
+        bench.machine.holdsMissedTarget = { false }
+        #expect(!strand(bench, byUser: false))
     }
 
     @Test("Une recherche de l'utilisateur qui se pose n'est pas signalée")
@@ -555,7 +571,7 @@ struct SeekMachineTests {
         bench.machine.engineSeek(90_000, byUser: true)
         bench.machine.cancelPending()
         // La reprise de l'app qui suit se bloque : ce n'est pas au filet d'agir.
-        #expect(!strand(bench, byUser: false))
+        #expect(strand(bench, byUser: false))
         #expect(bench.strandedTargets.isEmpty)
     }
 
