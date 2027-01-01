@@ -67,6 +67,7 @@ extension View {
     /// under a shade closed on `surface`: the same dissolve, as long as Home's
     /// in light mode, but all of it inside the hero. In season the page is a
     /// sky, not that flat colour, and the closed shade drew a line across it.
+    /// The iPad's fiche ends its fallback, with no picture, the same way.
     func heroShadeEnd(topInset: CGFloat, foot: CGFloat) -> some View {
         mask { HeroFadeMask(topInset: topInset, length: foot + HeroFade.below(isLight: true), below: 0) }
     }
