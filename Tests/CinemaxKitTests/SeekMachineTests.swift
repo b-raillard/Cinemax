@@ -382,6 +382,65 @@ struct SeekMachineTests {
         #expect(bench.settledReports == [true])
     }
 
+    /// Le saut de reprise vers 300 s, serveur muet : 31 s sans que l'horloge quitte 248 ms.
+    private func missResume(_ bench: Bench) {
+        bench.position = 248
+        bench.machine.engineSeek(300_000)
+        bench.machine.sampleSettle()
+        bench.clock += SeekMachine.maxHold + 1
+        #expect(!bench.machine.sampleSettle())
+    }
+
+    @Test("Une reprise jamais arrivée reste tenue après l'attente, jusqu'à ce que la lecture bouge")
+    func missedResumeIsHeld() {
+        // Recette 2027-01-01 : à 38 s, reconstruction « @ 0s » et 0 écrit au serveur.
+        let bench = Bench()
+        var over: [Int32] = []
+        bench.machine.onMissedSeekOver = { over.append($0) }
+        missResume(bench)
+        #expect(!bench.machine.isSettling) // les garde-fous reprennent la main
+        bench.machine.sampleSettle()
+        let held = PlaybackReporter.heldPositionSeconds(
+            endedAtMs: nil, pendingResumeSeconds: nil, settlingTargetMs: bench.machine.heldTargetMs,
+            engineClockReliable: true, lastKnownMs: 248
+        )
+        #expect(PlaybackRetryPolicy.netRebuildFromMs(heldSeconds: held, clockMs: 248) == 300_000)
+        // Un +10 s part de la reprise, pas de 0.
+        bench.machine.skip(bySeconds: 10)
+        #expect(bench.paints.last == 310_000)
+        bench.machine.cancelPending()
+        #expect(bench.machine.heldTargetMs == nil)
+
+        // Le serveur revient : l'horloge saute à la cible, puis avance.
+        missResume(bench)
+        bench.machine.sampleSettle()
+        bench.position = 300_000
+        bench.machine.sampleSettle()
+        #expect(bench.machine.heldTargetMs == 300_000)
+        bench.position = 300_200
+        bench.machine.sampleSettle()
+        #expect(bench.machine.heldTargetMs == nil)
+        #expect(over == [300_000])
+    }
+
+    @Test("Rien n'est tenu après un saut à la main vers 0, une recherche de l'utilisateur, ni sur une chaîne")
+    func missedTargetExclusions() {
+        let bench = Bench()
+        missResume(bench)
+        bench.machine.engineSeek(0, byUser: true)
+        #expect(bench.machine.heldTargetMs == 0)
+        bench.machine.endSettle()
+        #expect(bench.machine.heldTargetMs == nil)
+
+        _ = strand(bench, byUser: true)
+        #expect(bench.machine.heldTargetMs == nil)
+
+        bench.state = .playing
+        bench.machine.holdsMissedTarget = { false }
+        missResume(bench)
+        #expect(bench.machine.heldTargetMs == nil)
+    }
+
     // MARK: - Recherche bloquée (filet)
 
     /// Une recherche de l'utilisateur tirée à 90 s, puis 31 s sans que la tête

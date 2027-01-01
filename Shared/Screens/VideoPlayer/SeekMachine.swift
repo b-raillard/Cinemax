@@ -106,6 +106,13 @@ final class SeekMachine {
     /// painted, nothing commits.
     var acceptsUserSeek: () -> Bool = { true }
 
+    /// Whether an own seek that missed its backstop keeps its target
+    /// (`missedTargetMs`) — not on a channel, whose positions are its own.
+    var holdsMissedTarget: () -> Bool = { true }
+    /// The playhead moves again after an own seek was missed, with that seek's
+    /// target: wherever it plays from now on is where the viewer is.
+    var onMissedSeekOver: (_ targetMs: Int32) -> Void = { _ in }
+
     // MARK: State
 
     /// Set on scrub release / coalesced skip: VLC applies a seek
@@ -142,6 +149,14 @@ final class SeekMachine {
     var isSettling: Bool { settlingTargetMs != nil }
     /// The same for a seek the viewer did not ask for — the resume's.
     var isSettlingOwnSeek: Bool { isSettling && !settlingIsUserSeek }
+    /// Target of an own seek (the resume's) whose window expired with the
+    /// playhead still frozen where it left from: the clock reads ~0 there, and
+    /// the rebuild that follows took it. Kept until the playhead moves or
+    /// another seek, or a reload, replaces it. A user seek has `onStranded`.
+    private var missedTargetMs: Int32?
+    /// Where the engine is being taken, arrived or not: what reports, rebuilds
+    /// and the next skip read instead of the clock.
+    var heldTargetMs: Int32? { settlingTargetMs ?? missedTargetMs }
 
     init(
         currentMs: @escaping () -> Int32,
@@ -218,7 +233,7 @@ final class SeekMachine {
             return false
         }
         return accumulate(toAbsoluteMs: SeekCoalescer.relativeTarget(
-            deltaSeconds: delta, pendingMs: pendingTargetMs ?? settlingTargetMs, currentMs: currentMs()))
+            deltaSeconds: delta, pendingMs: pendingTargetMs ?? heldTargetMs, currentMs: currentMs()))
     }
 
     /// Set an absolute pending target, paint it immediately, and (re)arm the
@@ -262,6 +277,7 @@ final class SeekMachine {
         commitWork?.cancel()
         commitWork = nil
         pendingTargetMs = nil
+        missedTargetMs = nil
         endSettle() // a superseded seek must not keep holding the spinner
     }
 
@@ -298,6 +314,7 @@ final class SeekMachine {
     /// if the seek hasn't produced real frames within `spinnerDelay`.
     private func beginSettle(target: Int32, byUser: Bool) {
         settlingTargetMs = target
+        missedTargetMs = nil
         settlingIsUserSeek = byUser
         settle.reset()
         progressTicks = 0
@@ -344,7 +361,10 @@ final class SeekMachine {
     /// the spinner.
     @discardableResult
     func sampleSettle() -> Bool {
-        guard let target = settlingTargetMs else { return false }
+        guard let target = settlingTargetMs else {
+            sampleMissedSeek()
+            return false
+        }
         let position = currentMs()
         let state = engineState()
         // The tracker keeps its baseline until progress is actually confirmed.
@@ -385,6 +405,7 @@ final class SeekMachine {
         guard landed || expired else { return true }
         let wasUserSeek = settlingIsUserSeek
         endSettle()
+        if !landed, !wasUserSeek, holdsMissedTarget() { missedTargetMs = target }
         // The one moment a SyncPlay group in `Waiting` can hear that this
         // participant arrived: libVLC emits no state change when a seek settles
         // on an already-open stream. The backstop reports too — a stranded
@@ -405,5 +426,12 @@ final class SeekMachine {
             return onStranded(target)
         }
         return false
+    }
+
+    private func sampleMissedSeek() {
+        guard let target = missedTargetMs,
+              settle.noteProgress(positionMs: currentMs(), thresholdMs: Self.landedProgressMs) else { return }
+        missedTargetMs = nil
+        onMissedSeekOver(target)
     }
 }
