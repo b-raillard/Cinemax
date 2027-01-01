@@ -931,6 +931,24 @@ struct LiveTvSetupTVFixTests {
         #expect(SettingsNavCoordinator.holdsTabBar(replayingWhatsNew: true, liveTvSourcesPage: nil))
     }
 
+    /// A bar rebuilt while Réglages is open gives the focus back to the row
+    /// that had it, never to one the person had left for the bar.
+    @Test func aRebuiltBarOwesTheFocusToTheRowThatHadIt() {
+        let nav = SettingsNavCoordinator()
+        nav.rowDidFocus(.switchAccount)
+        nav.rowDidFocus(nil)
+        #expect(nav.rowOwedFocus == nil)
+        // « TV » leaves the bar at the switch, and comes back: two rebuilds.
+        nav.barWasRebuilt(focusWasInBar: false)
+        nav.barWasRebuilt(focusWasInBar: false)
+        #expect(nav.rowOwedFocus == .switchAccount)
+        // Paid: nothing moves the focus later.
+        nav.rowDidFocus(.switchAccount)
+        #expect(nav.rowOwedFocus == nil)
+        nav.barWasRebuilt(focusWasInBar: true)
+        #expect(nav.rowOwedFocus == nil)
+    }
+
     /// An account change / sign-out (`AppNavigation`'s handlers call
     /// `closeAccountScopedPages`) releases the hold of an open assistant.
     @Test func anAccountChangeReleasesTheHold() {

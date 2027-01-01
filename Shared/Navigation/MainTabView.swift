@@ -726,6 +726,7 @@ struct MainTabView: View {
             // Before the repair: the decision reads the selection it makes.
             if MenuTabPolicy.selectedIndexMoved(old: old.map(\.id), new: new.map(\.id), selected: selectedTabID) {
                 barGeneration &+= 1
+                if selectedTabID == MenuEntry.settingsID { settingsNav.barWasRebuilt(focusWasInBar: topBarHasFocus) }
             }
             repairSelection(in: new)
         }
