@@ -190,6 +190,36 @@ struct SeekMachineTests {
         #expect(resumeDecision(lengthMs: 0, playedMs: nil) == .wait)
     }
 
+    @Test("Une pause demandée pendant le saut de reprise attend qu'il soit arrivé")
+    func pauseWaitsForTheResumeSeek() {
+        // Recette 2027-01-01 : pause moins de 0,1 s après le saut de reprise,
+        // horloge et image restées à 0:00, le serveur recevait 0 (310 s perdues).
+        let bench = Bench()
+        var resumePending = true
+        func waits(live: Bool = false, inGroup: Bool = false) -> Bool {
+            ResumeSeekPolicy.pauseWaits(resumePending: resumePending, isSettlingOwnSeek: bench.machine.isSettlingOwnSeek,
+                                        isLive: live, inSyncPlayGroup: inGroup)
+        }
+        #expect(waits())                                          // pas encore parti
+        bench.machine.engineSeek(310_000)
+        resumePending = false
+        #expect(waits())                                          // parti, pas arrivé
+        // Un groupe annonce `Ready` sur `.paused` ; une chaîne a sa propre attente.
+        #expect(!waits(inGroup: true))
+        #expect(!waits(live: true))
+        bench.machine.sampleSettle()
+        bench.position = 310_000
+        bench.machine.sampleSettle()
+        #expect(waits())                                          // un bond n'est pas une arrivée
+        bench.position = 310_250
+        bench.machine.sampleSettle()
+        #expect(!waits())                                         // arrivé : la pause s'applique
+        // Un saut demandé par l'utilisateur se pose en pause : rien n'attend.
+        bench.machine.engineSeek(500_000, byUser: true)
+        #expect(bench.machine.isSettling)
+        #expect(!waits())
+    }
+
     @Test("Bout à bout : refusé tant que la reprise attend, accepté une fois abandonnée, depuis la tête de lecture")
     func skipAcceptedOnceResumeGivenUp() {
         // Le contrôleur : `userSeeksAllowed` = !startSeekPending (écran parti).

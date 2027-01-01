@@ -140,6 +140,8 @@ final class SeekMachine {
     /// Whether a seek is still settling — the test the auto-skip, the stall
     /// watchdog and the SyncPlay readiness gate all read.
     var isSettling: Bool { settlingTargetMs != nil }
+    /// The same for a seek the viewer did not ask for — the resume's.
+    var isSettlingOwnSeek: Bool { isSettling && !settlingIsUserSeek }
 
     init(
         currentMs: @escaping () -> Int32,
