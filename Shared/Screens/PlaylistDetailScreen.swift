@@ -104,6 +104,8 @@ struct PlaylistDetailScreen: View {
 
     var body: some View {
         content
+            // The spinner too: the backdrop behind it is the page's.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             #if os(iOS)
             // iOS only: on tvOS a navigation title is drawn as a large faint
             // word floating over the page (it sat across the entries once the
@@ -175,11 +177,9 @@ struct PlaylistDetailScreen: View {
                 Button(loc.localized("action.cancel"), role: .cancel) {}
             }
             #endif
-            #if os(tvOS)
             // Every state: without it the system's dark grey showed through,
-            // under the dark text of light mode (iOS draws its own in `loaded`).
+            // under the dark text of light mode on the Apple TV.
             .background(SeasonalBackdrop().ignoresSafeArea())
-            #endif
             // Only ever pushed (Home's playlists rail, or the Playlists tab's
             // folder browser) — see `tvPushedScreen`.
             .tvPushedScreen()
@@ -243,11 +243,9 @@ struct PlaylistDetailScreen: View {
                 }
                 .frame(width: 1)
             }
-            .background(SeasonalBackdrop().ignoresSafeArea())
             .detectsIPhoneDuo($isDuo)
         } else {
             list(includesHeader: true)
-                .background(SeasonalBackdrop().ignoresSafeArea())
         }
     }
 
