@@ -48,6 +48,10 @@ final class VideoPlayerCoordinator {
     /// Menu gives up, and what the button pressed shows (`PlayLink`).
     private(set) var opening: UInt?
     private(set) var slowOpening: UInt?
+    /// A Watch Together session waits for this device's player. Until one is up
+    /// or the opening is given up: whichever `play()` comes next — one that
+    /// takes over, or « Lecture » again after a failure — its player is the group's.
+    private var opensSession = false
 
     /// Bumped when a `play()` ends WITHOUT a player — given up, or the negotiation threw, or
     /// the server is away, and a message went up instead. Same contract as `playerDismissals`: a
@@ -76,6 +80,9 @@ final class VideoPlayerCoordinator {
         /// A live TV channel's list, re-fetched on demand — `nil` for anything
         /// else.
         liveChannels: LiveChannelProvider? = nil,
+        /// The playback of the group this device is in: given up, it leaves
+        /// the group.
+        forSession: Bool = false,
         using appState: AppState
     ) {
         guard let loc = localizationManager else {
@@ -96,6 +103,7 @@ final class VideoPlayerCoordinator {
         currentGeneration &+= 1
         let generation = currentGeneration
         opening = generation
+        if forSession { opensSession = true }
         // Pressed again after a wait that showed: it still shows, no blink.
         if slowOpening != nil { slowOpening = generation }
         // Beside the negotiation, never in its way.
@@ -169,6 +177,7 @@ final class VideoPlayerCoordinator {
                 // player's: a newer `play()` wins (review M-1).
                 v.isStillWanted = { [weak self] in self?.currentGeneration == generation }
                 self.vlcPresenter = v
+                self.opensSession = false
                 v.present(info: info)
             } catch {
                 // Surface the failure to the user. Without this, a thrown
@@ -197,6 +206,7 @@ final class VideoPlayerCoordinator {
         playTask?.cancel()
         currentGeneration &+= 1
         playbackFailures &+= 1
+        leaveUnopenedSession()
         endOpening(generation)
     }
 
@@ -204,6 +214,14 @@ final class VideoPlayerCoordinator {
         guard opening == generation else { return }
         opening = nil
         slowOpening = nil
+    }
+
+    /// No player will come to close: the group would wait for this device's
+    /// « Ready » for good. As a closing player does (`playbackDidDismiss`).
+    private func leaveUnopenedSession() {
+        guard opensSession else { return }
+        opensSession = false
+        if SyncPlayController.shared.isInGroup { SyncPlayController.shared.playbackDidDismiss() }
     }
 
     /// Given up, or a newer `play()` superseded this one, after its negotiation landed: the

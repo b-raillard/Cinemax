@@ -483,7 +483,10 @@ struct MediaDetailScreen: View {
     /// drives the coordinator (its normal play path); iOS pushes `VideoPlayerView`.
     private func startWatchTogether(_ intent: WatchTogetherIntent) {
         #if os(tvOS)
-        coordinator.play(itemId: intent.itemId, title: intent.title, startTime: intent.startTime, using: appState)
+        coordinator.play(
+            itemId: intent.itemId, title: intent.title, startTime: intent.startTime,
+            forSession: true, using: appState
+        )
         #else
         watchTogetherPlay = intent
         #endif
@@ -1769,7 +1772,7 @@ struct MediaDetailScreen: View {
                 title: episode.name ?? item.name ?? "",
                 startTime: SyncPlayJoinStart.startSeconds(
                     groupStartTicks: groupTicks, localResumeSeconds: localResume)
-            ))
+            ), forSession: groupTicks != nil)
             return
         }
 
@@ -1783,7 +1786,7 @@ struct MediaDetailScreen: View {
             title: target.title,
             startTime: SyncPlayJoinStart.startSeconds(
                 groupStartTicks: groupTicks, localResumeSeconds: target.startSeconds)
-        ))
+        ), forSession: groupTicks != nil)
     }
 
     /// Routes a resolved request to whichever player entry point the platform
@@ -1792,7 +1795,8 @@ struct MediaDetailScreen: View {
     /// `navigationDestination`. Episode navigation and the version override are
     /// resolved here for tvOS because the coordinator takes them up front,
     /// whereas the iOS destination closure resolves them at push time.
-    private func startIntentPlayback(_ route: SiriPlaybackRoute) {
+    /// `forSession`: the group this device has joined asked for it.
+    private func startIntentPlayback(_ route: SiriPlaybackRoute, forSession: Bool = false) {
         intentPlaybackInFlight = true
         #if os(tvOS)
         if let live = channelPlayback, live.channelId == route.itemId {
@@ -1816,6 +1820,7 @@ struct MediaDetailScreen: View {
             nextEpisode: nav.next,
             episodeNavigator: nav.navigator,
             mediaSourceId: viewModel.item.flatMap { selectedSourceId(forPlaying: route.itemId, in: $0) },
+            forSession: forSession,
             using: appState
         )
         #else
