@@ -399,11 +399,14 @@ struct MediaDetailScreen: View {
             intentPlaybackInFlight = false
             onIntentPlaybackFinished?()
         }
-        // A channel's negotiation failed: the coordinator raised its alert and
-        // no player will ever close — the fiche stops spinning and shows what
-        // it shows for that item.
+        // Given up, or its negotiation failed (the coordinator raised its
+        // alert): no player will ever close. The fiche stops spinning and
+        // shows what it shows for that item, and the next playback, started
+        // from it by hand, is nobody else's. The host is not told: closing it
+        // would take the alert down, and Menu already goes back from it.
         .onChange(of: coordinator.playbackFailures) { _, _ in
             channelPlaybackPending = false
+            intentPlaybackInFlight = false
         }
         #else
         .onChange(of: siriPlayback) { _, new in
