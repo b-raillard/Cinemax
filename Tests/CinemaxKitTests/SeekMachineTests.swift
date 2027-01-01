@@ -199,16 +199,15 @@ struct SeekMachineTests {
         // horloge et image restées à 0:00, le serveur recevait 0 (310 s perdues).
         let bench = Bench()
         var resumePending = true
-        func waits(live: Bool = false, inGroup: Bool = false) -> Bool {
+        func waits(live: Bool = false) -> Bool {
             ResumeSeekPolicy.pauseWaits(resumePending: resumePending, isSettlingOwnSeek: bench.machine.isSettlingOwnSeek,
-                                        isLive: live, inSyncPlayGroup: inGroup)
+                                        isLive: live)
         }
         #expect(waits())                                          // pas encore parti
         bench.machine.engineSeek(310_000)
         resumePending = false
         #expect(waits())                                          // parti, pas arrivé
-        // Un groupe annonce `Ready` sur `.paused` ; une chaîne a sa propre attente.
-        #expect(!waits(inGroup: true))
+        // Une chaîne a sa propre attente.
         #expect(!waits(live: true))
         bench.machine.sampleSettle()
         bench.position = 310_000

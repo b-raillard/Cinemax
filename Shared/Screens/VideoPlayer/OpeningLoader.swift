@@ -426,12 +426,13 @@ enum ResumeSeekPolicy {
     /// keeps its clock at 0 and its first picture until it plays again: the
     /// reports wrote 0 over the resume point, lost if the viewer closed there
     /// (recette 2027-01-01). A seek in an already playing film lands in pause.
-    /// Never in a Watch Together group, whose `Ready` is sent from the
-    /// `.paused` event; a channel has its own wait (`enginePause`).
-    static func pauseWaits(
-        resumePending: Bool, isSettlingOwnSeek: Bool, isLive: Bool, inSyncPlayGroup: Bool
-    ) -> Bool {
-        !isLive && !inSyncPlayGroup && (resumePending || isSettlingOwnSeek)
+    /// In a Watch Together group too: the `Pause` a paused group sends to who
+    /// joins it comes while the film opens. Obeyed at once, the clock stopped,
+    /// the seek never left and no `Ready` was ever sent — the whole group held
+    /// (2027-01-01). The landed seek sends it (`reportSeekSettled`), then the
+    /// pause applies. A channel has its own wait (`enginePause`).
+    static func pauseWaits(resumePending: Bool, isSettlingOwnSeek: Bool, isLive: Bool) -> Bool {
+        !isLive && (resumePending || isSettlingOwnSeek)
     }
 }
 
