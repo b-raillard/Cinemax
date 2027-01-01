@@ -51,6 +51,8 @@ struct PlaylistDetailScreen: View {
     /// carried by the card that opened it. Defaults to `false`, so a call site
     /// that does not know shows no management rather than a refused one.
     let canManage: Bool
+    /// « Trier » starts or ends (iOS): the host keeps its own button away.
+    let onSorting: (Bool) -> Void
 
     @Environment(AppState.self) private var appState
     @Environment(LocalizationManager.self) private var loc
@@ -96,9 +98,12 @@ struct PlaylistDetailScreen: View {
     /// `title` is the playlist's raw name (`BaseItemDto.name`), NOT a display
     /// fallback: a blank one reads « Playlist sans nom » on screen, but the
     /// rename field must not pre-fill that placeholder as if it were a name.
-    init(playlistId: String, title: String, canManage: Bool = false) {
+    init(
+        playlistId: String, title: String, canManage: Bool = false, onSorting: @escaping (Bool) -> Void = { _ in }
+    ) {
         self.playlistId = playlistId
         self.canManage = canManage
+        self.onSorting = onSorting
         _title = State(initialValue: title)
     }
 
@@ -116,6 +121,10 @@ struct PlaylistDetailScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .environment(\.editMode, $editMode)
             .toolbar { toolbarContent }
+            .onChange(of: editMode.isEditing) { _, sorting in onSorting(sorting) }
+            // Its last entry removed while sorting: the button that ends the
+            // sort is gone, and « Ajouter des titres » waits for that end.
+            .onChange(of: canSort) { _, canSort in if !canSort { editMode = .inactive } }
             #endif
             .serverAbsenceSign(hasContent: viewModel.isLoaded) {
                 await viewModel.load(playlistId: playlistId, using: appState)
