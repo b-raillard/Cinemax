@@ -236,6 +236,23 @@ struct EpisodeMarksViewModelTests {
         #expect(vm.episodes[1].userData?.playbackPositionTicks == 500)
     }
 
+    /// The mark pressed before the season's list has arrived: its last episode
+    /// kept its old date, and « next up » came back into the season.
+    @Test("A season marked before its episodes are on screen: its last one is dated all the same")
+    func seasonEndIsDatedBeforeItsEpisodesShow() async throws {
+        let (vm, api, appState) = await fiche()
+        var last = episode("s2e2", season: "S2", ticks: 500)
+        last.userData?.lastPlayedDate = Date(timeIntervalSince1970: 100)
+        let season = [episode("s2e1", season: "S2"), last, episode("sp1", season: "S0")]
+        api.getEpisodesHandler = { _ in season }
+
+        await vm.markSeason(seasonId: "S2", played: true, using: appState, toast: ToastCenter(), loc: LocalizationManager())
+        #expect(api.markPlayedCalls == ["S2", "s2e2"])
+        #expect(api.markPlayedDates.first == .some(nil))
+        let sent = try #require(api.markPlayedDates.compactMap { $0 }.last)
+        #expect(abs(sent.timeIntervalSinceNow) < 60)
+    }
+
     @Test("A special listed after a season's last episode is not that season's end")
     func aSpecialDoesNotEndTheSeason() async {
         let (vm, api, appState) = await fiche()
