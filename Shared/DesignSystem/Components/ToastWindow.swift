@@ -69,15 +69,18 @@ final class ToastWindowInstallerView: UIView {
         // clock stayed over the film, and a player closed by an inbound link
         // left the whole app without a status bar (recette 2026-12-31, A32).
         // Behind, the app's window answers, as in any app; each change of
-        // level makes UIKit ask again. Behind and not hidden: SwiftUI animates
+        // level asks again by hand, which UIKit does not do on iPad: a player
+        // opened under a toast kept the clock for the whole film (2027-01-01).
+        // Behind and not hidden: SwiftUI animates
         // nothing in a hidden window, the pill popped in without its slide.
         if let toasts {
-            Task { [weak overlay] in
+            Task { [weak overlay, weak host] in
                 for await isUp in Observations({ toasts.current != nil }) {
                     // The pill's way out (`ToastOverlay`'s spring) stays seen.
                     if !isUp { try? await Task.sleep(for: .milliseconds(600)) }
                     guard let overlay else { return }
                     overlay.windowLevel = toasts.current == nil ? .normal - 1 : .normal + 1
+                    host?.appTop?.setNeedsStatusBarAppearanceUpdate()
                 }
             }
         }
@@ -106,7 +109,7 @@ final class ToastHostingController: UIHostingController<AnyView> {
     weak var appWindow: UIWindow?
 
     #if os(iOS)
-    private var appTop: UIViewController? {
+    fileprivate var appTop: UIViewController? {
         var top = appWindow?.rootViewController
         while let presented = top?.presentedViewController { top = presented }
         return top
