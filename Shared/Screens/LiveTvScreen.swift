@@ -211,7 +211,7 @@ struct LiveTvScreen: View {
             // (Conflict C6). No glass style: the toolbar draws its own. Not
             // on a server without Live TV: there is no channel to list.
             if !store.showsAbsentState {
-                ToolbarItem(placement: .topBarTrailing) {
+                PageActionToolbarItem {
                     Button {
                         destination = .allChannels
                     } label: {
@@ -224,7 +224,7 @@ struct LiveTvScreen: View {
             // drawer would push the hero down from under the bar. Only while
             // the page itself shows (no loading / error / empty state).
             if showsPage {
-                ToolbarItem(placement: .topBarTrailing) {
+                PageActionToolbarItem {
                     Button {
                         destination = .search
                     } label: {

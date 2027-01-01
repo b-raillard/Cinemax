@@ -82,7 +82,7 @@ struct LibraryFolderBrowseScreen: View {
             .navigationBarTitleDisplayMode(inHub ? .inline : .large)
             .toolbar {
                 if isPlaylist {
-                    ToolbarItem(placement: .topBarTrailing) {
+                    PageActionToolbarItem {
                         // No glass button style of its own: iOS 26 already
                         // draws toolbar items in Liquid Glass (toolbar RULE).
                         Button {
