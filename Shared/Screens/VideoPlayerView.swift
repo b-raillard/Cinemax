@@ -58,7 +58,8 @@ struct VideoPlayerView: View {
         // The player host — layout-bound, see `CinemaDynamicType`. (The VLC
         // HUD itself is UIKit with fixed point sizes, which Dynamic Type never
         // reaches.)
-        playerBody.layoutBoundDynamicType()
+        // Always dark, whatever the theme: its page is black.
+        playerBody.layoutBoundDynamicType().environment(\.colorScheme, .dark)
     }
 
     @ViewBuilder
