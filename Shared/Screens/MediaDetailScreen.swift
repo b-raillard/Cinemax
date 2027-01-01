@@ -403,6 +403,14 @@ struct MediaDetailScreen: View {
                 pendingWatchTogetherStart = nil
                 Task { @MainActor in
                     let session = SyncPlayController.shared
+                    // A group joined idle has no film yet: this one. Without
+                    // it the server never left Idle, and nothing told the
+                    // player to start (black screen, endless spinner).
+                    if session.currentItemId == nil {
+                        await session.setQueue(
+                            itemId: pending.itemId,
+                            startPositionTicks: SyncPlayJoinStart.queueStartTicks(resumeTicks: pending.startTicks))
+                    }
                     guard session.openingItemId == nil else { return }
                     startWatchTogether(pending)
                 }
