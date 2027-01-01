@@ -322,6 +322,21 @@ struct CardRemoteStartTests {
         #expect(coordinator.currentGeneration != before)
     }
 
+    /// « Lire sur… » received, its fiche waiting for the series' episodes, and
+    /// the person presses « Lecture » themselves.
+    @Test("Une lecture lancée à la main éteint la demande reçue qui attendait encore")
+    @MainActor
+    func playingByHandDropsTheRequest() {
+        let coordinator = VideoPlayerCoordinator()
+        coordinator.localizationManager = LocalizationManager()
+        let appState = AppState.forTesting(api: MockAPIClient(), userId: nil)
+        appState.pendingIntentPlaybackItemId = "series"
+        appState.pendingIntentPlaybackStartTicks = 500
+        coordinator.play(itemId: "b", title: "B", using: appState)
+        #expect(appState.pendingIntentPlaybackItemId == nil)
+        #expect(appState.pendingIntentPlaybackStartTicks == nil)
+    }
+
     /// Menu, or another tab, while « Lecture » waits for a silent server.
     @Test("Une ouverture abandonnée : ni lecteur, ni message, et la session négociée est rendue")
     @MainActor

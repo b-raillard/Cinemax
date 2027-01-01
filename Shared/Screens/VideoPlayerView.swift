@@ -135,6 +135,7 @@ struct VideoPlayerView: View {
 
     private func startIOSPlayback() async {
         guard !didPresent else { return }
+        appState.dropPlaybackRequest()
         guard let userId = appState.currentUserId else {
             errorMessage = loc.localized("error.sessionExpired")
             return

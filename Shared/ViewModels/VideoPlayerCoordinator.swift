@@ -82,6 +82,7 @@ final class VideoPlayerCoordinator {
             logger.error("VideoPlayerCoordinator: localizationManager not set")
             return
         }
+        appState.dropPlaybackRequest()
         let bitrate = maxBitrate
         let apiClient = appState.apiClient
         let liveFavourites: LivePlayerFavourites? = {
