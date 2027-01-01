@@ -1378,6 +1378,9 @@ extension Notification.Name {
     /// direct » row is the consumer, and it is the only door into a session
     /// another person opened.
     ///
+    /// Also posted once the server has answered our own departure from a group
+    /// (`SyncPlayController.tellServerWeLeft`).
+    ///
     /// Posted when a `DisplayMessage` arrives over the realtime socket, because
     /// that is the whole of what an invitation can be here: Jellyfin has no
     /// invitation primitive, so the lobby's « Prévenir » sends a plain toast
