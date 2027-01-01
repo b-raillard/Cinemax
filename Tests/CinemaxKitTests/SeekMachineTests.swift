@@ -199,8 +199,8 @@ struct SeekMachineTests {
         // horloge et image restées à 0:00, le serveur recevait 0 (310 s perdues).
         let bench = Bench()
         var resumePending = true
-        func waits(live: Bool = false) -> Bool {
-            ResumeSeekPolicy.pauseWaits(resumePending: resumePending, isSettlingOwnSeek: bench.machine.isSettlingOwnSeek,
+        func waits(live: Bool = false, hasTicked: Bool = true) -> Bool {
+            ResumeSeekPolicy.pauseWaits(hasTicked: hasTicked, resumePending: resumePending, isSettlingOwnSeek: bench.machine.isSettlingOwnSeek,
                                         isLive: live)
         }
         #expect(waits())                                          // pas encore parti
@@ -216,6 +216,9 @@ struct SeekMachineTests {
         bench.position = 310_250
         bench.machine.sampleSettle()
         #expect(!waits())                                         // arrivé : la pause s'applique
+        // Sans saut de départ : le premier battement (groupe en pause à 0:00).
+        #expect(waits(hasTicked: false))
+        #expect(!waits(live: true, hasTicked: false))
         // Un saut demandé par l'utilisateur se pose en pause : rien n'attend.
         bench.machine.engineSeek(500_000, byUser: true)
         #expect(bench.machine.isSettling)

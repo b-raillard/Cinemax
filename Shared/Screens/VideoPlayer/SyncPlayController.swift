@@ -348,8 +348,10 @@ final class SyncPlayController {
         sendReport("Buffering") { try await api.syncPlayBuffering(positionTicks: ticks, isPlaying: false, playlistItemId: entry) }
     }
 
-    func reportReady(isPlaying: Bool) {
-        guard isInGroup, !isApplyingRemoteCommand, let api, let bridge else { return }
+    /// - `opened`: the film has just opened — never the echo of a command, even
+    ///   one received during the opening, and said only once.
+    func reportReady(isPlaying: Bool, opened: Bool = false) {
+        guard isInGroup, opened || !isApplyingRemoteCommand, let api, let bridge else { return }
         let ticks = max(0, bridge.positionMs()) * Self.ticksPerMillisecond
         let entry = currentPlaylistItemId
         // The entry id is what the server matches the report against. Logged

@@ -430,9 +430,12 @@ enum ResumeSeekPolicy {
     /// joins it comes while the film opens. Obeyed at once, the clock stopped,
     /// the seek never left and no `Ready` was ever sent — the whole group held
     /// (2027-01-01). The landed seek sends it (`reportSeekSettled`), then the
-    /// pause applies. A channel has its own wait (`enginePause`).
-    static func pauseWaits(resumePending: Bool, isSettlingOwnSeek: Bool, isLive: Bool) -> Bool {
-        !isLive && (resumePending || isSettlingOwnSeek)
+    /// pause applies. Nor before the first real tick (`hasTicked`), start seek
+    /// or not: paused earlier, the film never confirms its open, and a group
+    /// paused at 0:00 was held the same way. A channel has its own wait
+    /// (`enginePause`).
+    static func pauseWaits(hasTicked: Bool, resumePending: Bool, isSettlingOwnSeek: Bool, isLive: Bool) -> Bool {
+        !isLive && (!hasTicked || resumePending || isSettlingOwnSeek)
     }
 }
 

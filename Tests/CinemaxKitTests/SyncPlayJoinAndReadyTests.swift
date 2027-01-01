@@ -240,6 +240,28 @@ struct SyncPlaySeekSettleReadyTests {
         #expect(c.participants == ["lea", "moi"])
     }
 
+    /// Recette 2027-01-01 : une pause du groupe reçue juste avant la première
+    /// image faisait taire le `Ready` de l'ouverture, et le groupe attendait.
+    @Test("L'ouverture s'annonce même juste après une commande du groupe")
+    func openingReadySurvivesTheEcho() async {
+        let api = RecordingSyncPlayAPI()
+        let c = SyncPlayController.shared
+        api.beforeJoinAnswers { SyncPlayController.shared.apply(Self.update(.groupJoined, state: "Playing")) }
+        _ = await c.joinGroup(
+            SyncPlayGroup(id: "g1", name: "test", participants: []), api: api,
+            loc: LocalizationManager(), toast: ToastCenter(), currentUserName: "moi"
+        )
+        defer { c.leaveGroup() }
+        c.bindPlayback(SyncPlayController.PlaybackBridge(
+            play: {}, pause: {}, seekMs: { _ in }, positionMs: { 0 }, stop: {}
+        ))
+        c.applyCommand(SyncPlayCommand(command: .pause, positionTicks: 0, when: nil, emittedAt: nil, playlistItemId: nil))
+        c.reportReady(isPlaying: false)
+        c.reportReady(isPlaying: true, opened: true)
+        await settle(until: { !api.ready.isEmpty })
+        #expect(api.ready.map(\.isPlaying) == [true])
+    }
+
     /// La salle se ferme sur ce signal : jamais pour le film lancé d'ici, dont
     /// l'écho arrive pendant qu'elle est ouverte.
     @Test("Le film du groupe s'annonce ; celui que cet appareil a mis en file, non")

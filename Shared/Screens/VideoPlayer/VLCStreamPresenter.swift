@@ -1458,7 +1458,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             pauseOnOpen = true
             return
         }
-        // A film's resume seek is on its way: pause once it has landed.
+        // A film not showing yet, or its resume seek on its way: pause once
+        // the picture is there.
         if pauseWaitsForResume, player.state != .paused {
             pauseOnOpen = true
             return
@@ -1471,7 +1472,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     private var pauseWaitsForResume: Bool {
         ResumeSeekPolicy.pauseWaits(
-            resumePending: startSeekPending, isSettlingOwnSeek: seeks.isSettlingOwnSeek, isLive: isLive
+            hasTicked: hasValidTime, resumePending: startSeekPending,
+            isSettlingOwnSeek: seeks.isSettlingOwnSeek, isLive: isLive
         )
     }
 
@@ -6115,7 +6117,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // A group opening at a resume offset is still settling and stays
         // silent; its own settle reports.
         if !wasOpen {
-            announceSyncPlayReadyIfPositionIsReal(isPlaying: player.state == .playing)
+            announceSyncPlayReadyIfPositionIsReal(isPlaying: player.state == .playing, opened: true)
             if let started = onPlaybackStarted {
                 onPlaybackStarted = nil
                 started()
@@ -6264,14 +6266,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// arrival position. `startSeekPending` covers the window BEFORE that, where
     /// the media is open and nothing is settling only because the resume seek
     /// has not been emitted yet — `onEngineTimeChanged` waits for `lengthMs`.
-    private func announceSyncPlayReadyIfPositionIsReal(isPlaying: Bool) {
+    private func announceSyncPlayReadyIfPositionIsReal(isPlaying: Bool, opened: Bool = false) {
         guard syncPlay.isInGroup else { return }
         guard SyncPlayReadyPolicy.shouldAnnounceReady(
             mediaConfirmedOpen: mediaConfirmedOpen,
             startSeekPending: startSeekPending,
             isSeekSettling: seeks.isSettling
         ) else { return }
-        syncPlay.reportReady(isPlaying: isPlaying)
+        syncPlay.reportReady(isPlaying: isPlaying, opened: opened)
     }
 
     /// A resume position was asked for and the engine has not been sent there
