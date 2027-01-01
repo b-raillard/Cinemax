@@ -151,7 +151,7 @@ struct FavoritesScreen: View {
                 // must keep Home's own Menu routing (a `nil` handler would
                 // hand the press to the system: focus into the tab bar from
                 // the content, the app suspended from the bar).
-                .onExitCommand { dismiss() }
+                .tvCoverPage { dismiss() }
             } else {
                 content
             }
