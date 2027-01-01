@@ -441,6 +441,22 @@ struct SeekMachineTests {
         #expect(bench.machine.displayPosition() == 309_500)
     }
 
+    @Test("Un saut de l'utilisateur fait pendant une renégociation reste connu une fois arrivé")
+    func userTargetOutlivesLanding() {
+        // Recette 2027-01-01 : arrivé à 355 s depuis le tampon de l'ancien
+        // moteur, le film rouvert à 340 s.
+        let bench = Bench()
+        bench.machine.engineSeek(340_000) // le réancrage de l'app ne compte pas
+        #expect(bench.machine.lastUserTargetMs == nil)
+        bench.machine.engineSeek(355_000, byUser: true)
+        bench.state = .paused
+        bench.machine.sampleSettle()
+        #expect(bench.machine.heldTargetMs == nil)
+        #expect(bench.machine.lastUserTargetMs == 355_000)
+        bench.machine.cancelPending()
+        #expect(bench.machine.lastUserTargetMs == nil)
+    }
+
     @Test("Rien n'est tenu après un saut à la main vers 0, une recherche de l'utilisateur, ni sur une chaîne")
     func missedTargetExclusions() {
         let bench = Bench()

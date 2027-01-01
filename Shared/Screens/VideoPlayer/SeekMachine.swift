@@ -158,6 +158,9 @@ final class SeekMachine {
     /// the rebuild that follows took it. Kept until the playhead moves or
     /// another seek, or a reload, replaces it. A user seek has `onStranded`.
     private var missedTargetMs: Int32?
+    /// The last place the viewer asked for since `cancelPending`, landed or
+    /// not: asked while a rebuild negotiates, where the new media must open.
+    private(set) var lastUserTargetMs: Int32?
     /// Where the engine is being taken, arrived or not: what reports, rebuilds
     /// and the next skip read instead of the clock.
     var heldTargetMs: Int32? { settlingTargetMs ?? missedTargetMs }
@@ -284,6 +287,7 @@ final class SeekMachine {
         commitWork = nil
         pendingTargetMs = nil
         missedTargetMs = nil
+        lastUserTargetMs = nil
         endSettle() // a superseded seek must not keep holding the spinner
     }
 
@@ -322,6 +326,7 @@ final class SeekMachine {
         settlingTargetMs = target
         missedTargetMs = nil
         settlingIsUserSeek = byUser
+        if byUser { lastUserTargetMs = target }
         settle.reset()
         progressTicks = 0
         settleStartedAt = now()

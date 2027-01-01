@@ -10022,8 +10022,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 return
             }
             // A skip made DURING the negotiation went to the old engine; it is
-            // where the viewer wants to be (M6-08: resumed at P−1 instead of P−11).
-            let resumeAtMs = self.seeks.pendingTargetMs ?? self.seeks.settlingTargetMs ?? resumeMs
+            // where the viewer wants to be (M6-08: resumed at P−1 instead of
+            // P−11), landed there from its buffer too (2027-01-01: 340, not 355).
+            let resumeAtMs = self.seeks.pendingTargetMs ?? self.seeks.settlingTargetMs
+                ?? self.seeks.lastUserTargetMs ?? resumeMs
             self.seeks.cancelPending()
             let resumeAtSeconds = Double(resumeAtMs) / 1000.0
             // The negotiation we're replacing holds its own play session AND a
