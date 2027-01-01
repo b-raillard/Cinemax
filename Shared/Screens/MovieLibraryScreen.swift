@@ -338,7 +338,7 @@ struct MediaLibraryScreen: View {
     private func performReload() {
         Task {
             prefetcher.reset()
-            await viewModel.reload(using: appState, loc: loc)
+            await viewModel.reload(using: appState, loc: loc, showsGrid: shouldShowFilteredView)
             prefetchBrowsePosters()
         }
     }
@@ -411,7 +411,7 @@ struct MediaLibraryScreen: View {
         ScrollView {
             browseStack
         }
-        .refreshable { await viewModel.reload(using: appState, loc: loc) }
+        .refreshable { await viewModel.reload(using: appState, loc: loc, showsGrid: shouldShowFilteredView) }
         .modifier(HeroBarTitle(
             title: screenTitle, heroHeight: hidesBarTitle && viewModel.heroItem != nil ? phoneHeroHeight : nil))
         #endif
@@ -781,7 +781,7 @@ struct MediaLibraryScreen: View {
             .scrollClipDisabled(!inHub)
             #else
             .refreshable {
-                await viewModel.reload(using: appState, loc: loc)
+                await viewModel.reload(using: appState, loc: loc, showsGrid: shouldShowFilteredView)
             }
             #endif
             .task(id: viewModel.sortFilter) {
@@ -1139,7 +1139,7 @@ struct MediaLibraryScreen: View {
             // `reload` (not `loadInitial`) — `loadInitial` latches `hasLoaded`
             // on success and is a no-op once attempted, so Retry must go through
             // the reload path that always re-fetches.
-            await viewModel.reload(using: appState, loc: loc)
+            await viewModel.reload(using: appState, loc: loc, showsGrid: shouldShowFilteredView)
             return viewModel.loadFailure == nil && viewModel.filteredFailure == nil
         }
     }

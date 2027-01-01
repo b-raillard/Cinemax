@@ -356,7 +356,9 @@ final class MediaLibraryViewModel {
 
     /// User-driven reload (pull-to-refresh, Retry, catalogue refresh). Bypasses
     /// the `hasLoaded` latch and supersedes any background initial load.
-    func reload(using appState: AppState, loc: LocalizationManager) async {
+    /// - `showsGrid`: the grid is on screen, without a filter maybe (a sort, or
+    ///   « Tout afficher »): nothing else would load it again.
+    func reload(using appState: AppState, loc: LocalizationManager, showsGrid: Bool = false) async {
         // Drain (cancel AND await) any load already running before taking over.
         // `cancel()` only *requests* cancellation, so without the await the old
         // load would keep running and its writes (isLoading / heroItem /
@@ -409,7 +411,7 @@ final class MediaLibraryViewModel {
                 // Nobody there: the grid keeps the pages it has, and its place.
                 self.appliedFilterStamp = grid.stamp
                 self.letterAnchor = grid.anchor
-            } else if !Task.isCancelled, self.sortFilter.isFiltered || self.showsEveryTitle == true {
+            } else if !Task.isCancelled, showsGrid || self.sortFilter.isFiltered || self.showsEveryTitle == true {
                 await self.applyFilter(using: appState)
             }
             // Safe to clear unconditionally: a successor only registers after

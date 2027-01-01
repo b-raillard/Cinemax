@@ -323,6 +323,27 @@ struct LibraryLetterAnchorTests {
         #expect(api.lastNameAnchor == nil)
     }
 
+    /// Un tri seul n'est pas un filtre : la grille gardait la tranche ancrée,
+    /// sans son ancre, et annonçait « 5 films » pour toute la bibliothèque.
+    @Test("Recharger la page repart du début de la liste, sans filtre aussi")
+    func reloadLeavesTheLetter() async {
+        let api = makeAPI(total: 503)
+        let appState = AppState.forTesting(api: api)
+        let vm = MediaLibraryViewModel(itemType: .movie)
+        vm.sortFilter.sortBy = .sortName
+        vm.sortFilter.sortAscending = true
+        await vm.applyFilter(using: appState)
+        await vm.anchorGrid(atLetter: "M", using: appState)
+        let anchored = api.getItemsCalls.filter { $0.limit == 40 }.count
+
+        await vm.reload(using: appState, loc: LocalizationManager(), showsGrid: true)
+
+        #expect(api.getItemsCalls.filter { $0.limit == 40 }.count == anchored + 1)
+        #expect(vm.letterAnchor == nil)
+        #expect(api.lastNameAnchor == nil)
+        #expect(vm.displayedTotalCount == 503)
+    }
+
     /// Le va-et-vient d'onglet re-déclenche `.task(id:)` ⇒ `applyFilter` avec un
     /// filtre inchangé, qui doit rester sans effet — sinon l'ancre serait perdue
     /// à chaque aller-retour.
