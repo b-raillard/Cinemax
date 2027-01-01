@@ -157,7 +157,8 @@ struct MediaLibraryScreen: View {
         let skeleton = revealClock.noting(skeletonVisible: loadingFromEmpty, motionEnabled: motionEnabled)
         ZStack {
             if drawsSeasonalBackdrop {
-                SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
+                // Below 0: see `HomeScreen.body`.
+                SeasonalBackdrop(cornerDecor: false).ignoresSafeArea().zIndex(-1)
             }
             #if os(iOS)
             TabletLayoutReader(layout: $tablet, topInset: $topInset)
