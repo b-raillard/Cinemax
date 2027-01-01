@@ -251,7 +251,7 @@ struct LiveTvFavouritesCover: View {
             LiveChannelListScreen(filter: .favourites, onDone: { dismiss() })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(CinemaColor.surface.ignoresSafeArea())
-                .onExitCommand { dismiss() }
+                .tvCoverPage { dismiss() }
         }
         .tvCoverColorScheme()
     }

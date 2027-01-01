@@ -273,7 +273,12 @@ struct MainTabView: View {
                     // A channel's star in the player (the favourites' owner).
                     playerCoordinator.liveTv = liveTv
                     playerCoordinator.toasts = toasts
+                    // A page opened in the tab, as the tab changed above.
+                    tvBack.onPageOpened = { tab in
+                        if tab == selectedTabID, deepLinkFallback == nil { cancelOpening() }
+                    }
                 }
+                .onChange(of: showWhoIsWatching) { _, isUp in if isUp { cancelOpening() } }
             #else
             // iOS / iPadOS render the live resolved list directly — no
             // snapshot, no freeze. The bar's capacity (`MenuConfigStore
@@ -715,6 +720,7 @@ struct MainTabView: View {
             // Before the repair: the decision reads the selection it makes.
             if MenuTabPolicy.selectedIndexMoved(old: old.map(\.id), new: new.map(\.id), selected: selectedTabID) {
                 barGeneration &+= 1
+                if selectedTabID == MenuEntry.settingsID { settingsNav.barWasRebuilt(focusWasInBar: topBarHasFocus) }
             }
             repairSelection(in: new)
         }

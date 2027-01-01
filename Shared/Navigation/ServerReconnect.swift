@@ -481,6 +481,9 @@ struct ServerAbsenceRunner: View {
                 guard let new, old != new else { return }
                 AccessibilityNotification.Announcement(loc.localized(new.titleKey)).post()
             }
+            // The launch never got the account: Réglages loads nothing that
+            // would ask for it, and hid what depends on the rights.
+            .onChange(of: absence.returns) { appState.ensureCurrentUserKnown() }
     }
 }
 

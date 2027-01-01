@@ -222,6 +222,22 @@ struct TVBackCoordinatorTests {
         #expect(!coordinator.canGoBack(in: "home"))
     }
 
+    @Test("a page opened is said once, for its tab — a player on its way is given up there")
+    func pageOpenedOnce() {
+        let coordinator = TVBackCoordinator()
+        var opened: [String] = []
+        coordinator.onPageOpened = { opened.append($0) }
+        let id = UUID()
+        coordinator.register(id, tabID: "home", action: {})
+        // A tab round-trip, and a view outside the tabs: nobody went anywhere.
+        coordinator.register(id, tabID: "home", action: {})
+        coordinator.register(UUID(), tabID: "", action: {})
+        #expect(opened == ["home"])
+        // Going back opens nothing either.
+        coordinator.unregister(id, tabID: "home")
+        #expect(opened == ["home"])
+    }
+
     @Test("the tab root clears a stale entry, and only its own tab's")
     func rootClearsStaleEntries() {
         // Self-heal: a screen torn down without its `onDisappear` (pushed

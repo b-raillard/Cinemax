@@ -121,6 +121,9 @@ extension SettingsScreen {
                     .offset(x: -SettingsTVMetrics.explanationWidth * 0.7)
             }
         }
+        .onChange(of: focusedItem) { _, row in settingsNav.rowDidFocus(row) }
+        .onAppear { moveFocus(to: settingsNav.rowOwedFocus) }
+        .onChange(of: settingsNav.accountSwitchesClosed) { _, _ in moveFocus(to: settingsNav.rowOwedFocus) }
         .task { await loadServerUsers() }
         .task { await probeQuickConnect() }
         .alert(loc.localized("action.logOut"), isPresented: $showLogOutAlert) {

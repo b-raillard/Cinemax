@@ -117,6 +117,9 @@ final class TVBackCoordinator {
     /// to a lost one.
     private var order: [String: [UUID]] = [:]
     private var actions: [UUID: () -> Void] = [:]
+    /// Another page is on this stack, before anything of its own runs: the
+    /// player the person was waiting for must not open over it (`MainTabView`).
+    @ObservationIgnored var onPageOpened: @MainActor (String) -> Void = { _ in }
 
     private struct SubMenu {
         /// The registering row's token: only it may unregister the entry.
@@ -161,8 +164,10 @@ final class TVBackCoordinator {
         // where nothing injects one. Nothing there is reachable by the tab-level
         // handler, so registering would only ever create a stale entry.
         guard !tabID.isEmpty else { return }
-        if actions[id] == nil { order[tabID, default: []].append(id) }
+        let isNew = actions[id] == nil
+        if isNew { order[tabID, default: []].append(id) }
         actions[id] = action
+        if isNew { onPageOpened(tabID) }
     }
 
     func unregister(_ id: UUID, tabID: String) {
@@ -309,8 +314,49 @@ private struct TVBackActionModifier: ViewModifier {
 private struct TVPushedScreenModifier: ViewModifier {
     @Environment(\.dismiss) private var dismiss
 
+    @Environment(\.tvTabID) private var tabID
+
     func body(content: Content) -> some View {
-        content.modifier(TVBackActionModifier(action: { dismiss() }))
+        content
+            .modifier(TVBackActionModifier(action: { dismiss() }))
+            // In a cover, which `MainTabView` does not hear.
+            .modifier(TVLeavingGivesUpPlayer(isOn: tabID.isEmpty))
+    }
+}
+
+/// Leaving this page gives up the player on its way: it would open over where
+/// the person went. Not for a request from elsewhere (`modalIsUp`): it takes
+/// the covers down to open its own.
+private struct TVLeavingGivesUpPlayer: ViewModifier {
+    var isOn = true
+    @Environment(VideoPlayerCoordinator.self) private var player: VideoPlayerCoordinator?
+    @Environment(CardActionPresenter.self) private var cardActions: CardActionPresenter?
+
+    func body(content: Content) -> some View {
+        content.onDisappear {
+            guard isOn, cardActions?.modalIsUp != true else { return }
+            cardActions?.cancelOpening()
+            player?.cancelOpening()
+        }
+    }
+}
+
+private struct TVCoverPageModifier: ViewModifier {
+    let close: () -> Void
+    @Environment(VideoPlayerCoordinator.self) private var player: VideoPlayerCoordinator?
+    @Environment(CardActionPresenter.self) private var cardActions: CardActionPresenter?
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(TVLeavingGivesUpPlayer())
+            .onExitCommand {
+                if player?.isOpening == true || cardActions?.opening != nil {
+                    cardActions?.cancelOpening()
+                    player?.cancelOpening()
+                } else {
+                    close()
+                }
+            }
     }
 }
 
@@ -403,6 +449,18 @@ extension View {
     func tvPushedScreen() -> some View {
         #if os(tvOS)
         modifier(TVPushedScreenModifier())
+        #else
+        self
+        #endif
+    }
+
+    /// The ROOT page of a cover that can start a player. Menu there does what it
+    /// does in a tab: first the player on its way, then the page (`close`).
+    /// On the stack's root content, never on the presentation: an ancestor
+    /// handler swallows the pop of a page pushed in it. No-op on iOS.
+    func tvCoverPage(close: @escaping () -> Void) -> some View {
+        #if os(tvOS)
+        modifier(TVCoverPageModifier(close: close))
         #else
         self
         #endif

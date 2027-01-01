@@ -287,6 +287,25 @@ struct MultiAccountAppStateTests {
         #expect(Set(app.activeAccounts.map(\.userId)) == ["A", "B"])
     }
 
+    @Test("Le rechargement d'une bascule dit qu'il la suit : la page affichée, refaite avec le compte, ne recharge pas")
+    func refreshSaysItFollowsTheSwitch() async {
+        let app = makeState(api: MockAPIClient(), servers: [household()])
+        var follows: [Bool] = []
+        // Other suites post the same name: only this AppState's post counts.
+        let token = NotificationCenter.default.addObserver(
+            forName: .cinemaxShouldRefreshCatalogue, object: app, queue: nil
+        ) { note in
+            let value = AppState.followsAccountChange(note)
+            MainActor.assumeIsolated { follows.append(value) }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        await app.switchAccount(to: "B")
+
+        #expect(follows == [true])
+        #expect(!AppState.followsAccountChange(Notification(name: .cinemaxShouldRefreshCatalogue)))
+    }
+
     @Test("Serveur pas encore joint : le compte porte le nom gardé sur l'appareil")
     func rememberedNameUntilTheServerAnswers() async {
         let app = makeState(api: MockAPIClient(), servers: [household()])

@@ -204,6 +204,28 @@ final class SettingsNavCoordinator {
     }
 
     #if os(tvOS)
+    /// The row a rebuilt bar owes the focus to (`MainTabView.barGeneration`):
+    /// Réglages is then a new page, and the focus fell on the bar — after every
+    /// account switch made from Compte, « TV » leaving the bar and coming back.
+    /// Nothing when the focus was in the bar. Paid once a row has the focus.
+    private(set) var rowOwedFocus: SettingsFocus?
+    @ObservationIgnored private var lastFocusedRow: SettingsFocus?
+    /// « Qui regarde ? » is gone from the screen: what it covered can take
+    /// the focus from now on, not before.
+    private(set) var accountSwitchesClosed = 0
+
+    func rowDidFocus(_ row: SettingsFocus?) {
+        guard let row else { return }
+        lastFocusedRow = row
+        if rowOwedFocus != nil { rowOwedFocus = nil }
+    }
+
+    func barWasRebuilt(focusWasInBar: Bool) {
+        rowOwedFocus = focusWasInBar ? nil : lastFocusedRow
+    }
+
+    func accountSwitchDidClose() { accountSwitchesClosed &+= 1 }
+
     /// tvOS: the landing's « À propos » page. Not a `SettingsCategory`: iOS
     /// has its rows on the landing. Only drawn while no category is open.
     var showsAboutPage = false

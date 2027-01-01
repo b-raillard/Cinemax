@@ -935,6 +935,12 @@ struct AppNavigation: View {
         // both read as fresh even though neither is. Back to "unknown"
         // until a real probe runs again (`MediaDetailViewModel.loadRemoteTargets`).
         cardActions.knownRemoteTargetCount = nil
+        // The same user id on both servers (one server under two addresses, a
+        // restored copy): `currentUserDidChange` never fires, and the group and
+        // the remote-control socket stayed on the server just left. Everywhere
+        // else its own calls find these two done.
+        SyncPlayController.shared.sessionDidEnd()
+        remoteControl.apply(appState: appState, toasts: toasts, loc: loc, enabled: remoteControlEnabled)
     }
 
     private func currentUserDidChange(from oldId: String?, to newId: String?) {

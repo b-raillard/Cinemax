@@ -244,7 +244,7 @@ struct MediaLibraryScreen: View {
         // resets the paginated loader to page 0 and yanks a deeply-scrolled
         // grid back to the top under the user's finger.
         .onReceive(NotificationCenter.default.publisher(for: .cinemaxShouldRefreshCatalogue)) { note in
-            if isVisible, ServerAbsence.visiblePageIsFresh(note) { return }
+            if isVisible, ServerAbsence.visiblePageIsFresh(note) || AppState.followsAccountChange(note) { return }
             reloadOrDefer()
         }
         .onReceive(NotificationCenter.default.publisher(for: .cinemaxItemUserDataChanged)) { _ in
