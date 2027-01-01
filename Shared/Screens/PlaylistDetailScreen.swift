@@ -753,7 +753,12 @@ struct PlaylistDetailScreen: View {
                 .frame(width: CinemaTVLayout.playlistCoverSide)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
+                // Empty and read-only: no button, no entry. A page must hold
+                // the focus, or it goes to the tab bar and the Menu press after
+                // the one that closes the page leaves the app.
                 headerText(alignment: .leading)
+                    .focusable(viewModel.items.isEmpty && !viewModel.canEdit && !canManage)
+                    .focusEffectDisabled()
                 // The page's top row of focus stops: an Up press from the
                 // entries lands here instead of escaping into the tab bar —
                 // what the cover used to be focusable for — and an empty
