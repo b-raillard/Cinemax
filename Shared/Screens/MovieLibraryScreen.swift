@@ -157,7 +157,8 @@ struct MediaLibraryScreen: View {
         let skeleton = revealClock.noting(skeletonVisible: loadingFromEmpty, motionEnabled: motionEnabled)
         ZStack {
             if drawsSeasonalBackdrop {
-                SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
+                // Below 0: see `HomeScreen.body`.
+                SeasonalBackdrop(cornerDecor: false).ignoresSafeArea().zIndex(-1)
             }
             #if os(iOS)
             TabletLayoutReader(layout: $tablet, topInset: $topInset)
@@ -205,7 +206,7 @@ struct MediaLibraryScreen: View {
         // hero, twice over the grid. In the hub, `LibraryHubScreen` decides.
         .toolbar(removing: tablet == nil || inHub ? nil : .title)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            PageActionToolbarItem {
                 filterButton
             }
         }
@@ -338,7 +339,7 @@ struct MediaLibraryScreen: View {
     private func performReload() {
         Task {
             prefetcher.reset()
-            await viewModel.reload(using: appState, loc: loc)
+            await viewModel.reload(using: appState, loc: loc, showsGrid: shouldShowFilteredView)
             prefetchBrowsePosters()
         }
     }
@@ -411,7 +412,7 @@ struct MediaLibraryScreen: View {
         ScrollView {
             browseStack
         }
-        .refreshable { await viewModel.reload(using: appState, loc: loc) }
+        .refreshable { await viewModel.reload(using: appState, loc: loc, showsGrid: shouldShowFilteredView) }
         .modifier(HeroBarTitle(
             title: screenTitle, heroHeight: hidesBarTitle && viewModel.heroItem != nil ? phoneHeroHeight : nil))
         #endif
@@ -781,7 +782,7 @@ struct MediaLibraryScreen: View {
             .scrollClipDisabled(!inHub)
             #else
             .refreshable {
-                await viewModel.reload(using: appState, loc: loc)
+                await viewModel.reload(using: appState, loc: loc, showsGrid: shouldShowFilteredView)
             }
             #endif
             .task(id: viewModel.sortFilter) {
@@ -1139,7 +1140,7 @@ struct MediaLibraryScreen: View {
             // `reload` (not `loadInitial`) — `loadInitial` latches `hasLoaded`
             // on success and is a no-op once attempted, so Retry must go through
             // the reload path that always re-fetches.
-            await viewModel.reload(using: appState, loc: loc)
+            await viewModel.reload(using: appState, loc: loc, showsGrid: shouldShowFilteredView)
             return viewModel.loadFailure == nil && viewModel.filteredFailure == nil
         }
     }

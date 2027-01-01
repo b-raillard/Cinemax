@@ -1,4 +1,5 @@
 import Foundation
+import Get
 import JellyfinAPI
 
 // MARK: - Playlists (write)
@@ -133,6 +134,21 @@ extension JellyfinAPIClient: PlaylistAPI {
         do {
             let response = try await client.send(Paths.getPlaylistItems(playlistID: playlistId, parameters: params))
             return try await applyAgeCap(response.value.items ?? [], userId: userId)
+        } catch {
+            notifyIfUnauthorized(error)
+            throw error
+        }
+    }
+
+    /// `GET /Playlists/{id}/Users/{userId}` (10.9+). A reader, administrator or
+    /// not, is a 404 « User permissions not found » there, and a 403 on every
+    /// change (10.11 and 12.4, 2027-01-01).
+    public func canEditPlaylist(playlistId: String, userId: String) async throws -> Bool {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        do {
+            return try await client.send(Paths.getPlaylistUser(playlistID: playlistId, userID: userId)).value.canEdit ?? false
+        } catch Get.APIError.unacceptableStatusCode(404) {
+            return false
         } catch {
             notifyIfUnauthorized(error)
             throw error

@@ -897,8 +897,14 @@ final class MediaDetailViewModel {
 
         do {
             if played {
+                // Not on screen yet: read now, before the mark dates them all.
+                var dated = seasonEpisodes
+                if dated.isEmpty, let seriesId = item?.id {
+                    dated = ((try? await appState.apiClient.getEpisodes(
+                        seriesId: seriesId, seasonId: seasonId, userId: userId)) ?? []).filter { $0.seasonID == seasonId }
+                }
                 try await appState.apiClient.markItemPlayed(itemId: seasonId, userId: userId)
-                await dateSeasonEnd(seasonEpisodes, userId: userId, apiClient: appState.apiClient)
+                await dateSeasonEnd(dated, userId: userId, apiClient: appState.apiClient)
             } else {
                 try await appState.apiClient.markItemUnplayed(itemId: seasonId, userId: userId)
             }

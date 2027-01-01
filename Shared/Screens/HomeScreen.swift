@@ -137,7 +137,9 @@ struct HomeScreen: View {
         // rows' `onAppear` (see `ContentRevealClock`).
         let skeleton = revealClock.noting(skeletonVisible: showsSkeleton, motionEnabled: motionEffects)
         ZStack {
-            SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
+            // Below 0: a view on its way out is drawn under its siblings, and
+            // the leaving skeleton was hidden at once — an empty page for 0.2 s.
+            SeasonalBackdrop(cornerDecor: false).ignoresSafeArea().zIndex(-1)
             #if os(iOS)
             TabletLayoutReader(layout: $tablet, topInset: $topInset)
             #endif

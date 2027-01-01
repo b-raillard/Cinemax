@@ -178,7 +178,7 @@ Across both platforms:
 
 ## Progress, loading, transitions
 
-- **Skeleton → content**: a screen that swaps a `MediaPageSkeleton` for content (how it is drawn: RULE in `Shared/DesignSystem/CLAUDE.md`) notes the skeleton on a `ContentRevealClock` FROM BODY (the stamp must exist before the rows' `onAppear`), injects it as `\.contentRevealClock`, and marks its first screenful `.contentReveal(step:)`. See `HomeScreen.body`.
+- **Skeleton → content**: a screen that swaps a `MediaPageSkeleton` for content (how it is drawn: RULE in `Shared/DesignSystem/CLAUDE.md`) notes the skeleton on a `ContentRevealClock` FROM BODY (the stamp must exist before the rows' `onAppear`), injects it as `\.contentRevealClock`, and marks its first screenful `.contentReveal(step:)`. Its opaque backdrop sits at `.zIndex(-1)`: a removed view is drawn under its siblings, so at 0 the skeleton was cut instead of fading, and the page stayed empty until the content showed (filmed, 2027-01-01). See `HomeScreen.body`.
 - **Loading**: always `LoadingStateView` (spinner, scaled 1.5×). Don't build ad-hoc `ProgressView()` screens.
 - **Empty**: `EmptyStateView` with a 56 pt semi-transparent SF Symbol, title (headline), optional subtitle, optional 200 pt ghost action button.
 - **Error**: `ErrorStateView` with 48 pt `exclamationmark.triangle` in `CinemaColor.error`, message, 160 pt ghost retry button.

@@ -570,21 +570,10 @@ struct MainTabView: View {
                 // (bench 28/11, a film then a channel 0.05 s apart).
                 onIntentPlaybackFinished: {
                     if deepLinkFallback?.id == target.id { deepLinkFallback = nil }
-                }
+                },
+                fillsScreen: target.fillsScreen,
+                onClose: { deepLinkFallback = nil }
             )
-            #if os(iOS)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        if target.fillsScreen {
-                            Button { deepLinkFallback = nil } label: {
-                                Label(loc.localized("action.back"), systemImage: "chevron.backward")
-                            }
-                        } else {
-                            Button(loc.localized("action.done")) { deepLinkFallback = nil }
-                        }
-                    }
-                }
-            #endif
         }
         .modifier(AddToPlaylistPresentation(
             presenter: playlists, appState: appState, themeManager: themeManager, loc: loc, toast: toasts,
@@ -1016,8 +1005,14 @@ struct TabAccounts {
 private struct DeepLinkedPage: View {
     let itemId: String
     let onIntentPlaybackFinished: () -> Void
+    let fillsScreen: Bool
+    let onClose: () -> Void
     @Environment(AppState.self) private var appState
+    @Environment(LocalizationManager.self) private var loc
     @State private var playlist: Playlist?
+    /// The playlist's « Trier » mode has its own « Terminé »: the sheet's,
+    /// beside it, closed the page instead.
+    @State private var isSorting = false
 
     private struct Playlist {
         let title: String
@@ -1025,8 +1020,30 @@ private struct DeepLinkedPage: View {
     }
 
     var body: some View {
+        page
+            #if os(iOS)
+            .toolbar {
+                if fillsScreen {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: onClose) {
+                            Label(loc.localized("action.back"), systemImage: "chevron.backward")
+                        }
+                    }
+                } else if !isSorting {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(loc.localized("action.done"), action: onClose)
+                    }
+                }
+            }
+            #endif
+    }
+
+    @ViewBuilder
+    private var page: some View {
         if let playlist {
-            PlaylistDetailScreen(playlistId: itemId, title: playlist.title, canManage: playlist.canManage)
+            PlaylistDetailScreen(
+                playlistId: itemId, title: playlist.title, canManage: playlist.canManage,
+                onSorting: { isSorting = $0 })
         } else {
             MediaDetailScreen(
                 itemId: itemId, onIntentPlaybackFinished: onIntentPlaybackFinished,
