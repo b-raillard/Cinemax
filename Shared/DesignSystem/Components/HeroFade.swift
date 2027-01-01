@@ -62,6 +62,14 @@ extension View {
     func heroPictureEnd(topInset: CGFloat, foot: CGFloat) -> some View {
         modifier(HeroPictureEnd(topInset: topInset, foot: foot))
     }
+
+    /// The end of the stacked fiche's picture, which stops at the hero's edge
+    /// under a shade closed on `surface`: the same dissolve, as long as Home's
+    /// in light mode, but all of it inside the hero. In season the page is a
+    /// sky, not that flat colour, and the closed shade drew a line across it.
+    func heroShadeEnd(topInset: CGFloat, foot: CGFloat) -> some View {
+        mask { HeroFadeMask(topInset: topInset, length: foot + HeroFade.below(isLight: true), below: 0) }
+    }
 }
 
 private struct HeroPictureEnd: ViewModifier {
@@ -77,12 +85,20 @@ private struct HeroPictureEnd: ViewModifier {
             // the hero's own top, its edge drew a line across the image.
             SeasonalHeroFrost()
                 .heroBackdropBleed(topExtension: topInset, runsBelow: true, shaded: false)
-                .mask { mask(length: HeroFade.frostLength, below: 0) }
+                .mask { HeroFadeMask(topInset: topInset, length: HeroFade.frostLength, below: 0) }
         }
-        .mask { mask(length: foot + below, below: below) }
+        .mask { HeroFadeMask(topInset: topInset, length: foot + below, below: below) }
     }
+}
 
-    private func mask(length: CGFloat, below: CGFloat) -> some View {
+/// Opaque from the top edge of the screen, then `HeroFade.gradient` over the
+/// last `length`, ending `below` the hero.
+private struct HeroFadeMask: View {
+    let topInset: CGFloat
+    let length: CGFloat
+    let below: CGFloat
+
+    var body: some View {
         VStack(spacing: 0) {
             Color.black
             HeroFade.gradient.frame(height: length)
