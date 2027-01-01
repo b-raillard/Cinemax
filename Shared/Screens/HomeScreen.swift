@@ -138,15 +138,15 @@ struct HomeScreen: View {
         let skeleton = revealClock.noting(skeletonVisible: showsSkeleton, motionEnabled: motionEffects)
         ZStack {
             // Below 0: a view on its way out is drawn under its siblings, and
-            // the leaving skeleton was hidden at once — an empty page for 0.2 s.
+            // the backdrop would hide it at once.
             SeasonalBackdrop(cornerDecor: false).ignoresSafeArea().zIndex(-1)
             #if os(iOS)
             TabletLayoutReader(layout: $tablet, topInset: $topInset)
             #endif
 
+            SkeletonLayer(isShown: skeleton) { loadingSkeleton }
             if skeleton {
-                loadingSkeleton
-                    .transition(.opacity)
+                // Nothing else yet.
             } else if isHomeEmpty, let failure = viewModel.loadFailure {
                 // Every source failed: never « Votre bibliothèque est vide »,
                 // which told an offline user their content was gone.

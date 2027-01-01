@@ -178,7 +178,7 @@ Across both platforms:
 
 ## Progress, loading, transitions
 
-- **Skeleton → content**: a screen that swaps a `MediaPageSkeleton` for content (how it is drawn: RULE in `Shared/DesignSystem/CLAUDE.md`) notes the skeleton on a `ContentRevealClock` FROM BODY (the stamp must exist before the rows' `onAppear`), injects it as `\.contentRevealClock`, and marks its first screenful `.contentReveal(step:)`. Its opaque backdrop sits at `.zIndex(-1)`: a removed view is drawn under its siblings, so at 0 the skeleton was cut instead of fading, and the page stayed empty until the content showed (filmed, 2027-01-01). See `HomeScreen.body`.
+- **Skeleton → content**: a screen that swaps a `MediaPageSkeleton` for content (how it is drawn: RULE in `Shared/DesignSystem/CLAUDE.md`) notes the skeleton on a `ContentRevealClock` FROM BODY (the stamp must exist before the rows' `onAppear`), injects it as `\.contentRevealClock`, and marks its first screenful `.contentReveal(step:)`. The skeleton goes in a `SkeletonLayer(isShown:)`, never an `if` with a transition: on iPad the scene becoming active in the same frame dropped the transition, and the page was empty for 0.1–0.2 s at launch (filmed, 2027-01-01). Its opaque backdrop sits at `.zIndex(-1)`: a removed view is drawn under its siblings, so at 0 it is cut instead of fading. See `HomeScreen.body`.
 - **Loading**: always `LoadingStateView` (spinner, scaled 1.5×). Don't build ad-hoc `ProgressView()` screens.
 - **Empty**: `EmptyStateView` with a 56 pt semi-transparent SF Symbol, title (headline), optional subtitle, optional 200 pt ghost action button.
 - **Error**: `ErrorStateView` with 48 pt `exclamationmark.triangle` in `CinemaColor.error`, message, 160 pt ghost retry button.

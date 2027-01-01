@@ -170,9 +170,9 @@ struct MediaLibraryScreen: View {
             }
             #endif
 
+            SkeletonLayer(isShown: skeleton) { loadingView }
             if skeleton {
-                loadingView
-                    .transition(.opacity)
+                // Nothing else yet.
             } else if let failure = viewModel.loadFailure {
                 errorView(failure)
             } else {
