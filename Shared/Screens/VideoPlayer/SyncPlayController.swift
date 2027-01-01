@@ -242,11 +242,17 @@ final class SyncPlayController {
         let toast = self.toast
         let pendingJoin = rejoinRequest
         teardownSession()
-        Task {
-            await pendingJoin?.value
-            try? await api?.syncPlayLeaveGroup()
-        }
+        Task { await Self.tellServerWeLeft(api, after: pendingJoin) }
         if let loc, let toast { toast.info(loc.localized("syncplay.left")) }
+    }
+
+    /// Home's card is asked again once the server has ANSWERED: its list still
+    /// names the viewer until then, and « Vous y êtes » stayed up to the next
+    /// 20 s poll.
+    private static func tellServerWeLeft(_ api: (any SyncPlayAPI)?, after pendingJoin: Task<Void, Never>?) async {
+        await pendingJoin?.value
+        try? await api?.syncPlayLeaveGroup()
+        NotificationCenter.default.post(name: .cinemaxLiveSessionsChanged, object: nil)
     }
 
     /// The session this group belonged to is gone — logout, server switch, user
@@ -648,10 +654,7 @@ final class SyncPlayController {
         let toast = self.toast
         let pendingJoin = rejoinRequest
         teardownSession()
-        Task {
-            await pendingJoin?.value
-            try? await api?.syncPlayLeaveGroup()
-        }
+        Task { await Self.tellServerWeLeft(api, after: pendingJoin) }
         if wasIn, let loc, let toast { toast.info(loc.localized("syncplay.groupEnded")) }
     }
 

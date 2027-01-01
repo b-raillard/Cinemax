@@ -1614,12 +1614,12 @@ struct HomeScreen: View {
         } else {
             let api = appState.apiClient
             toast.info(loc.localized("syncplay.left"))
-            Task { try? await api.syncPlayLeaveGroup() }
+            Task {
+                try? await api.syncPlayLeaveGroup()
+                await viewModel.refreshLiveRow(using: appState)
+            }
         }
-        Task {
-            await viewModel.refreshUserDataRails(using: appState)
-            await viewModel.refreshLiveRow(using: appState)
-        }
+        Task { await viewModel.refreshUserDataRails(using: appState) }
     }
 
     private func joinLiveSession(groupId: String) {

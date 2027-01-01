@@ -5,7 +5,8 @@ Fails when a key exists in one language only, when a `<key>.one` plural has no
 base `<key>` (see the plural RULE in CLAUDE.md), or when a key's format
 specifiers (%@, %d, %1$@…) differ from the French source — a French string
 with one `%@` against a translation with two crashes at runtime. Every other
-language is compared with French, the base language.
+language is compared with French, the base language. Also fails on an escape
+`.strings` does not read (`\\u00b7`), which would be shown as is.
 """
 import re
 import sys
@@ -18,6 +19,9 @@ ENTRY = re.compile(r'^\s*"((?:[^"\\]|\\.)*)"\s*=\s*"((?:[^"\\]|\\.)*)"\s*;', re.
 SPEC = re.compile(r"%(?:\d+\$)?[-+ #0]*\d*(?:\.\d+)?(?:ll|l|h|z|q)?[@dDiuUxXoOfFeEgGcCsSp]")
 
 
+# What a .strings file reads after a backslash; `\u00b7` is shown « u00b7 ».
+ESCAPE = re.compile(r'(?<!\\)(?:\\\\)*\\(?!["\'\\nrt]|U[0-9a-fA-F]{4})')
+BAD_ESCAPES: list[str] = []
 DUPLICATES: list[str] = []
 
 
@@ -29,6 +33,8 @@ def parse(path: Path) -> dict[str, str]:
         if m.group(1) in entries:
             DUPLICATES.append(f"{path.parent.name}/{path.name}: '{m.group(1)}' defined twice")
         entries[m.group(1)] = m.group(2)
+        if ESCAPE.search(m.group(2)):
+            BAD_ESCAPES.append(f"{path.parent.name}/{path.name}: '{m.group(1)}' holds an escape .strings does not read")
     return entries
 
 
@@ -64,7 +70,7 @@ def main() -> int:
             for key in sorted(k for k in fr if k.endswith(".one")):
                 if key[:-4] not in fr:
                     problems.append(f"{table}: '{key}' has no base key '{key[:-4]}'")
-    problems.extend(DUPLICATES)
+    problems.extend(DUPLICATES + BAD_ESCAPES)
     if problems:
         print("Localization parity FAILED:")
         for p in problems:

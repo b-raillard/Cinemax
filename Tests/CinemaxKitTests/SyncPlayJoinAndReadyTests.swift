@@ -299,6 +299,25 @@ struct SyncPlaySeekSettleReadyTests {
         #expect(!c.isInGroup)
     }
 
+    /// Avant la réponse du serveur, sa liste nomme encore le partant : la carte
+    /// de l'Accueil disait « Vous y êtes » jusqu'à la relève suivante (20 s).
+    @Test("Quitter : l'Accueil redemande la rangée une fois le serveur prévenu")
+    func leavingAsksHomeAgainOnceTheServerKnows() async {
+        let api = RecordingSyncPlayAPI()
+        let c = await watching(api: api) { _ in }
+        let told = OSAllocatedUnfairLock(initialState: false)
+        let observer = NotificationCenter.default.addObserver(
+            forName: .cinemaxLiveSessionsChanged, object: nil, queue: nil
+        ) { _ in
+            if api.left == 1 { told.withLock { $0 = true } }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        c.leaveGroup()
+
+        #expect(await eventually { told.withLock { $0 } })
+    }
+
     @Test("Retour refusé : une reconnexion réessaie ; sans elle, le délai fait quitter le groupe")
     func refusedRejoinRetriesThenLeaves() async {
         let api = RecordingSyncPlayAPI()

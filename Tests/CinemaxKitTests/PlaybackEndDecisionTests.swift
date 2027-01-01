@@ -613,6 +613,40 @@ struct PlaybackStopPositionTests {
 @Suite("Reconstruction en cours — défaillances du moteur")
 struct ReResolveGateTests {
 
+    private func carriedOn(
+        from resume: Int32 = 247_000, clockAtStart: Int32 = 247_000, lastTick: Int32,
+        pictures: UInt64 = 360, elapsed: TimeInterval = 15, rate: Float = 1, length: Int32 = 600_000
+    ) -> Int32 {
+        ReResolveGate.carriedOnMs(from: resume, clock: .init(
+            atStartMs: clockAtStart, lastTickMs: lastTick, picturesShown: pictures, elapsed: elapsed, rate: rate
+        ), lengthMs: length)
+    }
+
+    /// Mesuré le 01/01/2027 : 247 → 262 pendant la renégociation, reprise à 247.
+    @Test("L'ancien tampon a continué de jouer : le film rouvre où il en est")
+    func carriesOnFromWhatWasSeen() {
+        #expect(carriedOn(lastTick: 262_000) == 262_000)
+        #expect(carriedOn(lastTick: 269_000, rate: 1.5) == 269_000)
+        #expect(carriedOn(lastTick: 262_000, length: 0) == 262_000)
+    }
+
+    @Test("Une horloge qui ne prouve rien : le film rouvre d'où la reconstruction est partie")
+    func unprovenClockIsNotFollowed() {
+        // Remise à 0, immobile, en pause.
+        #expect(carriedOn(clockAtStart: 0, lastTick: 0) == 247_000)
+        #expect(carriedOn(lastTick: 247_000) == 247_000)
+        // Reprise manquée ou saut en cours : elle n'était pas là au départ.
+        #expect(carriedOn(clockAtStart: 3_000, lastTick: 250_000) == 247_000)
+        #expect(carriedOn(clockAtStart: 320_000, lastTick: 262_000) == 247_000)
+        // Plus vite que le temps écoulé.
+        #expect(carriedOn(lastTick: 300_000, pictures: 5_000) == 247_000)
+        // Décodeur figé : l'horloge monte seule, aucune image.
+        #expect(carriedOn(lastTick: 262_000, pictures: 0) == 247_000)
+        #expect(carriedOn(lastTick: 262_000, pictures: 40) == 247_000)
+        // La fin du film.
+        #expect(carriedOn(from: 585_000, clockAtStart: 585_000, lastTick: 595_000) == 585_000)
+    }
+
     @Test("Une négociation ratée est redemandée une fois si la route a changé pendant qu'elle courait")
     func failedNegotiationIsAskedAgainOnlyOnAnotherRoute() {
         let lan = URL(string: "https://192.168.1.10:8920")

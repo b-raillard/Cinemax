@@ -2009,8 +2009,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // ...and a second chance to REPAINT, for exactly the same reason.
         // `refreshTimeUI()` was reachable only from `onEngineTimeChanged`, so
         // while libVLC was silent during a seek settle the two labels stayed
-        // wherever their two different authors had left them: `scrubberChanged`
-        // writes `timeLabel` alone, `writeTimeLabels` writes both — giving an
+        // wherever their two different authors had left them (`scrubberChanged`
+        // wrote `timeLabel` alone until 2027-01-01) — giving an
         // impossible pair (measured 2/2 on 2026-08-24: `1:53:14 / -1:21:30` on
         // a 2 h 06 film, i.e. a 3 h 14 total, at the precise moment the user is
         // asking themselves why the picture is frozen). The pending-target
@@ -2211,6 +2211,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // the shape: a wedged decoder (clock moving) or a whole pipeline
             // stalled (clock frozen, sound gone too).
             DiagnosticsUploader.send(reason: clockMoved ? "picture-stall" : "playback-freeze", engine: "vlc")
+            // The picture is proven still: say so while the server answers.
+            setLoading(true)
             // Surfacing: a refused negotiation otherwise left a frozen picture
             // under an endless spinner, with no alert (M6-07).
             _ = reResolveAndResume(from: rebuildPositionMs, surfacingFailure: true)
@@ -8973,10 +8975,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             updateScrubPreview()
             return
         }
-        timeLabel.text = PlayerTimeFormat.ms(target)
-        // Only `timeLabel` is written here, so the mirror no longer describes the
-        // screen — drop it rather than record a half-truth.
-        lastPaintedPosition = nil
+        // Both labels: the time left stayed at the old position for the drag.
+        writeTimeLabels(position: target, lengthMs: length)
         updateScrubPreview()
     }
 
@@ -9952,6 +9952,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let keptSubtitleIsPick = heldSubtitleIsPick
         logger.notice("VLC wake re-resolve for \(resumeItemId, privacy: .public) @ \(Int(resumeSeconds))s")
         let negotiationStart = Date()
+        let clockAtStartMs = currentMs
+        let picturesAtStart = player.statistics?.displayedPictures
         Task { [weak self] in
             guard let self else { return }
             defer { self.reResolve.end() }
@@ -10034,8 +10036,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // A skip made DURING the negotiation went to the old engine; it is
             // where the viewer wants to be (M6-08: resumed at P−1 instead of
             // P−11), landed there from its buffer too (2027-01-01: 340, not 355).
-            let resumeAtMs = self.seeks.pendingTargetMs ?? self.seeks.settlingTargetMs
-                ?? self.seeks.lastUserTargetMs ?? resumeMs
+            let oldClock = ReResolveGate.OldClock(
+                atStartMs: clockAtStartMs, lastTickMs: self.lastKnownPositionMs,
+                picturesShown: Self.picturesShown(since: picturesAtStart, now: self.player.statistics?.displayedPictures),
+                elapsed: Date().timeIntervalSince(negotiationStart), rate: self.playbackRate
+            )
+            let resumeAtMs = self.seeks.pendingTargetMs ?? self.seeks.settlingTargetMs ?? self.seeks.lastUserTargetMs
+                ?? ReResolveGate.carriedOnMs(from: resumeMs, clock: oldClock, lengthMs: self.lengthMs)
             self.seeks.cancelPending()
             let resumeAtSeconds = Double(resumeAtMs) / 1000.0
             // The negotiation we're replacing holds its own play session AND a
@@ -10088,6 +10095,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.refreshTimeUISoon()
         }
         return true
+    }
+
+    /// 0 without both counts: nothing proves a picture was shown.
+    private static func picturesShown(since start: UInt64?, now: UInt64?) -> UInt64 {
+        guard let start, let now, now > start else { return 0 }
+        return now - start
     }
 
     /// Seconds elapsed since the `play()` of the open being judged — what the
