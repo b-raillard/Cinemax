@@ -1,4 +1,5 @@
 import Foundation
+import CinemaxKit
 
 /// Where a Watch Together participant opens, and where a creator's queue starts.
 ///
@@ -57,6 +58,18 @@ enum SyncPlayJoinStart {
     /// above honours it.
     static func queueStartTicks(resumeTicks: Int?) -> Int {
         max(0, resumeTicks ?? 0)
+    }
+
+    /// Whether joining from a fiche opens the lobby. Only an idle group: the
+    /// server sends it no queue, so nothing else would open, nor offer to leave.
+    /// Any other group's queue opens its own fiche and player
+    /// (`onQueueChanged`); the lobby raised at the same time, from the pushed
+    /// fiche, made SwiftUI close the cover the player stood on — it played on
+    /// in no chain, out of the remote's reach (Apple TV simulator, 2027-01-01).
+    /// - `queuedItemId`: the title learned from the queue, which may be there
+    ///   before the join has answered.
+    static func opensLobby(groupState: String?, queuedItemId: String?) -> Bool {
+        queuedItemId == nil && groupState.flatMap(SyncPlayGroupState.init(rawValue:)) == .idle
     }
 }
 

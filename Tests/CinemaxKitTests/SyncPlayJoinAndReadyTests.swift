@@ -42,6 +42,16 @@ struct SyncPlayJoinStartTests {
         #expect(SyncPlayJoinStart.startSeconds(groupStartTicks: -5, localResumeSeconds: 753.4) == nil)
     }
 
+    /// Ouverte en même temps que le titre du groupe, la salle d'attente faisait
+    /// fermer la fiche qui portait le lecteur : il jouait hors d'atteinte.
+    @Test("Rejoindre n'ouvre la salle d'attente que si le groupe n'a rien à lire", arguments: [
+        ("Idle", nil, true), ("Idle", "film", false), ("Waiting", nil, false),
+        ("Playing", nil, false), ("Paused", nil, false), (nil, nil, false)
+    ] as [(String?, String?, Bool)])
+    func joinOpensTheLobbyOnlyForAnIdleGroup(state: String?, queued: String?, opens: Bool) {
+        #expect(SyncPlayJoinStart.opensLobby(groupState: state, queuedItemId: queued) == opens)
+    }
+
     /// L'hôte qui OUVRE une séance sur un film entamé : la file du groupe part
     /// de sa reprise, pas de zéro. Partir de zéro écrasait définitivement son
     /// point de reprise côté serveur (« 4m restantes » → « 12m restantes »).
