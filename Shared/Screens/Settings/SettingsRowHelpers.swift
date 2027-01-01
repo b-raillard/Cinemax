@@ -131,6 +131,7 @@ private struct SettingsRowIcon: View {
                 .foregroundStyle(color)
                 .frame(width: Self.width)
                 .padding(.trailing, CinemaSpacing.spacing2)
+                .accessibilityHidden(true)
         }
     }
 }
