@@ -680,9 +680,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// viewer had stopped (recette 2026-10-08, M6-06). A re-opened media honours
     /// it (`pauseOnOpen`); an episode change drops it.
     private var pauseIntended = false
-    /// A rebuild or a retry re-opened the media while `pauseIntended` held: pause it once
-    /// its resume seek has left (`onEngineTimeChanged`). One-shot, cleared by
-    /// `beginOpenLoading()`.
+    /// A pause still to be applied — a rebuild or a retry re-opened the media
+    /// while `pauseIntended` held, or the viewer paused during the resume seek:
+    /// once that seek has landed (`onEngineTimeChanged`). One-shot, cleared by
+    /// `beginOpenLoading()` and a play press.
     private var pauseOnOpen = false
     /// True once the player has reported a real (non-zero) position. The skip
     /// intro/outro button stays hidden until then — otherwise a segment that
@@ -1393,9 +1394,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Control Center, a remote Unpause) must not re-open the channel and
         // take the alert down: « Réessayer » is the way back.
         if isLive, errorAlert != nil { return }
-        // A play press during a re-open or a restart cancels a pause asked
-        // meanwhile (both open paused on `pauseOnOpen`).
-        if isLive { pauseOnOpen = false }
+        // A play press during a re-open, a restart or a resume seek cancels a
+        // pause asked meanwhile (all pause later, on `pauseOnOpen`).
+        pauseOnOpen = false
         // A paused channel resumes from the paused picture (timeshift,
         // 2026-11-29): its play session kept every segment, so the SAME
         // stream restarts at the paused position — libVLC's own resume of a
@@ -1443,7 +1444,22 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             pauseOnOpen = true
             return
         }
+        // A film's resume seek is on its way: pause once it has landed.
+        if pauseWaitsForResume, player.state != .paused {
+            pauseOnOpen = true
+            return
+        }
         player.pause()
+    }
+
+    /// A film is heading to its resume position, to be paused there.
+    private var pauseAwaitsPicture: Bool { pauseOnOpen && !isLive }
+
+    private var pauseWaitsForResume: Bool {
+        ResumeSeekPolicy.pauseWaits(
+            resumePending: startSeekPending, isSettlingOwnSeek: seeks.isSettlingOwnSeek,
+            isLive: isLive, inSyncPlayGroup: syncPlay.isInGroup
+        )
     }
 
     /// Every pause of a live channel is timed — `enginePlay` asks how long,
@@ -7093,7 +7109,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 // the playhead moves again (`SeekMachine`).
                 let settled = !self.startSeekPending && !self.seeks.isSettling
                 if let release = hold.sample(settled: settled, counter: self.player.statistics?.displayedPictures ?? 0,
-                                             paused: self.pauseIntended, now: Date()) {
+                                             paused: self.pauseIntended && !self.pauseAwaitsPicture, now: Date()) {
                     let elapsed = String(format: "%.2f", Date().timeIntervalSince(confirmedAt))
                     logger.info("opening screen let go: \(String(describing: release), privacy: .public) after \(elapsed, privacy: .public) s (resume \(resuming, privacy: .public))")
                     self.endOpeningHold()
@@ -9183,7 +9199,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // stands aside while a hold-boost owns the rate.
             applyEngineRate(reason: "lecture")
             #if os(iOS)
-            setPlayPauseIcon(playing: true)
+            setPlayPauseIcon(playing: !pauseAwaitsPicture)
             #endif
             refreshNowPlayingRate(playing: true)
             announceSyncPlayReadyIfPositionIsReal(isPlaying: true)
@@ -10141,11 +10157,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             }
         }
         // A re-opened media (rebuild, retry) plays on open; the viewer had
-        // paused. After the resume seek, never before it: paused, the engine
-        // sends no more time updates, and the seek would never leave.
+        // paused, or did during the resume seek. Once that seek has LANDED
+        // (`ResumeSeekPolicy.pauseWaits`), never before it is sent: paused, the
+        // engine sends no more time updates, and the seek would never leave.
         // A channel's restart pauses on its first REAL tick (libVLC reads 0
         // before it): paused earlier, it never ticks and never lands.
-        if pauseOnOpen, !startSeekPending, !(isLive && liveRestartTargetMs != nil) {
+        if pauseOnOpen, !startSeekPending, !pauseWaitsForResume, !(isLive && liveRestartTargetMs != nil) {
             pauseOnOpen = false
             stampLivePause()
             player.pause()
