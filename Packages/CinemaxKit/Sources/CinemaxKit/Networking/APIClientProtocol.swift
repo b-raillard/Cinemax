@@ -860,6 +860,10 @@ public protocol PlaylistAPI: Sendable {
     func movePlaylistItem(playlistId: String, entryId: String, newIndex: Int) async throws
     /// A playlist's contents in playlist order, each carrying its entry id.
     func getPlaylistItems(playlistId: String, userId: String) async throws -> [BaseItemDto]
+    /// Whether the user may add, move and remove entries: the playlist's owner,
+    /// or someone it is shared with for editing — not an administrator as such,
+    /// whom `canDelete` covers.
+    func canEditPlaylist(playlistId: String, userId: String) async throws -> Bool
     /// Every entry id in playlist order, those the age cap hides included: what
     /// a move is counted in. `nil` without a cap — `getPlaylistItems` hides
     /// nothing then, and nothing is asked.
@@ -896,6 +900,7 @@ public extension PlaylistAPI {
     func removeFromPlaylist(playlistId: String, entryIds: [String]) async throws {}
     func movePlaylistItem(playlistId: String, entryId: String, newIndex: Int) async throws {}
     func getPlaylistItems(playlistId: String, userId: String) async throws -> [BaseItemDto] { [] }
+    func canEditPlaylist(playlistId: String, userId: String) async throws -> Bool { true }
     func getPlaylistEntryOrder(playlistId: String, userId: String) async throws -> [String]? { nil }
     func getPlaylistPreview(playlistId: String, userId: String, limit: Int) async throws -> PlaylistPreviewPage {
         PlaylistPreviewPage(items: [], totalCount: 0)

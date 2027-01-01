@@ -1067,6 +1067,12 @@ final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
         if shouldThrow { throw stubbedError }
         return stubbedPlaylistItems
     }
+    /// `nil`: the server does not answer.
+    var stubbedCanEditPlaylist: Bool? = true
+    func canEditPlaylist(playlistId: String, userId: String) async throws -> Bool {
+        guard let stubbedCanEditPlaylist else { throw stubbedError }
+        return stubbedCanEditPlaylist
+    }
     /// Every entry id, those an age cap hides included. `nil` = no cap.
     var stubbedPlaylistEntryOrder: [String]?
     func getPlaylistEntryOrder(playlistId: String, userId: String) async throws -> [String]? { stubbedPlaylistEntryOrder }

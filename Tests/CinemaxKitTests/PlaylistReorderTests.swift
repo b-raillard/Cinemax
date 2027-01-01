@@ -67,6 +67,26 @@ struct PlaylistMoveTests {
         #expect(vm.items.map(\.playlistItemID) == ["e1", "e2", "e3"])
     }
 
+    @Test("Une playlist en lecture seule ne propose aucun changement ; sans réponse, on garde ce qu'on sait")
+    func aReaderIsOfferedNoChange() async {
+        let api = makeAPI()
+        let vm = PlaylistDetailViewModel()
+        let appState = AppState.forTesting(api: api)
+
+        api.stubbedCanEditPlaylist = nil
+        await vm.load(playlistId: "p1", using: appState)
+        #expect(vm.canEdit)
+        #expect(vm.items.count == 3)
+
+        api.stubbedCanEditPlaylist = false
+        await vm.load(playlistId: "p1", using: appState)
+        #expect(!vm.canEdit)
+
+        api.stubbedCanEditPlaylist = nil
+        await vm.load(playlistId: "p1", using: appState)
+        #expect(!vm.canEdit)
+    }
+
     @Test("Un déplacement réussi envoie l'ID D'ENTRÉE, pas celui de l'élément")
     func moveSendsTheEntryId() async {
         let api = makeAPI()
