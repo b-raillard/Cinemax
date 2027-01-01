@@ -998,8 +998,12 @@ private struct DeepLinkedPage: View {
         if let playlist {
             PlaylistDetailScreen(playlistId: itemId, title: playlist.title, canManage: playlist.canManage)
         } else {
-            MediaDetailScreen(itemId: itemId, onIntentPlaybackFinished: onIntentPlaybackFinished)
-                .task { await lookForPlaylist() }
+            MediaDetailScreen(
+                itemId: itemId, onIntentPlaybackFinished: onIntentPlaybackFinished,
+                // The server was away: this question had no answer either.
+                onReloadAfterFailure: { Task { await lookForPlaylist() } }
+            )
+            .task { await lookForPlaylist() }
         }
     }
 
