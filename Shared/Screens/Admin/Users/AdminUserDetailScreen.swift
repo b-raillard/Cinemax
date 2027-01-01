@@ -327,6 +327,8 @@ struct AdminUserDetailScreen: View {
             }
         }
         .buttonStyle(.plain)
+        // The box is the row's icon, which VoiceOver skips.
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     // MARK: - Parental tab

@@ -264,6 +264,7 @@ struct ParentalLockEnrollView: View {
 /// length is legible before anything is typed, and grows with a longer PIN.
 struct ParentalPINDots: View {
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.colorScheme) private var colorScheme
     let count: Int
     /// `minPINLength` when choosing a PIN, `minUnlockPINLength` when typing
     /// one — so an older 4-digit PIN is not shown six slots it can never fill.
@@ -274,13 +275,20 @@ struct ParentalPINDots: View {
         HStack(spacing: CinemaSpacing.spacing2) {
             ForEach(0..<slots, id: \.self) { index in
                 Circle()
-                    .fill(index < count ? themeManager.accent : CinemaColor.surfaceContainerHighest)
+                    .fill(index < count ? themeManager.accent : emptyFill)
                     .frame(width: dotSize, height: dotSize)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: "\(count)"))
         .accessibilityHint(Text(verbatim: ""))
+    }
+
+    /// About 2:1 on the page in every theme: `surfaceContainerHighest`, a step
+    /// of the page itself, read 1.0 to 1.7:1. Not `outline` in dark mode, whose
+    /// grey is too close to a filled dot (1.5:1 with the indigo accent; 3:1 here).
+    private var emptyFill: Color {
+        colorScheme == .light ? CinemaColor.outline : CinemaColor.outlineVariant
     }
 
     private var dotSize: CGFloat {

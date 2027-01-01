@@ -1193,6 +1193,7 @@ struct MediaDetailScreen: View {
                 // Parallax (iOS): the IMAGE scrolls slower than the page, inside
                 // the clipped box — the gradient and the box's bottom edge stay put.
                 .heroBackdropBleed(topExtension: topBarInset, parallax: motionEnabled)
+                .heroShadeEnd(topInset: topBarInset, foot: heroTextFoot)
             }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: detailHeroSpacing) {
@@ -1224,7 +1225,7 @@ struct MediaDetailScreen: View {
                 }
                 .padding(.horizontal, contentPadding)
                 .padding(.top, contentPadding)
-                .padding(.bottom, contentPadding + CinemaSpacing.spacing4)
+                .padding(.bottom, heroTextFoot)
                 // Filled and clipped to the hero itself: in a short hero (iPhone
                 // landscape) the title block can outgrow it, and the driver no
                 // longer clips — the backdrop clips itself, wider than the
@@ -2843,6 +2844,9 @@ struct MediaDetailScreen: View {
 
     #if os(iOS)
     private var detailHeroSpacing: CGFloat { 8 }
+
+    /// The free room under the hero's text, where its picture ends.
+    private var heroTextFoot: CGFloat { contentPadding + CinemaSpacing.spacing4 }
     #endif
 
     private var contentPadding: CGFloat {
