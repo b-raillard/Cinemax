@@ -44,10 +44,6 @@ struct LibraryFolderBrowseScreen: View {
     /// carries « Nouvelle playlist » (raised through the model's
     /// `managementRequest`).
     let inHub: Bool
-    /// Opened by Home's « Tout voir ». On Apple TV a pushed page stands on the
-    /// system's grey and its navigation title is drawn above the in-scroll
-    /// one: this one draws the backdrop, and no navigation title.
-    let isPushed: Bool
 
     @Environment(AppState.self) private var appState
     @Environment(LocalizationManager.self) private var loc
@@ -62,14 +58,12 @@ struct LibraryFolderBrowseScreen: View {
         title: String,
         isPlaylist: Bool,
         viewModel: FolderBrowseViewModel? = nil,
-        inHub: Bool = false,
-        isPushed: Bool = false
+        inHub: Bool = false
     ) {
         self.source = source
         self.title = title
         self.isPlaylist = isPlaylist
         self.inHub = inHub
-        self.isPushed = isPushed
         _viewModel = State(initialValue: viewModel ?? FolderBrowseViewModel())
     }
     /// Hoisted out of the `LazyVGrid` so `navigationDestination(item:)` is honored
@@ -80,9 +74,12 @@ struct LibraryFolderBrowseScreen: View {
         titled(content.serverAbsenceSign(hasContent: viewModel.isLoaded) {
             await viewModel.load(source: source, using: appState)
         })
-            #if os(iOS)
-            // The hub draws it once behind its four rubriques.
+            // The spinner and the empty page too: the backdrop is the page's.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The hub draws it once behind its four rubriques. On Apple TV too:
+            // the page stood on the system's grey, a tab as well as pushed.
             .background { if !inHub { SeasonalBackdrop().ignoresSafeArea() } }
+            #if os(iOS)
             // Inline in the hub: the rubrique menu hangs from the title
             // (`LibraryHubScreen`'s `toolbarTitleMenu`), the same bar as Films.
             .navigationBarTitleDisplayMode(inHub ? .inline : .large)
@@ -99,8 +96,6 @@ struct LibraryFolderBrowseScreen: View {
                     }
                 }
             }
-            #else
-            .background { if isPushed { SeasonalBackdrop().ignoresSafeArea() } }
             #endif
             .navigationDestination(item: $selection) { sel in
                 // A playlist is ORDERED, and only `getPlaylistItems` returns it
@@ -132,20 +127,12 @@ struct LibraryFolderBrowseScreen: View {
             .playlistManagement($viewModel.managementRequest)
     }
 
-    /// The navigation title — except on Apple TV inside the « Bibliothèque »
-    /// hub: there tvOS DRAWS it (a large grey « Playlists » centred above the
-    /// page, seen 2026-12-01), above the hub's pinned pill row, which it
-    /// pushed ~150 pt lower on Playlists than on Films. The pills name the
-    /// rubrique already. Nor on the page Home pushes (`isPushed`), which has
-    /// its in-scroll title.
-    @ViewBuilder
+    /// The navigation title, iOS only: tvOS DRAWS it, large and grey, centred
+    /// above the page — over the in-scroll title, or the « Bibliothèque » hub's
+    /// pinned pill row, which already names the rubrique.
     private func titled(_ page: some View) -> some View {
         #if os(tvOS)
-        if inHub || isPushed {
-            page
-        } else {
-            page.navigationTitle(title)
-        }
+        page
         #else
         page.navigationTitle(title)
         #endif
@@ -189,15 +176,12 @@ struct LibraryFolderBrowseScreen: View {
     private func grid(_ folders: [BaseItemDto]) -> some View {
         ScrollView {
             #if os(tvOS)
-            // The page's own title, in the scroll: as a library tab the page
-            // arrived untitled (the reason it was added — the navigation
-            // title did not show there). Same in-scroll title
-            // `FavoritesScreen` carries. Playlists put their « Nouvelle
-            // playlist » beside it (iOS has it in the toolbar), in its own
-            // focus section so an up-press from the grid reaches it. In the
-            // « Bibliothèque » hub neither title is drawn: the pinned pill row
-            // takes this place, and tvOS DID draw the navigation title there,
-            // above the row (`titled(_:)`).
+            // The page's own title, in the scroll — the one title drawn here
+            // (`titled(_:)`), the same as `FavoritesScreen`'s. Playlists put
+            // their « Nouvelle playlist » beside it (iOS has it in the
+            // toolbar), in its own focus section so an up-press from the grid
+            // reaches it. In the « Bibliothèque » hub the pinned pill row
+            // takes this place.
             if !inHub {
                 HStack(alignment: .center, spacing: CinemaSpacing.spacing4) {
                     Text(title)
