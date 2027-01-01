@@ -60,6 +60,12 @@ enum SyncPlayJoinStart {
         max(0, resumeTicks ?? 0)
     }
 
+    /// Whether a position given by the group replaces the film's START, rather
+    /// than seeking it: no clock yet, or the start seek still to leave.
+    static func movesTheStart(hasTicked: Bool, startSeekPending: Bool) -> Bool {
+        !hasTicked || startSeekPending
+    }
+
     /// Whether joining from a fiche opens the lobby. Only an idle group: the
     /// server sends it no queue, so nothing else would open, nor offer to leave.
     /// Any other group's queue opens its own fiche and player

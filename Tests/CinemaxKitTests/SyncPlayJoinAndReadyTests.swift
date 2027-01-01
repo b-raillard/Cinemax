@@ -240,6 +240,43 @@ struct SyncPlaySeekSettleReadyTests {
         #expect(c.participants == ["lea", "moi"])
     }
 
+    @Test("Une position du groupe déplace le départ tant que le film n'a pas d'heure", arguments: [
+        (false, false, true), (false, true, true), (true, true, true), (true, false, false)
+    ])
+    func groupPositionMovesTheStart(hasTicked: Bool, pending: Bool, moves: Bool) {
+        #expect(SyncPlayJoinStart.movesTheStart(hasTicked: hasTicked, startSeekPending: pending) == moves)
+    }
+
+    /// Recette 2027-01-01 : l'autre saute à 90 s pendant que le lecteur
+    /// s'ouvre, la commande était ignorée et l'app restait à l'ancienne place.
+    @Test("Saut reçu sans lecteur : donné au lecteur qui s'ouvre, une fois")
+    func positionMissedWhileOpening() async {
+        final class Seeks { var targets: [Int] = [] }
+        let seeks = Seeks()
+        let api = RecordingSyncPlayAPI()
+        let c = SyncPlayController.shared
+        api.beforeJoinAnswers { SyncPlayController.shared.apply(Self.update(.groupJoined, state: "Playing")) }
+        _ = await c.joinGroup(
+            SyncPlayGroup(id: "g1", name: "test", participants: []), api: api,
+            loc: LocalizationManager(), toast: ToastCenter(), currentUserName: "moi"
+        )
+        defer { c.leaveGroup() }
+        func command(_ kind: SyncPlayCommand.Kind, ms: Int) -> SyncPlayCommand {
+            SyncPlayCommand(command: kind, positionTicks: ms * 10_000, when: nil, emittedAt: nil, playlistItemId: nil)
+        }
+        let bridge = SyncPlayController.PlaybackBridge(
+            play: {}, pause: {}, seekMs: { seeks.targets.append($0) }, positionMs: { 0 }, stop: {}
+        )
+        c.unbindPlayback()
+        c.apply(queue(item: "film", ticks: 600_000_000))
+        c.applyCommand(command(.seek, ms: 90_000))
+        c.applyCommand(command(.stop, ms: 0))
+        c.bindPlayback(bridge)
+        #expect(seeks.targets == [90_000])
+        c.bindPlayback(bridge)
+        #expect(seeks.targets == [90_000])
+    }
+
     /// Recette 2027-01-01 : une pause du groupe reçue juste avant la première
     /// image faisait taire le `Ready` de l'ouverture, et le groupe attendait.
     @Test("L'ouverture s'annonce même juste après une commande du groupe")

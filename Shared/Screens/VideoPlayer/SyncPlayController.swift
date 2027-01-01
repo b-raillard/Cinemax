@@ -127,6 +127,9 @@ final class SyncPlayController {
     }
 
     @ObservationIgnored private var bridge: PlaybackBridge?
+    /// The position of the last command received with no player yet (a `Seek`
+    /// while the film was on its way), newer than the queue's.
+    @ObservationIgnored private var missedPositionTicks: Int?
 
     /// How long after applying a remote command the engine's own state changes
     /// are treated as that command's echo rather than as the user's doing.
@@ -312,6 +315,10 @@ final class SyncPlayController {
     /// ordering bug, and is what makes joining from an open player possible.
     func bindPlayback(_ bridge: PlaybackBridge) {
         self.bridge = bridge
+        if let ticks = missedPositionTicks {
+            missedPositionTicks = nil
+            bridge.seekMs(ticks / Self.ticksPerMillisecond)
+        }
         notifySessionChanged()
     }
 
@@ -520,6 +527,7 @@ final class SyncPlayController {
         groupState = .idle
         currentItemId = nil
         openingItemId = nil
+        missedPositionTicks = nil
         currentPlaylistItemId = nil
         selfQueuedItemId = nil
         scheduledCommandTask?.cancel(); scheduledCommandTask = nil
@@ -703,7 +711,9 @@ final class SyncPlayController {
     /// the tests can drive the echo window the way the socket does.
     func applyCommand(_ command: SyncPlayCommand) {
         guard let bridge else {
-            trace("commande \(command.command.rawValue) reçue sans lecteur lié — ignorée")
+            // Where the group is now: the player being opened starts there.
+            if isInGroup, command.command != .stop, let ticks = command.positionTicks { missedPositionTicks = ticks }
+            trace("commande \(command.command.rawValue) reçue sans lecteur lié — position gardée")
             return
         }
         trace("commande appliquée : \(command.command.rawValue) position=\(command.positionTicks.map(String.init) ?? "—")")
@@ -795,6 +805,7 @@ final class SyncPlayController {
         }
         let ticks = max(0, update.startPositionTicks ?? 0)
         let changed = itemId != currentItemId
+        if changed { missedPositionTicks = nil }
         currentItemId = itemId
         currentPlaylistItemId = update.playingPlaylistItemId.flatMap { $0.isEmpty ? nil : $0 }
         trace("PlayQueue : item=\(itemId) entrée=\(currentPlaylistItemId ?? "aucune") position=\(ticks) lecture=\(update.isPlaying.map(String.init) ?? "?")")

@@ -6243,16 +6243,29 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         syncPlay.bindPlayback(SyncPlayController.PlaybackBridge(
             play: { [weak self] in self?.enginePlay() },
             pause: { [weak self] in self?.enginePause() },
-            seekMs: { [weak self] ms in self?.seeks.engineSeek(Int32(clamping: ms)) },
+            seekMs: { [weak self] ms in self?.seekForGroup(ms) },
             positionMs: { [weak self] in Int(self?.currentMs ?? 0) },
             stop: { [weak self] in self?.enginePause() }, // v1: pause on server Stop
             headingMs: { [weak self] in
                 guard let self else { return 0 }
+                if self.startSeekPending { return Int((self.startTime ?? 0) * 1000) }
                 return Int(self.seeks.pendingTargetMs ?? self.seeks.settlingTargetMs ?? self.currentMs)
             }
         ))
         syncPlay.onSessionChanged = { [weak self] in self?.refreshSyncPlayHUD() }
         refreshSyncPlayHUD()
+    }
+
+    /// The group moved. Before the film has a clock, or its start seek left,
+    /// that IS where it starts: a seek sent to the engine then was lost, or
+    /// undone by the start seek.
+    private func seekForGroup(_ ms: Int) {
+        guard SyncPlayJoinStart.movesTheStart(hasTicked: hasValidTime, startSeekPending: startSeekPending) else {
+            seeks.engineSeek(Int32(clamping: ms))
+            return
+        }
+        startTime = ms > 0 ? Double(ms) / 1000 : nil
+        didSeekToStart = startTime == nil
     }
 
     /// Tells the group we are ready — but only from a position the engine has
