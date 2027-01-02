@@ -245,7 +245,7 @@ struct LicensesView: View {
             ),
             OSSLicense(
                 name: "Nuke",
-                version: "13.2.3",
+                version: "14.0.2",
                 url: "github.com/kean/Nuke",
                 text: "Copyright (c) Alexander Grebenyuk\n\n" + mitLicense
             ),

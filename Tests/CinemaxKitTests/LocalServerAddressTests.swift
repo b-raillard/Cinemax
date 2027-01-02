@@ -305,7 +305,7 @@ struct LocalServerImageRouteTests {
         _ = try? await pipeline.data(for: request)
 
         #expect(spy.urls.map(\.absoluteString) == ["http://192.168.1.10:8899/Items/1/Images/Primary"])
-        #expect(request.imageId == url.absoluteString)
+        #expect(request.imageID == url.absoluteString)
         let dataKey = pipeline.cache.makeDataCacheKey(for: request)
         #expect(dataKey.hasPrefix(url.absoluteString))
         #expect(!dataKey.contains("192.168.1.10"))

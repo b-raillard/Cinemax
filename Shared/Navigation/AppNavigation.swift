@@ -169,9 +169,10 @@ struct AppNavigation: View {
     /// away the in-memory `ImageCache` (and orphan in-flight decodes) on every
     /// recreation.
     ///
-    /// The in-memory cost limit is bumped from Nuke's ~100 MB default to 256 MB
-    /// because tvOS 4K backdrops decode to 4–8 MB each — the default evicts
-    /// mid-render when scrolling library / detail screens.
+    /// The in-memory cost limit is 256 MB: tvOS 4K backdrops decode to 4–8 MB
+    /// each, and too few of them evicts mid-render when scrolling library /
+    /// detail screens. Nuke's own default is higher: 15 % of the device's
+    /// memory, 768 MB at most.
     private static let configurePipeline: Void = {
         var config = ImagePipeline.Configuration.withDataCache(
             name: "com.cinemax.images",
@@ -180,6 +181,13 @@ struct AppNavigation: View {
         let memoryCache = ImageCache()
         memoryCache.costLimit = 256 * 1024 * 1024 // 256 MB decoded images
         config.imageCache = memoryCache
+        // The app shows stills only: skip reading every frame's delay of an
+        // animated image (`CinemaLazyImage` draws the first one).
+        config.isAnimatedImageParsingEnabled = false
+        // Nuke 14's default, the system's decoder, yields slightly different
+        // pixels, and 24-bit ones for some JPEGs, which `HeroTextTone.average`
+        // cannot always read: the heroes' text and logo are judged on them.
+        config.isUsingPrepareForDisplay = false
         // Posters and backdrops come from the same server as everything else, so
         // they need the same explicit certificate approval — otherwise a
         // self-signed server would sign in and browse with every image blank.

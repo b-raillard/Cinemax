@@ -14,7 +14,7 @@ import NukeUI
 ///   be cropped and whose aspect ratio varies from one title to the next.
 /// - `fadesIn`: the image fades in when it arrives from the network or the
 ///   disk cache (`CinemaMotion.imageFade`, gated by Motion Effects). An image
-///   already in Nuke's MEMORY cache is set synchronously, outside the
+///   already in Nuke's MEMORY cache is drawn by the first `body`, outside the
 ///   transaction, so scrolling back through a grid never re-fades. Pass `false`
 ///   where another animation owns the moment (the heroes' crossfade, the fiche
 ///   backdrop under the card → fiche zoom).
