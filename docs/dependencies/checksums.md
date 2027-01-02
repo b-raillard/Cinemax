@@ -50,7 +50,7 @@ Source: `Cinemax.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.reso
 |---|---|---|
 | `get` | `2.2.1` | `31249885da1052872e0ac91a2943f62567c0d96d` |
 | `jellyfin-sdk-swift` | `3.4.0` | `e69dd0358ad33148aded867661e27d71de29d0c3` |
-| `nuke` | `13.2.3` | `9e37a277bdb527bf3ae71156ded1423f495f5168` |
+| `nuke` | `14.0.2` | `e548f7a430834410469ca4fb76d2b2bbb761f28d` |
 | `swift-atomics` | `1.3.1` | `0442cb5a3f98ab802acb777929fdb446bda11a34` |
 | `swift-collections` | `1.6.0` | `a0cb0954ecb21e4e31b0070e6ed5674e8556685a` |
 | `swift-nio` | `2.102.0` | `a931f2c1de8dd49381ce3bf2e279d033f68d8865` |
