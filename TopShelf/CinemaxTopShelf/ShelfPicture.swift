@@ -8,7 +8,7 @@ import Foundation
 struct ShelfPicture: Equatable, Sendable {
     /// Bumped whenever the drawing changes: older files are not reused, and
     /// tvOS, which keeps a picture by its URL (seen), does not show the old one.
-    static let layoutVersion = 3
+    static let layoutVersion = 4
 
     struct Source: Equatable, Sendable {
         let itemId: String
@@ -73,17 +73,27 @@ struct ShelfPicture: Equatable, Sendable {
         }
     }
 
+    /// The same page, better and better. A name for each: tvOS keeps a picture
+    /// by its URL, and would go on showing the first one it was given.
+    enum Version: String, Sendable {
+        /// Its text, until its picture is had.
+        case plain
+        /// The extension's, from the small picture its memory allows.
+        case draft
+        /// The app's.
+        case full = ""
+    }
+
     /// One name per drawing: anything that changes the page changes it, the
     /// account included. A digest, so the folder says neither what is watched
-    /// nor by whom. `isPlain` = the page as it is until its picture is had: a
-    /// name of its own, since tvOS keeps a picture by its URL.
-    func fileName(serverURL: URL, userId: String, isPlain: Bool = false) -> String {
+    /// nor by whom.
+    func fileName(serverURL: URL, userId: String, _ version: Version = .full) -> String {
         let parts = [
             String(Self.layoutVersion), serverURL.absoluteString, userId,
             backdrop?.itemId ?? "", backdrop?.type ?? "", backdrop?.tag ?? "",
             logo?.itemId ?? "", logo?.tag ?? "",
             title, contexts.joined(separator: "\n"), synopsis ?? "", progressStep.map(String.init) ?? "",
-            isPlain ? "plain" : ""
+            version.rawValue
         ]
         let digest = SHA256.hash(data: Data(parts.joined(separator: "\u{1F}").utf8))
         return digest.prefix(16).map { String(format: "%02x", $0) }.joined() + ".jpg"
@@ -91,18 +101,16 @@ struct ShelfPicture: Equatable, Sendable {
 
     // MARK: - Memory
 
-    /// The picture asked of the server, in pixels across, the best first.
-    static let backdropWidths = [1920, 1280]
-
     /// What composing one page may add to the process, by the picture's width
-    /// (`nil` = the plain page): measured on this very code (4, 9 and 19 MB for
-    /// the most expensive files, progressive ones with a large logo), then half
-    /// as much again.
+    /// (`nil` = the plain page): measured on this very code (4, 9, 19 and 47 MB
+    /// for the most expensive files, progressive ones with a large logo), then
+    /// half as much again.
     static func neededMemory(width: Int?) -> Int {
         let megabytes = switch width {
         case nil: 6
         case .some(...1280): 14
-        default: 28
+        case .some(...1920): 28
+        default: 70
         }
         return megabytes * 1_048_576
     }
@@ -118,8 +126,9 @@ struct ShelfPicture: Equatable, Sendable {
     /// `available` is `os_proc_available_memory()`: 0 where the system sets no
     /// limit (the simulator) AND past the limit, hence `isLimited`. Each
     /// interruption of this build (`ShelfPictureFolder`) takes one step down.
-    static func means(available: Int, isLimited: Bool, interruptions: Int) -> Means {
-        let steps: [Means] = backdropWidths.map { .picture(width: $0) } + [.plain]
+    /// `widths` = what the composer asks for, the best first.
+    static func means(widths: [Int], available: Int, isLimited: Bool, interruptions: Int) -> Means {
+        let steps: [Means] = widths.map { .picture(width: $0) } + [.plain]
         return steps.dropFirst(interruptions).first {
             guard isLimited else { return true }
             let width: Int? = if case .picture(let width) = $0 { width } else { nil }

@@ -15,6 +15,9 @@ struct ShelfTrace: Sendable {
         /// Being drawn: what the file still says after a kill.
         case drawing(width: Int)
         case composed(width: Int, milliseconds: Int)
+        /// The extension's page: found by it (`nil`), or all there is after the
+        /// app failed to make the full one.
+        case draft(Reason?)
         /// Its text without its picture, or without its logo.
         case plain(Reason)
         case missing(Reason)
@@ -25,6 +28,7 @@ struct ShelfTrace: Sendable {
             case .reused: "reused"
             case .drawing(let width): "drawing \(width)"
             case .composed(let width, let milliseconds): "composed \(width) \(milliseconds)ms"
+            case .draft(let reason): reason.map { "draft \($0.rawValue)" } ?? "draft"
             case .plain(let reason): "plain \(reason.rawValue)"
             case .missing(let reason): "missing \(reason.rawValue)"
             }
@@ -67,11 +71,12 @@ struct ShelfTrace: Sendable {
     var pages: [Page] = []
 
     /// Whether some page was not there yet. Does not change as they are made.
-    var hadPagesToMake: Bool { pages.contains { $0 != .reused && $0 != .missing(.name) } }
+    var hadPagesToMake: Bool { pages.contains { ![.reused, .draft(nil), .missing(.name)].contains($0) } }
 
     var text: String {
         func count(_ isCounted: (Page) -> Bool) -> Int { pages.count(where: isCounted) }
         let composed = count { if case .composed = $0 { true } else { false } }
+        let drafts = count { if case .draft = $0 { true } else { false } }
         let plain = count { if case .plain = $0 { true } else { false } }
         return ([
             "version \(version)",
@@ -80,7 +85,7 @@ struct ShelfTrace: Sendable {
             "interruptions \(interruptions)",
             "MB before: \(before.text)",
             "MB after: \(after.text)",
-            "pages wanted \(pages.count) reused \(count { $0 == .reused }) composed \(composed) plain \(plain)"
+            "pages wanted \(pages.count) reused \(count { $0 == .reused }) draft \(drafts) composed \(composed) plain \(plain)"
         ] + pages.enumerated().map { "\($0 + 1) \($1.text)" }).joined(separator: "\n") + "\n"
     }
 }
