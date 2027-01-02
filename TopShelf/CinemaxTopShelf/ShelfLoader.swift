@@ -17,7 +17,7 @@ private let logger = Logger(subsystem: "com.cinemax", category: "TopShelf")
 /// Shared by SOURCE with the tvOS app, which composes the pages itself on its
 /// way out (`ShelfPreparation`): the extension is given little memory and three
 /// seconds, the app neither. Same session, same queries, same file names, so
-/// the extension finds the pages ready.
+/// the extension finds the pages ready; what it composes itself is a draft.
 enum ShelfLoader {
     struct Session: Codable, Equatable, Sendable {
         let serverURL: URL
@@ -54,7 +54,13 @@ enum ShelfLoader {
 
         /// What composing may add to the answer, downloads included. The shelf
         /// waits for the extension; nobody waits for the app.
-        var budget: Duration { self == .extension ? .seconds(3) : .seconds(8) }
+        /// Eight pages took the app 12 s on an A15, downloads included. Should
+        /// the system stop it first, what is done is kept.
+        var budget: Duration { self == .extension ? .seconds(3) : .seconds(20) }
+
+        /// The picture asked of the server, in pixels across, the best first.
+        /// The page is 3840 wide, which the extension's 24 MB cannot afford.
+        var backdropWidths: [Int] { self == .extension ? [1920, 1280] : [3840, 1920, 1280] }
     }
 
     struct Shelf: Sendable {
@@ -167,29 +173,41 @@ enum ShelfLoader {
     /// get the whole road, so a short budget still ends with whole pages.
     private static let downloadsAhead = 3
 
-    private struct Page: Sendable {
+    struct Page: Sendable {
         let picture: ShelfPicture
         let name: String
+        let draftName: String
         let plainName: String
+
+        init(_ picture: ShelfPicture, serverURL: URL, userId: String) {
+            self.picture = picture
+            name = picture.fileName(serverURL: serverURL, userId: userId)
+            // With no artwork at all, the extension's page is as good as any.
+            draftName = picture.backdrop == nil ? name : picture.fileName(serverURL: serverURL, userId: userId, .draft)
+            plainName = picture.fileName(serverURL: serverURL, userId: userId, .plain)
+        }
+
+        /// What this composer calls the page it made with everything on it.
+        func wholeName(by composer: Composer) -> String { composer == .app ? name : draftName }
+
+        /// Before anything is made. A draft left alone here is no longer used:
+        /// the clean-up takes it once the full page is handed over.
+        func found(by composer: Composer, in folder: ShelfPictureFolder) -> ShelfTrace.Page {
+            if folder.use(name) { return .reused }
+            return composer == .extension && folder.use(draftName) ? .draft(nil) : .waiting
+        }
     }
 
     /// The page of each title, by item id, in the shelf's order: the one already
     /// there, or drawn now, or — late, failed, short of memory — its text on a
-    /// plain ground until the next load tries again.
+    /// plain ground until the next load tries again. The extension is content
+    /// with a draft; the app makes the full page in its place, or leaves it.
     private static func composedPages(
         for entries: [TopShelfCarousel.Entry], as composer: Composer,
         in folder: ShelfPictureFolder, session: Session, dialed: Session
     ) async -> [String: URL] {
         let clock = ContinuousClock(), start = clock.now, deadline = start + composer.budget
-        let pages = entries.map { entry in
-            ShelfPicture(entry, language).map {
-                Page(
-                    picture: $0,
-                    name: $0.fileName(serverURL: session.serverURL, userId: session.userId),
-                    plainName: $0.fileName(serverURL: session.serverURL, userId: session.userId, isPlain: true)
-                )
-            }
-        }
+        let pages = entries.map { ShelfPicture($0, language).map { Page($0, serverURL: session.serverURL, userId: session.userId) } }
         let info = Bundle.main.infoDictionary
         let build = info?["CFBundleVersion"] as? String ?? "?"
         // The app is never stopped for its memory here: its runs do not count.
@@ -201,8 +219,7 @@ enum ShelfLoader {
         trace.interruptions = interruptions
         trace.before = .now
         trace.pages = pages.map { page in
-            guard let page else { return .missing(.name) }
-            return folder.use(page.name) ? .reused : .waiting
+            page?.found(by: composer, in: folder) ?? .missing(.name)
         }
         func note(_ index: Int, _ page: ShelfTrace.Page) {
             trace.pages[index] = page
@@ -211,14 +228,17 @@ enum ShelfLoader {
             folder.write(trace)
         }
         func means() -> ShelfPicture.Means {
-            ShelfPicture.means(available: os_proc_available_memory(), isLimited: isMemoryLimited, interruptions: interruptions)
+            ShelfPicture.means(
+                widths: composer.backdropWidths, available: os_proc_available_memory(),
+                isLimited: isMemoryLimited, interruptions: interruptions
+            )
         }
         /// Counted, so that a build stopped while drawing asks for less.
         func draw(_ page: Page, _ downloads: Downloads?, to name: String) -> Bool {
             if composer == .extension { folder.willDraw(build: build) }
             defer { if composer == .extension { folder.didDraw(build: build) } }
             return ShelfPictureRenderer.render(
-                .init(page.picture), backdrop: downloads?.backdrop.url, logo: downloads?.logo?.url,
+                .init(page.picture), backdrop: downloads.map { .init(url: $0.backdrop.url, width: $0.width) }, logo: downloads?.logo?.url,
                 scratch: folder.url("scratch-\(UUID().uuidString)"), output: folder.url(name)
             )
         }
@@ -256,9 +276,10 @@ enum ShelfLoader {
             case .plain where found == nil: break
             default: (found, lack) = (nil, .memory)
             }
-            if found != nil || lack == nil {
+            // The draft has the picture: better than what would be drawn here.
+            if lack == nil || (found != nil && !folder.contains(page.draftName)) {
                 note(index, .drawing(width: width))
-                if draw(page, found, to: lack == nil ? page.name : page.plainName) {
+                if draw(page, found, to: lack == nil ? page.wholeName(by: composer) : page.plainName) {
                     note(index, lack.map { .plain($0) }
                         ?? .composed(width: width, milliseconds: drawingStart.duration(to: clock.now).milliseconds))
                     continue
@@ -266,7 +287,9 @@ enum ShelfLoader {
                 lack = .write
             }
             let reason = lack ?? .write
-            if folder.use(page.plainName) {
+            if folder.use(page.draftName) {
+                note(index, .draft(reason))
+            } else if folder.use(page.plainName) {
                 note(index, .plain(reason))
             } else if means() == .none {
                 note(index, .missing(.memory))
@@ -285,7 +308,9 @@ enum ShelfLoader {
         for (index, entry) in entries.enumerated() {
             guard let page = pages[index] else { continue }
             switch trace.pages[index] {
-            case .reused, .composed: urls[entry.item.id] = folder.url(page.name)
+            case .reused: urls[entry.item.id] = folder.url(page.name)
+            case .composed: urls[entry.item.id] = folder.url(page.wholeName(by: composer))
+            case .draft: urls[entry.item.id] = folder.url(page.draftName)
             case .plain: urls[entry.item.id] = folder.url(page.plainName)
             case .waiting, .drawing, .missing: break
             }
@@ -309,6 +334,8 @@ enum ShelfLoader {
 
     private struct Downloads: Sendable {
         let backdrop: Download
+        /// What was asked of the server for it.
+        let width: Int
         let logo: Download?
         /// `false` = the logo it should have did not come: such a page is not
         /// kept under the whole one's name.
@@ -318,12 +345,12 @@ enum ShelfLoader {
     private static func download(_ picture: ShelfPicture, width: Int, session: Session) async -> Downloads? {
         guard let source = picture.backdrop else { return nil }
         async let backdrop = download(source, maxWidth: width, session: session)
-        guard let mark = picture.logo else { return await backdrop.map { Downloads(backdrop: $0, logo: nil, isWhole: true) } }
+        guard let mark = picture.logo else { return await backdrop.map { Downloads(backdrop: $0, width: width, logo: nil, isWhole: true) } }
         let box = ShelfPictureRenderer.logoPixels
         async let logo = download(mark, maxWidth: Int(box.width), maxHeight: Int(box.height), session: session)
         guard let backdrop = await backdrop else { return nil }
         let found = await logo
-        return Downloads(backdrop: backdrop, logo: found, isWhole: found != nil)
+        return Downloads(backdrop: backdrop, width: width, logo: found, isWhole: found != nil)
     }
 
     /// To a file, never into memory.

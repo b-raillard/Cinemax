@@ -3,8 +3,8 @@ import UIKit
 
 /// The app composes the Apple TV shelf's pages as it leaves the screen, then
 /// asks tvOS to load the shelf: the extension finds them ready. It can compose
-/// them too, but in three seconds and in whatever little memory the system
-/// gives an extension; the app has neither limit. The shelf only shows once the
+/// them too, but in three seconds and 24 MB, so from a small picture: a draft,
+/// which the app's page replaces; the app has neither limit. The shelf only shows once the
 /// app is gone, and what it shows has likely just changed.
 ///
 /// No new kind of request: the extension's own, made here once per exit. The

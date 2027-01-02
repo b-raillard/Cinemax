@@ -32,6 +32,12 @@ enum ShelfPictureRenderer {
         }
     }
 
+    struct Backdrop {
+        let url: URL
+        /// What was asked of the server, in pixels across: no more is read.
+        let width: Int
+    }
+
     /// Everything below is laid out on this canvas, then drawn at `scale`:
     /// 3840 pixels wide, or the text is soft on a 4K television. The mapped
     /// bitmap makes that cost no more memory than 1920 (measured).
@@ -65,7 +71,7 @@ enum ShelfPictureRenderer {
     /// picture could not be had: it costs next to no memory. `false` = no file
     /// at `output`.
     static func render(
-        _ content: Content, backdrop: URL?, logo: URL?, scratch: URL, output: URL
+        _ content: Content, backdrop: Backdrop?, logo: URL?, scratch: URL, output: URL
     ) -> Bool {
         autoreleasepool {
             let width = Int(canvas.width * scale), height = Int(canvas.height * scale)
@@ -156,13 +162,13 @@ enum ShelfPictureRenderer {
     /// In four bands: a whole 1920 picture decoded at once costs 15 MB, in
     /// bands 10 (measured). A portrait one, stretched over the screen, only
     /// tints the ground.
-    private static func drawBackdrop(_ url: URL, _ context: CGContext) -> Bool {
-        guard let source = image(url, maxPixels: ShelfPicture.backdropWidths[0]) else { return false }
+    private static func drawBackdrop(_ backdrop: Backdrop, _ context: CGContext) -> Bool {
+        guard let source = image(backdrop.url, maxPixels: backdrop.width) else { return false }
         let size = CGSize(width: source.width, height: source.height)
         let bands = 4, height = canvas.height / CGFloat(bands)
         for band in 0..<bands {
             let drawn = autoreleasepool { () -> Bool in
-                guard let image = image(url, maxPixels: ShelfPicture.backdropWidths[0]) else { return false }
+                guard let image = image(backdrop.url, maxPixels: backdrop.width) else { return false }
                 context.saveGState()
                 context.clip(to: CGRect(x: 0, y: CGFloat(band) * height, width: canvas.width, height: height))
                 if size.width < size.height * 1.2 { context.setAlpha(0.35) }
@@ -383,6 +389,7 @@ private final class MappedBitmap {
               ) else { return false }
         // Written aside, then moved: a file with the final name is complete.
         guard let destination = CGImageDestinationCreateWithURL(partial as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return false }
+        // 0.95 looks the same, magnified: the blocks seen came from the source.
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
             unlink(partial.path)
