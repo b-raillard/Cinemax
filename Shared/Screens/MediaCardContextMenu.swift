@@ -120,6 +120,7 @@ private struct CardMenuItem {
     let isPlayed: Bool
     let isFavorite: Bool
     let positionTicks: Int
+    let lastPlayed: Date?
     let primaryImageTag: String?
     let backdropItemId: String?
     let backdropImageTag: String?
@@ -133,6 +134,7 @@ private struct CardMenuItem {
         isPlayed = item.userData?.isPlayed ?? false
         isFavorite = item.userData?.isFavorite ?? false
         positionTicks = item.userData?.playbackPositionTicks ?? 0
+        lastPlayed = item.userData?.lastPlayedDate
         primaryImageTag = item.primaryImageTagValue
         backdropItemId = item.backdropItemID
         backdropImageTag = item.backdropImageTagValue
@@ -219,31 +221,25 @@ private struct MediaCardContextMenu: ViewModifier {
             .contextMenu { forwardingEnvironment(menuContent) }
             // The remote's Play/Pause on the focused card = the menu's
             // « Lecture / Reprendre ». `nil` leaves the press alone.
-            .onPlayPauseCommand(perform: playback.isAvailable ? { playFromRemote() } : nil)
+            .onPlayPauseCommand(perform: playback.isAvailable ? {
+                playback.press(
+                    fromStart: false,
+                    positionTicks: CardPlayback.effectiveTicks(of: item, playedOverride: playedOverride)
+                )
+            } : nil)
         #endif
     }
 
     private var playback: CardPlayback {
         #if os(tvOS)
-        CardPlayback(item: item, navigation: navigation, handOff: handOff, appState: appState, coordinator: coordinator)
+        CardPlayback(
+            item: item, navigation: navigation, handOff: handOff, appState: appState,
+            coordinator: coordinator, cardActions: cardActions, card: cardKey
+        )
         #else
         CardPlayback(item: item, navigation: navigation, handOff: handOff, appState: appState, cardActions: cardActions)
         #endif
     }
-
-    #if os(tvOS)
-    private func playFromRemote() {
-        guard let id = item.id, let coordinator else { return }
-        let playback = playback
-        let ticks = CardPlayback.effectiveTicks(of: item, playedOverride: playedOverride)
-        let start: @MainActor () async -> Bool = { await playback.start(fromStart: false, positionTicks: ticks) }
-        guard let cardActions else {
-            Task { _ = await start() }
-            return
-        }
-        cardActions.startFromRemote(itemId: id, card: cardKey, player: coordinator, start: start)
-    }
-    #endif
 
     /// Re-injects the objects the menu's own presentation context drops.
     private func forwardingEnvironment(_ view: some View) -> some View {
@@ -276,6 +272,9 @@ private struct CardPlayback {
     let appState: AppState
     #if os(tvOS)
     let coordinator: VideoPlayerCoordinator?
+    let cardActions: CardActionPresenter?
+    /// The card whose picture shows the wait (`cardOpeningVeil`).
+    let card: AnyHashable
     #else
     let cardActions: CardActionPresenter?
     #endif
@@ -300,6 +299,21 @@ private struct CardPlayback {
         )
     }
 
+    /// The menu's two entries and the remote's Play/Pause: the same start, and
+    /// on tvOS the same wait on the card. « Depuis le début » is not the press
+    /// « Reprendre » was: it takes over from it.
+    func press(fromStart: Bool, positionTicks: Int) {
+        #if os(tvOS)
+        if let id = item.id, let coordinator, let cardActions {
+            cardActions.startFromRemote(itemId: fromStart ? "\(id)|start" : id, card: card, player: coordinator) {
+                await start(fromStart: fromStart, positionTicks: positionTicks)
+            }
+            return
+        }
+        #endif
+        Task { await start(fromStart: fromStart, positionTicks: positionTicks) }
+    }
+
     /// Starts playback. tvOS goes through `VideoPlayerCoordinator` (already a
     /// root presenter, exactly what `PlayLink` does); iOS goes through the
     /// `fullScreenCover` hosted by `AppNavigation`, because a menu button
@@ -310,6 +324,8 @@ private struct CardPlayback {
     func start(fromStart: Bool, positionTicks: Int) async -> Bool {
         #if os(tvOS)
         let generation = coordinator?.currentGeneration
+        let resolving = coordinator?.beginResolving()
+        defer { if let resolving { coordinator?.endResolving(resolving) } }
         #endif
         guard let target = await target(positionTicks: positionTicks) else { return false }
         // The screen's own trio when it has one (Home's two rails), else
@@ -333,7 +349,7 @@ private struct CardPlayback {
 
         #if os(tvOS)
         // Another card's Play/Pause, or any playback started elsewhere, took
-        // over while this one resolved: it opens nothing.
+        // over while this one resolved, or Menu gave it up: it opens nothing.
         guard !Task.isCancelled, coordinator?.currentGeneration == generation else { return false }
         coordinator?.play(
             itemId: nav?.episodeId ?? target.itemId, title: target.title, startTime: opening.startTime,
@@ -452,7 +468,7 @@ private struct CardMenuContent: View {
             if item.isPlayable {
                 if playback.isAvailable {
                     Button {
-                        Task { await playback.start(fromStart: false, positionTicks: effectiveTicks) }
+                        playback.press(fromStart: false, positionTicks: effectiveTicks)
                     } label: {
                         Label(
                             // `detail.*` rather than a card-scoped twin: these are
@@ -465,7 +481,7 @@ private struct CardMenuContent: View {
                     }
                     if localResume {
                         Button {
-                            Task { await playback.start(fromStart: true, positionTicks: effectiveTicks) }
+                            playback.press(fromStart: true, positionTicks: effectiveTicks)
                         } label: {
                             Label(loc.localized("detail.playFromBeginning"), systemImage: "gobackward")
                         }
@@ -501,16 +517,24 @@ private struct CardMenuContent: View {
             Button {
                 Task { await toggleWatched(isPlayed: isPlayed) }
             } label: {
-                Label(
-                    loc.localized(isPlayed ? "detail.watched.remove" : "detail.watched.add"),
-                    systemImage: isPlayed ? "checkmark.circle.fill" : "checkmark.circle"
-                )
+                Label {
+                    Text(loc.localized(isPlayed ? "detail.watched.remove" : "detail.watched.add"))
+                } icon: {
+                    // The symbol gives its entry the « Selected » trait. Never
+                    // hidden: in a menu that takes the whole entry away.
+                    Image(systemName: isPlayed ? "checkmark.circle.fill" : "checkmark.circle")
+                        .accessibilityRemoveTraits(.isSelected)
+                }
             }
             if let markUpToHere = episode?.markUpToHere {
                 Button {
                     markUpToHere()
                 } label: {
-                    Label(loc.localized("detail.markUpTo"), systemImage: "checkmark.rectangle.stack")
+                    Label {
+                        Text(loc.localized("detail.markUpTo"))
+                    } icon: {
+                        Image(systemName: "checkmark.rectangle.stack").accessibilityRemoveTraits(.isSelected)
+                    }
                 }
             }
             if let searchSubtitles = episode?.searchSubtitles() {
@@ -587,7 +611,10 @@ private struct CardMenuContent: View {
             } else if isPlayed {
                 try await appState.apiClient.markItemUnplayed(itemId: id, userId: userId)
             } else {
-                try await appState.apiClient.markItemPlayed(itemId: id, userId: userId)
+                try await appState.apiClient.markItemPlayed(
+                    itemId: id, userId: userId,
+                    datePlayed: NextUpCorrection.markDate(for: item.type, lastPlayed: item.lastPlayed)
+                )
             }
             toast.success(loc.localized(isPlayed ? "card.markedUnwatched" : "card.markedWatched"))
             // The page marked and announced it itself.

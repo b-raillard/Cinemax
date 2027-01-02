@@ -43,7 +43,23 @@ final class VideoPlayerCoordinator {
     /// the playback ends, so should it.
     private(set) var playerDismissals: Int = 0
 
-    /// Bumped when a `play()` ends WITHOUT a player — the negotiation threw, or
+    /// The `play()` whose player is still on its way (its `currentGeneration`),
+    /// and the same once it has lasted `CardActionPresenter.openingDelay`: what
+    /// Menu gives up, and what the button pressed shows (`PlayLink`).
+    private(set) var opening: UInt?
+    private(set) var slowOpening: UInt?
+    /// A card's start still working out WHAT to play, before its `play()`
+    /// (`CardPlayback.start`). Menu gives it up too.
+    private(set) var resolving: UInt?
+    private var resolveCount: UInt = 0
+    /// A player is on its way, from the press on.
+    var isOpening: Bool { opening != nil || resolving != nil }
+    /// A Watch Together session waits for this device's player. Until one is up
+    /// or the opening is given up: whichever `play()` comes next — one that
+    /// takes over, or « Lecture » again after a failure — its player is the group's.
+    private var opensSession = false
+
+    /// Bumped when a `play()` ends WITHOUT a player — given up, or the negotiation threw, or
     /// the server is away, and a message went up instead. Same contract as `playerDismissals`: a
     /// host-presentation signal, never a refresh hook. Its one reader is the
     /// fiche that held a spinner for an inbound channel playback.
@@ -70,12 +86,16 @@ final class VideoPlayerCoordinator {
         /// A live TV channel's list, re-fetched on demand — `nil` for anything
         /// else.
         liveChannels: LiveChannelProvider? = nil,
+        /// The playback of the group this device is in: given up, it leaves
+        /// the group.
+        forSession: Bool = false,
         using appState: AppState
     ) {
         guard let loc = localizationManager else {
             logger.error("VideoPlayerCoordinator: localizationManager not set")
             return
         }
+        appState.dropPlaybackRequest()
         let bitrate = maxBitrate
         let apiClient = appState.apiClient
         let liveFavourites: LivePlayerFavourites? = {
@@ -89,7 +109,24 @@ final class VideoPlayerCoordinator {
         vlcPresenter = nil
         currentGeneration &+= 1
         let generation = currentGeneration
+        // A Watch Together group that moves on meanwhile opens its new title:
+        // this player, landing after that, would be closed at once.
+        let titleCount = SyncPlayController.shared.titleCount
+        let isWanted: @MainActor () -> Bool = { [weak self] in
+            self?.currentGeneration == generation && SyncPlayController.shared.titleCount == titleCount
+        }
+        opening = generation
+        resolving = nil
+        if forSession { opensSession = true }
+        // Pressed again after a wait that showed: it still shows, no blink.
+        if slowOpening != nil { slowOpening = generation }
+        // Beside the negotiation, never in its way.
+        Task {
+            try? await Task.sleep(for: CardActionPresenter.openingDelay)
+            if opening == generation { slowOpening = generation }
+        }
         playTask = Task { [self] in
+            defer { endOpening(generation) }
             guard let userId = appState.currentUserId else {
                 logger.error("VideoPlayerCoordinator: not authenticated")
                 return
@@ -145,15 +182,16 @@ final class VideoPlayerCoordinator {
                         self.playerDismissals &+= 1
                     }
                 )
-                guard self.currentGeneration == generation else {
+                guard isWanted() else {
                     self.releaseSupersededNegotiation(info, apiClient: apiClient)
                     return
                 }
                 v.onPlaybackStarted = onPlaybackStarted
                 // Re-asked if the present has to wait behind another
                 // player's: a newer `play()` wins (review M-1).
-                v.isStillWanted = { [weak self] in self?.currentGeneration == generation }
+                v.isStillWanted = isWanted
                 self.vlcPresenter = v
+                self.opensSession = false
                 v.present(info: info)
             } catch {
                 // Surface the failure to the user. Without this, a thrown
@@ -163,7 +201,7 @@ final class VideoPlayerCoordinator {
                 // launched" report on tvOS. tvOS never mounts VideoPlayerView, so
                 // there's no SwiftUI error surface here; present a native alert.
                 logger.error("tvOS playback error: \(error.localizedDescription)")
-                guard self.currentGeneration == generation else { return }
+                guard isWanted() else { return }
                 self.playbackFailures &+= 1
                 // Nobody there: the message of a press while it is known.
                 if ServerOutage(error) != nil {
@@ -175,13 +213,53 @@ final class VideoPlayerCoordinator {
         }
     }
 
-    /// A newer `play()` superseded this one after its negotiation landed: the
+    /// A card starts working out what to play. Hand the answer back to
+    /// `endResolving`, whatever came of it.
+    func beginResolving() -> UInt {
+        resolveCount &+= 1
+        resolving = resolveCount
+        return resolveCount
+    }
+
+    func endResolving(_ token: UInt) {
+        if resolving == token { resolving = nil }
+    }
+
+    /// Gives up the player on its way — Menu, or another tab. As a newer
+    /// `play()` does: the negotiation lands, and its session is released. A
+    /// card still resolving sees the generation move, and opens nothing.
+    func cancelOpening() {
+        guard isOpening else { return }
+        currentGeneration &+= 1
+        resolving = nil
+        guard let generation = opening else { return }
+        playTask?.cancel()
+        playbackFailures &+= 1
+        leaveUnopenedSession()
+        endOpening(generation)
+    }
+
+    private func endOpening(_ generation: UInt) {
+        guard opening == generation else { return }
+        opening = nil
+        slowOpening = nil
+    }
+
+    /// No player will come to close: the group would wait for this device's
+    /// « Ready » for good. As a closing player does (`playbackDidDismiss`).
+    private func leaveUnopenedSession() {
+        guard opensSession else { return }
+        opensSession = false
+        if SyncPlayController.shared.isInGroup { SyncPlayController.shared.playbackDidDismiss() }
+    }
+
+    /// Given up, or a newer `play()` superseded this one, after its negotiation landed: the
     /// info was never handed to a presenter (so no reporter will ever stop
     /// it), and this is its only release — iOS's `abandonNegotiation`. A
     /// channel's live stream is closed (a one-stream tuner would refuse the
     /// next channel otherwise); a film's encoding nobody watches is stopped.
     private func releaseSupersededNegotiation(_ info: PlaybackInfo, apiClient: any PlaybackAPI) {
-        logger.notice("tvOS play: superseded during negotiation — session released")
+        logger.notice("tvOS play: superseded or given up during negotiation — session released")
         PlayerPresentation.releaseServerSession(info, client: apiClient)
     }
 

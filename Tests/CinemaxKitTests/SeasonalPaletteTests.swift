@@ -40,6 +40,25 @@ struct SeasonalPaletteTests {
         }
     }
 
+    /// The height a glyph really draws at, the font's features included.
+    private func inkHeight(_ text: String, _ font: UIFont) -> CGFloat {
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+        return CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).height
+    }
+
+    @Test("In a season title every figure is as tall as a capital: a 1 is not an I")
+    func seasonFiguresAreCapitalHeight() throws {
+        for theme in SeasonalThemeCatalogue.all {
+            let face = try #require(theme.titleFont)
+            let font = try #require(SeasonalTypography.uiFont(for: face, size: 100))
+            for figure in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] {
+                #expect(inkHeight(figure, font) > inkHeight("I", font) * 0.95, "\(theme.id) \(figure)")
+            }
+            // Halloween keeps its lower case: the same feature would capitalise it.
+            #expect(inkHeight("m", font) < inkHeight("I", font) * 0.9, "\(theme.id)")
+        }
+    }
+
     @Test("No season: no title font override")
     func noSeasonNoFont() {
         #expect(SeasonalTypography.titleFont(for: nil, size: 40) == nil)

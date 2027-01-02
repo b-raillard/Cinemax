@@ -107,9 +107,10 @@ struct WatchedUpToPlanTests {
 @MainActor
 @Suite("Fiche: marking several episodes")
 struct EpisodeMarksViewModelTests {
-    private func episode(_ id: String, played: Bool = false, ticks: Int = 0) -> BaseItemDto {
+    private func episode(_ id: String, season: String? = nil, played: Bool = false, ticks: Int = 0) -> BaseItemDto {
         var dto = BaseItemDto()
         dto.id = id
+        dto.seasonID = season
         dto.type = .episode
         var data = UserItemDataDto(itemID: id, key: id)
         data.isPlayed = played
@@ -141,7 +142,7 @@ struct EpisodeMarksViewModelTests {
             dto.indexNumber = season.number
             return dto
         }
-        vm.episodes = [episode("s3e1"), episode("s3e2")]
+        vm.episodes = [episode("s3e1", season: "S3"), episode("s3e2", season: "S3")]
         return (vm, api, appState)
     }
 
@@ -187,6 +188,78 @@ struct EpisodeMarksViewModelTests {
         vm.nextUpEpisode = episode("s3e1")
         try await vm.setEpisodeWatched(vm.episodes[1], played: false, using: appState)
         #expect(vm.nextUpEpisode?.id == "s3e1", "a failed read changes nothing")
+    }
+
+    /// The server keeps the date an episode already carries unless it is sent
+    /// one, and « next up » follows the most recent date (recipe 2026-12-31, A2).
+    @Test("An episode started earlier is marked with today's date, a new one with the server's")
+    func oneMarkIsDated() async throws {
+        let (vm, api, appState) = await fiche()
+        vm.episodes[0].userData?.lastPlayedDate = nil
+        try await vm.setEpisodeWatched(vm.episodes[0], played: true, using: appState)
+        #expect(api.markPlayedDates == [nil])
+
+        vm.episodes[0].userData?.lastPlayedDate = Date(timeIntervalSince1970: 100)
+        try await vm.setEpisodeWatched(vm.episodes[0], played: true, using: appState)
+        let sent = try #require(api.markPlayedDates.compactMap { $0 }.last)
+        #expect(abs(sent.timeIntervalSinceNow) < 60)
+    }
+
+    /// A dated mark on the SEASON would replace the day every other episode was
+    /// really watched: only its last episode is dated, and only when the server
+    /// would otherwise have kept an older date.
+    @Test("A season whose last episode was started earlier: that one is dated too")
+    func seasonEndIsDated() async throws {
+        let (vm, api, appState) = await fiche()
+        vm.episodes[1].userData?.lastPlayedDate = Date(timeIntervalSince1970: 100)
+        await vm.markSeason(seasonId: "S3", played: true, using: appState, toast: ToastCenter(), loc: LocalizationManager())
+        #expect(api.markPlayedCalls == ["S3", "s3e2"])
+        #expect(api.markPlayedDates.first == .some(nil))
+        let sent = try #require(api.markPlayedDates.compactMap { $0 }.last)
+        #expect(sent > .now.addingTimeInterval(-60))
+    }
+
+    /// The season is named before its episodes arrive, and a failed request
+    /// leaves the old ones: marking it wrote on the season still on screen.
+    @Test("A season marked while another one's episodes are on screen leaves those alone")
+    func staleEpisodesAreNotTheSeasons() async {
+        let (vm, api, appState) = await fiche()
+        vm.episodes[1].userData?.lastPlayedDate = Date(timeIntervalSince1970: 100)
+        vm.episodes[1].userData?.playbackPositionTicks = 500
+        api.getEpisodesHandler = { _ in throw URLError(.timedOut) }
+        await vm.selectSeason("S2", seriesId: "series-1", using: appState)
+        #expect(vm.selectedSeasonId == "S2" && vm.episodes.map(\.id) == ["s3e1", "s3e2"])
+
+        await vm.markSeason(seasonId: "S2", played: true, using: appState, toast: ToastCenter(), loc: LocalizationManager())
+        #expect(api.markPlayedCalls == ["S2"])
+        #expect(vm.episodes.allSatisfy { $0.userData?.isPlayed == false })
+        #expect(vm.episodes[1].userData?.playbackPositionTicks == 500)
+    }
+
+    /// The mark pressed before the season's list has arrived: its last episode
+    /// kept its old date, and « next up » came back into the season.
+    @Test("A season marked before its episodes are on screen: its last one is dated all the same")
+    func seasonEndIsDatedBeforeItsEpisodesShow() async throws {
+        let (vm, api, appState) = await fiche()
+        var last = episode("s2e2", season: "S2", ticks: 500)
+        last.userData?.lastPlayedDate = Date(timeIntervalSince1970: 100)
+        let season = [episode("s2e1", season: "S2"), last, episode("sp1", season: "S0")]
+        api.getEpisodesHandler = { _ in season }
+
+        await vm.markSeason(seasonId: "S2", played: true, using: appState, toast: ToastCenter(), loc: LocalizationManager())
+        #expect(api.markPlayedCalls == ["S2", "s2e2"])
+        #expect(api.markPlayedDates.first == .some(nil))
+        let sent = try #require(api.markPlayedDates.compactMap { $0 }.last)
+        #expect(abs(sent.timeIntervalSinceNow) < 60)
+    }
+
+    @Test("A special listed after a season's last episode is not that season's end")
+    func aSpecialDoesNotEndTheSeason() async {
+        let (vm, api, appState) = await fiche()
+        vm.episodes.append(episode("sp1", season: "S0"))
+        for index in vm.episodes.indices { vm.episodes[index].userData?.lastPlayedDate = Date(timeIntervalSince1970: 100) }
+        await vm.markSeason(seasonId: "S3", played: true, using: appState, toast: ToastCenter(), loc: LocalizationManager())
+        #expect(api.markPlayedCalls == ["S3", "s3e2"])
     }
 
     @Test("A refused mark puts the episode back, its position included, and is reported")

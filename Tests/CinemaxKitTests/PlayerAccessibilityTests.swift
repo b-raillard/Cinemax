@@ -583,6 +583,29 @@ struct ToastWindowChromeTests {
         #expect(host.prefersStatusBarHidden)
         #expect(host.prefersHomeIndicatorAutoHidden)
     }
+
+    /// UIKit asks the TOP window alone about the status bar: above the app all
+    /// the time, this one kept the clock over the film (A32).
+    @Test("The toast window is above the app only while a toast is up")
+    func aboveTheAppOnlyWithAToast() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let known = Set(scene.windows.map(ObjectIdentifier.init))
+        let appWindow = UIWindow(windowScene: scene)
+        let toasts = ToastCenter()
+        let installer = ToastWindowInstallerView()
+        installer.toasts = toasts
+        installer.makeRoot = { _ in AnyView(EmptyView()) }
+        appWindow.addSubview(installer)
+        let overlay = try #require(scene.windows.first {
+            $0 is ToastPassthroughWindow && !known.contains(ObjectIdentifier($0))
+        })
+        defer { overlay.isHidden = true }
+        #expect(await eventually { overlay.windowLevel < .normal })
+        toasts.info("Essai", duration: 30)
+        #expect(await eventually { overlay.windowLevel > .normal })
+        toasts.dismiss()
+        #expect(await eventually { overlay.windowLevel < .normal })
+    }
 }
 #endif
 
@@ -595,6 +618,32 @@ struct AlphabeticalJumpStepTests {
         #expect(AlphabeticalJump.stepped(from: "#", by: -1) == "#")
         #expect(AlphabeticalJump.stepped(from: "Z", by: 1) == "Z")
         #expect(AlphabeticalJump.stepped(from: "?", by: 1) == "#")
+    }
+
+    /// An iPhone on its side: the 27 letters stood under the bars, and « B »
+    /// opened the sort sheet.
+    @Test("The bar takes the height there is, and the finger finds the letter it is on", arguments: [160.0, 300, 389, 390, 900])
+    func fitsTheHeight(available: Double) {
+        let height = AlphabeticalJump.letterHeight(available: available)
+        let margin = AlphabeticalJump.barMargin
+        #expect(height <= 14)
+        #expect(CGFloat(AlphabeticalJump.letters.count) * height + 2 * margin <= available + 0.001)
+        for (index, letter) in AlphabeticalJump.letters.enumerated() {
+            let middle = margin + (CGFloat(index) + 0.5) * height
+            #expect(AlphabeticalJump.letter(atY: middle, letterHeight: height) == letter)
+        }
+        #expect(AlphabeticalJump.letter(atY: -20, letterHeight: height) == "#")
+        #expect(AlphabeticalJump.letter(atY: available + 50, letterHeight: height) == "Z")
+        #expect(AlphabeticalJump.letter(atY: 10, letterHeight: 0) == "#")
+    }
+
+    @Test("A title is filed under its first letter, without its accent")
+    func letterOfATitle() {
+        #expect(AlphabeticalJump.letter(of: "Étoile") == "E")
+        #expect(AlphabeticalJump.letter(of: "tarzan") == "T")
+        #expect(AlphabeticalJump.letter(of: "300") == nil)
+        #expect(AlphabeticalJump.letter(of: "# Alive") == nil)
+        #expect(AlphabeticalJump.letter(of: nil) == nil)
     }
 }
 

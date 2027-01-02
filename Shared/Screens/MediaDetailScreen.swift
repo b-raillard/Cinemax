@@ -16,6 +16,8 @@ struct WatchTogetherIntent: Identifiable, Hashable {
     /// rather than converted from `startTime` so the queue and the creator's own
     /// player cannot round differently.
     let startTicks: Int?
+    /// See `VideoPlayerView.syncPlayTitleCount`.
+    var syncPlayTitleCount: Int?
 }
 
 /// Playback started programmatically rather than by a tap — an App Intent
@@ -28,6 +30,10 @@ struct SiriPlaybackRoute: Identifiable, Hashable {
     let itemId: String
     let title: String
     let startTime: Double?
+    /// The group this device has joined asked for it.
+    var forSession = false
+    /// See `VideoPlayerView.syncPlayTitleCount`.
+    var syncPlayTitleCount: Int?
 }
 
 /// What an inbound playback of a live TV CHANNEL needs on top of its route:
@@ -173,6 +179,9 @@ struct MediaDetailScreen: View {
     /// the tab bar unreachable, is the presentation outliving its reason. A
     /// screen the user actually navigated to passes nothing and keeps standing.
     private let onIntentPlaybackFinished: (() -> Void)?
+    /// Called each time a load that had failed starts over: « Réessayer », or
+    /// the server back by itself.
+    private let onReloadAfterFailure: (() -> Void)?
     /// True between an intent-driven playback starting and its player going
     /// away — so an ordinary Play press, which shares the same players, never
     /// fires the callback above.
@@ -204,10 +213,12 @@ struct MediaDetailScreen: View {
     init(
         itemId: String,
         itemType: BaseItemKind = .movie,
-        onIntentPlaybackFinished: (() -> Void)? = nil
+        onIntentPlaybackFinished: (() -> Void)? = nil,
+        onReloadAfterFailure: (() -> Void)? = nil
     ) {
         _viewModel = State(initialValue: MediaDetailViewModel(itemId: itemId, itemType: itemType))
         self.onIntentPlaybackFinished = onIntentPlaybackFinished
+        self.onReloadAfterFailure = onReloadAfterFailure
     }
 
     var body: some View {
@@ -238,6 +249,9 @@ struct MediaDetailScreen: View {
         .serverAbsenceSign(
             hasContent: !viewModel.isLoading && viewModel.loadFailure == nil && viewModel.item != nil, overPicture: true)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topBarInset = $0 }
+        .onChange(of: viewModel.loadFailure == nil) { _, isCleared in
+            if isCleared { onReloadAfterFailure?() }
+        }
         #if os(iOS)
         .onGeometryChange(for: CGSize.self) {
             CGSize(width: $0.size.width, height: $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom)
@@ -301,7 +315,7 @@ struct MediaDetailScreen: View {
                 return
             }
             if ServerAbsence.visiblePageIsFresh(note) { return }
-            Task { await viewModel.load(using: appState, loc: loc, cardActions: cardActions) }
+            Task { await reload() }
         }
         // tvOS `.sheet` renders a cramped narrow modal — same split as every
         // other modal on this screen (`WatchTogetherPresentation`, the version
@@ -335,8 +349,22 @@ struct MediaDetailScreen: View {
             // main-actor slice because the sheet calls `dismiss()` immediately
             // before this, and raising a second presentation inside the first
             // one's dismissal is how SwiftUI drops it silently.
-            onStart: { intent in Task { @MainActor in watchTogetherLobby = intent } }
+            onStart: { intent in
+                Task { @MainActor in
+                    guard SyncPlayController.shared.openingItemId == nil else { return }
+                    watchTogetherLobby = intent
+                }
+            }
         ))
+        // The group's film opens from the root, which closes what is up here
+        // through UIKit (`dismissPresentations`). These two are told first:
+        // still set when the film's fiche went up, SwiftUI drew the lobby again
+        // in its place, and nothing could be presented from this tab afterwards.
+        .onChange(of: SyncPlayController.shared.openingItemId) { _, opening in
+            guard opening != nil else { return }
+            watchTogetherSheet = nil
+            watchTogetherLobby = nil
+        }
         .fullScreenCover(item: $watchTogetherLobby) { intent in
             WatchTogetherLobby(
                 itemId: intent.itemId,
@@ -377,12 +405,27 @@ struct MediaDetailScreen: View {
             .onDisappear {
                 guard let pending = pendingWatchTogetherStart else { return }
                 pendingWatchTogetherStart = nil
-                Task { @MainActor in startWatchTogether(pending) }
+                Task { @MainActor in
+                    let session = SyncPlayController.shared
+                    // A group joined idle has no film yet: this one. Without
+                    // it the server never left Idle, and nothing told the
+                    // player to start (black screen, endless spinner).
+                    if session.currentItemId == nil {
+                        await session.setQueue(
+                            itemId: pending.itemId,
+                            startPositionTicks: SyncPlayJoinStart.queueStartTicks(resumeTicks: pending.startTicks))
+                    }
+                    guard session.openingItemId == nil else { return }
+                    startWatchTogether(pending)
+                }
             }
         }
         #if os(iOS)
         .navigationDestination(item: $watchTogetherPlay) { intent in
-            VideoPlayerView(itemId: intent.itemId, title: intent.title, startTime: intent.startTime)
+            VideoPlayerView(
+                itemId: intent.itemId, title: intent.title, startTime: intent.startTime, forSession: true,
+                syncPlayTitleCount: intent.syncPlayTitleCount
+            )
         }
         .navigationDestination(item: $siriPlayback) { route in
             siriPlaybackDestination(route)
@@ -399,11 +442,14 @@ struct MediaDetailScreen: View {
             intentPlaybackInFlight = false
             onIntentPlaybackFinished?()
         }
-        // A channel's negotiation failed: the coordinator raised its alert and
-        // no player will ever close — the fiche stops spinning and shows what
-        // it shows for that item.
+        // Given up, or its negotiation failed (the coordinator raised its
+        // alert): no player will ever close. The fiche stops spinning and
+        // shows what it shows for that item, and the next playback, started
+        // from it by hand, is nobody else's. The host is not told: closing it
+        // would take the alert down, and Menu already goes back from it.
         .onChange(of: coordinator.playbackFailures) { _, _ in
             channelPlaybackPending = false
+            intentPlaybackInFlight = false
         }
         #else
         .onChange(of: siriPlayback) { _, new in
@@ -448,7 +494,9 @@ struct MediaDetailScreen: View {
                 previousEpisode: nav.previous,
                 nextEpisode: nav.next,
                 episodeNavigator: nav.navigator,
-                mediaSourceId: viewModel.item.flatMap { selectedSourceId(forPlaying: route.itemId, in: $0) }
+                mediaSourceId: viewModel.item.flatMap { selectedSourceId(forPlaying: route.itemId, in: $0) },
+                forSession: route.forSession,
+                syncPlayTitleCount: route.syncPlayTitleCount
             )
         }
     }
@@ -483,9 +531,13 @@ struct MediaDetailScreen: View {
     /// drives the coordinator (its normal play path); iOS pushes `VideoPlayerView`.
     private func startWatchTogether(_ intent: WatchTogetherIntent) {
         #if os(tvOS)
-        coordinator.play(itemId: intent.itemId, title: intent.title, startTime: intent.startTime, using: appState)
+        coordinator.play(
+            itemId: intent.itemId, title: intent.title, startTime: intent.startTime,
+            forSession: true, using: appState
+        )
         #else
         watchTogetherPlay = intent
+        watchTogetherPlay?.syncPlayTitleCount = SyncPlayController.shared.titleCount
         #endif
     }
 
@@ -1179,6 +1231,7 @@ struct MediaDetailScreen: View {
                 // Parallax (iOS): the IMAGE scrolls slower than the page, inside
                 // the clipped box — the gradient and the box's bottom edge stay put.
                 .heroBackdropBleed(topExtension: topBarInset, parallax: motionEnabled)
+                .heroShadeEnd(topInset: topBarInset, foot: heroTextFoot)
             }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: detailHeroSpacing) {
@@ -1210,7 +1263,7 @@ struct MediaDetailScreen: View {
                 }
                 .padding(.horizontal, contentPadding)
                 .padding(.top, contentPadding)
-                .padding(.bottom, contentPadding + CinemaSpacing.spacing4)
+                .padding(.bottom, heroTextFoot)
                 // Filled and clipped to the hero itself: in a short hero (iPhone
                 // landscape) the title block can outgrow it, and the driver no
                 // longer clips — the backdrop clips itself, wider than the
@@ -1713,6 +1766,15 @@ struct MediaDetailScreen: View {
         // (review round 2, R2-m2).
         guard !Task.isCancelled else { return }
         guard appState.pendingIntentPlaybackItemId == viewModel.itemId else { return }
+        // An episode's next one may be in the next season. Before the request
+        // is taken: a fiche closed meanwhile leaves it, as during the load; a
+        // player opened by hand meanwhile drops it (`dropPlaybackRequest`).
+        await viewModel.waitForSeriesNavigation()
+        guard !Task.isCancelled, appState.pendingIntentPlaybackItemId == viewModel.itemId else { return }
+        // A session's request outlives a failed load: the next one takes it
+        // (`reload`), and closing the fiche gives the place back
+        // (`AppState.dropSessionRequest`).
+        if viewModel.item == nil, appState.pendingIntentPlaybackStartTicks != nil { return }
         appState.pendingIntentPlaybackItemId = nil
         // Taken with the item id and cleared on EVERY path below, including the
         // early returns: a group position left behind would silently seek the
@@ -1754,6 +1816,11 @@ struct MediaDetailScreen: View {
             return
         }
 
+        if groupTicks != nil, SyncPlayController.shared.movedToAnotherTitle {
+            let moved = requestedEpisode ?? item
+            toast.info(loc.localized("syncplay.movedTo", moved.heroTitle), message: moved.heroEpisodeLine)
+        }
+
         // A request naming an episode plays THAT episode — the view model has
         // resolved the screen up to the parent series, so the Play button's
         // next-up target would be the wrong one here.
@@ -1764,7 +1831,8 @@ struct MediaDetailScreen: View {
                 itemId: viewModel.itemId,
                 title: episode.name ?? item.name ?? "",
                 startTime: SyncPlayJoinStart.startSeconds(
-                    groupStartTicks: groupTicks, localResumeSeconds: localResume)
+                    groupStartTicks: groupTicks, localResumeSeconds: localResume),
+                forSession: groupTicks != nil
             ))
             return
         }
@@ -1778,7 +1846,8 @@ struct MediaDetailScreen: View {
             itemId: target.itemId,
             title: target.title,
             startTime: SyncPlayJoinStart.startSeconds(
-                groupStartTicks: groupTicks, localResumeSeconds: target.startSeconds)
+                groupStartTicks: groupTicks, localResumeSeconds: target.startSeconds),
+            forSession: groupTicks != nil
         ))
     }
 
@@ -1812,10 +1881,12 @@ struct MediaDetailScreen: View {
             nextEpisode: nav.next,
             episodeNavigator: nav.navigator,
             mediaSourceId: viewModel.item.flatMap { selectedSourceId(forPlaying: route.itemId, in: $0) },
+            forSession: route.forSession,
             using: appState
         )
         #else
         siriPlayback = route
+        siriPlayback?.syncPlayTitleCount = SyncPlayController.shared.titleCount
         #endif
     }
 
@@ -2236,6 +2307,8 @@ struct MediaDetailScreen: View {
         Image(systemName: systemImage)
             .font(.system(size: min(CinemaScale.pt(22), 24), weight: .semibold))
             .foregroundStyle(active ? themeManager.accent : CinemaColor.onSurface)
+            // `checkmark.circle` gives its button the « Selected » trait.
+            .accessibilityHidden(true)
     }
 
     /// One secondary action: a tappable 44pt glass icon chip. `active` paints
@@ -2749,6 +2822,7 @@ struct MediaDetailScreen: View {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle")
                     .font(.system(size: CinemaScale.pt(13), weight: .semibold))
+                    .accessibilityHidden(true)
                 // « Marquer la saison » where the whole label would wrap (German
                 // on an iPhone): the question that follows says which mark.
                 ViewThatFits(in: .horizontal) {
@@ -2776,13 +2850,20 @@ struct MediaDetailScreen: View {
 
     // MARK: - Error
 
+    /// The whole fiche again. A Watch Together session's request the first load
+    /// could not serve is still armed: it plays now.
+    @discardableResult
+    private func reload() async -> Bool {
+        await viewModel.load(using: appState, loc: loc, cardActions: cardActions)
+        guard viewModel.loadFailure == nil else { return false }
+        if viewModel.item != nil { Task { await consumeIntentPlaybackRequest() } }
+        return true
+    }
+
     private func errorView(_ failure: any Error) -> some View {
         // Scrolls when the text is too large for the page; centred otherwise.
         ScrollView {
-            ServerErrorView(failure: failure) {
-                await viewModel.load(using: appState, loc: loc, cardActions: cardActions)
-                return viewModel.loadFailure == nil
-            }
+            ServerErrorView(failure: failure) { await reload() }
         }
         .defaultScrollAnchor(.center, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
@@ -2819,6 +2900,9 @@ struct MediaDetailScreen: View {
 
     #if os(iOS)
     private var detailHeroSpacing: CGFloat { 8 }
+
+    /// The free room under the hero's text, where its picture ends.
+    private var heroTextFoot: CGFloat { contentPadding + CinemaSpacing.spacing4 }
     #endif
 
     private var contentPadding: CGFloat {

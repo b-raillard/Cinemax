@@ -25,6 +25,7 @@ struct ToastWindowHost: UIViewRepresentable {
     func makeUIView(context: Context) -> ToastWindowInstallerView {
         let view = ToastWindowInstallerView()
         view.isUserInteractionEnabled = false
+        view.toasts = toasts
         view.makeRoot = { [toasts, loc, themeManager, seasonal] window in
             AnyView(ToastWindowRoot(window: window)
                 .environment(toasts)
@@ -42,6 +43,7 @@ struct ToastWindowHost: UIViewRepresentable {
 /// runs in, then install the toast window there once.
 final class ToastWindowInstallerView: UIView {
     var makeRoot: ((ToastPassthroughWindow) -> AnyView)?
+    var toasts: ToastCenter?
     private var toastWindow: ToastPassthroughWindow?
 
     override func didMoveToWindow() {
@@ -60,7 +62,29 @@ final class ToastWindowInstallerView: UIView {
         overlay.isHidden = false
         toastWindow = overlay
         #if os(iOS)
-        // The status bar is answered by THIS window (it lies above the app's),
+        // Above the app only while a toast is up, behind it otherwise. UIKit
+        // asks the TOP window for the status bar and the home indicator, and
+        // re-asks when a controller is presented or dismissed in THAT window,
+        // never for one in the window below, whatever this one forwards: the
+        // clock stayed over the film, and a player closed by an inbound link
+        // left the whole app without a status bar (recette 2026-12-31, A32).
+        // Behind, the app's window answers, as in any app; each change of
+        // level asks again by hand, which UIKit does not do on iPad: a player
+        // opened under a toast kept the clock for the whole film (2027-01-01).
+        // Behind and not hidden: SwiftUI animates
+        // nothing in a hidden window, the pill popped in without its slide.
+        if let toasts {
+            Task { [weak overlay, weak host] in
+                for await isUp in Observations({ toasts.current != nil }) {
+                    // The pill's way out (`ToastOverlay`'s spring) stays seen.
+                    if !isUp { try? await Task.sleep(for: .milliseconds(600)) }
+                    guard let overlay else { return }
+                    overlay.windowLevel = toasts.current == nil ? .normal - 1 : .normal + 1
+                    host?.appTop?.setNeedsStatusBarAppearanceUpdate()
+                }
+            }
+        }
+        // While a toast is up, the status bar is answered by THIS window,
         // forwarding to the app's top controller — whose answer follows the
         // app window's style. A switch in Réglages → Apparence re-asks while
         // the app window still has the OLD style (this window's override lands
@@ -85,9 +109,10 @@ final class ToastHostingController: UIHostingController<AnyView> {
     weak var appWindow: UIWindow?
 
     #if os(iOS)
-    private var appTop: UIViewController? {
+    fileprivate var appTop: UIViewController? {
         var top = appWindow?.rootViewController
-        while let presented = top?.presentedViewController { top = presented }
+        // One on its way out no longer answers: the player's closing asks here.
+        while let presented = top?.presentedViewController, !presented.isBeingDismissed { top = presented }
         return top
     }
 
@@ -96,6 +121,18 @@ final class ToastHostingController: UIHostingController<AnyView> {
     override var prefersHomeIndicatorAutoHidden: Bool { appTop?.prefersHomeIndicatorAutoHidden ?? false }
     #endif
 }
+
+#if os(iOS)
+extension UIWindowScene {
+    /// The player opens and closes in the app's window; with a toast up, the
+    /// TOP window answers for the status bar and iPad does not re-ask it: the
+    /// clock stayed over the film for the toast's whole stay, and was missing
+    /// from Home as long once the player had closed (2027-01-01).
+    func askStatusBarAgain() {
+        for window in windows { window.rootViewController?.setNeedsStatusBarAppearanceUpdate() }
+    }
+}
+#endif
 
 /// Lets every touch that does not land on the toast itself reach the app's
 /// window below.

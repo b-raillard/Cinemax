@@ -35,23 +35,10 @@ extension View {
     }
 }
 
-#if os(tvOS)
-import UIKit
-
-private struct CardIsOpeningKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
-private extension EnvironmentValues {
-    var cardIsOpening: Bool {
-        get { self[CardIsOpeningKey.self] }
-        set { self[CardIsOpeningKey.self] = newValue }
-    }
-}
-
-private struct CardOpeningVeil: ViewModifier {
+/// The veil itself: the picture dimmed under a spinner.
+struct OpeningVeil: ViewModifier {
+    let isOpening: Bool
     let cornerRadius: CGFloat
-    @Environment(\.cardIsOpening) private var isOpening
     @Environment(\.motionEffectsEnabled) private var motionEnabled
 
     func body(content: Content) -> some View {
@@ -71,6 +58,31 @@ private struct CardOpeningVeil: ViewModifier {
     }
 }
 
+#if os(tvOS)
+import UIKit
+
+private struct CardIsOpeningKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The player asked for from this card — or button (`CinemaTVButtonStyle`)
+    /// — is on its way.
+    fileprivate(set) var cardIsOpening: Bool {
+        get { self[CardIsOpeningKey.self] }
+        set { self[CardIsOpeningKey.self] = newValue }
+    }
+}
+
+private struct CardOpeningVeil: ViewModifier {
+    let cornerRadius: CGFloat
+    @Environment(\.cardIsOpening) private var isOpening
+
+    func body(content: Content) -> some View {
+        content.modifier(OpeningVeil(isOpening: isOpening, cornerRadius: cornerRadius))
+    }
+}
+
 /// Reads the presenter in a modifier of its own, so that a card's menu — a hot
 /// path, built for every card of a grid — is not evaluated again for it.
 private struct CardOpeningHost: ViewModifier {
@@ -78,7 +90,6 @@ private struct CardOpeningHost: ViewModifier {
     // Optional, as in `MediaCardContextMenu`: a modal host may inject neither.
     @Environment(CardActionPresenter.self) private var cardActions: CardActionPresenter?
     @Environment(VideoPlayerCoordinator.self) private var coordinator: VideoPlayerCoordinator?
-    @Environment(LocalizationManager.self) private var loc: LocalizationManager?
 
     private var isOpening: Bool {
         guard let cardActions, let coordinator else { return false }
@@ -86,9 +97,21 @@ private struct CardOpeningHost: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let isOpening = isOpening
+        content.modifier(PlayerOpeningMark(isOpening: isOpening))
+    }
+}
+
+/// What a card's Play/Pause and a `PlayLink` share: the mark on what is drawn
+/// inside, and its announcement.
+struct PlayerOpeningMark: ViewModifier {
+    let isOpening: Bool
+    /// A `PlayLink` card stands inside its menu's mark.
+    @Environment(\.cardIsOpening) private var isMarkedAround
+    @Environment(LocalizationManager.self) private var loc: LocalizationManager?
+
+    func body(content: Content) -> some View {
         content
-            .environment(\.cardIsOpening, isOpening)
+            .environment(\.cardIsOpening, isOpening || isMarkedAround)
             // Announced, not an accessibility value: the card's own (its
             // progress, « Vu ») is set outside and would replace it.
             .onChange(of: isOpening) { _, isOpening in

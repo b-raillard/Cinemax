@@ -5,10 +5,11 @@ import CinemaxKit
 //
 // Presented from `MediaDetailScreen`'s action row. Lists the groups currently
 // open on the server (join one) or creates a fresh group for the item on
-// screen. On success it seeds the group's queue (creator only) and calls back
-// so the detail screen starts playback through its normal play path — the VLC
-// presenter then binds to `SyncPlayController.shared` and the group stays in
-// sync. Kept a lightweight sibling file, matching the `MediaDetail*` pattern.
+// screen. Creating seeds the group's queue and calls back, which opens the
+// lobby. Joining only closes the sheet: the group's queue opens its title
+// (`SyncPlayJoinStart.opensLobby`) — the VLC presenter then binds to
+// `SyncPlayController.shared` and the group stays in sync. Kept a lightweight
+// sibling file, matching the `MediaDetail*` pattern.
 
 /// Small screen-scoped model: just the discoverable group list + transient
 /// busy/error state. Group membership itself lives on `SyncPlayController`.
@@ -42,7 +43,7 @@ struct WatchTogetherSheet: View {
     /// from zero and then overwrote the host's resume server-side. See
     /// `SyncPlayJoinStart.queueStartTicks`.
     let startPositionTicks: Int
-    /// Called after a successful create/join so the caller starts playback.
+    /// Opens the lobby: after a create, or a join of a group with nothing queued.
     let onStart: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -374,7 +375,10 @@ struct WatchTogetherSheet: View {
             model.busy = false
             if ok {
                 dismiss()
-                onStart()
+                let session = SyncPlayController.shared
+                if SyncPlayJoinStart.opensLobby(groupState: session.groupState, queuedItemId: session.currentItemId) {
+                    onStart()
+                }
             }
         }
     }

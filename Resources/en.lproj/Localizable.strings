@@ -66,6 +66,7 @@
 
 "movies.title" = "Movies";
 "movies.sortFilter" = "Sort & Filter";
+"movies.sortFilter.title" = "Sort & Filter";
 "library.filter.button" = "Filters";
 "library.filter.activeCount" = "%d active filters";
 "library.filter.activeCount.one" = "%d active filter";
@@ -226,6 +227,7 @@
 
 "player.finishedSeries.title" = "You finished %@";
 "player.finishedSeries.subtitle" = "No more episodes to play.";
+"player.finishedQueue.subtitle" = "Nothing more to play.";
 "player.finishedSeries.done" = "Done";
 
 // MARK: - Toasts
@@ -1239,6 +1241,7 @@
 "syncplay.participants.one" = "%d participant";
 "syncplay.joined" = "Joined group";
 "syncplay.left" = "Left group";
+"syncplay.movedTo" = "The group is now watching “%@”";
 "syncplay.groupEnded" = "The group has ended";
 "syncplay.error" = "Sync failed";
 "syncplay.you" = "You";
@@ -1255,8 +1258,8 @@
 "syncplay.session.more.one" = "%@, %@ and %d other";
 "syncplay.session.unknownTitle" = "Session in progress";
 "syncplay.session.a11y" = "Session: %@, with %@. Join.";
-"syncplay.session.mine" = "You're in \u00b7 with %@";
-"syncplay.session.mine.alone" = "You're in \u00b7 nobody else yet";
+"syncplay.session.mine" = "You're in · with %@";
+"syncplay.session.mine.alone" = "You're in · nobody else yet";
 "syncplay.session.a11y.mine" = "Session in progress: %@, with %@. Leave.";
 "syncplay.session.a11y.mine.alone" = "Session in progress: %@, nobody else yet. Leave.";
 "syncplay.session.state.playing" = "playing";
@@ -1480,6 +1483,7 @@
 
 /* Removing an entry from a playlist. */
 "playlist.removeItem" = "Remove from playlist";
+"playlist.removeItem.named" = "Remove “%@” from playlist";
 "playlist.removeItem.done" = "Removed from playlist";
 
 /* Managing a playlist: rename, delete (owner or administrator only — the card's menu and the page's « … »), create an empty one. */

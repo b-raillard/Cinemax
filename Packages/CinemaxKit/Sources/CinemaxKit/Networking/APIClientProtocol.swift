@@ -801,6 +801,12 @@ public protocol RemoteControlAPI: RealtimeSocketAPI {
     /// caller's own sessions and nothing else.
     func sendMessage(sessionId: String, header: String, text: String, timeoutMs: Int?) async throws
 
+    /// A message that also carries a Watch Together invitation, which another
+    /// JellyGlass says in its own language; any other client shows `text`.
+    func sendInvitation(
+        _ invitation: SessionInvitation, sessionId: String, header: String, text: String, timeoutMs: Int
+    ) async throws
+
     /// Declares this device's capabilities so the server marks the session
     /// remote-controllable. The receiving counterpart of `playOnSession`, and a
     /// prerequisite for this app appearing in ANY client's target list —
@@ -831,6 +837,9 @@ public extension RemoteControlAPI {
     ) async throws {}
     func publishCapabilities(supportsMediaControl: Bool) async throws {}
     func sendMessage(sessionId: String, header: String, text: String, timeoutMs: Int?) async throws {}
+    func sendInvitation(
+        _ invitation: SessionInvitation, sessionId: String, header: String, text: String, timeoutMs: Int
+    ) async throws {}
     func stopSession(sessionId: String) async throws {}
 }
 
@@ -860,6 +869,10 @@ public protocol PlaylistAPI: Sendable {
     func movePlaylistItem(playlistId: String, entryId: String, newIndex: Int) async throws
     /// A playlist's contents in playlist order, each carrying its entry id.
     func getPlaylistItems(playlistId: String, userId: String) async throws -> [BaseItemDto]
+    /// Whether the user may add, move and remove entries: the playlist's owner,
+    /// or someone it is shared with for editing — not an administrator as such,
+    /// whom `canDelete` covers.
+    func canEditPlaylist(playlistId: String, userId: String) async throws -> Bool
     /// Every entry id in playlist order, those the age cap hides included: what
     /// a move is counted in. `nil` without a cap — `getPlaylistItems` hides
     /// nothing then, and nothing is asked.
@@ -896,6 +909,7 @@ public extension PlaylistAPI {
     func removeFromPlaylist(playlistId: String, entryIds: [String]) async throws {}
     func movePlaylistItem(playlistId: String, entryId: String, newIndex: Int) async throws {}
     func getPlaylistItems(playlistId: String, userId: String) async throws -> [BaseItemDto] { [] }
+    func canEditPlaylist(playlistId: String, userId: String) async throws -> Bool { true }
     func getPlaylistEntryOrder(playlistId: String, userId: String) async throws -> [String]? { nil }
     func getPlaylistPreview(playlistId: String, userId: String, limit: Int) async throws -> PlaylistPreviewPage {
         PlaylistPreviewPage(items: [], totalCount: 0)

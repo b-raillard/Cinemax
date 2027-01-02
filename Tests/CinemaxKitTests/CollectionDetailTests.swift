@@ -62,6 +62,39 @@ struct CollectionDetailTests {
         #expect(vm.collectionChildren.count == 2)
     }
 
+    /// Recette du 2026-12-31 (A3 / A19) : un film marqué ou lu depuis la fiche
+    /// gardait son ancienne coche, et « Tout lire » repartait du mauvais film.
+    @Test("Après une lecture ou une marque, les films de la collection sont à jour")
+    func membersFollowTheServer() async {
+        let api = makeAPI(children: [
+            (id: "c1", name: "Wonder Woman", year: 2017),
+            (id: "c2", name: "Wonder Woman 1984", year: 2020)
+        ])
+        let appState = AppState.forTesting(api: api)
+        let vm = MediaDetailViewModel(itemId: "box1", itemType: .boxSet)
+        await vm.load(using: appState, loc: LocalizationManager())
+        await vm.collectionTask?.value
+        func start() -> Int? {
+            CollectionPlayTarget.startIndex(playedFlags: vm.collectionChildren.map { $0.userData?.isPlayed == true })
+        }
+        func played(_ value: Bool) -> UserItemDataDto {
+            var data = UserItemDataDto(key: "k")
+            data.isPlayed = value
+            return data
+        }
+
+        api.stubbedUserData = ["c1": played(true), "c2": played(false)]
+        await vm.refreshAfterPlayback(using: appState)
+        #expect(start() == 1)
+
+        api.stubbedUserData = ["c1": played(true), "c2": played(true)]
+        await vm.refreshAfterPlayback(using: appState)
+        #expect(vm.collectionChildren.allSatisfy { $0.userData?.isPlayed == true })
+        #expect(start() == 0)
+        // Les fiches elles-mêmes et leur ordre ne bougent pas.
+        #expect(vm.collectionChildren.map(\.name) == ["Wonder Woman", "Wonder Woman 1984"])
+    }
+
     /// Une collection n'a rien à quoi être « semblable » : la requête coûtait
     /// un aller-retour pour remplir une rangée que la fiche ne dessine plus.
     @Test("Une collection ne demande pas de titres similaires")

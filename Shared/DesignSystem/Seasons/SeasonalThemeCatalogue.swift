@@ -102,7 +102,7 @@ enum SeasonalThemeCatalogue {
         ),
         titleFont: SeasonFont(
             postScriptName: "CormorantGaramond-Bold", fileName: "CormorantGaramond-Bold.ttf",
-            uppercase: true, tracking: 0.08, sizeScale: 1.2
+            uppercase: true, tracking: 0.08, sizeScale: 1.2, capitalFigures: true
         ),
         ambiance: [.snow, .focusGlow],
         // « Films de Noël » (owner, 2026-11-30 — was « Noël en famille »,

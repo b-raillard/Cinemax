@@ -143,13 +143,24 @@ final class RemoteControlListener {
     }
 
     /// Title and body of an inbound `DisplayMessage`: a fixed title saying
-    /// where it comes from, the sender's own header folded into the body.
+    /// where it comes from, the sender's own header folded into the body. An
+    /// invitation is said in this app's language, not the sender's.
     static func displayMessageToast(
         _ message: RemoteDisplayMessage,
         loc: LocalizationManager
     ) -> (title: String, message: String) {
+        if let invitation = message.invitation {
+            return (loc.localized("remote.message.title"),
+                    loc.localized("syncplay.lobby.invite.message", invitation.host, invitation.title))
+        }
         let body = message.header.map { "\($0) — \(message.text)" } ?? message.text
         return (loc.localized("remote.message.title"), body)
+    }
+
+    /// How long the toast stays: what the sender asks, within what a reader
+    /// needs and what a sender may impose.
+    static func displayMessageDuration(_ message: RemoteDisplayMessage) -> TimeInterval {
+        min(max(Double(message.timeoutMs ?? 0) / 1000, 2.5), 15)
     }
 
     /// The hub delivers every frame to every consumer, so this sees SyncPlay
@@ -199,7 +210,7 @@ final class RemoteControlListener {
             // so the title cannot name them either.
             if let loc {
                 let toast = Self.displayMessageToast(message, loc: loc)
-                toasts.info(toast.title, message: toast.message)
+                toasts.info(toast.title, message: toast.message, duration: Self.displayMessageDuration(message))
             }
             // A message is also the only shape an invitation to a Watch
             // Together session can take — Jellyfin has no invitation primitive,

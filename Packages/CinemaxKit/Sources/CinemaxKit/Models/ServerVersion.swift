@@ -122,6 +122,11 @@ public extension ServerVersion {
     /// has none.
     static let seriesResolutionFilter = ServerVersion(12, 0, 0)
 
+    /// First server that lets go of a device whose connection fell silent —
+    /// switched off, out of the network — a minute after. Before, its session
+    /// says « controllable » for as long as the server runs.
+    static let dropsLostConnections = ServerVersion(12, 0, 0)
+
     /// Whether this server is at least `required`. Reads better at call sites
     /// than a bare `>=` against a constant whose meaning isn't obvious.
     func supports(_ required: ServerVersion) -> Bool { self >= required }

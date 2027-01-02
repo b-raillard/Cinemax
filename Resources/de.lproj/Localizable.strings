@@ -66,6 +66,7 @@
 
 "movies.title" = "Filme";
 "movies.sortFilter" = "Sortieren und filtern";
+"movies.sortFilter.title" = "Filter";
 "library.filter.button" = "Filter";
 "library.filter.activeCount" = "%d aktive Filter";
 "library.filter.activeCount.one" = "%d aktiver Filter";
@@ -226,6 +227,7 @@
 
 "player.finishedSeries.title" = "Du hast %@ zu Ende geschaut";
 "player.finishedSeries.subtitle" = "Keine weiteren Folgen.";
+"player.finishedQueue.subtitle" = "Nichts mehr abzuspielen.";
 "player.finishedSeries.done" = "Fertig";
 
 // MARK: - Toasts
@@ -1239,6 +1241,7 @@
 "syncplay.participants.one" = "%d Teilnehmer";
 "syncplay.joined" = "Gruppe beigetreten";
 "syncplay.left" = "Gruppe verlassen";
+"syncplay.movedTo" = "Die Gruppe schaut jetzt „%@“";
 "syncplay.groupEnded" = "Die Gruppe wurde beendet";
 "syncplay.error" = "Synchronisierung fehlgeschlagen";
 "syncplay.you" = "Du";
@@ -1480,6 +1483,7 @@
 
 /* Removing an entry from a playlist. */
 "playlist.removeItem" = "Aus Playlist entfernen";
+"playlist.removeItem.named" = "„%@“ aus Playlist entfernen";
 "playlist.removeItem.done" = "Aus Playlist entfernt";
 
 /* Managing a playlist: rename, delete (owner or administrator only — the card's menu and the page's « … »), create an empty one. */

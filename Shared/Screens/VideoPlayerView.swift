@@ -28,6 +28,14 @@ struct VideoPlayerView: View {
     /// A live TV channel's list, re-fetched on demand — `nil` for anything
     /// else.
     var liveChannels: LiveChannelProvider?
+    /// The playback of the Watch Together group this device is in: given up
+    /// before its player is up, it leaves the group (tvOS:
+    /// `VideoPlayerCoordinator.play(forSession:)`).
+    var forSession = false
+    /// `SyncPlayController.titleCount` when this playback was asked for. Needed
+    /// where a push stands between the two: the group may move to yet another
+    /// title before this shell appears. `nil` ⇒ read as it appears.
+    var syncPlayTitleCount: Int?
 
     #if os(iOS)
     /// The player — VLC is the only online engine.
@@ -58,7 +66,8 @@ struct VideoPlayerView: View {
         // The player host — layout-bound, see `CinemaDynamicType`. (The VLC
         // HUD itself is UIKit with fixed point sizes, which Dynamic Type never
         // reaches.)
-        playerBody.layoutBoundDynamicType()
+        // Always dark, whatever the theme: its page is black.
+        playerBody.layoutBoundDynamicType().environment(\.colorScheme, .dark)
     }
 
     @ViewBuilder
@@ -116,9 +125,13 @@ struct VideoPlayerView: View {
         // 1 s delay — see `ReviewPromptTracker.playerDidOpen`.
         .onAppear {
             presence.isOnScreen = true
+            presence.syncPlayTitleCount = syncPlayTitleCount ?? SyncPlayController.shared.titleCount
             reviewPrompt?.playerDidOpen()
         }
-        .onDisappear { presence.isOnScreen = false }
+        .onDisappear {
+            presence.isOnScreen = false
+            leaveUnopenedSession()
+        }
         .background(ShellWindowProbe(presence: presence))
         .task(id: attempt) { await startIOSPlayback() }
         #endif
@@ -134,7 +147,9 @@ struct VideoPlayerView: View {
     }
 
     private func startIOSPlayback() async {
-        guard !didPresent else { return }
+        // Overtaken before it appeared: the request armed is the new title's.
+        guard !didPresent, !presence.groupMovedOn else { return }
+        appState.dropPlaybackRequest()
         guard let userId = appState.currentUserId else {
             errorMessage = loc.localized("error.sessionExpired")
             return
@@ -174,7 +189,7 @@ struct VideoPlayerView: View {
                 onDismiss: { closeShell() }
             )
             v.onPlaybackStarted = onPlaybackStarted
-            v.isStillWanted = { [presence] in presence.isOnScreen }
+            v.isStillWanted = { [presence] in presence.isOnScreen && !presence.groupMovedOn }
             v.isHostReady = { [presence] in presence.isInWindow }
             v.onRefused = { playerRefused() }
             vlcStreamPresenter = v
@@ -192,10 +207,20 @@ struct VideoPlayerView: View {
     /// playback replaced it (`PlayerPresentation.isReplacingPlayer`) does not
     /// count as « a player was closed » for the rating request — that runs
     /// after the new shell's `playerDidOpen`, and would raise the request
-    /// over the new player (review M-2).
+    /// over the new player (review M-2). Nor does one the Watch Together group
+    /// left for another title.
     private func closeShell() {
-        if !PlayerPresentation.isReplacingPlayer { reviewPrompt?.playerDidClose() }
+        if !PlayerPresentation.isReplacingPlayer, !presence.groupMovedOn { reviewPrompt?.playerDidClose() }
         dismiss()
+    }
+
+    /// Closed with no player up (still preparing, or on its error): nobody will
+    /// send the group this device's « Ready ». A failure alone keeps the place,
+    /// for « Réessayer »; a player that was up leaves by itself. Nor when the
+    /// group moved to another title meanwhile: its player replaces this shell.
+    private func leaveUnopenedSession() {
+        guard forSession, !didPresent || errorMessage != nil, !presence.groupMovedOn else { return }
+        SyncPlayController.shared.playbackDidDismiss()
     }
 
     /// Nothing was presented (`PlayerPresentation`, its session released).
@@ -204,7 +229,7 @@ struct VideoPlayerView: View {
     /// this cover up, it cleared the cover's item, the cover came up all the
     /// same, and no later ✕ had anything left to clear.
     private func playerRefused() {
-        guard presence.isOnScreen else { return }
+        guard presence.isOnScreen, !presence.groupMovedOn else { return }
         errorMessage = loc.localized("playback.error.generic")
     }
 
@@ -312,6 +337,11 @@ struct VideoPlayerView: View {
 @MainActor
 private final class ShellPresence {
     var isOnScreen = true
+    /// See `VideoPlayerView.syncPlayTitleCount`.
+    var syncPlayTitleCount = 0
+    /// The Watch Together group moved to another title since: that one's
+    /// player replaces this shell.
+    var groupMovedOn: Bool { syncPlayTitleCount != SyncPlayController.shared.titleCount }
     weak var probe: UIView?
     /// `onAppear` runs before UIKit brings the cover up (behind a sheet still
     /// closing, for one): the window says when it is really there.

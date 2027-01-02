@@ -84,6 +84,11 @@ struct SeasonFont: Sendable, Equatable {
     /// The face drawn this much larger than the size asked for: Cormorant's
     /// small x-height read a size below the system black at the same points.
     var sizeScale: CGFloat = 1
+    /// Draw the figures at the capitals' height, through the font's « case »
+    /// feature. Cormorant's default ones are old-style: its 1 is a small I
+    /// (« FILM I22 ») and its 0 an o. Never for Fraunces, whose own « case »
+    /// feature turns the whole title into capitals.
+    var capitalFigures = false
 }
 
 enum AmbianceEffect: String, Sendable, CaseIterable {

@@ -241,6 +241,48 @@ struct PosterGridSkeleton: View {
     }
 }
 
+// MARK: - A skeleton's exit
+
+/// A page's skeleton, faded out over what replaces it. An opacity of its own
+/// rather than an `if` and a transition: on iPad the scene becomes active in
+/// the frame that removes the skeleton (the last known Home arrives that
+/// early), that second update dropped the transition, and the page stayed
+/// empty until its content showed (filmed, 2027-01-01).
+struct SkeletonLayer<Skeleton: View>: View {
+    let isShown: Bool
+    @ViewBuilder let skeleton: Skeleton
+
+    @Environment(\.motionEffectsEnabled) private var motionEffects
+    /// Still drawn once `isShown` is off, while it fades.
+    @State private var lingers = false
+    @State private var opacity: Double = 1
+
+    var body: some View {
+        ZStack {
+            if isShown || lingers {
+                skeleton
+                    // The bars settle during the fade: their move, animated
+                    // with it, pushed the sketch 64 pt down and back.
+                    .transaction { $0.animation = nil }
+                    .opacity(isShown ? 1 : opacity)
+            }
+        }
+        .onChange(of: isShown, initial: true) { _, shown in
+            if shown {
+                lingers = true
+                opacity = 1
+            } else if lingers {
+                withAnimation(CinemaMotion.gated(CinemaMotion.skeletonFade, enabled: motionEffects)) {
+                    opacity = 0
+                } completion: {
+                    // Not if it came back meanwhile.
+                    if opacity == 0 { lingers = false }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Content reveal after a skeleton
 
 /// The content that replaces a skeleton (Home, the library) fades in and rises

@@ -120,8 +120,9 @@ struct LibraryHeroSection: View {
                 }
                 .opensOnServer()
                 .buttonStyle(.plain)
-                // Intrinsic width, like Home's hero.
-                .fixedSize()
+                // No fixed width, like Home's hero: in a large text « Mehr
+                // Infos » ran off a narrow window; it gives way to the ⓘ.
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel(String(format: loc.localized("accessibility.moreInfoAbout"), item.name ?? ""))
             }
         }

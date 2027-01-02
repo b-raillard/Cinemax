@@ -198,6 +198,8 @@ extension View {
                         .font(.system(size: CinemaScale.pt(20), weight: .semibold))
                         .foregroundStyle(CinemaColor.onSurface, CinemaColor.surface.opacity(0.85))
                         .padding(6)
+                        // The symbol gives its card the « Selected » trait.
+                        .accessibilityHidden(true)
                 }
             }
     }

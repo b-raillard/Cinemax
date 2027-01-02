@@ -51,6 +51,8 @@ struct PlaylistDetailScreen: View {
     /// carried by the card that opened it. Defaults to `false`, so a call site
     /// that does not know shows no management rather than a refused one.
     let canManage: Bool
+    /// « Trier » starts or ends (iOS): the host keeps its own button away.
+    let onSorting: (Bool) -> Void
 
     @Environment(AppState.self) private var appState
     @Environment(LocalizationManager.self) private var loc
@@ -96,14 +98,19 @@ struct PlaylistDetailScreen: View {
     /// `title` is the playlist's raw name (`BaseItemDto.name`), NOT a display
     /// fallback: a blank one reads « Playlist sans nom » on screen, but the
     /// rename field must not pre-fill that placeholder as if it were a name.
-    init(playlistId: String, title: String, canManage: Bool = false) {
+    init(
+        playlistId: String, title: String, canManage: Bool = false, onSorting: @escaping (Bool) -> Void = { _ in }
+    ) {
         self.playlistId = playlistId
         self.canManage = canManage
+        self.onSorting = onSorting
         _title = State(initialValue: title)
     }
 
     var body: some View {
         content
+            // The spinner too: the backdrop behind it is the page's.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             #if os(iOS)
             // iOS only: on tvOS a navigation title is drawn as a large faint
             // word floating over the page (it sat across the entries once the
@@ -114,6 +121,13 @@ struct PlaylistDetailScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .environment(\.editMode, $editMode)
             .toolbar { toolbarContent }
+            .onChange(of: editMode.isEditing) { _, sorting in onSorting(sorting) }
+            // Its last entry removed while sorting: the button that ends the
+            // sort is gone, and « Ajouter des titres » waits for that end.
+            .onChange(of: canSort) { _, canSort in if !canSort { editMode = .inactive } }
+            #else
+            // Its last entry removed while sorting: nothing left to sort.
+            .onChange(of: canSort) { _, canSort in if !canSort { isSorting = false } }
             #endif
             .serverAbsenceSign(hasContent: viewModel.isLoaded) {
                 await viewModel.load(playlistId: playlistId, using: appState)
@@ -161,7 +175,7 @@ struct PlaylistDetailScreen: View {
                 isPresented: $showsOptions,
                 titleVisibility: .visible
             ) {
-                if watchedCount > 0 {
+                if canRemoveWatched {
                     Button(loc.localized("playlist.removeWatched")) { askRemoveWatched() }
                 }
                 if canManage {
@@ -175,11 +189,9 @@ struct PlaylistDetailScreen: View {
                 Button(loc.localized("action.cancel"), role: .cancel) {}
             }
             #endif
-            #if os(tvOS)
             // Every state: without it the system's dark grey showed through,
-            // under the dark text of light mode (iOS draws its own in `loaded`).
+            // under the dark text of light mode on the Apple TV.
             .background(SeasonalBackdrop().ignoresSafeArea())
-            #endif
             // Only ever pushed (Home's playlists rail, or the Playlists tab's
             // folder browser) — see `tvPushedScreen`.
             .tvPushedScreen()
@@ -243,11 +255,9 @@ struct PlaylistDetailScreen: View {
                 }
                 .frame(width: 1)
             }
-            .background(SeasonalBackdrop().ignoresSafeArea())
             .detectsIPhoneDuo($isDuo)
         } else {
             list(includesHeader: true)
-                .background(SeasonalBackdrop().ignoresSafeArea())
         }
     }
 
@@ -281,14 +291,16 @@ struct PlaylistDetailScreen: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         if !isRegular {
-            if !viewModel.items.isEmpty {
+            if canSort {
                 ToolbarItem(placement: .topBarTrailing) { sortButton }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    optionsMenuItems
-                } label: {
-                    Label(loc.localized("playlist.manage"), systemImage: "ellipsis")
+            if viewModel.canEdit || canManage {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        optionsMenuItems
+                    } label: {
+                        Label(loc.localized("playlist.manage"), systemImage: "ellipsis")
+                    }
                 }
             }
         }
@@ -307,12 +319,14 @@ struct PlaylistDetailScreen: View {
 
     @ViewBuilder
     private var optionsMenuItems: some View {
-        Button {
-            isAddingTitles = true
-        } label: {
-            Label(loc.localized("playlist.addTitles"), systemImage: "plus")
+        if viewModel.canEdit {
+            Button {
+                isAddingTitles = true
+            } label: {
+                Label(loc.localized("playlist.addTitles"), systemImage: "plus")
+            }
         }
-        if watchedCount > 0 {
+        if canRemoveWatched {
             Button {
                 askRemoveWatched()
             } label: {
@@ -338,7 +352,7 @@ struct PlaylistDetailScreen: View {
     /// the options, drawn as the ghost pair under the accent button.
     private var sidePaneActions: some View {
         HStack(spacing: CinemaSpacing.spacing2) {
-            if !viewModel.items.isEmpty {
+            if canSort {
                 CinemaButton(
                     title: loc.localized(editMode.isEditing ? "action.done" : "playlist.reorder"),
                     style: .ghost
@@ -346,7 +360,7 @@ struct PlaylistDetailScreen: View {
                     withAnimation { editMode = editMode.isEditing ? .inactive : .active }
                 }
             }
-            if canManage || watchedCount > 0 {
+            if canManage || canRemoveWatched {
                 Menu {
                     optionsMenuItems
                 } label: {
@@ -398,8 +412,11 @@ struct PlaylistDetailScreen: View {
                         // `.borderless` keeps the button reachable inside the
                         // List row (see `MenuSettingsScreen+iOS`).
                         .buttonStyle(.borderless)
-                        .accessibilityLabel(loc.localized("playlist.removeItem"))
+                        .accessibilityLabel(loc.localized("playlist.removeItem.named", item.spokenCardLabel(localize: loc.localized)))
+                        // Read first: the system names the ≡ handle after the
+                        // first label of the row.
                         PlaylistRow(item: item, imageBuilder: appState.imageBuilder, showsStatus: false)
+                            .accessibilitySortPriority(1)
                     }
                     .listRowBackground(CinemaColor.surfaceContainerLow)
                 }
@@ -415,10 +432,12 @@ struct PlaylistDetailScreen: View {
                     case .run(let run):
                         runButton(run)
                             .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
-                                    askRemove(run)
-                                } label: {
-                                    Label(loc.localized("playlist.removeItem"), systemImage: "minus.circle")
+                                if viewModel.canEdit {
+                                    Button(role: .destructive) {
+                                        askRemove(run)
+                                    } label: {
+                                        Label(loc.localized("playlist.removeItem"), systemImage: "minus.circle")
+                                    }
                                 }
                             }
                         if expandedRuns.contains(run.id) {
@@ -430,8 +449,10 @@ struct PlaylistDetailScreen: View {
                 }
                 .listRowBackground(CinemaColor.surfaceContainerLow)
 
-                addTitlesRow
-                    .listRowBackground(CinemaColor.surfaceContainerLow)
+                if viewModel.canEdit {
+                    addTitlesRow
+                        .listRowBackground(CinemaColor.surfaceContainerLow)
+                }
             }
         }
         .listStyle(.plain)
@@ -454,10 +475,12 @@ struct PlaylistDetailScreen: View {
         }
         .opensOnServer()
         .swipeActions(edge: .trailing) {
-            Button(role: .destructive) {
-                Task { await remove(item) }
-            } label: {
-                Label(loc.localized("playlist.removeItem"), systemImage: "minus.circle")
+            if viewModel.canEdit {
+                Button(role: .destructive) {
+                    Task { await remove(item) }
+                } label: {
+                    Label(loc.localized("playlist.removeItem"), systemImage: "minus.circle")
+                }
             }
         }
     }
@@ -521,10 +544,12 @@ struct PlaylistDetailScreen: View {
                         case .run(let run):
                             runButton(run)
                                 .contextMenu {
-                                    Button(role: .destructive) {
-                                        askRemove(run)
-                                    } label: {
-                                        Label(loc.localized("playlist.removeItem"), systemImage: "minus.circle")
+                                    if viewModel.canEdit {
+                                        Button(role: .destructive) {
+                                            askRemove(run)
+                                        } label: {
+                                            Label(loc.localized("playlist.removeItem"), systemImage: "minus.circle")
+                                        }
                                     }
                                 }
                             if expandedRuns.contains(run.id) {
@@ -570,29 +595,32 @@ struct PlaylistDetailScreen: View {
         .buttonStyle(TVFilterRowButtonStyle(accent: themeManager.accent))
         .focusEffectDisabled()
         .hoverEffectDisabled()
-        .contextMenu {
-            let index = viewModel.items.firstIndex { $0.playlistItemID == item.playlistItemID }
-            if let index, index > 0 {
-                Button {
-                    Task { await move(from: index, to: index - 1) }
-                } label: {
-                    Label(loc.localized("playlist.moveUp"), systemImage: "arrow.up")
-                }
-            }
-            Button(role: .destructive) {
-                Task { await remove(item) }
+        .contextMenu { if viewModel.canEdit { entryMenuItems(item) } }
+    }
+
+    @ViewBuilder
+    private func entryMenuItems(_ item: BaseItemDto) -> some View {
+        let index = viewModel.items.firstIndex { $0.playlistItemID == item.playlistItemID }
+        if let index, index > 0 {
+            Button {
+                Task { await move(from: index, to: index - 1) }
             } label: {
-                Label(loc.localized("playlist.removeItem"), systemImage: "minus.circle")
+                Label(loc.localized("playlist.moveUp"), systemImage: "arrow.up")
             }
-            if let index, index < viewModel.items.count - 1 {
-                Button {
-                    // `+2` because SwiftUI's move destination is an insertion
-                    // point in the pre-move list — the same convention
-                    // `PlaylistReorder` normalises.
-                    Task { await move(from: index, to: index + 2) }
-                } label: {
-                    Label(loc.localized("playlist.moveDown"), systemImage: "arrow.down")
-                }
+        }
+        Button(role: .destructive) {
+            Task { await remove(item) }
+        } label: {
+            Label(loc.localized("playlist.removeItem"), systemImage: "minus.circle")
+        }
+        if let index, index < viewModel.items.count - 1 {
+            Button {
+                // `+2` because SwiftUI's move destination is an insertion
+                // point in the pre-move list — the same convention
+                // `PlaylistReorder` normalises.
+                Task { await move(from: index, to: index + 2) }
+            } label: {
+                Label(loc.localized("playlist.moveDown"), systemImage: "arrow.down")
             }
         }
     }
@@ -618,6 +646,12 @@ struct PlaylistDetailScreen: View {
                 step(entryId, from: index, to: index + 2, control: index + 1 >= viewModel.items.count - 1 ? "up" : "down")
             }
             sortControl("minus.circle", label: "playlist.removeItem", id: entryId + "|remove", disabled: false) {
+                // To the next row's button BEFORE this one goes with its row:
+                // left to the system, the focus was lost or sent to the header.
+                let neighbour = isLast ? index - 1 : index + 1
+                if viewModel.items.indices.contains(neighbour) {
+                    focusedSortControl = (viewModel.items[neighbour].playlistItemID ?? "") + "|remove"
+                }
                 Task { await remove(item) }
             }
         }
@@ -668,6 +702,11 @@ struct PlaylistDetailScreen: View {
     private var displayRows: [PlaylistDisplayRow] {
         PlaylistGrouping.rows(from: viewModel.items)
     }
+
+    /// « Trier » moves the entries: not for a playlist the user may only read.
+    private var canSort: Bool { viewModel.canEdit && !viewModel.items.isEmpty }
+
+    private var canRemoveWatched: Bool { viewModel.canEdit && watchedCount > 0 }
 
     private var watchedCount: Int {
         PlaylistMembership.watchedEntryIds(in: viewModel.items).count
@@ -723,18 +762,25 @@ struct PlaylistDetailScreen: View {
                 .frame(width: CinemaTVLayout.playlistCoverSide)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: CinemaSpacing.spacing4) {
+                // Empty and read-only: no button, no entry. A page must hold
+                // the focus, or it goes to the tab bar and the Menu press after
+                // the one that closes the page leaves the app.
                 headerText(alignment: .leading)
+                    .focusable(viewModel.items.isEmpty && !viewModel.canEdit && !canManage)
+                    .focusEffectDisabled()
                 // The page's top row of focus stops: an Up press from the
                 // entries lands here instead of escaping into the tab bar —
                 // what the cover used to be focusable for — and an empty
                 // playlist opens on them. A filled one opens on its first
                 // entry, the full-width row being nearest the leading edge.
                 HStack(spacing: CinemaSpacing.spacing3) {
-                    CinemaButton(title: loc.localized("playlist.addTitles"), style: .accent, icon: "plus") {
-                        isAddingTitles = true
+                    if viewModel.canEdit {
+                        CinemaButton(title: loc.localized("playlist.addTitles"), style: .accent, icon: "plus") {
+                            isAddingTitles = true
+                        }
+                        .frame(width: CinemaTVLayout.ctaWidth + CinemaSpacing.spacing10)
                     }
-                    .frame(width: CinemaTVLayout.ctaWidth + CinemaSpacing.spacing10)
-                    if !viewModel.items.isEmpty {
+                    if canSort {
                         CinemaButton(
                             title: loc.localized(isSorting ? "action.done" : "playlist.reorder"),
                             style: .ghost
@@ -743,7 +789,7 @@ struct PlaylistDetailScreen: View {
                         }
                         .frame(width: CinemaTVLayout.ctaWidth)
                     }
-                    if canManage || watchedCount > 0 {
+                    if canManage || canRemoveWatched {
                         CinemaButton(title: loc.localized("playlist.options"), style: .ghost) {
                             showsOptions = true
                         }
@@ -761,7 +807,7 @@ struct PlaylistDetailScreen: View {
                 .frame(width: isRegular ? 260 : 216)
                 .accessibilityHidden(true)
             headerText(alignment: .center)
-            if !editMode.isEditing {
+            if !editMode.isEditing, viewModel.canEdit {
                 CinemaButton(title: loc.localized("playlist.addTitles"), style: .accent, icon: "plus") {
                     isAddingTitles = true
                 }
@@ -1129,6 +1175,9 @@ final class PlaylistDetailViewModel {
 
     private(set) var state: State = .loading
     private(set) var items: [BaseItemDto] = []
+    /// The server lets the user change what the playlist holds. Until it has
+    /// answered, yes: a refused change says so.
+    private(set) var canEdit = true
     var isLoaded: Bool { state == .loaded || state == .empty }
     @ObservationIgnored private var loads = ContentLoads()
 
@@ -1146,10 +1195,14 @@ final class PlaylistDetailViewModel {
         case .loading, .failed: state = .loading
         }
         do {
-            let answer = try await appState.apiClient.getPlaylistItems(playlistId: playlistId, userId: userId)
+            let client = appState.apiClient
+            async let permission = try? client.canEditPlaylist(playlistId: playlistId, userId: userId)
+            let answer = try await client.getPlaylistItems(playlistId: playlistId, userId: userId)
+            let allowed = await permission
             switch loads.verdict(of: pass, now: ContentScope(appState)) {
             case .show:
                 items = answer
+                if let allowed { canEdit = allowed }
                 state = items.isEmpty ? .empty : .loaded
             case .clear: forget()
             case .keep, .drop, .fail: break
@@ -1167,6 +1220,7 @@ final class PlaylistDetailViewModel {
     /// Read for another account or age cap: the next attach asks again.
     private func forget() {
         items = []
+        canEdit = true
         state = .loading
     }
 

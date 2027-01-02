@@ -19,6 +19,8 @@ struct SeekMachineTests {
     @MainActor
     final class Bench {
         var position: Int32 = 0
+        /// Position tenue par le contrôleur quand l'horloge ne dit rien.
+        var held: Int32?
         var length: Int32 = 3_600_000
         var state: SeekMachine.EngineState = .playing
         var clock = Date(timeIntervalSinceReferenceDate: 0)
@@ -37,6 +39,7 @@ struct SeekMachineTests {
         lazy var machine: SeekMachine = {
             let machine = SeekMachine(
                 currentMs: { [unowned self] in position },
+                viewerMs: { [unowned self] in held ?? position },
                 lengthMs: { [unowned self] in length },
                 engineState: { [unowned self] in state },
                 now: { [unowned self] in clock },
@@ -97,6 +100,28 @@ struct SeekMachineTests {
         bench.machine.engineSeek(60_000, byUser: true)   // le premier +10 se stabilise
         bench.machine.skip(bySeconds: 10)                  // libVLC lit encore 50 s
         #expect(bench.paints.last == 70_000)
+    }
+
+    @Test("Fermer avant la validation d'un saut garde la position affichée")
+    func uncommittedSkipIsReported() {
+        // Recette 2026-12-31 (A14) : +10 s puis ✕ dans les 0,3 s, 336,3 s au serveur au lieu de 346.
+        let bench = Bench()
+        bench.position = 336_300
+        #expect(bench.machine.uncommittedTargetMs == nil)
+        bench.machine.skip(bySeconds: 10)
+        #expect(bench.machine.uncommittedTargetMs == 346_300)
+        #expect(PlaybackReporter.heldPositionSeconds(
+            endedAtMs: nil, pendingResumeSeconds: nil,
+            settlingTargetMs: bench.machine.uncommittedTargetMs ?? bench.machine.settlingTargetMs,
+            engineClockReliable: true, lastKnownMs: 336_300
+        ) == 346.3)
+        // Validé : la recherche en cours prend le relais, plus la cible du HUD.
+        bench.fire(upTo: SeekMachine.commitDelay)
+        #expect(bench.machine.uncommittedTargetMs == nil)
+        #expect(bench.machine.pendingTargetMs == 346_300)
+        bench.machine.skip(bySeconds: 10)
+        bench.machine.cancelPending()
+        #expect(bench.machine.uncommittedTargetMs == nil)
     }
 
     @Test("Pendant l'ouverture, un saut est refusé : rien de peint, rien de validé, la reprise tient")
@@ -166,6 +191,38 @@ struct SeekMachineTests {
         #expect(resumeDecision(lengthMs: 0, playedMs: 60_000, inGroup: true) == .wait)
         // Pas de tic d'une ouverture confirmée (`playedMs` nil) : on attend.
         #expect(resumeDecision(lengthMs: 0, playedMs: nil) == .wait)
+    }
+
+    @Test("Une pause demandée pendant le saut de reprise attend qu'il soit arrivé")
+    func pauseWaitsForTheResumeSeek() {
+        // Recette 2027-01-01 : pause moins de 0,1 s après le saut de reprise,
+        // horloge et image restées à 0:00, le serveur recevait 0 (310 s perdues).
+        let bench = Bench()
+        var resumePending = true
+        func waits(live: Bool = false, hasTicked: Bool = true) -> Bool {
+            ResumeSeekPolicy.pauseWaits(hasTicked: hasTicked, resumePending: resumePending, isSettlingOwnSeek: bench.machine.isSettlingOwnSeek,
+                                        isLive: live)
+        }
+        #expect(waits())                                          // pas encore parti
+        bench.machine.engineSeek(310_000)
+        resumePending = false
+        #expect(waits())                                          // parti, pas arrivé
+        // Une chaîne a sa propre attente.
+        #expect(!waits(live: true))
+        bench.machine.sampleSettle()
+        bench.position = 310_000
+        bench.machine.sampleSettle()
+        #expect(waits())                                          // un bond n'est pas une arrivée
+        bench.position = 310_250
+        bench.machine.sampleSettle()
+        #expect(!waits())                                         // arrivé : la pause s'applique
+        // Sans saut de départ : le premier battement (groupe en pause à 0:00).
+        #expect(waits(hasTicked: false))
+        #expect(!waits(live: true, hasTicked: false))
+        // Un saut demandé par l'utilisateur se pose en pause : rien n'attend.
+        bench.machine.engineSeek(500_000, byUser: true)
+        #expect(bench.machine.isSettling)
+        #expect(!waits())
     }
 
     @Test("Bout à bout : refusé tant que la reprise attend, accepté une fois abandonnée, depuis la tête de lecture")
@@ -325,9 +382,100 @@ struct SeekMachineTests {
         bench.clock += SeekMachine.maxHold - 1
         #expect(bench.machine.sampleSettle())
         bench.clock += 2
-        #expect(!bench.machine.sampleSettle())
+        #expect(bench.machine.sampleSettle()) // le loader reste : rien n'a bougé
+        #expect(!bench.machine.isSettling)
         // Un groupe bloqué en `Waiting` vaut moins qu'un rapport tardif.
         #expect(bench.settledReports == [true])
+    }
+
+    /// Le saut de reprise vers 300 s, serveur muet : 31 s sans que l'horloge quitte 248 ms.
+    private func missResume(_ bench: Bench) {
+        bench.position = 248
+        bench.machine.engineSeek(300_000)
+        bench.machine.sampleSettle()
+        bench.clock += SeekMachine.maxHold + 1
+        #expect(bench.machine.sampleSettle() == bench.machine.holdsMissedTarget())
+    }
+
+    @Test("Une reprise jamais arrivée reste tenue après l'attente, jusqu'à ce que la lecture bouge")
+    func missedResumeIsHeld() {
+        // Recette 2027-01-01 : à 38 s, reconstruction « @ 0s » et 0 écrit au serveur.
+        let bench = Bench()
+        var over: [Int32] = []
+        bench.machine.onMissedSeekOver = { over.append($0) }
+        missResume(bench)
+        #expect(!bench.machine.isSettling) // les garde-fous reprennent la main
+        bench.machine.sampleSettle()
+        let held = PlaybackReporter.heldPositionSeconds(
+            endedAtMs: nil, pendingResumeSeconds: nil, settlingTargetMs: bench.machine.heldTargetMs,
+            engineClockReliable: true, lastKnownMs: 248
+        )
+        #expect(PlaybackRetryPolicy.netRebuildFromMs(heldSeconds: held, clockMs: 248) == 300_000)
+        // Un +10 s part de la reprise, pas de 0.
+        bench.machine.skip(bySeconds: 10)
+        #expect(bench.paints.last == 310_000)
+        bench.machine.cancelPending()
+        #expect(bench.machine.heldTargetMs == nil)
+
+        // Le serveur revient : l'horloge saute à la cible, puis avance.
+        missResume(bench)
+        bench.machine.sampleSettle()
+        bench.position = 300_000
+        bench.machine.sampleSettle()
+        #expect(bench.machine.heldTargetMs == 300_000)
+        bench.position = 300_200
+        bench.machine.sampleSettle()
+        #expect(bench.machine.heldTargetMs == nil)
+        #expect(over == [300_000])
+    }
+
+    @Test("Le compteur et un +10 s partent de la position tenue, pas d'une horloge restée à 0")
+    func heldPositionIsShown() {
+        // Serveur muet plus de 30 s à la reprise : « 0:00 / -9:59 » au lieu de 5:00.
+        let bench = Bench()
+        bench.position = 248
+        bench.held = 300_000
+        #expect(bench.machine.displayPosition() == 300_000)
+        bench.machine.skip(bySeconds: 10)
+        #expect(bench.paints == [310_000])
+        // Le film repart : l'horloge reprend la main.
+        bench.held = nil
+        bench.position = 309_500
+        #expect(bench.machine.displayPosition() == 309_500)
+    }
+
+    @Test("Un saut de l'utilisateur fait pendant une renégociation reste connu une fois arrivé")
+    func userTargetOutlivesLanding() {
+        // Recette 2027-01-01 : arrivé à 355 s depuis le tampon de l'ancien
+        // moteur, le film rouvert à 340 s.
+        let bench = Bench()
+        bench.machine.engineSeek(340_000) // le réancrage de l'app ne compte pas
+        #expect(bench.machine.lastUserTargetMs == nil)
+        bench.machine.engineSeek(355_000, byUser: true)
+        bench.state = .paused
+        bench.machine.sampleSettle()
+        #expect(bench.machine.heldTargetMs == nil)
+        #expect(bench.machine.lastUserTargetMs == 355_000)
+        bench.machine.cancelPending()
+        #expect(bench.machine.lastUserTargetMs == nil)
+    }
+
+    @Test("Rien n'est tenu après un saut à la main vers 0, une recherche de l'utilisateur, ni sur une chaîne")
+    func missedTargetExclusions() {
+        let bench = Bench()
+        missResume(bench)
+        bench.machine.engineSeek(0, byUser: true)
+        #expect(bench.machine.heldTargetMs == 0)
+        bench.machine.endSettle()
+        #expect(bench.machine.heldTargetMs == nil)
+
+        _ = strand(bench, byUser: true)
+        #expect(bench.machine.heldTargetMs == nil)
+
+        bench.state = .playing
+        bench.machine.holdsMissedTarget = { false }
+        missResume(bench)
+        #expect(bench.machine.heldTargetMs == nil)
     }
 
     // MARK: - Recherche bloquée (filet)
@@ -375,9 +523,24 @@ struct SeekMachineTests {
     @Test("Une recherche de l'app (reprise, recalage, piste, écho) ne déclenche jamais le filet")
     func appSeekIsNeverReported() {
         let bench = Bench()
-        #expect(!strand(bench, byUser: false))
+        // Le loader reste : rien ne bouge encore à l'écran (Apple TV, 2027-01-01).
+        #expect(strand(bench, byUser: false))
         #expect(bench.strandedTargets.isEmpty)
         #expect(bench.settledReports == [true])
+    }
+
+    @Test("Le loader d'une reprise jamais posée s'éteint dès que l'image repart, et tout de suite sur une chaîne")
+    func missedResumeSpinnerEndsWithThePicture() {
+        let bench = Bench()
+        #expect(strand(bench, byUser: false))
+        bench.position += SeekMachine.landedProgressMs
+        #expect(!bench.machine.sampleSettle()) // référence
+        bench.position += SeekMachine.landedProgressMs
+        #expect(!bench.machine.sampleSettle())
+        #expect(bench.machine.heldTargetMs == nil)
+
+        bench.machine.holdsMissedTarget = { false }
+        #expect(!strand(bench, byUser: false))
     }
 
     @Test("Une recherche de l'utilisateur qui se pose n'est pas signalée")
@@ -410,7 +573,7 @@ struct SeekMachineTests {
         bench.machine.engineSeek(90_000, byUser: true)
         bench.machine.cancelPending()
         // La reprise de l'app qui suit se bloque : ce n'est pas au filet d'agir.
-        #expect(!strand(bench, byUser: false))
+        #expect(strand(bench, byUser: false))
         #expect(bench.strandedTargets.isEmpty)
     }
 

@@ -157,7 +157,8 @@ struct MediaLibraryScreen: View {
         let skeleton = revealClock.noting(skeletonVisible: loadingFromEmpty, motionEnabled: motionEnabled)
         ZStack {
             if drawsSeasonalBackdrop {
-                SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
+                // Below 0: see `HomeScreen.body`.
+                SeasonalBackdrop(cornerDecor: false).ignoresSafeArea().zIndex(-1)
             }
             #if os(iOS)
             TabletLayoutReader(layout: $tablet, topInset: $topInset)
@@ -169,9 +170,9 @@ struct MediaLibraryScreen: View {
             }
             #endif
 
+            SkeletonLayer(isShown: skeleton) { loadingView }
             if skeleton {
-                loadingView
-                    .transition(.opacity)
+                // Nothing else yet.
             } else if let failure = viewModel.loadFailure {
                 errorView(failure)
             } else {
@@ -205,7 +206,7 @@ struct MediaLibraryScreen: View {
         // hero, twice over the grid. In the hub, `LibraryHubScreen` decides.
         .toolbar(removing: tablet == nil || inHub ? nil : .title)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            PageActionToolbarItem {
                 filterButton
             }
         }
@@ -243,7 +244,7 @@ struct MediaLibraryScreen: View {
         // resets the paginated loader to page 0 and yanks a deeply-scrolled
         // grid back to the top under the user's finger.
         .onReceive(NotificationCenter.default.publisher(for: .cinemaxShouldRefreshCatalogue)) { note in
-            if isVisible, ServerAbsence.visiblePageIsFresh(note) { return }
+            if isVisible, ServerAbsence.visiblePageIsFresh(note) || AppState.followsAccountChange(note) { return }
             reloadOrDefer()
         }
         .onReceive(NotificationCenter.default.publisher(for: .cinemaxItemUserDataChanged)) { _ in
@@ -338,7 +339,7 @@ struct MediaLibraryScreen: View {
     private func performReload() {
         Task {
             prefetcher.reset()
-            await viewModel.reload(using: appState, loc: loc)
+            await viewModel.reload(using: appState, loc: loc, showsGrid: shouldShowFilteredView)
             prefetchBrowsePosters()
         }
     }
@@ -411,7 +412,7 @@ struct MediaLibraryScreen: View {
         ScrollView {
             browseStack
         }
-        .refreshable { await viewModel.reload(using: appState, loc: loc) }
+        .refreshable { await viewModel.reload(using: appState, loc: loc, showsGrid: shouldShowFilteredView) }
         .modifier(HeroBarTitle(
             title: screenTitle, heroHeight: hidesBarTitle && viewModel.heroItem != nil ? phoneHeroHeight : nil))
         #endif
@@ -644,17 +645,13 @@ struct MediaLibraryScreen: View {
     @ViewBuilder
     private func besideGenreColumn(sampleGenres: [String]? = nil, @ViewBuilder _ grid: () -> some View) -> some View {
         #if os(iOS)
-        if sizeClass == .regular {
-            HStack(spacing: 0) {
-                if hasSideColumn {
-                    LibraryGenreColumn(viewModel: viewModel, title: gridTitle, kindSwitch: kindSwitch, sampleGenres: sampleGenres)
-                        .frame(width: TabletLayout.sideColumnWidth)
-                        .padding(.leading, gridPadding - 14)
-                        .padding(.trailing, 10)
-                }
-                grid()
+        HStack(spacing: 0) {
+            if hasSideColumn {
+                LibraryGenreColumn(viewModel: viewModel, title: gridTitle, kindSwitch: kindSwitch, sampleGenres: sampleGenres)
+                    .frame(width: TabletLayout.sideColumnWidth)
+                    .padding(.leading, gridPadding - 14)
+                    .padding(.trailing, 10)
             }
-        } else {
             grid()
         }
         #else
@@ -758,6 +755,9 @@ struct MediaLibraryScreen: View {
                                 #endif
                             }
                         }
+                        #if os(iOS)
+                        .scrollTargetLayout()
+                        #endif
                         .padding(.leading, gridLeadingPadding)
                         .padding(.trailing, gridPadding)
                         .cardZoomScope(zoomNamespace, surface: "library.grid")
@@ -782,7 +782,7 @@ struct MediaLibraryScreen: View {
             .scrollClipDisabled(!inHub)
             #else
             .refreshable {
-                await viewModel.reload(using: appState, loc: loc)
+                await viewModel.reload(using: appState, loc: loc, showsGrid: shouldShowFilteredView)
             }
             #endif
             .task(id: viewModel.sortFilter) {
@@ -793,6 +793,8 @@ struct MediaLibraryScreen: View {
             .tvReportsPageScroll(!inHub)
             #endif
             #if os(iOS)
+            .modifier(KeepsGridPlace(
+                width: tablet?.width, items: viewModel.filteredLoader.items, proxy: proxy))
             .overlay(alignment: .trailing) {
                 if shouldShowJumpBar {
                     AlphabeticalJumpBar(
@@ -1138,7 +1140,7 @@ struct MediaLibraryScreen: View {
             // `reload` (not `loadInitial`) — `loadInitial` latches `hasLoaded`
             // on success and is a no-op once attempted, so Retry must go through
             // the reload path that always re-fetches.
-            await viewModel.reload(using: appState, loc: loc)
+            await viewModel.reload(using: appState, loc: loc, showsGrid: shouldShowFilteredView)
             return viewModel.loadFailure == nil && viewModel.filteredFailure == nil
         }
     }
@@ -1298,6 +1300,48 @@ struct MediaLibraryScreen: View {
     }
 }
 
+#if os(iOS)
+/// Keeps the title at the top of the grid when the page changes width (a Duo
+/// folded or opened, an iPad's window): the scroll view alone keeps its offset
+/// in points, which is another title once the columns are not the same.
+private struct KeepsGridPlace: ViewModifier {
+    /// Not observed: nothing is drawn from it.
+    @MainActor private final class Place {
+        /// The last title the USER left at the top, and the list it is in (its
+        /// first title). The new layout reports its own first titles as well,
+        /// which must not replace it: only a scroll or another list does.
+        var topID: String?
+        var listID: String?
+        var isScrolling = false
+    }
+
+    /// The iPad's layout, `nil` at every other size.
+    let width: CGFloat?
+    let items: [BaseItemDto]
+    let proxy: ScrollViewProxy
+    @State private var place = Place()
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollPhaseChange { _, phase in place.isScrolling = phase != .idle }
+            .onScrollTargetVisibilityChange(idType: String?.self) { shown in
+                let listID = items.first?.id
+                guard place.isScrolling || place.listID != listID else { return }
+                let shown = Set(shown)
+                guard let top = items.first(where: { shown.contains($0.id) }) else { return }
+                place.topID = top.id
+                place.listID = listID
+            }
+            .onChange(of: width) {
+                // On the first line, the offset is right and keeps the header.
+                guard let topID = place.topID, topID != items.first?.id, place.listID == items.first?.id,
+                      items.contains(where: { $0.id == topID }) else { return }
+                proxy.scrollTo(topID, anchor: .top)
+            }
+    }
+}
+#endif
+
 #if os(tvOS)
 // MARK: - tvOS count, sort and « Filtres »
 
@@ -1449,7 +1493,7 @@ struct LibraryTVSortFilterControls: View {
             .background(isActive ? themeManager.accentContainer : CinemaColor.surfaceContainerHigh)
             .clipShape(Capsule())
         }
-        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent(onDarkImage: onDarkImage)))
+        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent(onDarkImage: onDarkImage), ringOutside: isActive))
         .focusEffectDisabled()
         .hoverEffectDisabled()
     }

@@ -70,7 +70,7 @@ struct LibrarySortFilterSheet: View {
                     .padding(.top, CinemaSpacing.spacing4)
                 }
             }
-            .navigationTitle(loc.localized("movies.sortFilter"))
+            .navigationTitle(loc.localized("movies.sortFilter.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -288,7 +288,7 @@ struct LibrarySortFilterSheet: View {
             .clipShape(Capsule())
         }
         #if os(tvOS)
-        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
+        .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent, ringOutside: isSelected))
         .focusEffectDisabled()
         .hoverEffectDisabled()
         #else
@@ -485,7 +485,7 @@ struct LibrarySortFilterSheet: View {
 
         #if os(tvOS)
         button
-            .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent))
+            .buttonStyle(TVFilterChipButtonStyle(accent: themeManager.accent, ringOutside: isSelected))
             .focusEffectDisabled()
             .hoverEffectDisabled()
         #else

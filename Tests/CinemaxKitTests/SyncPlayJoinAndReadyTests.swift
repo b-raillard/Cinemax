@@ -42,6 +42,16 @@ struct SyncPlayJoinStartTests {
         #expect(SyncPlayJoinStart.startSeconds(groupStartTicks: -5, localResumeSeconds: 753.4) == nil)
     }
 
+    /// Ouverte en même temps que le titre du groupe, la salle d'attente faisait
+    /// fermer la fiche qui portait le lecteur : il jouait hors d'atteinte.
+    @Test("Rejoindre n'ouvre la salle d'attente que si le groupe n'a rien à lire", arguments: [
+        (.idle, nil, true), (.idle, "film", false), (.waiting, nil, false),
+        (.playing, nil, false), (.paused, nil, false)
+    ] as [(SyncPlayGroupState, String?, Bool)])
+    func joinOpensTheLobbyOnlyForAnIdleGroup(state: SyncPlayGroupState, queued: String?, opens: Bool) {
+        #expect(SyncPlayJoinStart.opensLobby(groupState: state, queuedItemId: queued) == opens)
+    }
+
     /// L'hôte qui OUVRE une séance sur un film entamé : la file du groupe part
     /// de sa reprise, pas de zéro. Partir de zéro écrasait définitivement son
     /// point de reprise côté serveur (« 4m restantes » → « 12m restantes »).
@@ -86,8 +96,18 @@ private final class RecordingSyncPlayAPI: SyncPlayAPI, @unchecked Sendable {
             return true
         }
         if fails { throw URLError(.badServerResponse) }
+        await joinEcho.withLock { $0 }?()
     }
+
+    /// What the socket delivers before a join's own answer.
+    private let joinEcho = OSAllocatedUnfairLock<(@MainActor @Sendable () -> Void)?>(initialState: nil)
+    func beforeJoinAnswers(_ deliver: @escaping @MainActor @Sendable () -> Void) { joinEcho.withLock { $0 = deliver } }
     func syncPlayLeaveGroup() async throws { leaves.withLock { $0 += 1 } }
+
+    /// What the socket delivers before the creation's own answer.
+    private let echo = OSAllocatedUnfairLock<(@MainActor @Sendable () -> Void)?>(initialState: nil)
+    func beforeNewGroupAnswers(_ deliver: @escaping @MainActor @Sendable () -> Void) { echo.withLock { $0 = deliver } }
+    func syncPlayNewGroup(name: String) async throws { await echo.withLock { $0 }?() }
 
     func syncPlayReady(positionTicks: Int, isPlaying: Bool, playlistItemId: String?) async throws {
         store.withLock { $0.append(Report(ticks: positionTicks, isPlaying: isPlaying, entry: playlistItemId)) }
@@ -133,7 +153,7 @@ struct SyncPlaySeekSettleReadyTests {
         )
         c.bindPlayback(.init(
             play: {}, pause: {}, seekMs: { _ in }, positionMs: positionMs, stop: {}
-        ))
+        ), openedAt: c.titleCount)
         api.reset()
         return c
     }
@@ -154,7 +174,7 @@ struct SyncPlaySeekSettleReadyTests {
         c.bindPlayback(.init(
             play: {}, pause: {}, seekMs: { seeks.targets.append($0) }, positionMs: { 10_000 }, stop: {},
             headingMs: { heading }
-        ))
+        ), openedAt: c.titleCount)
         func command(_ kind: SyncPlayCommand.Kind, ms: Int) -> SyncPlayCommand {
             SyncPlayCommand(command: kind, positionTicks: ms * 10_000, when: nil, emittedAt: nil, playlistItemId: nil)
         }
@@ -181,26 +201,175 @@ struct SyncPlaySeekSettleReadyTests {
 
     // MARK: - Retour dans le groupe après une coupure du socket (PL-13)
 
-    private func queue(item: String, ticks: Int) -> SyncPlayGroupUpdate {
+    private func queue(item: String, ticks: Int, entry: String = "entry-1") -> SyncPlayGroupUpdate {
         SyncPlayGroupUpdate(
             type: .playQueue, rawType: "PlayQueue", groupId: "g1", group: nil, userName: nil, state: nil,
-            playlist: [item], playlistItemIds: ["entry-1"], playingItemIndex: 0,
+            playlist: [item], playlistItemIds: [entry], playingItemIndex: 0,
             startPositionTicks: ticks, isPlaying: false
         )
+    }
+
+    private nonisolated static func update(
+        _ type: SyncPlayGroupUpdate.Kind, state: String? = nil
+    ) -> SyncPlayGroupUpdate {
+        SyncPlayGroupUpdate(
+            type: type, rawType: type.rawValue, groupId: "g1",
+            group: type == .groupJoined
+                ? SyncPlayGroup(id: "g1", name: "test", participants: ["lea", "moi"], state: state) : nil,
+            userName: nil, state: nil, playlist: [], playlistItemIds: [], playingItemIndex: nil,
+            startPositionTicks: nil, isPlaying: nil
+        )
+    }
+
+    /// Recette 2027-01-01 : la feuille montrait le groupe au repos, l'hôte
+    /// avait lancé le film depuis — la salle s'ouvrait sur le film.
+    @Test("Rejoindre : l'état dit par le serveur l'emporte sur celui de la liste", arguments: [
+        ("Idle", "Playing"), ("Playing", "Idle")
+    ])
+    func joinKeepsTheServersState(listed: String, now: String) async {
+        let api = RecordingSyncPlayAPI()
+        let c = SyncPlayController.shared
+        api.beforeJoinAnswers { SyncPlayController.shared.apply(Self.update(.groupJoined, state: now)) }
+        let joined = await c.joinGroup(
+            SyncPlayGroup(id: "g1", name: "test", participants: ["lea"], state: listed), api: api,
+            loc: LocalizationManager(), toast: ToastCenter(), currentUserName: "moi"
+        )
+        defer { c.leaveGroup() }
+        #expect(joined)
+        #expect(c.groupState.rawValue == now)
+        #expect(c.participants == ["lea", "moi"])
+    }
+
+    @Test("Une position du groupe déplace le départ tant que le film n'a pas d'heure", arguments: [
+        (false, false, true), (false, true, true), (true, true, true), (true, false, false)
+    ])
+    func groupPositionMovesTheStart(hasTicked: Bool, pending: Bool, moves: Bool) {
+        #expect(SyncPlayJoinStart.movesTheStart(hasTicked: hasTicked, startSeekPending: pending) == moves)
+    }
+
+    /// Recette 2027-01-01 : l'autre saute à 90 s pendant que le lecteur
+    /// s'ouvre, la commande était ignorée et l'app restait à l'ancienne place.
+    @Test("Saut reçu sans lecteur : donné au lecteur qui s'ouvre, une fois")
+    func positionMissedWhileOpening() async {
+        final class Seeks { var targets: [Int] = [] }
+        let seeks = Seeks()
+        let api = RecordingSyncPlayAPI()
+        let c = SyncPlayController.shared
+        api.beforeJoinAnswers { SyncPlayController.shared.apply(Self.update(.groupJoined, state: "Playing")) }
+        _ = await c.joinGroup(
+            SyncPlayGroup(id: "g1", name: "test", participants: []), api: api,
+            loc: LocalizationManager(), toast: ToastCenter(), currentUserName: "moi"
+        )
+        defer { c.leaveGroup() }
+        func command(_ kind: SyncPlayCommand.Kind, ms: Int) -> SyncPlayCommand {
+            SyncPlayCommand(command: kind, positionTicks: ms * 10_000, when: nil, emittedAt: nil, playlistItemId: nil)
+        }
+        let bridge = SyncPlayController.PlaybackBridge(
+            play: {}, pause: {}, seekMs: { seeks.targets.append($0) }, positionMs: { 0 }, stop: {}
+        )
+        c.unbindPlayback()
+        c.apply(queue(item: "film", ticks: 600_000_000))
+        c.applyCommand(command(.seek, ms: 90_000))
+        c.applyCommand(command(.stop, ms: 0))
+        c.bindPlayback(bridge, openedAt: c.titleCount)
+        #expect(seeks.targets == [90_000])
+        c.bindPlayback(bridge, openedAt: c.titleCount)
+        #expect(seeks.targets == [90_000])
+    }
+
+    /// Recette 2027-01-01 : une pause du groupe reçue juste avant la première
+    /// image faisait taire le `Ready` de l'ouverture, et le groupe attendait.
+    @Test("L'ouverture s'annonce même juste après une commande du groupe")
+    func openingReadySurvivesTheEcho() async {
+        let api = RecordingSyncPlayAPI()
+        let c = SyncPlayController.shared
+        api.beforeJoinAnswers { SyncPlayController.shared.apply(Self.update(.groupJoined, state: "Playing")) }
+        _ = await c.joinGroup(
+            SyncPlayGroup(id: "g1", name: "test", participants: []), api: api,
+            loc: LocalizationManager(), toast: ToastCenter(), currentUserName: "moi"
+        )
+        defer { c.leaveGroup() }
+        c.bindPlayback(SyncPlayController.PlaybackBridge(
+            play: {}, pause: {}, seekMs: { _ in }, positionMs: { 0 }, stop: {}
+        ), openedAt: c.titleCount)
+        c.applyCommand(SyncPlayCommand(command: .pause, positionTicks: 0, when: nil, emittedAt: nil, playlistItemId: nil))
+        c.reportReady(isPlaying: false)
+        c.reportReady(isPlaying: true, opened: true)
+        await settle(until: { !api.ready.isEmpty })
+        #expect(api.ready.map(\.isPlaying) == [true])
+    }
+
+    /// La salle se ferme sur ce signal : jamais pour le film lancé d'ici, dont
+    /// l'écho arrive pendant qu'elle est ouverte.
+    @Test("Le film du groupe s'annonce ; celui que cet appareil a mis en file, non")
+    func onlyTheOthersFilmAnnouncesItself() async {
+        let api = RecordingSyncPlayAPI()
+        let c = SyncPlayController.shared
+        api.beforeJoinAnswers { SyncPlayController.shared.apply(Self.update(.groupJoined, state: "Idle")) }
+        _ = await c.joinGroup(
+            SyncPlayGroup(id: "g1", name: "test", participants: []), api: api,
+            loc: LocalizationManager(), toast: ToastCenter(), currentUserName: "moi"
+        )
+        await c.setQueue(itemId: "mien", startPositionTicks: 0)
+        c.apply(queue(item: "mien", ticks: 0))
+        #expect(c.currentItemId == "mien")
+        #expect(c.openingItemId == nil)
+        c.apply(queue(item: "autre", ticks: 0))
+        #expect(c.openingItemId == "autre")
+        c.leaveGroup()
+        #expect(c.openingItemId == nil)
+    }
+
+    @Test("Rejoindre un groupe refusé par le serveur : dit, et on n'y est pas")
+    func refusedJoinIsSaid() async {
+        let api = RecordingSyncPlayAPI()
+        let c = SyncPlayController.shared
+        let toast = ToastCenter()
+        api.beforeJoinAnswers { SyncPlayController.shared.apply(Self.update(.libraryAccessDenied)) }
+        let joined = await c.joinGroup(
+            SyncPlayGroup(id: "g1", name: "test", participants: ["lea"]), api: api,
+            loc: LocalizationManager(), toast: toast, currentUserName: "moi"
+        )
+        #expect(!joined)
+        #expect(!c.isInGroup)
+        #expect(toast.current != nil)
     }
 
     /// Un participant en lecture dans le groupe `g1`, sur l'élément `film`.
     private func watching(api: RecordingSyncPlayAPI, seeks: @escaping @MainActor (Int) -> Void) async -> SyncPlayController {
         let c = SyncPlayController.shared
+        api.beforeJoinAnswers { SyncPlayController.shared.apply(Self.update(.groupJoined)) }
         _ = await c.joinGroup(
             SyncPlayGroup(id: "g1", name: "test", participants: ["moi"]), api: api,
             loc: LocalizationManager(), toast: ToastCenter(), currentUserName: "moi"
         )
-        c.bindPlayback(.init(play: {}, pause: {}, seekMs: seeks, positionMs: { 62_515 }, stop: {}))
         c.apply(queue(item: "film", ticks: 600_000_000))
+        c.bindPlayback(.init(play: {}, pause: {}, seekMs: seeks, positionMs: { 62_515 }, stop: {}), openedAt: c.titleCount)
         c.applyState("Playing")
         api.reset()
         return c
+    }
+
+    /// Banc 2027-01-01 : 2 coupures sur 3 sans retour dans le groupe. L'écho
+    /// était passé avant la réponse de la création, qui effaçait son identifiant.
+    @Test("Groupe créé, écho reçu avant la réponse : la coupure suivante le rejoint")
+    func creationKeepsTheEchoedGroup() async {
+        let api = RecordingSyncPlayAPI()
+        let c = SyncPlayController.shared
+        api.beforeNewGroupAnswers {
+            SyncPlayController.shared.apply(SyncPlayGroupUpdate(
+                type: .groupJoined, rawType: "GroupJoined", groupId: "g1",
+                group: SyncPlayGroup(id: "g1", name: "test", participants: ["moi"]), userName: nil, state: nil,
+                playlist: [], playlistItemIds: [], playingItemIndex: nil, startPositionTicks: nil, isPlaying: nil
+            ))
+        }
+        _ = await c.createGroup(
+            named: "test", api: api, loc: LocalizationManager(), toast: ToastCenter(), currentUserName: "moi"
+        )
+        defer { c.leaveGroup() }
+        c.socketDidReconnect()
+        await settle(until: { !api.joined.isEmpty })
+        #expect(api.joined == ["g1"])
     }
 
     /// Tracé sur Jellyfin 10.11.0 le 2026-11-19 : le serveur retire du groupe
@@ -215,7 +384,7 @@ struct SyncPlaySeekSettleReadyTests {
         c.bindPlayback(.init(
             play: {}, pause: { seeks.paused += 1 }, seekMs: { seeks.targets.append($0) },
             positionMs: { 62_515 }, stop: {}
-        ))
+        ), openedAt: c.titleCount)
         defer { c.leaveGroup() }
 
         c.socketDidReconnect()
@@ -240,8 +409,8 @@ struct SyncPlaySeekSettleReadyTests {
         #expect(c.isInGroup)
     }
 
-    @Test("Socket rétabli, le groupe regarde autre chose : on quitte plutôt que de le retenir")
-    func reconnectionOntoAnotherItemLeaves() async {
+    @Test("Socket rétabli, le groupe regarde autre chose : on l'y suit, sans le quitter")
+    func reconnectionOntoAnotherItemFollows() async {
         let api = RecordingSyncPlayAPI()
         let c = await watching(api: api) { _ in }
         defer { c.leaveGroup() }
@@ -250,10 +419,140 @@ struct SyncPlaySeekSettleReadyTests {
         await settle(until: { !api.joined.isEmpty })
         c.apply(queue(item: "autre-film", ticks: 0))
 
-        #expect(!c.isInGroup)
-        await settle(until: { api.left == 1 })
-        #expect(api.left == 1)
+        #expect(c.isInGroup)
+        #expect(c.openingItemId == "autre-film")
+        #expect(api.left == 0)
+    }
+
+    // MARK: - Le groupe passe à un autre titre, lecteur ouvert (2027-01-01)
+
+    /// Ce que le contrôleur demande d'ouvrir, à la place de l'app qui héberge les tests.
+    private final class Opened { var items: [String] = []; var ticks: [Int] = [] }
+    private func recordingOpenings(_ c: SyncPlayController) -> (opened: Opened, restore: () -> Void) {
+        let opened = Opened()
+        let real = c.onQueueChanged
+        c.onQueueChanged = { opened.items.append($0); opened.ticks.append($1) }
+        return (opened, { c.onQueueChanged = real })
+    }
+
+    private func seek(ms: Int) -> SyncPlayCommand {
+        SyncPlayCommand(command: .seek, positionTicks: ms * 10_000, when: nil, emittedAt: nil, playlistItemId: nil)
+    }
+
+    /// L'appareil restait sur l'ancien titre et le groupe l'attendait sans fin.
+    @Test("Le nouveau titre s'ouvre à la position du groupe, l'ancien lecteur se tait et ne quitte pas le groupe")
+    func groupMovesUnderAnOpenPlayer() async {
+        final class Seeks { var old: [Int] = []; var new: [Int] = [] }
+        let seeks = Seeks()
+        let api = RecordingSyncPlayAPI()
+        let c = await watching(api: api) { seeks.old.append($0) }
+        let (opened, restore) = recordingOpenings(c)
+        defer { c.leaveGroup(); restore() }
+        let oldPlayer = c.titleCount
+        #expect(!c.movedToAnotherTitle) // rejoindre n'est pas un changement
+
+        c.apply(queue(item: "autre", ticks: 300_000_000, entry: "entry-2"))
+        #expect(opened.items == ["autre"])
+        #expect(opened.ticks == [300_000_000])
+        #expect(c.movedToAnotherTitle)
+
+        // Avant sa fermeture : un `Ready` nommerait le nouveau titre depuis l'ancien film.
+        c.reportReady(isPlaying: true, opened: true)
+        c.applyState("Waiting")
+        c.reportSeekSettled(isPlaying: true)
+        c.applyCommand(seek(ms: 45_000))
+        await settle(until: { !api.ready.isEmpty }, tries: 10)
         #expect(api.ready.isEmpty)
+        #expect(seeks.old.isEmpty)
+        c.playerDidClose(openedAt: oldPlayer)
+        #expect(c.isInGroup)
+
+        // Le lecteur du nouveau titre : la dernière position du groupe, un `Ready`, la bonne entrée.
+        c.bindPlayback(.init(
+            play: {}, pause: {}, seekMs: { seeks.new.append($0) }, positionMs: { 45_000 }, stop: {}
+        ), openedAt: c.titleCount)
+        #expect(seeks.new == [45_000])
+        c.reportReady(isPlaying: true, opened: true)
+        await settle(until: { !api.ready.isEmpty })
+        #expect(api.ready.map(\.entry) == ["entry-2"])
+        #expect(api.ready.map(\.ticks) == [450_000_000])
+
+        // La file renvoyée pour le même titre ne rouvre rien.
+        c.apply(queue(item: "autre", ticks: 500_000_000, entry: "entry-2"))
+        #expect(opened.items == ["autre"])
+        #expect(api.left == 0)
+
+        // Fermer CE lecteur quitte le groupe, comme avant.
+        c.playerDidClose(openedAt: c.titleCount)
+        #expect(!c.isInGroup)
+        #expect(await eventually { api.left == 1 })
+    }
+
+    /// Banc 2027-01-01 (Apple TV) : changement reçu 200 ms après avoir rejoint,
+    /// l'ancien lecteur arrivait ensuite et sa fermeture quittait le groupe.
+    @Test("Deux changements coup sur coup, retour au premier titre : le dernier compte, un lecteur en retard ne compte pas")
+    func latePlayerOfATitleLeft() async {
+        final class Seeks { var late: [Int] = [] }
+        let seeks = Seeks()
+        let api = RecordingSyncPlayAPI()
+        let c = await watching(api: api) { _ in }
+        let (opened, restore) = recordingOpenings(c)
+        defer { c.leaveGroup(); restore() }
+        let first = c.titleCount
+        c.apply(queue(item: "autre", ticks: 0))
+        let second = c.titleCount
+        c.apply(queue(item: "film", ticks: 0))
+        #expect(opened.items == ["autre", "film"])
+
+        for late in [first, second] {
+            c.bindPlayback(.init(
+                play: {}, pause: {}, seekMs: { seeks.late.append($0) }, positionMs: { 0 }, stop: {}
+            ), openedAt: late)
+            c.applyCommand(seek(ms: 90_000))
+            c.reportReady(isPlaying: true, opened: true)
+            c.playerDidClose(openedAt: late)
+        }
+        await settle(until: { !api.ready.isEmpty }, tries: 10)
+        #expect(seeks.late.isEmpty)
+        #expect(api.ready.isEmpty)
+        #expect(c.isInGroup)
+        #expect(api.left == 0)
+    }
+
+    /// Un client web passe le groupe à l'épisode suivant pendant que l'app y
+    /// passe d'elle-même.
+    @Test("Lecteur déjà sur le titre où passe le groupe : calé, pas rouvert")
+    func groupJoinsThePlayersTitle() async {
+        final class Seeks { var targets: [Int] = [] }
+        let seeks = Seeks()
+        let api = RecordingSyncPlayAPI()
+        let c = await watching(api: api) { _ in }
+        let (opened, restore) = recordingOpenings(c)
+        defer { c.leaveGroup(); restore() }
+        c.bindPlayback(.init(
+            play: {}, pause: {}, seekMs: { seeks.targets.append($0) }, positionMs: { 1_000 }, stop: {},
+            itemId: { "suivant" }
+        ), openedAt: c.titleCount)
+
+        c.apply(queue(item: "suivant", ticks: 20_000_000, entry: "entry-2"))
+        #expect(opened.items.isEmpty)
+        #expect(seeks.targets == [2_000])
+        c.reportSeekSettled(isPlaying: true)
+        await settle(until: { !api.ready.isEmpty })
+        #expect(api.ready.map(\.entry) == ["entry-2"])
+    }
+
+    @Test("Notre propre écho est oublié même s'il ne change rien : le retour des autres à ce titre s'ouvre")
+    func ownEchoDoesNotOutliveItself() async {
+        let c = await watching(api: RecordingSyncPlayAPI()) { _ in }
+        let (opened, restore) = recordingOpenings(c)
+        defer { c.leaveGroup(); restore() }
+        await c.setQueue(itemId: "film", startPositionTicks: 0)
+        c.apply(queue(item: "film", ticks: 0))
+        #expect(opened.items.isEmpty)
+        c.apply(queue(item: "autre", ticks: 0))
+        c.apply(queue(item: "film", ticks: 0))
+        #expect(opened.items == ["autre", "film"])
     }
 
     /// Un `Join` parti après le départ remettrait la session dans le groupe,
@@ -270,6 +569,25 @@ struct SyncPlaySeekSettleReadyTests {
         #expect(api.left == 1)
         #expect(api.joined.isEmpty)
         #expect(!c.isInGroup)
+    }
+
+    /// Avant la réponse du serveur, sa liste nomme encore le partant : la carte
+    /// de l'Accueil disait « Vous y êtes » jusqu'à la relève suivante (20 s).
+    @Test("Quitter : l'Accueil redemande la rangée une fois le serveur prévenu")
+    func leavingAsksHomeAgainOnceTheServerKnows() async {
+        let api = RecordingSyncPlayAPI()
+        let c = await watching(api: api) { _ in }
+        let told = OSAllocatedUnfairLock(initialState: false)
+        let observer = NotificationCenter.default.addObserver(
+            forName: .cinemaxLiveSessionsChanged, object: nil, queue: nil
+        ) { _ in
+            if api.left == 1 { told.withLock { $0 = true } }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        c.leaveGroup()
+
+        #expect(await eventually { told.withLock { $0 } })
     }
 
     @Test("Retour refusé : une reconnexion réessaie ; sans elle, le délai fait quitter le groupe")
@@ -507,4 +825,135 @@ struct SyncPlayOutboundOrderTests {
         #expect(api.calls == ["pause", "seek", "unpause"])
     }
 }
+/// La fiche d'une séance reçue, fermée avant que son lecteur parte.
+@MainActor
+@Suite("Séance reçue : une fiche fermée avant la lecture rend la place")
+struct SyncPlayUnopenedFicheTests {
+    @Test("Seulement la sienne, et seulement si une séance l'attend encore")
+    func dropsItsOwnSessionRequest() {
+        let appState = AppState.forTesting(api: MockAPIClient(), userId: "u")
+        appState.pendingIntentPlaybackItemId = "a"
+        #expect(!appState.dropSessionRequest(of: "a")) // un « Lire sur… » n'est pas une séance
+        #expect(appState.pendingIntentPlaybackItemId == "a")
+        appState.pendingIntentPlaybackStartTicks = 0
+        #expect(!appState.dropSessionRequest(of: "b")) // le groupe est passé à un autre titre
+        #expect(appState.dropSessionRequest(of: "a"))
+        #expect(appState.pendingIntentPlaybackItemId == nil)
+        #expect(appState.pendingIntentPlaybackStartTicks == nil)
+        #expect(!appState.dropSessionRequest(of: "a")) // déjà prise par le lecteur
+    }
+}
+#if os(tvOS)
+/// A session's player that never comes: the group would wait for this
+/// device's « Ready » for good (review of the combined fixes, 2027-01-01).
+@MainActor
+@Suite("SyncPlayController — une ouverture qui n'aboutit pas quitte la séance")
+struct SyncPlayUnopenedSessionTests {
+    private let session = RecordingSyncPlayAPI()
+    private let api = MockAPIClient()
+    private let gate = TestLatch()
+    private let coordinator = VideoPlayerCoordinator()
+    private let sync = SyncPlayController.shared
+
+    init() {
+        api.playbackInfoGate = gate
+        coordinator.localizationManager = LocalizationManager()
+    }
+
+    private func enterGroup() async {
+        _ = await sync.createGroup(
+            named: "test", api: session, loc: LocalizationManager(), toast: ToastCenter(), currentUserName: "moi"
+        )
+    }
+
+    private func play(_ itemId: String, forSession: Bool) {
+        coordinator.play(
+            itemId: itemId, title: itemId, forSession: forSession, using: .forTesting(api: api, userId: "u")
+        )
+    }
+
+    private func land() async {
+        gate.open()
+        await coordinator.openingEnded()
+    }
+
+    @Test("Abandonnée par Menu : le groupe est quitté")
+    func givenUp() async {
+        await enterGroup()
+        play("a", forSession: true)
+        #expect(sync.isInGroup)
+        coordinator.cancelOpening()
+        #expect(!sync.isInGroup)
+        #expect(await eventually { session.left == 1 })
+        await land()
+    }
+
+    @Test("Une lecture sans rapport, abandonnée, ne quitte pas le groupe qui attend sa file")
+    func unrelatedOpening() async {
+        await enterGroup()
+        defer { sync.leaveGroup() }
+        play("b", forSession: false)
+        coordinator.cancelOpening()
+        #expect(sync.isInGroup)
+        await land()
+        #expect(session.left == 0)
+    }
+
+    /// Its player would only be closed by the new title's.
+    @Test("Le groupe change de titre pendant la négociation : ni lecteur ni message, la session est rendue, le groupe gardé", arguments: [false, true])
+    func groupMovesOn(refused: Bool) async {
+        await enterGroup()
+        defer { sync.leaveGroup() }
+        play("a", forSession: true)
+        #expect(await eventually { api.playbackInfoCallCount == 1 })
+        sync.apply(SyncPlayGroupUpdate(
+            type: .playQueue, rawType: "PlayQueue", groupId: "g1", group: nil, userName: nil, state: nil,
+            playlist: ["b"], playlistItemIds: ["e"], playingItemIndex: 0, startPositionTicks: 0, isPlaying: false
+        ))
+        if refused {
+            api.shouldThrow = true
+            api.stubbedError = URLError(.cannotConnectToHost)
+        }
+        await land()
+        #expect(coordinator.playersEnded == 0)
+        #expect(await eventually { api.stoppedEncodings == (refused ? [] : ["session1"]) })
+        #expect(sync.isInGroup)
+        #expect(session.left == 0)
+    }
+
+    /// Its player would be the group's: nothing else can answer « Ready ».
+    @Test("Une lecture qui prend la place de celle de la séance en hérite")
+    func takenOver() async {
+        await enterGroup()
+        play("a", forSession: true)
+        play("b", forSession: false)
+        #expect(sync.isInGroup)
+        coordinator.cancelOpening()
+        #expect(!sync.isInGroup)
+        // And no later opening does.
+        await enterGroup()
+        defer { sync.leaveGroup() }
+        play("c", forSession: false)
+        coordinator.cancelOpening()
+        #expect(sync.isInGroup)
+        await land()
+    }
+
+    @Test("Négociation en échec : la place est gardée pour « Lecture » à nouveau, qui la rend si on l'abandonne")
+    func failed() async {
+        await enterGroup()
+        // A network error: its message is the absent server's, no alert.
+        api.shouldThrow = true
+        api.stubbedError = URLError(.cannotConnectToHost)
+        play("a", forSession: true)
+        await land()
+        #expect(sync.isInGroup)
+        #expect(session.left == 0)
+        play("a", forSession: false)
+        coordinator.cancelOpening()
+        #expect(!sync.isInGroup)
+        #expect(await eventually { session.left == 1 })
+    }
+}
+#endif
 }

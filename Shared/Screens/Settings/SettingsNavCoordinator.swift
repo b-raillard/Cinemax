@@ -73,7 +73,28 @@ final class SettingsNavCoordinator {
     private var canPush = false
 
     func setTwoColumns(_ twoColumns: Bool) {
-        if showsTwoColumns != twoColumns { showsTwoColumns = twoColumns }
+        guard showsTwoColumns != twoColumns else { return }
+        // Only the page that is OPEN is on both sides of the change: « Apparence »
+        // by default in the right column gives way to the list, and a page that
+        // does not report must not leave an older one's position behind.
+        let open = selectedInterfaceSub?.rawValue ?? selectedCategory?.rawValue
+        carriedScroll = pageScroll?.page == open ? pageScroll : nil
+        showsTwoColumns = twoColumns
+    }
+
+    /// How far the page on screen is scrolled, and what its next drawing takes
+    /// over: one and two columns draw the same page as two different views, so
+    /// a fold sent it back to its top. Nothing draws from them.
+    @ObservationIgnored private var pageScroll: (page: String, offset: CGFloat)?
+    @ObservationIgnored private var carriedScroll: (page: String, offset: CGFloat)?
+
+    func pageScrolled(_ page: String, to offset: CGFloat) { pageScroll = (page, offset) }
+
+    /// Taken once, by the same page only: opened again later, it starts at its top.
+    func takeCarriedScroll(for page: String) -> CGFloat? {
+        guard let carried = carriedScroll, carried.page == page else { return nil }
+        carriedScroll = nil
+        return carried.offset
     }
 
     func pageDidAppear() {
@@ -130,6 +151,9 @@ final class SettingsNavCoordinator {
     func categoryDidChange(to category: SettingsCategory?) {
         if category != .liveTV, pendingLiveTvSetup { pendingLiveTvSetup = false }
         if category != .interface, selectedInterfaceSub != nil { selectedInterfaceSub = nil }
+        #if os(iOS)
+        carriedScroll = nil
+        #endif
     }
 
     /// Another account became active, or the user signed in / out
@@ -180,6 +204,28 @@ final class SettingsNavCoordinator {
     }
 
     #if os(tvOS)
+    /// The row a rebuilt bar owes the focus to (`MainTabView.barGeneration`):
+    /// Réglages is then a new page, and the focus fell on the bar — after every
+    /// account switch made from Compte, « TV » leaving the bar and coming back.
+    /// Nothing when the focus was in the bar. Paid once a row has the focus.
+    private(set) var rowOwedFocus: SettingsFocus?
+    @ObservationIgnored private var lastFocusedRow: SettingsFocus?
+    /// « Qui regarde ? » is gone from the screen: what it covered can take
+    /// the focus from now on, not before.
+    private(set) var accountSwitchesClosed = 0
+
+    func rowDidFocus(_ row: SettingsFocus?) {
+        guard let row else { return }
+        lastFocusedRow = row
+        if rowOwedFocus != nil { rowOwedFocus = nil }
+    }
+
+    func barWasRebuilt(focusWasInBar: Bool) {
+        rowOwedFocus = focusWasInBar ? nil : lastFocusedRow
+    }
+
+    func accountSwitchDidClose() { accountSwitchesClosed &+= 1 }
+
     /// tvOS: the landing's « À propos » page. Not a `SettingsCategory`: iOS
     /// has its rows on the landing. Only drawn while no category is open.
     var showsAboutPage = false

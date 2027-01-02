@@ -139,6 +139,11 @@ final class VLCStreamPresenter: NSObject {
         )
         vc.onPlaybackStarted = onPlaybackStarted
         vc.modalPresentationStyle = .overFullScreen
+        #if os(iOS)
+        // UIKit asks an `.overFullScreen` controller nothing about the status
+        // bar without this: the clock stayed over the film (A32).
+        vc.modalPresentationCapturesStatusBarAppearance = true
+        #endif
         vc.modalTransitionStyle = .crossDissolve
         PlayerPresentation.registerPlayer(vc) { [weak vc] in vc?.finishReplacement() ?? false }
         return vc
@@ -419,6 +424,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// (cached) selection reports it — see `applyEngineRate`.
     private var requestedAudioTrackId: String?
     private var requestedAudioTrackDeadline: Date?
+    /// The audio track this opening wants, by ordinal, while libVLC does not
+    /// list it yet: the first `.tracksChanged` may announce one track of two.
+    /// Same rule as `pendingRememberedSubtitleOrdinal`; the viewer's pick ends it.
+    private var pendingAudioOrdinal: Int?
     /// The last engine rate `applyEngineRate` logged, so a re-set of the same
     /// target (libVLC's read-back lags) does not log again. Reset per media.
     private var lastEngineRateTarget: Float?
@@ -494,6 +503,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// Above `videoView`, same frame: holds libVLC's subtitle view once lifted
     /// out of the mirror (see `liftSubtitlesOutOfMirror`).
     private let subtitleOverlay = UIView()
+    private static let titleLeading: CGFloat = 24
     /// The HUD edges `applySideColumnReach()` moves (iPhone Duo closed, landscape).
     private struct SideReachEdges {
         let closeTrailing: NSLayoutConstraint
@@ -535,11 +545,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// over the picture in the rect `placeChannelsPanel` gives it.
     private var channelsPanelHost: UIHostingController<LiveChannelPanel>?
     private var channelsPanelConstraints: [NSLayoutConstraint] = []
-    /// Whether the active regular set put a channel's title under the cluster.
+    /// Whether the active regular set put the title under the cluster.
     private var regularTitleStacked: Bool?
-    /// The title's own top (safe area + `titleTop`): off only while a
-    /// channel's title is stacked under the cluster.
+    /// The title's own top (safe area + `titleTop`): off only while the
+    /// title is stacked under the cluster.
     private var titleTopConstraint: NSLayoutConstraint?
+    /// The title block's leading edge, moved past the iPad's window buttons
+    /// (`applyWindowControlsInset`).
+    private var titleLeadingConstraint: NSLayoutConstraint?
     #else
     // tvOS custom transport: a focusable scrub bar + a focusable control row.
     // No on-screen Play/Pause button — the Siri Remote has a physical one;
@@ -667,9 +680,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// viewer had stopped (recette 2026-10-08, M6-06). A re-opened media honours
     /// it (`pauseOnOpen`); an episode change drops it.
     private var pauseIntended = false
-    /// A rebuild or a retry re-opened the media while `pauseIntended` held: pause it once
-    /// its resume seek has left (`onEngineTimeChanged`). One-shot, cleared by
-    /// `beginOpenLoading()`.
+    /// A pause still to be applied — a rebuild or a retry re-opened the media
+    /// while `pauseIntended` held, or the viewer paused during the resume seek:
+    /// once that seek has landed (`onEngineTimeChanged`). One-shot, cleared by
+    /// `beginOpenLoading()` and a play press.
     private var pauseOnOpen = false
     /// True once the player has reported a real (non-zero) position. The skip
     /// intro/outro button stays hidden until then — otherwise a segment that
@@ -748,6 +762,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// The sleep timer has just asked for a pause the engine has not confirmed:
     /// a media that runs out in between must not chain (`EpisodeEndPolicy`).
     private var sleepPausePending = false
+    /// « Toujours là ? » while it is on screen.
+    private weak var sleepPrompt: UIAlertController?
     /// The media ended under that pause: the next play press acts on the end.
     private var endHeldBySleepTimer = false
 
@@ -815,6 +831,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     // and never after teardown (which would restart the engine and re-arm a
     // progress timer nothing will ever invalidate).
     private var navGeneration = 0
+    /// The episode previous / next is negotiating; `itemId` still names the one left.
+    private var episodeOnItsWay: String? { episodeNavTarget?.gen == navGeneration ? episodeNavTarget?.id : nil }
+    private var episodeNavTarget: (id: String, gen: Int)?
 
     // MARK: Live TV channel state
 
@@ -972,6 +991,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     // echoes the command and THAT is what moves the playhead) instead of
     // touching the local engine.
     private let syncPlay = SyncPlayController.shared
+    /// The group's count as this player was opened — see its own comment.
+    private let syncPlayTitleCount = SyncPlayController.shared.titleCount
     /// Presence + waiting + event chrome. All three are information-only and
     /// non-interactive — see the RULE at the top of `SyncPlayHUD.swift`.
     private let syncPlayPresence = SyncPlayPresenceStrip()
@@ -986,6 +1007,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// cleared by both of its actions: the tvOS Menu peel and `pressesBegan`
     /// read it to stand down behind the alert, so it must not outlive it.
     private weak var leaveConfirmationAlert: UIAlertController?
+    /// The iOS track / speed / delay menu while it is on screen (tvOS raises
+    /// its own panel, `optionPanel`).
+    private weak var pickerSheet: UIAlertController?
 
     init(
         itemId: String, info: PlaybackInfo, title: String, startTime: Double?,
@@ -1161,6 +1185,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             logger.info("VLC player view disappearing without its own dismissal")
             return
         }
+        #if os(iOS)
+        view.window?.windowScene?.askStatusBarAgain()
+        #endif
         if !isTearingDown {
             reporter?.reportStop()
             teardown()
@@ -1308,6 +1335,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 guard let self else { return 0 }
                 return self.isLive ? self.livePositionMs : self.currentMs
             },
+            viewerMs: { [weak self] in
+                guard let self else { return 0 }
+                return self.isLive ? self.livePositionMs : self.rebuildPositionMs
+            },
             lengthMs: { [weak self] in
                 guard let self else { return 0 }
                 return self.isLive ? self.liveSeekLengthMs : self.lengthMs
@@ -1357,11 +1388,20 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.givenUpResumeSeconds = PlaybackReporter.givenUpResumeKept(self.givenUpResumeSeconds, playheadMs: target)
         }
         machine.acceptsUserSeek = { [weak self] in self?.userSeeksAllowed ?? false }
+        machine.holdsMissedTarget = { [weak self] in self?.isLive == false }
+        // Playing below it, the resume is lost: held like one given up, under
+        // the same exclusion (`ResumeSeekPolicy.decide`).
+        machine.onMissedSeekOver = { [weak self] target in
+            guard let self, !self.syncPlay.isInGroup else { return }
+            self.givenUpResumeSeconds = PlaybackReporter.givenUpResumeKept(Double(target) / 1000, playheadMs: self.currentMs)
+        }
         return machine
     }
 
     private func enginePlay() {
         sleepPausePending = false
+        // The same answer as « Continuer »: another round of the timer.
+        if dismissSleepPrompt() { startSleepTimerIfNeeded() }
         if endHeldBySleepTimer {
             // « Continuer » over a media that ended as the timer fired.
             endHeldBySleepTimer = false
@@ -1373,9 +1413,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Control Center, a remote Unpause) must not re-open the channel and
         // take the alert down: « Réessayer » is the way back.
         if isLive, errorAlert != nil { return }
-        // A play press during a re-open or a restart cancels a pause asked
-        // meanwhile (both open paused on `pauseOnOpen`).
-        if isLive { pauseOnOpen = false }
+        // A play press during a re-open, a restart or a resume seek cancels a
+        // pause asked meanwhile (all pause later, on `pauseOnOpen`).
+        pauseOnOpen = false
         // A paused channel resumes from the paused picture (timeshift,
         // 2026-11-29): its play session kept every segment, so the SAME
         // stream restarts at the paused position — libVLC's own resume of a
@@ -1423,7 +1463,23 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             pauseOnOpen = true
             return
         }
+        // A film not showing yet, or its resume seek on its way: pause once
+        // the picture is there.
+        if pauseWaitsForResume, player.state != .paused {
+            pauseOnOpen = true
+            return
+        }
         player.pause()
+    }
+
+    /// A film is heading to its resume position, to be paused there.
+    private var pauseAwaitsPicture: Bool { pauseOnOpen && !isLive }
+
+    private var pauseWaitsForResume: Bool {
+        ResumeSeekPolicy.pauseWaits(
+            hasTicked: hasValidTime, resumePending: startSeekPending,
+            isSettlingOwnSeek: seeks.isSettlingOwnSeek, isLive: isLive
+        )
     }
 
     /// Every pause of a live channel is timed — `enginePlay` asks how long,
@@ -1545,7 +1601,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // as on a wake: libVLC may show its own default-flagged pick, or none
         // while a held track is still on its way.
         if didApplyServerTrackDefaults, !player.audioTracks.isEmpty {
-            trackRestore = (audio: player.selectedAudioTrack.flatMap { player.audioTracks.firstIndex(of: $0) },
+            trackRestore = (audio: pendingAudioOrdinal ?? player.selectedAudioTrack.flatMap { player.audioTracks.firstIndex(of: $0) },
                             subtitle: SubtitleHoldPolicy.keptOrdinal(
                                 held: heldSubtitle,
                                 engineSelected: player.selectedSubtitleTrack.flatMap { player.subtitleTracks.firstIndex(of: $0) }
@@ -1847,7 +1903,16 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // the task kept the whole controller — engine, 1 s timer, HUD — alive
         // for as long as the stream stayed open, i.e. for ever if a dismissal
         // path ever skipped `teardown`.
-        eventsTask = Task { @MainActor [weak self, events = player.events] in
+        // Unbounded, and only what is read below: the default stream keeps the
+        // newest 64, and while the main thread is busy opening a film the
+        // ticks pushed out the one `.playing`, `.lengthChanged` or `.stopped`.
+        let events = player.events(policy: .unbounded) { event in
+            switch event {
+            case .lengthChanged, .timeChanged, .stateChanged, .tracksChanged, .encounteredError: true
+            default: false
+            }
+        }
+        eventsTask = Task { @MainActor [weak self, events] in
             for await event in events {
                 guard let self else { return }
                 switch event {
@@ -1868,6 +1933,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                     self.onEngineStateChanged(state)
                 case .tracksChanged:
                     self.applyServerTrackDefaultsIfNeeded()
+                    self.applyPendingAudioIfListed()
                     // Every selection path ends here — cascade default,
                     // remembered pick, wake / rebuild restore, retry, next
                     // episode, « Reprendre plus loin ». At open the rate is
@@ -1952,8 +2018,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // ...and a second chance to REPAINT, for exactly the same reason.
         // `refreshTimeUI()` was reachable only from `onEngineTimeChanged`, so
         // while libVLC was silent during a seek settle the two labels stayed
-        // wherever their two different authors had left them: `scrubberChanged`
-        // writes `timeLabel` alone, `writeTimeLabels` writes both — giving an
+        // wherever their two different authors had left them (`scrubberChanged`
+        // wrote `timeLabel` alone until 2027-01-01) — giving an
         // impossible pair (measured 2/2 on 2026-08-24: `1:53:14 / -1:21:30` on
         // a 2 h 06 film, i.e. a 3 h 14 total, at the precise moment the user is
         // asking themselves why the picture is frozen). The pending-target
@@ -2154,6 +2220,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // the shape: a wedged decoder (clock moving) or a whole pipeline
             // stalled (clock frozen, sound gone too).
             DiagnosticsUploader.send(reason: clockMoved ? "picture-stall" : "playback-freeze", engine: "vlc")
+            // The picture is proven still: say so while the server answers.
+            setLoading(true)
             // Surfacing: a refused negotiation otherwise left a frozen picture
             // under an endless spinner, with no alert (M6-07).
             _ = reResolveAndResume(from: rebuildPositionMs, surfacingFailure: true)
@@ -2716,7 +2784,22 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.lastMenuHandledAt = Date()
             self.closePlayer(.user)
         })
-        present(alert, animated: true)
+        sleepPrompt = alert
+        presentPlayerAlert(alert, isWanted: { [weak self] in self?.sleepPrompt === alert })
+    }
+
+    /// Playback goes on without an answer (the lock screen, a headset, another
+    /// client): the question is answered, and must not stay over the film (A13).
+    @discardableResult
+    private func dismissSleepPrompt() -> Bool {
+        guard let prompt = sleepPrompt else { return false }
+        sleepPrompt = nil
+        // Being dismissed: its own « Continuer ». Under another alert: that
+        // one is the message, and a dismissal here would take it down.
+        guard prompt.presentingViewController != nil, !prompt.isBeingDismissed,
+              prompt.presentedViewController == nil else { return false }
+        prompt.dismiss(animated: true)
+        return true
     }
 
     // MARK: - UI
@@ -2873,7 +2956,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let timeFont: CGFloat = 14
         let hudFont: CGFloat = 20
         let titleTop: CGFloat = 16
-        let titleLead: CGFloat = 24
+        let titleLead = Self.titleLeading
         let hudMinW: CGFloat = 140
         let hudH: CGFloat = 56
         #endif
@@ -2986,8 +3069,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         contextLabelGap = contextGap
         NSLayoutConstraint.activate([contextGap, titleLead2])
         #else
-        // Required, as always. Stored: a channel's title in a narrow window
-        // goes UNDER the cluster instead, and only then is this deactivated
+        // Required, as always. Stored: in a narrow window the title goes
+        // UNDER the cluster instead, and only then is this deactivated
         // (`makeRegularHUDConstraints`, `LiveTitlePlacement`).
         let topConstraint = titleLabel.topAnchor.constraint(equalTo: safe.topAnchor, constant: titleTop)
         topConstraint.isActive = true
@@ -3334,14 +3417,13 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // Duo closed (`applySideColumnReach`).
         let liveRow = liveRowConstraints(leading: slider.leadingAnchor, trailing: slider.trailingAnchor,
                                          centerY: timeLabel.centerYAnchor, inset: 0)
-        // A channel in a narrow window: the title block goes under the
-        // cluster, at full width — beside six icons it was cut to « Ba… »
-        // (owner: a short label, never a truncation). Anything else keeps the
-        // title beside the cluster, which it must never run under.
-        let stacked = LiveTitlePlacement.stacksBelowCluster(isLive: isLive, viewWidth: size.width)
+        // In a narrow window the title block goes under the cluster, at full
+        // width — beside six icons it was cut to « Piste… ». A wide one keeps
+        // the title beside the cluster, which it must never run under.
+        let stacked = LiveTitlePlacement.stacksBelowCluster(viewWidth: size.width)
         regularTitleStacked = stacked
-        // Films and episodes keep exactly their own top; only a stacked
-        // channel title hangs from the cluster instead.
+        // Beside the cluster the title keeps its own top; stacked, it hangs
+        // from the cluster instead.
         titleTopConstraint?.isActive = !stacked
         let titleRow: [NSLayoutConstraint] = stacked
             ? [titleLabel.topAnchor.constraint(equalTo: closeButton.bottomAnchor, constant: 4)]
@@ -4324,6 +4406,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         applySideColumnReach()
+        applyWindowControlsInset()
         layoutTransportRow()
         if layoutMode == .tabletop { updateMirror() }
     }
@@ -4343,6 +4426,29 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             (c.chapterTrailing, -16 + reach.topTrailing)
         ]
         for (constraint, value) in values where constraint.constant != value { constraint.constant = value }
+    }
+
+    /// How far the iPad's window buttons push the title beyond its usual margin:
+    /// the safe area does not count them. Zero on an iPhone, and in full screen,
+    /// where the region only clears the screen's rounded corner (9 pt, which
+    /// the margin already does).
+    private var windowControlsInset: CGFloat {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return 0 }
+        let corner = view.directionalEdgeInsets(for: .safeArea(cornerAdaptation: .horizontal)).leading
+            - view.directionalEdgeInsets(for: .safeArea()).leading
+        return max(0, corner + 8 - Self.titleLeading)
+    }
+
+    /// The title clears the window buttons: beside them in a wide window, under
+    /// the cluster in a narrow one, which has no room left between the two (A35).
+    private func applyWindowControlsInset() {
+        let inset = windowControlsInset
+        if layoutMode == .regular, let stacked = regularTitleStacked,
+           stacked != LiveTitlePlacement.stacksBelowCluster(viewWidth: view.bounds.width) {
+            applyLayoutMode(size: view.bounds.size)
+        }
+        let leading = Self.titleLeading + (regularTitleStacked == true ? 0 : inset)
+        if titleLeadingConstraint?.constant != leading { titleLeadingConstraint?.constant = leading }
     }
 
     // MARK: - Table mode (iPhone Duo half-folded, portrait)
@@ -4416,10 +4522,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             simulateTabletop: UIDevice.current.userInterfaceIdiom == .phone
                 && UserDefaults.standard.bool(forKey: SettingsKey.debugSimulateTabletop))
         let mode = PlayerPostureLayout.mode(hinge: hinge, viewSize: size ?? view.bounds.size)
-        // A channel's title moves under the cluster in a narrow window: a
+        // The title moves under the cluster in a narrow window: a
         // rotation inside the regular mode rebuilds the set when that flips.
         let titleFlips = mode == .regular && regularTitleStacked != LiveTitlePlacement.stacksBelowCluster(
-            isLive: isLive, viewWidth: (size ?? view.bounds.size).width)
+            viewWidth: (size ?? view.bounds.size).width)
         guard force || mode != layoutMode || titleFlips else { return }
         // Never under a finger on the slider: the swap moves and resizes it,
         // and re-arming the auto-hide would fade the HUD mid-drag.
@@ -4706,7 +4812,11 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             playPauseButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
             for button in [subtitleButton, audioButton, speedButton] { button.accessibilityValue = nil }
         }
-        setPlayPauseIcon(playing: player.isPlaying)
+        // A re-dress keeps the glyph; the first one draws the intent, never the
+        // engine: it is still idle at an open, and its `.playing` may never be
+        // delivered (Duo, first playback of a launch — the button then showed
+        // « Lire » over a playing film, A39).
+        setPlayPauseIcon(playing: shownPlayPauseGlyph ?? !pauseIntended)
         // Last: the replays above re-show the chapters block and re-label
         // previous / next as episodes.
         applyLiveVisibility()
@@ -4942,6 +5052,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             pop.sourceView = sv
             pop.sourceRect = sv.bounds
         }
+        pickerSheet = sheet
         present(sheet, animated: true)
         #endif
     }
@@ -5107,6 +5218,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// not when the media has not confirmed open — a seek there would race the
     /// open watchdog for nothing.
     private func selectAudioTrack(_ track: Track) {
+        pendingAudioOrdinal = nil // the viewer's pick wins over one still waiting
         // Remembered even when it is already the track playing: re-picking the
         // server's default is the viewer CONFIRMING it over an older choice.
         if let ordinal = player.audioTracks.firstIndex(of: track), ordinal < info.audioTracks.count {
@@ -5116,7 +5228,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #if os(iOS)
         defer { refreshTabletopValues() }
         #endif
-        let anchor = currentMs
+        let anchor = rebuildPositionMs
         // The engine rate goes FIRST: a TrueHD decoder must never feed the
         // output 40-frame blocks (mute), and the re-anchor seek below then
         // flushes whatever the previous track had queued.
@@ -5163,7 +5275,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         #if os(iOS)
         defer { refreshTabletopValues() }
         #endif
-        let anchor = currentMs
+        let anchor = rebuildPositionMs
         player.selectedSubtitleTrack = track
         // A transcode's subtitles are whole FILES (`LateSubtitles`), read from
         // the playhead at once: nothing was dropped at demux time, and a
@@ -5284,7 +5396,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         refreshTabletopValues()
         #endif
         guard mediaConfirmedOpen, lengthMs > 0 else { return }
-        let anchor = currentMs
+        let anchor = rebuildPositionMs
         logger.notice("CINEMAX-RATE ▸ vitesse \(rate, privacy: .public), réancrage à \(anchor, privacy: .public) ms")
         seeks.engineSeek(anchor)
     }
@@ -5386,6 +5498,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     private func applyServerTrackDefaultsIfNeeded() {
         guard !didApplyServerTrackDefaults, !player.audioTracks.isEmpty else { return }
         didApplyServerTrackDefaults = true
+        pendingAudioOrdinal = nil // the previous media's
         #if os(iOS)
         defer { refreshTabletopValues() }
         #endif
@@ -5393,9 +5506,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         if let kept = trackRestore {
             trackRestore = nil
             heldSubtitle = kept.subtitle.map { .ordinal($0) } ?? .off
-            if let audio = kept.audio, audio < player.audioTracks.count {
-                selectEngineAudio(player.audioTracks[audio], reason: "restauration")
-            }
+            if let audio = kept.audio { selectOpeningAudio(audio, reason: "restauration") }
             if let subtitle = kept.subtitle {
                 // Not listed yet on this `.tracksChanged` (an attached file
                 // comes later): selected as soon as it is.
@@ -5412,7 +5523,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             }
             let audioLabel = kept.audio.map { String($0) } ?? "-"
             let subtitleLabel = kept.subtitle.map { String($0) } ?? "off"
-            logger.notice("CINEMAX-AUDIO ▸ réouverture : pistes conservées audio=\(audioLabel, privacy: .public) sous-titres=\(subtitleLabel, privacy: .public)")
+            let waiting = pendingAudioOrdinal == nil ? "" : " (en attente)"
+            logger.notice("CINEMAX-AUDIO ▸ réouverture : pistes conservées audio=\(audioLabel, privacy: .public)\(waiting, privacy: .public) sous-titres=\(subtitleLabel, privacy: .public)")
             return
         }
 
@@ -5431,9 +5543,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             serverAudioId: info.selectedAudioIndex,
             serverSubtitleId: info.selectedSubtitleIndex
         ))
-        if let ordinal = decision.audio, ordinal < player.audioTracks.count {
-            selectEngineAudio(player.audioTracks[ordinal], reason: "ouverture")
-        }
+        if let ordinal = decision.audio { selectOpeningAudio(ordinal, reason: "ouverture") }
         // Permanent, because this decision is invisible from the outside and a
         // wrong one reaches the user as SILENCE with no other trace. Without it
         // a remote log cannot even answer "did the guard run?" — which is
@@ -5460,6 +5570,29 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             subtitleSummary = "[\(ordinal)] \(track.language ?? "?")\(track.isForced ? " forcés" : "")"
         }
         logger.notice("CINEMAX-SUBS ▸ \(subtitleSummary, privacy: .public) (\(decision.subtitleReason.rawValue, privacy: .public))")
+    }
+
+    /// The audio track an opening (or a re-open) wants: selected now, or as
+    /// soon as libVLC lists it. A transcode carries ONE track, the server's
+    /// pick: the ordinal is the file's, and nothing is to be waited for.
+    private func selectOpeningAudio(_ ordinal: Int, reason: String) {
+        if ordinal < player.audioTracks.count {
+            selectEngineAudio(player.audioTracks[ordinal], reason: reason)
+        } else if info.playMethod != .transcode {
+            pendingAudioOrdinal = ordinal
+        }
+    }
+
+    /// `pendingAudioOrdinal`, once libVLC lists it — re-anchored like a pick
+    /// when the film is already playing (a resume seek still to go out or
+    /// settling re-delivers the sound by itself).
+    private func applyPendingAudioIfListed() {
+        guard let ordinal = pendingAudioOrdinal, ordinal < player.audioTracks.count else { return }
+        pendingAudioOrdinal = nil
+        selectEngineAudio(player.audioTracks[ordinal], reason: "piste annoncée")
+        logger.notice("CINEMAX-AUDIO ▸ piste [\(ordinal, privacy: .public)] annoncée après coup, appliquée")
+        guard hasValidTime, lengthMs > 0, !isLive, !startSeekPending, !seeks.isSettling else { return }
+        seeks.engineSeek(rebuildPositionMs)
     }
 
     /// The subtitles libVLC lists, in its order. DirectPlay: the embedded
@@ -5688,7 +5821,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             }
         }
         let summary = "défaut serveur=" + String(describing: serverDefault)
-            + " appliqué=" + appliedDescription
+            + (pendingAudioOrdinal == nil ? " appliqué=" : " en attente=") + appliedDescription
             + " pistes=" + catalogue
         logger.notice("CINEMAX-AUDIO ▸ \(summary, privacy: .public)")
     }
@@ -5933,6 +6066,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         guard OpeningLoaderPolicy.acceptsConfirm(liveSwapInFlight: liveSwapInFlight,
                                                  mediaSwapAwaitingPlay: mediaSwapAwaitingPlay) else { return }
         let wasOpen = mediaConfirmedOpen
+        // Behind « Lecture impossible »: what this late open may do is decided
+        // before anything below treats it as an ordinary one.
+        if playbackGaveUp, !wasOpen, !acceptsLateOpen() { return }
         #if os(tvOS)
         // A zap made with the HUD hidden: the picture is up, say which
         // channel it is. `skipHUD` sits on `view` and takes no focus, so the
@@ -5983,7 +6119,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // A group opening at a resume offset is still settling and stays
         // silent; its own settle reports.
         if !wasOpen {
-            announceSyncPlayReadyIfPositionIsReal(isPlaying: player.state == .playing)
+            announceSyncPlayReadyIfPositionIsReal(isPlaying: player.state == .playing, opened: true)
             if let started = onPlaybackStarted {
                 onPlaybackStarted = nil
                 started()
@@ -6109,16 +6245,32 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         syncPlay.bindPlayback(SyncPlayController.PlaybackBridge(
             play: { [weak self] in self?.enginePlay() },
             pause: { [weak self] in self?.enginePause() },
-            seekMs: { [weak self] ms in self?.seeks.engineSeek(Int32(clamping: ms)) },
+            seekMs: { [weak self] ms in self?.seekForGroup(ms) },
             positionMs: { [weak self] in Int(self?.currentMs ?? 0) },
             stop: { [weak self] in self?.enginePause() }, // v1: pause on server Stop
             headingMs: { [weak self] in
                 guard let self else { return 0 }
+                if self.startSeekPending { return Int((self.startTime ?? 0) * 1000) }
                 return Int(self.seeks.pendingTargetMs ?? self.seeks.settlingTargetMs ?? self.currentMs)
-            }
-        ))
+            },
+            itemId: { [weak self] in self?.episodeOnItsWay ?? self?.itemId ?? "" }
+        ), openedAt: syncPlayTitleCount)
         syncPlay.onSessionChanged = { [weak self] in self?.refreshSyncPlayHUD() }
         refreshSyncPlayHUD()
+    }
+
+    /// The group moved. Before the film has a clock, or its start seek left,
+    /// that IS where it starts: a seek sent to the engine then was lost, or
+    /// undone by the start seek.
+    private func seekForGroup(_ ms: Int) {
+        // The engine still holds the episode left.
+        guard episodeOnItsWay == nil else { return }
+        guard SyncPlayJoinStart.movesTheStart(hasTicked: hasValidTime, startSeekPending: startSeekPending) else {
+            seeks.engineSeek(Int32(clamping: ms))
+            return
+        }
+        startTime = ms > 0 ? Double(ms) / 1000 : nil
+        didSeekToStart = startTime == nil
     }
 
     /// Tells the group we are ready — but only from a position the engine has
@@ -6132,14 +6284,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// arrival position. `startSeekPending` covers the window BEFORE that, where
     /// the media is open and nothing is settling only because the resume seek
     /// has not been emitted yet — `onEngineTimeChanged` waits for `lengthMs`.
-    private func announceSyncPlayReadyIfPositionIsReal(isPlaying: Bool) {
+    private func announceSyncPlayReadyIfPositionIsReal(isPlaying: Bool, opened: Bool = false) {
         guard syncPlay.isInGroup else { return }
         guard SyncPlayReadyPolicy.shouldAnnounceReady(
             mediaConfirmedOpen: mediaConfirmedOpen,
             startSeekPending: startSeekPending,
             isSeekSettling: seeks.isSettling
         ) else { return }
-        syncPlay.reportReady(isPlaying: isPlaying)
+        syncPlay.reportReady(isPlaying: isPlaying, opened: opened)
     }
 
     /// A resume position was asked for and the engine has not been sent there
@@ -6177,7 +6329,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 pending: startSeekPending ? startTime : nil,
                 givenUp: holdingGivenUpResume ? givenUpResumeSeconds : nil
             ),
-            settlingTargetMs: seeks.settlingTargetMs,
+            settlingTargetMs: seeks.uncommittedTargetMs ?? seeks.heldTargetMs,
             engineClockReliable: PlaybackReporter.engineClockReliable(
                 mediaConfirmedOpen: mediaConfirmedOpen,
                 rebuildNegotiating: reResolve.isNegotiating,
@@ -6187,8 +6339,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         )
     }
 
-    /// Where a rebuild net, a feed re-anchor and the wake path take the
-    /// viewer back to — the reports' held position, never the raw clock (see
+    /// Where a rebuild net, a feed re-anchor, a track or speed change and the
+    /// wake path take the viewer back to, and what the HUD shows — the reports'
+    /// held position, never the raw clock (see
     /// `PlaybackRetryPolicy.netRebuildFromMs`) — less a given-up resume.
     private var rebuildPositionMs: Int32 {
         PlaybackRetryPolicy.netRebuildFromMs(
@@ -6241,13 +6394,18 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 title: loc.localized("syncplay.waiting.title"),
                 subtitle: loc.localized("syncplay.waiting.subtitle")
             )
-            let work = DispatchWorkItem { [weak self] in self?.syncPlayWaiting.setVisible(true) }
+            let work = DispatchWorkItem { [weak self] in self?.showSyncPlayWaiting(true) }
             syncPlayWaitingWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.syncPlayWaitingDelay, execute: work)
         } else {
-            syncPlayWaiting.setVisible(false)
+            showSyncPlayWaiting(false)
         }
         if !inGroup { syncPlayEvents.cancel() }
+    }
+
+    private func showSyncPlayWaiting(_ visible: Bool) {
+        syncPlayWaiting.setVisible(visible)
+        refreshSpinnerVisibility()
     }
 
     /// The player is a fixed dark surface with no `ThemeManager` in reach, so
@@ -6280,7 +6438,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// presentation whose own dismissal is its own (`isBeingDismissed` is true
     /// on the ALERT, never on this controller), and presenting it does not
     /// take the player's view out of the hierarchy, so `viewWillDisappear`'s
-    /// teardown — and with it `playbackDidDismiss` → `leaveGroup` — runs only
+    /// teardown — and with it `playerDidClose` → `leaveGroup` — runs only
     /// when « Quitter la séance » calls the same `dismiss` as before. That
     /// handler runs after the alert has gone, which is what lets `dismiss`
     /// target this controller rather than the alert (the error and sleep
@@ -6320,17 +6478,17 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     }
 
     /// Detaches from the controller and, since v1 ties the group's lifetime to
-    /// the player, leaves the group. Called from `teardown`, i.e. on EVERY
+    /// the player, leaves the group — unless the group moved to another title,
+    /// whose player takes over. Called from `teardown`, i.e. on EVERY
     /// close — a user close has been confirmed upstream by `closePlayer`.
     private func unbindSyncPlay() {
         syncPlay.onSessionChanged = nil
-        syncPlay.unbindPlayback()
         syncPlayWaitingWork?.cancel()
         syncPlayWaitingWork = nil
         syncPlayWaiting.setVisible(false, animated: false)
         syncPlayEvents.cancel()
         syncPlayLastParticipants = []
-        syncPlay.playbackDidDismiss()
+        syncPlay.playerDidClose(openedAt: syncPlayTitleCount)
     }
 
     /// A user-initiated seek. In a group it becomes a server Seek request (the
@@ -6370,11 +6528,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // previous, the lock screen): its open would take the alert down and
         // play behind it. « Réessayer » or « Fermer » first.
         if info.isLive, errorAlert != nil { return }
-        #if os(tvOS)
-        // The panel's rows address the outgoing episode's tracks.
+        // The menu's rows address the outgoing episode's tracks.
         closeOptionPanelForMediaChange()
-        #endif
         navGeneration += 1
+        episodeNavTarget = (ref.id, navGeneration)
         // A retry in flight is abandoned by this nav; if the nav then fails,
         // nothing is playing and nothing would end the retry's spinner.
         let abandonedRetry = pendingRetryToken != nil
@@ -6469,7 +6626,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 if vlcInfo.isLive || vlcInfo.isChannel { await self.releaseUnseenSession(vlcInfo) }
                 return
             }
+            // Again: a menu or « Épisodes » opened DURING the negotiation (the
+            // second press of a double-click lands on the button the panel
+            // handed the focus back to) was built on the outgoing episode (A23).
+            self.closeOptionPanelForMediaChange()
             self.itemId = ref.id
+            self.episodeNavTarget = nil
             self.onScreenTitle = ref.title
             // The heading channel is the one on screen from here on.
             self.liveZapTarget = nil
@@ -6479,6 +6641,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             self.givenUpResumeSeconds = nil // the outgoing episode's
             self.didSeekToStart = (startSeconds == nil)
             self.pauseIntended = false // a paused episode does not open the next one paused
+            self.dismissSleepPrompt()
             self.hasValidTime = false
             self.lastKnownPositionMs = 0 // don't resume a retry at the old episode's position
             #if os(iOS)
@@ -6617,6 +6780,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // A teardown, or a newer nav that already re-armed the timers, owns the
         // session now — recovering here would double-arm / resurrect state.
         guard !isTearingDown, gen == navGeneration else { return }
+        episodeNavTarget = nil
         // Refused by the age cap (`getPlaybackInfo`): in a Watch Together group
         // this participant can never follow the group onto that episode, and
         // the group would wait for its `Ready` for ever — leave, as the fiche
@@ -6653,7 +6817,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             alert.addAction(UIAlertAction(title: loc.localized("playback.error.close"), style: .runByMenu(iOS: .default)) { [weak self] _ in
                 self?.closePlayer(.system)
             })
-            present(alert, animated: true)
+            presentPlayerAlert(alert, isWanted: { [weak self] in gen == self?.navGeneration })
             return
         }
         // "The episode on screen keeps playing" does not hold when this nav
@@ -6998,7 +7162,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 // the playhead moves again (`SeekMachine`).
                 let settled = !self.startSeekPending && !self.seeks.isSettling
                 if let release = hold.sample(settled: settled, counter: self.player.statistics?.displayedPictures ?? 0,
-                                             paused: self.pauseIntended, now: Date()) {
+                                             paused: self.pauseIntended && !self.pauseAwaitsPicture, now: Date()) {
                     let elapsed = String(format: "%.2f", Date().timeIntervalSince(confirmedAt))
                     logger.info("opening screen let go: \(String(describing: release), privacy: .public) after \(elapsed, privacy: .public) s (resume \(resuming, privacy: .public))")
                     self.endOpeningHold()
@@ -7714,9 +7878,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
 
     /// The spinner hides exactly while the screen's WORDS are drawn (their
     /// line is the sign then); yielded to the HUD, or gone, the spinner is.
+    /// And under « En attente d'un participant », whose own bar is the sign
+    /// (it turned on top of the sentence, 2027-01-01).
     private func refreshSpinnerVisibility() {
         let hidden = OpeningLoaderPolicy.coversSpinner(drawn: openingLoader.isOnScreen,
                                                            yieldsToHUD: openingLoader.wordsYielded)
+            || syncPlayWaiting.alpha > 0
         let alpha: CGFloat = hidden ? 0 : 1
         if loadingIndicator.alpha != alpha { loadingIndicator.alpha = alpha }
     }
@@ -7949,8 +8116,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let logoGap = titleLabel.leadingAnchor.constraint(equalTo: channelLogoView.trailingAnchor, constant: 0)
         channelLogoWidth = logoWidth
         channelLogoGap = logoGap
+        let blockLeading = channelLogoView.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: leading)
+        titleLeadingConstraint = blockLeading
         NSLayoutConstraint.activate([
-            channelLogoView.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: leading),
+            blockLeading,
             channelLogoView.topAnchor.constraint(equalTo: titleLabel.topAnchor),
             channelLogoView.heightAnchor.constraint(equalToConstant: Self.channelLogoSide),
             logoWidth, logoGap
@@ -8293,10 +8462,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// gate and no watchdog is armed, so nothing else would end the spinner.
     private func reopenLive(reason: String) {
         guard !isTearingDown else { return }
-        #if os(tvOS)
-        // The panel's rows address the outgoing stream's tracks.
+        // The menu's rows address the outgoing stream's tracks.
         closeOptionPanelForMediaChange()
-        #endif
         navGeneration += 1
         pendingRetryToken = nil
         let gen = navGeneration
@@ -8469,34 +8636,43 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         presentLiveAlert(alert)
     }
 
-    /// Shows the give-up alert even when the player is already presenting
-    /// something — the iOS track picker, the sleep prompt, « Quitter la
-    /// séance ? »: UIKit refused the alert then, while `errorAlert` was set
-    /// anyway, and every zap was refused behind an alert nobody could see.
-    /// That controller is dismissed first (not animated; its actions do not
-    /// run — a picker is ended by hand); `errorAlert` is set only once the
-    /// alert is really presented, synchronously when UIKit accepts it at once
-    /// (no hole in the zap / play guards), else in its completion.
-    ///
-    /// A controller already being dismissed is waited for (its transition's
-    /// completion), never presented over mid-flight (review M-3); a zap that
-    /// lands before the alert is on screen wins, and an alert that landed
-    /// behind one is taken back down. Only the player's OWN presentations
-    /// are dismissed (the picker, « Quitter la séance ? »): anything else —
-    /// the tvOS coordinator's « Lecture impossible » for a newer request — is
-    /// kept, and the alert goes over it (review M-4).
+    /// A live give-up: `errorAlert` is set only once the alert is really
+    /// presented (`presentPlayerAlert`), so a zap is never refused behind an
+    /// alert nobody can see; a zap that lands before it is on screen wins.
     private func presentLiveAlert(_ alert: UIAlertController) {
         let gen = navGeneration
+        presentPlayerAlert(
+            alert, isWanted: { [weak self] in gen == self?.navGeneration },
+            onShown: { [weak self] in self?.errorAlert = alert }
+        )
+    }
+
+    /// The ONE door for an alert the player raises by itself (failure, sleep
+    /// prompt, end of the series, failed autoplay). UIKit refuses a `present`
+    /// while the player already presents something — the iOS menu, « Quitter
+    /// la séance ? » — and nothing retried: the message was lost for good, on
+    /// a paused or black player (A10). That controller is dismissed first (not
+    /// animated; its actions do not run — a picker is ended by hand).
+    ///
+    /// A controller already being dismissed is waited for (its transition's
+    /// completion), never presented over mid-flight (review M-3). `isWanted`
+    /// is asked before presenting AND once presented: an alert that landed
+    /// behind a zap or a recovery is taken back down. `onShown` runs
+    /// synchronously when UIKit accepts at once, else in the completion. Only
+    /// the player's OWN presentations are dismissed: anything else — the tvOS
+    /// coordinator's « Lecture impossible » for a newer request — is kept, and
+    /// the alert goes over it (review M-4).
+    private func presentPlayerAlert(
+        _ alert: UIAlertController, isWanted: @escaping () -> Bool = { true }, onShown: @escaping () -> Void = {}
+    ) {
         let show = { [weak self] (host: UIViewController) in
-            // Closed, or a zap took over meanwhile (it re-opens a channel):
-            // nothing left to say.
-            guard let self, !self.isTearingDown, gen == self.navGeneration else { return }
-            host.present(alert, animated: true) { [weak self] in
-                guard let self, alert.presentingViewController != nil else { return }
-                guard gen == self.navGeneration else { alert.dismiss(animated: false); return }
-                self.errorAlert = alert
+            guard let self, !self.isTearingDown, isWanted() else { return }
+            host.present(alert, animated: true) {
+                guard alert.presentingViewController != nil else { return }
+                guard isWanted() else { alert.dismiss(animated: false); return }
+                onShown()
             }
-            if alert.presentingViewController != nil { self.errorAlert = alert }
+            if alert.presentingViewController != nil { onShown() }
         }
         guard let presented = presentedViewController else { show(self); return }
         if presented.isBeingDismissed {
@@ -8507,12 +8683,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             show(self)
             return
         }
-        guard pickerPresented || presented === leaveConfirmationAlert else {
+        let endsPicker = presented === pickerSheet
+        guard endsPicker || presented === leaveConfirmationAlert else {
             show(presented)
             return
         }
-        logger.notice("live alert: dismissing \(String(describing: type(of: presented)), privacy: .public) first")
-        let endsPicker = pickerPresented
+        logger.notice("player alert: dismissing \(String(describing: type(of: presented)), privacy: .public) first")
         dismiss(animated: false) { [weak self] in
             guard let self else { return }
             if endsPicker { self.endPicker() }
@@ -8763,6 +8939,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if dismissIfReleasedBeforeLoad() { return }
+        view.window?.windowScene?.askStatusBarAgain()
         becomeFirstResponder()
         // The hinge's first reading can land before the view has its size.
         applyLayoutMode()
@@ -8832,10 +9009,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             updateScrubPreview()
             return
         }
-        timeLabel.text = PlayerTimeFormat.ms(target)
-        // Only `timeLabel` is written here, so the mirror no longer describes the
-        // screen — drop it rather than record a half-truth.
-        lastPaintedPosition = nil
+        // Both labels: the time left stayed at the old position for the drag.
+        writeTimeLabels(position: target, lengthMs: length)
         updateScrubPreview()
     }
 
@@ -9006,7 +9181,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // where the engine was, and the clock may say 0 by now.
             let stopPositionMs = PlaybackEndPolicy.stopPositionMs(
                 engineMs: currentMs, lastKnownMs: lastKnownPositionMs,
-                settlingSeekTargetMs: seeks.settlingTargetMs
+                settlingSeekTargetMs: seeks.heldTargetMs
             )
             seeks.endSettle() // no frames are coming — a pending settle is moot
             // Diagnostics: libVLC has no distinct `.ended`, so every teardown,
@@ -9079,7 +9254,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // stands aside while a hold-boost owns the rate.
             applyEngineRate(reason: "lecture")
             #if os(iOS)
-            setPlayPauseIcon(playing: true)
+            setPlayPauseIcon(playing: !pauseAwaitsPicture)
             #endif
             refreshNowPlayingRate(playing: true)
             announceSyncPlayReadyIfPositionIsReal(isPlaying: true)
@@ -9145,20 +9320,24 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         }
     }
 
-    #if os(tvOS)
-    /// Closes the option panel (and « Épisodes ») when the media underneath it
-    /// changes.
+    /// Closes the option menu (and « Épisodes » on tvOS) when the media
+    /// underneath it changes.
     ///
     /// Its rows address the tracks of the media that raised it, and a panel that
     /// survives an episode swap keeps both `preferredRow` — so the end-of-series
     /// card's Done button is unreachable — and `pickerPresented`, which pins the
     /// HUD open for the rest of the session.
     private func closeOptionPanelForMediaChange() {
+        #if os(tvOS)
         if episodePanelOpen { closeEpisodePanel() }
         guard optionPanel != nil else { return }
+        #else
+        // Being dismissed: a row was tapped, its action ends the picker.
+        guard let sheet = pickerSheet, sheet.presentingViewController != nil, !sheet.isBeingDismissed else { return }
+        sheet.dismiss(animated: true)
+        #endif
         endPicker()
     }
-    #endif
 
     private func showEndOfSeriesOverlay() {
         // Gated on `episodeNavigator != nil` (series playback only).
@@ -9169,16 +9348,20 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // (e.g. chapters never loaded). Saves a redundant item fetch at the
             // end of every series episode.
             let seriesName: String
+            var isEpisode = self.resolvedIsEpisode ?? true
             if let cached = self.resolvedSeriesName {
                 seriesName = cached
             } else {
                 let item = try? await self.apiClient.getItem(userId: self.userId, itemId: self.itemId)
                 seriesName = item?.seriesName ?? item?.name ?? self.titleText
+                if let item { isEpisode = item.type == .episode }
             }
             // A Menu press during that await dismisses the player; the
             // continuation would then add a scrim and write focus state into a
             // controller already tearing down.
             guard !self.isTearingDown else { return }
+            // The last film of a collection or of a playlist has no « épisodes ».
+            let subtitle = self.loc.localized(isEpisode ? "player.finishedSeries.subtitle" : "player.finishedQueue.subtitle")
             #if os(tvOS)
             // A card rather than a `UIAlertController`. The alert was inherited
             // from the old native player's end-of-series controller, whose tvOS
@@ -9188,17 +9371,17 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             // `UIViewController`, and `NextUpCountdownView` already proves a
             // custom card's button takes focus here. iOS was getting the
             // blurred card all along; tvOS got the system dialog.
-            self.presentEndOfSeriesCard(seriesName: seriesName)
+            self.presentEndOfSeriesCard(seriesName: seriesName, subtitle: subtitle)
             #else
             let alert = UIAlertController(
                 title: String(format: self.loc.localized("player.finishedSeries.title"), seriesName),
-                message: self.loc.localized("player.finishedSeries.subtitle"),
+                message: subtitle,
                 preferredStyle: .alert
             )
             alert.addAction(UIAlertAction(title: self.loc.localized("player.finishedSeries.done"), style: .default) { [weak self] _ in
                 self?.closePlayer(.user)
             })
-            self.present(alert, animated: true)
+            self.presentPlayerAlert(alert)
             #endif
         }
     }
@@ -9207,14 +9390,14 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// The "you finished {series}" card. Owns the screen: the HUD is hidden and
     /// its own Done button takes focus, so the Menu button and a click both
     /// reach it.
-    private func presentEndOfSeriesCard(seriesName: String) {
+    private func presentEndOfSeriesCard(seriesName: String, subtitle: String) {
         guard endOfSeriesCard == nil else { return }
         // Or its rows would outrank this card's Done button in the focus map.
         closeOptionPanelForMediaChange()
 
         let card = TVEndOfSeriesCard(
             title: String(format: loc.localized("player.finishedSeries.title"), seriesName),
-            subtitle: loc.localized("player.finishedSeries.subtitle"),
+            subtitle: subtitle,
             doneTitle: loc.localized("player.finishedSeries.done")
         )
         card.doneButton.addTarget(self, action: #selector(endOfSeriesDoneTapped), for: .primaryActionTriggered)
@@ -9250,7 +9433,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // loop guard and the retry's resume read `lastKnownPositionMs`.
         lastKnownPositionMs = PlaybackRetryPolicy.failurePositionMs(
             stopPositionMs: failureStopPositionMs,
-            settlingTargetMs: seeks.settlingTargetMs,
+            settlingTargetMs: seeks.heldTargetMs,
             lastKnownMs: lastKnownPositionMs
         )
         failureStopPositionMs = nil
@@ -9475,8 +9658,10 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 self?.closePlayer(.system)
             })
         }
-        present(alert, animated: true)
+        // Set first: a second signal of this failure is judged on it, whether
+        // or not a menu has to leave before the alert shows.
         errorAlert = alert
+        presentPlayerAlert(alert, isWanted: { [weak self] in self?.errorAlert === alert })
     }
 
     /// `DamagedFilePolicy`'s inputs, read from the attempt that just failed:
@@ -9546,6 +9731,33 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
     /// wholesale) as well as the current one.
     private func releaseServerSession(_ stale: PlaybackInfo) {
         PlayerPresentation.releaseServerSession(stale, client: apiClient)
+    }
+
+    /// A media given up on opened after all, behind « Lecture impossible »
+    /// (`PlaybackRetryPolicy.lateOpen`). `true`: it plays on, the alert goes
+    /// (`noteMediaOpened`). Otherwise it is stopped, and either replaced by a
+    /// fresh open at the held position — the alert leaving with it — or the
+    /// alert stays, the position still held for the reports.
+    private func acceptsLateOpen() -> Bool {
+        // Already refused: a tick still queued from the media stopped below.
+        guard lastPlayStart != nil else { return false }
+        let held = PlaybackRetryPolicy.netRebuildFromMs(
+            heldSeconds: heldPositionSeconds(holdingGivenUpResume: false), clockMs: 0
+        )
+        let action = PlaybackRetryPolicy.lateOpen(
+            heldMs: held, isSeekable: player.isSeekable, canRebuild: pictureStall.recoveriesLeft > 0
+        )
+        logger.notice("""
+            VLC late open of \(self.itemId, privacy: .public) after giving up: \(String(describing: action), privacy: .public) \
+            held=\(held, privacy: .public) seekable=\(self.player.isSeekable, privacy: .public)
+            """)
+        if action == .keep { return true }
+        // Asked first: the rebuild reads the tracks of the media stopped next.
+        // Refused, or its negotiation failing, leaves the alert as it is.
+        if action == .rebuild { _ = rebuildSpendingRecovery(from: held) }
+        lastPlayStart = nil // its stop is not another failure
+        player.stop()
+        return false
     }
 
     /// The open watchdog already surfaced the failure alert, but libVLC then
@@ -9750,6 +9962,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // `seeks.cancelPending()` that `startPlayback`/`navigateToEpisode` do.
         let resumeMs = seeks.pendingTargetMs ?? ms
         seeks.cancelPending()
+        // What the reports hold while this negotiates, and a retry or
+        // « Lecture impossible » after it: a seek never landed left ~0 here.
+        if resumeMs > 1000 { lastKnownPositionMs = resumeMs }
         navGeneration += 1
         let supersededRetry = pendingRetryToken != nil
         pendingRetryToken = nil // a retry of the media being replaced is moot
@@ -9762,7 +9977,7 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         // picked on the fiche for the ranked default.
         let keptSourceId = info.mediaSourceId
         let keptTracks: (audio: Int?, subtitle: Int?)? = didApplyServerTrackDefaults && !player.audioTracks.isEmpty
-            ? (audio: player.selectedAudioTrack.flatMap { player.audioTracks.firstIndex(of: $0) },
+            ? (audio: pendingAudioOrdinal ?? player.selectedAudioTrack.flatMap { player.audioTracks.firstIndex(of: $0) },
                subtitle: SubtitleHoldPolicy.keptOrdinal(
                    held: heldSubtitle,
                    engineSelected: player.selectedSubtitleTrack.flatMap { player.subtitleTracks.firstIndex(of: $0) }
@@ -9771,6 +9986,8 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         let keptSubtitleIsPick = heldSubtitleIsPick
         logger.notice("VLC wake re-resolve for \(resumeItemId, privacy: .public) @ \(Int(resumeSeconds))s")
         let negotiationStart = Date()
+        let clockAtStartMs = currentMs
+        let picturesAtStart = player.statistics?.displayedPictures
         Task { [weak self] in
             guard let self else { return }
             defer { self.reResolve.end() }
@@ -9851,8 +10068,15 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
                 return
             }
             // A skip made DURING the negotiation went to the old engine; it is
-            // where the viewer wants to be (M6-08: resumed at P−1 instead of P−11).
-            let resumeAtMs = self.seeks.pendingTargetMs ?? self.seeks.settlingTargetMs ?? resumeMs
+            // where the viewer wants to be (M6-08: resumed at P−1 instead of
+            // P−11), landed there from its buffer too (2027-01-01: 340, not 355).
+            let oldClock = ReResolveGate.OldClock(
+                atStartMs: clockAtStartMs, lastTickMs: self.lastKnownPositionMs,
+                picturesShown: Self.picturesShown(since: picturesAtStart, now: self.player.statistics?.displayedPictures),
+                elapsed: Date().timeIntervalSince(negotiationStart), rate: self.playbackRate
+            )
+            let resumeAtMs = self.seeks.pendingTargetMs ?? self.seeks.settlingTargetMs ?? self.seeks.lastUserTargetMs
+                ?? ReResolveGate.carriedOnMs(from: resumeMs, clock: oldClock, lengthMs: self.lengthMs)
             self.seeks.cancelPending()
             let resumeAtSeconds = Double(resumeAtMs) / 1000.0
             // The negotiation we're replacing holds its own play session AND a
@@ -9907,6 +10131,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
         return true
     }
 
+    /// 0 without both counts: nothing proves a picture was shown.
+    private static func picturesShown(since start: UInt64?, now: UInt64?) -> UInt64 {
+        guard let start, let now, now > start else { return 0 }
+        return now - start
+    }
+
     /// Seconds elapsed since the `play()` of the open being judged — what the
     /// watchdog and error logs report. Measured from `lastPlayStart`, which
     /// every open (first play, retry, rebuild, episode) moves; `firstPlayStart`
@@ -9933,6 +10163,9 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             if firstFrame, isLive, liveRestartTargetMs != nil, lastPlayStart == nil { return }
             if firstFrame, isLive, !liveSwapInFlight, errorAlert == nil, !noteLiveFirstTick() { return }
             hasValidTime = true; noteMediaOpened()
+            // Given up on: this clock is not the viewer's place (a late open
+            // starts at 0), and « where it failed » must survive it.
+            if playbackGaveUp { return }
             #if os(iOS)
             if firstFrame, tabletopThumbnail == nil { refreshTabletopThumbnail() }
             #endif
@@ -9997,11 +10230,12 @@ private final class VLCStreamViewController: UIViewController, UIScrollViewDeleg
             }
         }
         // A re-opened media (rebuild, retry) plays on open; the viewer had
-        // paused. After the resume seek, never before it: paused, the engine
-        // sends no more time updates, and the seek would never leave.
+        // paused, or did during the resume seek. Once that seek has LANDED
+        // (`ResumeSeekPolicy.pauseWaits`), never before it is sent: paused, the
+        // engine sends no more time updates, and the seek would never leave.
         // A channel's restart pauses on its first REAL tick (libVLC reads 0
         // before it): paused earlier, it never ticks and never lands.
-        if pauseOnOpen, !startSeekPending, !(isLive && liveRestartTargetMs != nil) {
+        if pauseOnOpen, !startSeekPending, !pauseWaitsForResume, !(isLive && liveRestartTargetMs != nil) {
             pauseOnOpen = false
             stampLivePause()
             player.pause()

@@ -43,6 +43,7 @@ struct HomeScreen: View {
     /// tab bar lands on it: left to the engine, it picked « Plus d'infos »,
     /// the button right under « Accueil » (integration report 2026-10-25, OBS-2).
     @FocusState private var heroPlayFocused: Bool
+    @FocusState private var heroInfoFocused: Bool
     /// The « Reprendre » / « À suivre » card under the focus (`HomeCardFocusKeeper`).
     @FocusState private var focusedCard: HomeCardFocus?
     #endif
@@ -136,14 +137,16 @@ struct HomeScreen: View {
         // rows' `onAppear` (see `ContentRevealClock`).
         let skeleton = revealClock.noting(skeletonVisible: showsSkeleton, motionEnabled: motionEffects)
         ZStack {
-            SeasonalBackdrop(cornerDecor: false).ignoresSafeArea()
+            // Below 0: a view on its way out is drawn under its siblings, and
+            // the backdrop would hide it at once.
+            SeasonalBackdrop(cornerDecor: false).ignoresSafeArea().zIndex(-1)
             #if os(iOS)
             TabletLayoutReader(layout: $tablet, topInset: $topInset)
             #endif
 
+            SkeletonLayer(isShown: skeleton) { loadingSkeleton }
             if skeleton {
-                loadingSkeleton
-                    .transition(.opacity)
+                // Nothing else yet.
             } else if isHomeEmpty, let failure = viewModel.loadFailure {
                 // Every source failed: never « Votre bibliothèque est vide »,
                 // which told an offline user their content was gone.
@@ -219,6 +222,9 @@ struct HomeScreen: View {
             // Tier-1: full reload while visible, otherwise defer to next appear.
             if !isVisible {
                 pendingFullReload = true
+            } else if AppState.followsAccountChange(note) {
+                // « En direct » alone waited for the new account's rights.
+                Task { await viewModel.refreshLiveRow(using: appState) }
             } else if !ServerAbsence.visiblePageIsFresh(note) {
                 performFullReload()
             }
@@ -843,6 +849,12 @@ struct HomeScreen: View {
             .onTVTabEntry {
                 proxy.scrollTo(scrollTopID, anchor: .top)
             }
+            // Up from the first row: the focus engine leaves the page where it
+            // is when the button is already in view, the tab bar out of reach.
+            .onChange(of: heroPlayFocused || heroInfoFocused) { _, heroHasFocus in
+                guard heroHasFocus else { return }
+                withAnimation(CinemaMotion.gated(.default, enabled: motionEffects)) { proxy.scrollTo(scrollTopID, anchor: .top) }
+            }
             #endif
         }
     }
@@ -1283,18 +1295,25 @@ struct HomeScreen: View {
                     onStart: elsewhere.map { entry in { @MainActor in startHandOff(entry) } },
                     startTimeAtOpen: elsewhere.map { entry in { @MainActor in entry.startSeconds(at: Date()) } }
                 ) {
-                    HeroPlayLabel(title: playTitle, fontSize: heroButtonFontSize)
+                    HeroPlayLabel(
+                        title: playTitle, fontSize: heroButtonFontSize,
+                        minWidth: elsewhere == nil ? playButtonWidth : nil)
                 }
                 #if os(tvOS)
                 .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .accent))
                 .focused($heroPlayFocused)
                 #else
                 .buttonStyle(.plain)
+                // Its own width, « Lecture »'s being the least: in a large
+                // text « Abspielen » does not fit in it (recette 2026-12-31).
+                .fixedSize(horizontal: true, vertical: false)
                 #endif
+                #if os(tvOS)
                 // « Reprendre ici » is wider than « Lecture »:
                 // it takes its own width instead of the fixed one.
                 .frame(width: elsewhere == nil ? playButtonWidth : nil)
                 .fixedSize(horizontal: elsewhere != nil, vertical: false)
+                #endif
                 .accessibilityLabel(elsewhere == nil
                     ? String(format: loc.localized("accessibility.playItem"), spokenTitle)
                     : "\(playTitle), \(spokenTitle)")
@@ -1309,6 +1328,7 @@ struct HomeScreen: View {
                 .opensOnServer()
                 #if os(tvOS)
                 .buttonStyle(CinemaTVButtonStyle(cinemaStyle: .ghost))
+                .focused($heroInfoFocused)
                 .fixedSize()
                 #else
                 .buttonStyle(.plain)
@@ -1351,6 +1371,7 @@ struct HomeScreen: View {
             liveCard(entry)
                 .frame(width: wideCardWidth)
         }
+        .cardWidth(wideCardWidth)
         .edgeRecede(false)
     }
 
@@ -1593,12 +1614,12 @@ struct HomeScreen: View {
         } else {
             let api = appState.apiClient
             toast.info(loc.localized("syncplay.left"))
-            Task { try? await api.syncPlayLeaveGroup() }
+            Task {
+                try? await api.syncPlayLeaveGroup()
+                await viewModel.refreshLiveRow(using: appState)
+            }
         }
-        Task {
-            await viewModel.refreshUserDataRails(using: appState)
-            await viewModel.refreshLiveRow(using: appState)
-        }
+        Task { await viewModel.refreshUserDataRails(using: appState) }
     }
 
     private func joinLiveSession(groupId: String) {
@@ -1627,6 +1648,7 @@ struct HomeScreen: View {
         ) { item in
             continueWatchingPlayLink(item)
         }
+        .cardWidth(wideCardWidth)
     }
 
     @ViewBuilder
@@ -1799,6 +1821,7 @@ struct HomeScreen: View {
         ) { item in
             nextUpPlayLink(item)
         }
+        .cardWidth(wideCardWidth)
     }
 
     @ViewBuilder
@@ -2057,6 +2080,7 @@ struct HomeScreen: View {
                 upcomingCard(episode)
                     .frame(width: wideCardWidth)
             }
+            .cardWidth(wideCardWidth)
             .padding(.bottom, CinemaSpacing.spacing6)
         }
     }

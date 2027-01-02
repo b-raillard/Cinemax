@@ -128,18 +128,17 @@ struct LiveChannelPanelStrings: Sendable {
 }
 
 #if os(iOS)
-/// Where a channel's title goes in the regular iOS HUD — pure, locked by
-/// `LiveChannelPanelTests`. Beside the six-icon cluster of a portrait iPhone
-/// there is room for about seven letters (« Ba… »), so in a narrow window the
-/// title block goes UNDER the cluster, at full width. A film keeps its place
-/// (its title is not the channel's « name + number · programme » pair).
+/// Where the title goes in the regular iOS HUD (film, episode or channel) —
+/// pure, locked by `LiveChannelPanelTests`. Beside the six-icon cluster of a
+/// portrait iPhone there is room for about seven letters (« Piste… »), so in a
+/// narrow window the title block goes UNDER the cluster, at full width.
 enum LiveTitlePlacement {
     /// Narrower than this (every iPhone in portrait, an iPad in Slide Over),
     /// the cluster leaves no room beside it.
     static let narrowWidth: CGFloat = 500
 
-    static func stacksBelowCluster(isLive: Bool, viewWidth: CGFloat) -> Bool {
-        isLive && viewWidth > 0 && viewWidth < narrowWidth
+    static func stacksBelowCluster(viewWidth: CGFloat) -> Bool {
+        viewWidth > 0 && viewWidth < narrowWidth
     }
 }
 

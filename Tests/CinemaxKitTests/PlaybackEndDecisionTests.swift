@@ -518,6 +518,21 @@ struct PlaybackRetryPolicyTests {
         #expect(PlaybackRetryPolicy.netRebuildFromMs(heldSeconds: nil, clockMs: 0) == 0)
         #expect(PlaybackRetryPolicy.netRebuildFromMs(heldSeconds: .nan, clockMs: 4_000) == 4_000)
     }
+
+    /// Recette 31/12 (A46) : serveur muet à 338 s, rendu 1 s après « Lecture
+    /// impossible » — le film repartait à 0:00 et le point de reprise tombait à 0.
+    @Test("a media that opens after the give-up never restarts a film in progress from 0")
+    func lateOpenHoldsThePosition() {
+        for seekable in [true, false] {
+            #expect(PlaybackRetryPolicy.lateOpen(heldMs: 338_299, isSeekable: seekable, canRebuild: true) == .rebuild)
+            // Budget spent: the alert stays, never the film from 0.
+            #expect(PlaybackRetryPolicy.lateOpen(heldMs: 338_299, isSeekable: seekable, canRebuild: false) == .stayGivenUp)
+        }
+        // A first open from the start that only took long: it plays.
+        #expect(PlaybackRetryPolicy.lateOpen(heldMs: 0, isSeekable: true, canRebuild: true) == .keep)
+        #expect(PlaybackRetryPolicy.lateOpen(heldMs: 0, isSeekable: false, canRebuild: false) == .keep)
+        #expect(PlaybackRetryPolicy.lateOpen(heldMs: 0, isSeekable: false, canRebuild: true) == .rebuild)
+    }
 }
 
 /// La position jugée à l'arrêt. Mesuré le 2026-09-27 (« Le Rouge et le Noir »
@@ -597,6 +612,40 @@ struct PlaybackStopPositionTests {
 /// doit pas lancer un second `play(media)` en parallèle.
 @Suite("Reconstruction en cours — défaillances du moteur")
 struct ReResolveGateTests {
+
+    private func carriedOn(
+        from resume: Int32 = 247_000, clockAtStart: Int32 = 247_000, lastTick: Int32,
+        pictures: UInt64 = 360, elapsed: TimeInterval = 15, rate: Float = 1, length: Int32 = 600_000
+    ) -> Int32 {
+        ReResolveGate.carriedOnMs(from: resume, clock: .init(
+            atStartMs: clockAtStart, lastTickMs: lastTick, picturesShown: pictures, elapsed: elapsed, rate: rate
+        ), lengthMs: length)
+    }
+
+    /// Mesuré le 01/01/2027 : 247 → 262 pendant la renégociation, reprise à 247.
+    @Test("L'ancien tampon a continué de jouer : le film rouvre où il en est")
+    func carriesOnFromWhatWasSeen() {
+        #expect(carriedOn(lastTick: 262_000) == 262_000)
+        #expect(carriedOn(lastTick: 269_000, rate: 1.5) == 269_000)
+        #expect(carriedOn(lastTick: 262_000, length: 0) == 262_000)
+    }
+
+    @Test("Une horloge qui ne prouve rien : le film rouvre d'où la reconstruction est partie")
+    func unprovenClockIsNotFollowed() {
+        // Remise à 0, immobile, en pause.
+        #expect(carriedOn(clockAtStart: 0, lastTick: 0) == 247_000)
+        #expect(carriedOn(lastTick: 247_000) == 247_000)
+        // Reprise manquée ou saut en cours : elle n'était pas là au départ.
+        #expect(carriedOn(clockAtStart: 3_000, lastTick: 250_000) == 247_000)
+        #expect(carriedOn(clockAtStart: 320_000, lastTick: 262_000) == 247_000)
+        // Plus vite que le temps écoulé.
+        #expect(carriedOn(lastTick: 300_000, pictures: 5_000) == 247_000)
+        // Décodeur figé : l'horloge monte seule, aucune image.
+        #expect(carriedOn(lastTick: 262_000, pictures: 0) == 247_000)
+        #expect(carriedOn(lastTick: 262_000, pictures: 40) == 247_000)
+        // La fin du film.
+        #expect(carriedOn(from: 585_000, clockAtStart: 585_000, lastTick: 595_000) == 585_000)
+    }
 
     @Test("Une négociation ratée est redemandée une fois si la route a changé pendant qu'elle courait")
     func failedNegotiationIsAskedAgainOnlyOnAnotherRoute() {

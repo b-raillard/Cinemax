@@ -271,15 +271,14 @@ struct WatchTogetherLobby: View {
     /// costs the recipient a nudge, never the session.
     private func notify(_ target: InviteTarget) {
         notified.insert(target.id)
+        let invitation = SessionInvitation(host: appState.currentUser?.name ?? "", title: title)
         Task {
             do {
-                try await appState.apiClient.sendMessage(
+                try await appState.apiClient.sendInvitation(
+                    invitation,
                     sessionId: target.id,
                     header: loc.localized("syncplay.title"),
-                    text: String(
-                        format: loc.localized("syncplay.lobby.invite.message"),
-                        appState.currentUser?.name ?? "", title
-                    ),
+                    text: loc.localized("syncplay.lobby.invite.message", invitation.host, invitation.title),
                     timeoutMs: 15_000
                 )
                 toast.success(loc.localized("syncplay.lobby.invite.sentToast", target.userName))
@@ -313,12 +312,16 @@ struct WatchTogetherLobby: View {
         let queryUserId = LiveSessionsRow.sessionsQueryUserId(
             isAdministrator: appState.isAdministrator, currentUserId: me
         )
+        let window = RemotePlayTarget.activityWindow(for: appState.apiClient.knownServerVersion())
         let sessions = (try? await appState.apiClient.getActiveSessions(
-            activeWithinSeconds: 300, controllableByUserId: queryUserId
+            activeWithinSeconds: window, controllableByUserId: queryUserId
         )) ?? []
         invitees = sessions.compactMap { session in
             guard let id = session.id,
                   let user = session.userName,
+                  // An administrator's query is not limited to the devices one
+                  // can reach: with no time limit it lists those that left.
+                  window > 0 || session.isSupportsRemoteControl == true,
                   (session.userID ?? "") != me,
                   !controller.participants.contains(user) else { return nil }
             return InviteTarget(id: id, userName: user, deviceName: session.deviceName ?? "")

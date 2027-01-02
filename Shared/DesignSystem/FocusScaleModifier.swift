@@ -137,7 +137,9 @@ private struct ListSwapSlideModifier<Trigger: Equatable>: ViewModifier {
         // `if motionEnabled` branch would change the stack's identity the
         // moment Reduce Motion flips, the very rebuild this avoids.
         let distance = motionEnabled ? CinemaMotion.listSwapDistance : 0
-        let startOpacity: Double = motionEnabled ? 0 : 1
+        // Never 0: tvOS takes no invisible card for the focus, so a Down pressed
+        // as the season changed passed the row for the button under it.
+        let startOpacity: Double = motionEnabled ? 0.05 : 1
         content.keyframeAnimator(initialValue: Frame(), trigger: trigger) { view, frame in
             view.offset(x: frame.offset).opacity(frame.opacity)
         } keyframes: { _ in
@@ -204,14 +206,15 @@ struct CinemaFocusModifier: ViewModifier {
             // Accent-tinted halo (was a near-invisible grey glow, off a
             // `surfaceTint` token since deleted)
             // for relief, over a darker ambient shadow that lifts the card off
-            // the background without any vertical translation.
+            // the background without any vertical translation (dark look only,
+            // see `CinemaTVFocus.ambientOpacity`).
             .shadow(
                 color: themeManager.accent.opacity(isFocused ? CinemaTVFocus.haloOpacity : 0),
                 radius: CinemaTVFocus.haloRadius,
-                x: 0, y: 8
+                x: 0, y: CinemaTVFocus.haloOffset(isDark: themeManager.darkModeEnabled)
             )
             .shadow(
-                color: Color.black.opacity(isFocused ? CinemaTVFocus.ambientOpacity : 0),
+                color: Color.black.opacity(isFocused ? CinemaTVFocus.ambientOpacity(isDark: themeManager.darkModeEnabled) : 0),
                 radius: CinemaTVFocus.ambientRadius,
                 x: 0, y: 16
             )

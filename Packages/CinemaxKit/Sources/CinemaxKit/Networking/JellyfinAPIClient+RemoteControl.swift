@@ -55,7 +55,7 @@ extension JellyfinAPIClient: RemoteControlAPI {
         guard let client = getClient() else { throw JellyfinError.notConnected }
         let params = Paths.GetSessionsParameters(
             controllableByUserID: userId,
-            activeWithinSeconds: 300
+            activeWithinSeconds: RemotePlayTarget.activityWindow(for: getServerVersion())
         )
         do {
             let response = try await client.send(Paths.getSessions(parameters: params))
@@ -153,6 +153,26 @@ extension JellyfinAPIClient: RemoteControlAPI {
             _ = try await client.send(Paths.sendMessageCommand(
                 sessionID: sessionId,
                 MessageCommand(header: header, text: text, timeoutMs: timeoutMs)
+            ))
+        } catch {
+            notifyIfUnauthorized(error)
+            throw error
+        }
+    }
+
+    /// The same message through the general-command route, whose free-form
+    /// arguments the server hands over untouched (`/Message` keeps three).
+    public func sendInvitation(
+        _ invitation: SessionInvitation, sessionId: String, header: String, text: String, timeoutMs: Int
+    ) async throws {
+        guard let client = getClient() else { throw JellyfinError.notConnected }
+        let arguments = ["Header": header, "Text": text, "TimeoutMs": String(timeoutMs)]
+        do {
+            _ = try await client.send(Paths.sendFullGeneralCommand(
+                sessionID: sessionId,
+                GeneralCommand(
+                    arguments: arguments.merging(invitation.arguments) { own, _ in own }, name: .displayMessage
+                )
             ))
         } catch {
             notifyIfUnauthorized(error)

@@ -356,7 +356,9 @@ final class MediaLibraryViewModel {
 
     /// User-driven reload (pull-to-refresh, Retry, catalogue refresh). Bypasses
     /// the `hasLoaded` latch and supersedes any background initial load.
-    func reload(using appState: AppState, loc: LocalizationManager) async {
+    /// - `showsGrid`: the grid is on screen, without a filter maybe (a sort, or
+    ///   « Tout afficher »): nothing else would load it again.
+    func reload(using appState: AppState, loc: LocalizationManager, showsGrid: Bool = false) async {
         // Drain (cancel AND await) any load already running before taking over.
         // `cancel()` only *requests* cancellation, so without the await the old
         // load would keep running and its writes (isLoading / heroItem /
@@ -409,7 +411,7 @@ final class MediaLibraryViewModel {
                 // Nobody there: the grid keeps the pages it has, and its place.
                 self.appliedFilterStamp = grid.stamp
                 self.letterAnchor = grid.anchor
-            } else if !Task.isCancelled, self.sortFilter.isFiltered || self.showsEveryTitle == true {
+            } else if !Task.isCancelled, showsGrid || self.sortFilter.isFiltered || self.showsEveryTitle == true {
                 await self.applyFilter(using: appState)
             }
             // Safe to clear unconditionally: a successor only registers after
@@ -1030,11 +1032,19 @@ final class MediaLibraryViewModel {
         filteredFailure = nil
         await filteredLoader.loadMore { startIndex in
             do {
-                return try await self.fetchFilteredPage(
+                let page = try await self.fetchFilteredPage(
                     using: appState, userId: userId, sortFilter: currentSortFilter,
                     typeFilter: typeFilter, parentScopeID: parentScopeID,
                     anchor: anchor, startIndex: startIndex, limit: self.filteredLoader.pageSize
                 )
+                guard startIndex == 0, page.items.isEmpty, let anchor else { return page }
+                return try await self.lastLetterPage(insteadOf: anchor, sortFilter: currentSortFilter) {
+                    try await self.fetchFilteredPage(
+                        using: appState, userId: userId, sortFilter: $0,
+                        typeFilter: typeFilter, parentScopeID: parentScopeID,
+                        anchor: $1, startIndex: 0, limit: $2
+                    )
+                }
             } catch {
                 // Not for a page asked under a filter or a letter since left.
                 if startIndex == 0, currentSortFilter == self.sortFilter, anchor == self.letterAnchor,
@@ -1046,6 +1056,32 @@ final class MediaLibraryViewModel {
         }
         // Only an unanchored page can speak for the whole set.
         if anchor == nil { unanchoredTotal = filteredLoader.totalCount }
+    }
+
+    /// The first page from the LAST letter that has titles, for one asked past
+    /// the end of the list (« Z » when nothing goes further than « T »): a
+    /// letter without titles leads to the next one, and past the last there is
+    /// none. The empty answer used to say that no title matched the filters,
+    /// none being on. Asked from the list's end, one title, before the grid
+    /// has drawn anything.
+    private func lastLetterPage(
+        insteadOf anchor: String, sortFilter currentSortFilter: LibrarySortFilterState,
+        page: (_ sortFilter: LibrarySortFilterState, _ letter: String?, _ limit: Int) async throws
+            -> (items: [BaseItemDto], total: Int)
+    ) async throws -> (items: [BaseItemDto], total: Int) {
+        var fromTheEnd = currentSortFilter
+        fromTheEnd.sortAscending = false
+        var letter = AlphabeticalJump.letter(of: try await page(fromTheEnd, nil, 1).items.first?.name)
+        var found = try await page(currentSortFilter, letter, filteredLoader.pageSize)
+        if found.items.isEmpty, letter != nil {
+            // Filed under another letter than its name's: from the start.
+            letter = nil
+            found = try await page(currentSortFilter, nil, filteredLoader.pageSize)
+        }
+        // Another letter was asked meanwhile: this page is no longer awaited.
+        guard letterAnchor == anchor else { throw CancellationError() }
+        letterAnchor = letter
+        return found
     }
 
     /// Re-anchors the filtered grid at the first title sorting at or after
@@ -1064,7 +1100,8 @@ final class MediaLibraryViewModel {
     /// "Everything from M onward" is one request whatever the catalogue's size,
     /// which is why this re-anchors instead of paging forward to the letter.
     /// The cost is that titles before the anchor leave the grid — deliberate,
-    /// and the reason `"#"` is always available to come back.
+    /// and the reason `"#"` is always available to come back. Past the last
+    /// title, it is the last letter that has some — see `lastLetterPage`.
     ///
     /// Returns `false` only when there is nothing to do, so the caller never
     /// reports a jump that did not happen.

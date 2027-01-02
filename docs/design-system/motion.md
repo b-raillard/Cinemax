@@ -60,7 +60,7 @@ You don't need to do anything if you use:
 - `ProgressBarView` — glides on every value change; with `fillsOnAppear: true` (the « Reprendre » `WideCard`) it fills from empty only inside the screen's skeleton reveal (`ContentRevealClock`), so a card re-created by scrolling never refills
 - `CinemaLazyImage` — fades in on arrival (`fadesIn`, default `true`); Nuke's memory-cache hits never fade. Opted out: `HeroBackdropImage`, the fiche backdrop
 - `ContentRow` (iOS) — edge cards recede (`ScrollMotion.edgeRecede`), on by default; `.edgeRecede(false)` on the cast, Seerr's missing titles and « En direct »
-- `.listSwapSlide(trigger:)` — keyframes on a trigger, never an `.id` swap, and the SAME modifier with motion off (zero-amplitude keyframes — an `if motionEnabled` branch would change the stack's identity when Reduce Motion flips); the fiche's episode lists, keyed on `MediaDetailViewModel.seasonSwapCount` (a re-selected season does not count)
+- `.listSwapSlide(trigger:)` — keyframes on a trigger, never an `.id` swap, and the SAME modifier with motion off (zero-amplitude keyframes — an `if motionEnabled` branch would change the stack's identity when Reduce Motion flips), and its fade never starts at 0 (tvOS gives no focus to an invisible card: a Down in that instant skipped the row); the fiche's episode lists, keyed on `MediaDetailViewModel.seasonSwapCount` (a re-selected season does not count)
 - The fiche hero (iOS) — the IMAGE moves inside `heroBackdropBleed(…, parallax:)`'s clipped box (the gradient and the box edge stay put), the text fades over the last 90 pt before the hero is gone, then the item's name shows in the bar (`ScrollMotion`, `.scrollView` minY = 0 at rest, measured)
 - Player (UIKit, `MotionEffects.isEnabledNow`): the skip button's slide (`setSkipButtonVisible`), the iOS play/pause crossfade, the countdown number's crossfade — see `Shared/Screens/VideoPlayer/CLAUDE.md`
 - `.contentReveal(step:)` + `ContentRevealClock` (`SkeletonViews.swift`) — Home and the library: the first blocks FADE in each time the skeleton leaves, never on an in-place change. No movement: the 10 pt rise was removed on 2026-11-20 (owner, on device: the page sliding up on every tab change looked wrong over the skeleton and the backdrop)
@@ -122,7 +122,7 @@ What it does:
 
 - **iPhone**: no-op (no hover).
 - **iPad** (pointer): `.hoverEffect(motionEnabled ? .lift : .highlight)`. Pointer over the card gently scales + shadows when motion is on; when off, just dims.
-- **tvOS**: adds an accent `strokeBorder` at `CinemaTVFocus.cardRingWidth` with radius `.large`, then an accent halo over a black ambient shadow (`haloRadius`/`haloOpacity`, `ambientRadius`/`ambientOpacity`). All gated on `isFocused`. No scale — scale is applied by the button style, not the focus modifier.
+- **tvOS**: adds an accent `strokeBorder` at `CinemaTVFocus.cardRingWidth` with radius `.large`, then an accent halo over a black ambient shadow (`haloRadius`/`haloOpacity`, `ambientRadius`/`ambientOpacity`; in the light look no ambient shadow, and the halo is centred, so the caption under the artwork stays readable). All gated on `isFocused`. No scale — scale is applied by the button style, not the focus modifier.
 
 **Do not compose `.cinemaFocus()` with a scale-applying button style on the same view** — the scale comes from one place, the ring from the other, and doubling either produces a wobble.
 
@@ -178,7 +178,7 @@ Across both platforms:
 
 ## Progress, loading, transitions
 
-- **Skeleton → content**: a screen that swaps a `MediaPageSkeleton` for content (how it is drawn: RULE in `Shared/DesignSystem/CLAUDE.md`) notes the skeleton on a `ContentRevealClock` FROM BODY (the stamp must exist before the rows' `onAppear`), injects it as `\.contentRevealClock`, and marks its first screenful `.contentReveal(step:)`. See `HomeScreen.body`.
+- **Skeleton → content**: a screen that swaps a `MediaPageSkeleton` for content (how it is drawn: RULE in `Shared/DesignSystem/CLAUDE.md`) notes the skeleton on a `ContentRevealClock` FROM BODY (the stamp must exist before the rows' `onAppear`), injects it as `\.contentRevealClock`, and marks its first screenful `.contentReveal(step:)`. The skeleton goes in a `SkeletonLayer(isShown:)`, never an `if` with a transition: on iPad the scene becoming active in the same frame dropped the transition, and the page was empty for 0.1–0.2 s at launch (filmed, 2027-01-01). Its opaque backdrop sits at `.zIndex(-1)`: a removed view is drawn under its siblings, so at 0 it is cut instead of fading. See `HomeScreen.body`.
 - **Loading**: always `LoadingStateView` (spinner, scaled 1.5×). Don't build ad-hoc `ProgressView()` screens.
 - **Empty**: `EmptyStateView` with a 56 pt semi-transparent SF Symbol, title (headline), optional subtitle, optional 200 pt ghost action button.
 - **Error**: `ErrorStateView` with 48 pt `exclamationmark.triangle` in `CinemaColor.error`, message, 160 pt ghost retry button.

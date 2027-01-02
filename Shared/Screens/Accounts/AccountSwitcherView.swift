@@ -20,10 +20,15 @@ struct AccountTile: View {
     /// tvOS: the tile has focus — a round portrait draws its own circular
     /// accent ring and grows (card focus level, `CinemaTVFocus`).
     var isFocused: Bool = false
+    /// Its session is on its way (`AccountSwitchFlow.slowAccount`).
+    var isOpening: Bool = false
 
     var body: some View {
         VStack(spacing: CinemaSpacing.spacing2) {
-            UserAvatar(userId: account.userId, name: account.username, primaryImageTag: nil, size: avatarSize)
+            // No letter under the spinner.
+            UserAvatar(userId: account.userId, name: isOpening ? "" : account.username, primaryImageTag: nil,
+                       size: avatarSize)
+                .modifier(OpeningVeil(isOpening: isOpening, cornerRadius: avatarSize / 2))
                 .overlay(alignment: .bottomTrailing) {
                     if isLocked {
                         Image(systemName: "lock.fill")
@@ -312,12 +317,14 @@ struct AccountSwitcherView: View {
                             isExpired: appState.isExpired(account),
                             needsSignIn: appState.needsSignIn(account),
                             keepsSessions: appState.keepsAccountSessions,
-                            avatarSize: 72
+                            avatarSize: 72,
+                            isOpening: flow.slowAccount == account.userId
                         )
                         .contentShape(Rectangle())
                     }
+                    // Never disabled while one opens (`select` ignores a second
+                    // press): the fade made its spinner pale.
                     .buttonStyle(.plain)
-                    .disabled(flow.isWorking)
                 }
                 Button { showAddChoice = true } label: {
                     VStack(spacing: CinemaSpacing.spacing2) {
@@ -404,6 +411,30 @@ struct AccountAvatarToolbarItem: ToolbarContent {
     }
 }
 
+/// A tab root's trailing action, drawn as an icon. The vertical bar of a closed iPhone Duo on its side has ONE
+/// place, the avatar's: left to the system, both folded into a « ••• » whose menu leaves out a button without a
+/// title, and the action could not be reached (2027-01-01). There it stays in the horizontal bar, where the
+/// system already puts the filter button once it carries its count. Upright, the column has room for both.
+struct PageActionToolbarItem<Content: View>: ToolbarContent {
+    @ViewBuilder let content: () -> Content
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    var body: some ToolbarContent {
+        #if NO_HINGE_API
+        ToolbarItem(placement: .topBarTrailing, content: content)
+        #else
+        // Two items, never one whose behavior changes: turned with the page
+        // open, that one went to a bar at the bottom of the screen.
+        if #available(iOS 27.1, *), verticalSizeClass == .compact {
+            ToolbarItem(placement: .topBarTrailing, content: content)
+                .axisBehavior(.horizontalOnly)
+        } else {
+            ToolbarItem(placement: .topBarTrailing, content: content)
+        }
+        #endif
+    }
+}
+
 /// The avatar leading every tab root's navigation bar (iOS, `MainTabView`). A toolbar item: iOS 26 draws its
 /// Liquid Glass itself — never `.buttonStyle(.glass)` on it (root RULE).
 struct AccountAvatarToolbarButton: View {
@@ -421,11 +452,11 @@ struct AccountAvatarToolbarButton: View {
 
     var body: some View {
         Button { showSwitcher = true } label: {
-            UserAvatar(userId: appState.currentUserId, name: appState.currentUser?.name,
+            UserAvatar(userId: appState.currentUserId, name: appState.activeAccountName,
                        primaryImageTag: appState.currentUser?.primaryImageTag, size: 30)
         }
         .accessibilityLabel(loc.localized("accessibility.accounts.switcher"))
-        .accessibilityValue(Text(appState.currentUser?.name ?? ""))
+        .accessibilityValue(Text(appState.activeAccountName ?? ""))
         .popover(isPresented: $showSwitcher) {
             // Presentations don't inherit the root's injected @Observables.
             AccountSwitcherView()

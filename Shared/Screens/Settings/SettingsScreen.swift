@@ -742,6 +742,7 @@ struct SettingsScreen: View {
             .environment(proStore)
         #else
         WhoIsWatchingScreen(mode: .cover) { showUserSwitch = false }
+            .onDisappear { settingsNav.accountSwitchDidClose() }
             .environment(appState)
             .environment(themeManager)
             .environment(loc)

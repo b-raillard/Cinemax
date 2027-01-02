@@ -34,6 +34,21 @@ struct ContentRow<Data: RandomAccessCollection, ItemID: Hashable, ItemView: View
     /// cast, Seerr's missing titles and « En direct » (`.edgeRecede(false)`).
     var recedesAtEdges: Bool = true
     @Environment(\.motionEffectsEnabled) private var motionEnabled
+    #if os(tvOS)
+    /// Tells a row that fills the page from a short one (`ShortRowFocusSection`).
+    private var cardWidth = CinemaTVLayout.posterCardWidth
+    #endif
+
+    /// This row's cards are not posters. No-op on iOS.
+    func cardWidth(_ width: CGFloat) -> Self {
+        #if os(tvOS)
+        var copy = self
+        copy.cardWidth = width
+        return copy
+        #else
+        return self
+        #endif
+    }
 
     /// Turns the receding edge cards off for this row.
     func edgeRecede(_ enabled: Bool) -> Self {
@@ -86,6 +101,9 @@ struct ContentRow<Data: RandomAccessCollection, ItemID: Hashable, ItemView: View
             .scrollClipDisabled()
             #endif
         }
+        #if os(tvOS)
+        .modifier(ShortRowFocusSection(cards: data.count + (showViewAll ? 1 : 0), cardWidth: cardWidth))
+        #endif
     }
 
     private var titleRow: some View {
@@ -227,3 +245,24 @@ extension ContentRow {
         self.header = header()
     }
 }
+
+#if os(tvOS)
+/// A row whose cards stop before the right of the page: Up and Down only look
+/// straight ahead of the focused card, so from a card past its last one they
+/// skipped the whole row. A section catches them over its full width. Not for a
+/// row that fills the page: Down to one not built yet lost the column.
+private struct ShortRowFocusSection: ViewModifier {
+    /// Decided once: the row would be rebuilt, its focus lost, when a card
+    /// leaving it changed the answer.
+    @State private var isShort: Bool
+
+    init(cards: Int, cardWidth: CGFloat) {
+        let end = CGFloat(cards) * (cardWidth + CinemaSpacing.spacing3)
+        _isShort = State(initialValue: end + CinemaTVLayout.posterCardWidth <= CinemaTVLayout.contentWidth)
+    }
+
+    func body(content: Content) -> some View {
+        if isShort { content.focusSection() } else { content }
+    }
+}
+#endif

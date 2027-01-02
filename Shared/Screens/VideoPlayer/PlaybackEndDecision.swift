@@ -288,6 +288,24 @@ enum PlaybackRetryPolicy {
         }
         return max(clockMs, 0)
     }
+
+    /// What to do with a media that opens AFTER playback gave up, behind
+    /// « Lecture impossible » (A46, 2026-12-31).
+    enum LateOpen: Equatable { case keep, rebuild, stayGivenUp }
+
+    /// The last attempt's request timed out as the watchdog gave up; libVLC
+    /// then asks again by itself, through an access that cannot seek, and reads
+    /// the file from byte 0. A server back 1 to 30 s later answered THAT: the
+    /// alert left, the film restarted from the beginning, the resume seek did
+    /// nothing, and the reports wrote 0 over the resume point. So a late open
+    /// plays on only when it is where the viewer was: nothing held (`heldMs`,
+    /// a first open from the start) — on a stream that cannot seek, a rebuild
+    /// is still better while one is left. `canRebuild`: the budget of every
+    /// net that rebuilds, so a server that always answers late cannot loop.
+    static func lateOpen(heldMs: Int32, isSeekable: Bool, canRebuild: Bool) -> LateOpen {
+        if heldMs <= 1000, isSeekable || !canRebuild { return .keep }
+        return canRebuild ? .rebuild : .stayGivenUp
+    }
 }
 
 // MARK: - Retries at the same place
@@ -472,6 +490,35 @@ struct ReResolveGate {
     /// that was being abandoned. Same route ⇒ the failure is the answer.
     static func renegotiatesAfterFailure(dialAtStart: URL?, dialNow: URL?) -> Bool {
         dialAtStart != dialNow
+    }
+
+    /// The old engine's clock over a negotiation, judged by `carriedOnMs`.
+    struct OldClock {
+        var atStartMs: Int32
+        var lastTickMs: Int32
+        var picturesShown: UInt64
+        var elapsed: TimeInterval
+        var rate: Float
+    }
+
+    /// Where the new media opens when the old one went on playing its buffer
+    /// while the server answered: the last position SEEN, not the one the
+    /// rebuild started from — the film jumped back 6 to 15 s (2027-01-01).
+    ///
+    /// Only a clock that proves itself: it stood where the rebuild started
+    /// (a resume not landed, a wake, a seek in flight do not), it moved no
+    /// faster than the time elapsed, pictures were really shown for it (a
+    /// wedged decoder's clock climbs over a still one), and it is short of the
+    /// end. Anything else opens at `resumeMs`, as before.
+    static func carriedOnMs(from resumeMs: Int32, clock: OldClock, lengthMs: Int32) -> Int32 {
+        let advance = Double(clock.lastTickMs) - Double(resumeMs)
+        guard advance > 0,
+              abs(Double(clock.atStartMs) - Double(resumeMs)) <= 1_000,
+              advance <= clock.elapsed * 1000 * Double(clock.rate) + 1_000,
+              Double(clock.picturesShown) >= advance / 1000 * 10,
+              lengthMs <= 0 || clock.lastTickMs < lengthMs - 10_000
+        else { return resumeMs }
+        return clock.lastTickMs
     }
 
     static func onNegotiationFailed(

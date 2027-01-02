@@ -286,6 +286,7 @@ struct MediaDetailEpisodeTVCard: View, Equatable {
                         .font(.system(size: CinemaScale.pt(24), weight: .semibold))
                         .foregroundStyle(CinemaColor.onSurface, CinemaColor.surface.opacity(0.85))
                         .padding(CinemaSpacing.spacing2)
+                        .accessibilityHidden(true)
                 }
             }
         }

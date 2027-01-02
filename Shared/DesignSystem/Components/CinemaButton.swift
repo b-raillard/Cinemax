@@ -147,9 +147,18 @@ struct CinemaTVButtonStyle: ButtonStyle {
     @Environment(\.accentOnDarkImage) private var onDarkImage
     @Environment(\.isFocused) private var isFocused
     @Environment(\.motionEffectsEnabled) private var motionEnabled
+    /// « Lecture », its player on its way: the spinner takes the label's place.
+    @Environment(\.cardIsOpening) private var isOpening
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .opacity(isOpening ? 0 : 1)
+            .overlay {
+                if isOpening {
+                    LoadingStateView(tint: labelInk, isPage: false)
+                        .accessibilityHidden(true)
+                }
+            }
             .background(backgroundView(pressed: configuration.isPressed, focused: isFocused))
             .clipShape(RoundedRectangle(cornerRadius: CinemaRadius.large))
             // Accent ring on focus — previously the CTA relied on scale + a
@@ -192,6 +201,14 @@ struct CinemaTVButtonStyle: ButtonStyle {
             themeManager.accentContainer(onDarkImage: onDarkImage)
         case .destructive:
             CinemaColor.errorContainer
+        }
+    }
+
+    private var labelInk: Color {
+        switch cinemaStyle {
+        case .ghost:       CinemaColor.onSurface
+        case .accent:      themeManager.onAccentContainer(onDarkImage: onDarkImage)
+        case .destructive: CinemaColor.onErrorContainer
         }
     }
 

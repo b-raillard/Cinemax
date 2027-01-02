@@ -518,6 +518,23 @@ final class AppState {
     /// `SyncPlayJoinStart` for the rule and the measurement.
     var pendingIntentPlaybackStartTicks: Int?
 
+    /// A player is opening: a request still armed is over. Its own fiche clears
+    /// it before it plays, so what is left here is one the person got ahead of
+    /// by pressing « Lecture » — it would replace their player (tvOS), or start
+    /// when they close it (iOS).
+    func dropPlaybackRequest() {
+        pendingIntentPlaybackItemId = nil
+        pendingIntentPlaybackStartTicks = nil
+    }
+
+    /// Drops the request of a Watch Together session still waiting for the
+    /// fiche of `itemId`, which has just gone. `true`: the group is to be left.
+    func dropSessionRequest(of itemId: String) -> Bool {
+        guard pendingIntentPlaybackItemId == itemId, pendingIntentPlaybackStartTicks != nil else { return false }
+        dropPlaybackRequest()
+        return true
+    }
+
     // NOTE — `isPendingIntentPlayback(_:)` lived here as the routing SSOT that
     // kept two deep-link observers in step: `MainTabView` sent playback
     // requests to its modal and `HomeScreen.consumeDeepLink` skipped them. Both
@@ -769,7 +786,8 @@ final class AppState {
         await refreshCurrentUser()
 
         // 6. Tier-1: every mounted screen reloads against the new server.
-        NotificationCenter.default.post(name: .cinemaxShouldRefreshCatalogue, object: nil)
+        NotificationCenter.default.post(
+            name: .cinemaxShouldRefreshCatalogue, object: previousAccountKey == activeAccountKey ? nil : self)
 
         // 7. Background: the real name / version, written back into the entry so
         //    the servers list stops showing the placeholder.
@@ -784,6 +802,11 @@ final class AppState {
             self.updateServerMetadata(id: used.id, name: info.name, version: info.version, serverID: info.serverID)
         }
     }
+
+    /// Whether this refresh follows a change of ACCOUNT: the tab on screen was
+    /// rebuilt with it (`TabStackID`) and has just asked for everything; only
+    /// what was mounted before is behind.
+    nonisolated static func followsAccountChange(_ note: Notification) -> Bool { note.object is Self }
 
     /// Write-back for metadata discovered about a registered server — the
     /// `fetchServerInfo` after a switch, or the servers list's reachability
@@ -1458,6 +1481,12 @@ final class AppState {
     var activeAccounts: [SavedAccount] {
         guard let entry = activeEntryIfAny else { return [] }
         return ServerRegistry.accounts(of: entry)
+    }
+
+    /// The active account's name: the server's, or the one remembered on this
+    /// device until the server has answered.
+    var activeAccountName: String? {
+        currentUser?.name ?? activeAccounts.first { $0.userId == currentUserId }?.username
     }
 
     /// Whether this device keeps the session of every remembered account (Pro

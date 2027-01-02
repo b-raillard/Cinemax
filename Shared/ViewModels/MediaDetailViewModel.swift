@@ -172,6 +172,12 @@ final class MediaDetailViewModel {
     /// pass re-checks it after each await cluster and bails (writing nothing,
     /// not even `isLoading`) once superseded.
     private var loadGeneration: Int = 0
+    /// A `load()` is running. A refresh that arrives meanwhile must not
+    /// supersede it — it re-reads only what playback moves, so the seasons, the
+    /// episodes and the side tasks would never come (a link opened over a
+    /// playing film) — and is run once the load is done (`refreshAfterLoad`).
+    @ObservationIgnored private var isLoadRunning = false
+    @ObservationIgnored private var refreshAfterLoad = false
 
     /// Two episodes marked in a row: only the last one's re-read is written.
     @ObservationIgnored private var episodeMarkGeneration = 0
@@ -524,6 +530,9 @@ final class MediaDetailViewModel {
         let generation = loadGeneration
         let asked = ContentScope(appState, defaults: defaults)
         isLoading = true
+        isLoadRunning = true
+        // Whatever moved before this load, it reads itself.
+        refreshAfterLoad = false
         // Nothing else ever cleared it, so after one failure the error screen
         // stood for good: Retry re-ran the load, the load succeeded, and the
         // body still took the `errorMessage` branch (and `hasLoaded` stayed
@@ -606,6 +615,7 @@ final class MediaDetailViewModel {
                 updateAgeRestriction()
                 if isAgeRestricted || loadedScope == ContentScope(appState, defaults: defaults) {
                     isLoading = false
+                    isLoadRunning = false
                     return
                 }
             }
@@ -665,6 +675,8 @@ final class MediaDetailViewModel {
         hasLoaded = errorMessage == nil
         loadedScope = hasLoaded ? asked : nil
         isLoading = false
+        isLoadRunning = false
+        if refreshAfterLoad { await refreshAfterPlayback(using: appState) }
     }
 
     /// Who the fiche on screen was read for — see `ContentScope`.
@@ -688,7 +700,8 @@ final class MediaDetailViewModel {
     /// episodes — fetched concurrently. Similar items and seasons are NOT
     /// re-fetched (watching doesn't change them). All fetches hit the caches
     /// `reportPlaybackStopped` just invalidated, so they return fresh data.
-    /// Shares `loadGeneration` with `load()` so the two can't interleave.
+    /// Shares `loadGeneration` with `load()` so the two can't interleave: asked
+    /// for while a load runs, it waits for its end.
     ///
     /// The movie branch goes through `fetchUserData`, which on Jellyfin ≥ 10.10
     /// reads `GET /UserItems/{id}/UserData` instead of the whole item — playback
@@ -696,6 +709,12 @@ final class MediaDetailViewModel {
     /// people, chapters and media sources we already have. Older servers fall
     /// back to `getItem` inside that helper, so this branch is version-agnostic.
     func refreshAfterPlayback(using appState: AppState) async {
+        if isLoadRunning {
+            logger.debug("MediaDetail refresh held until the load ends")
+            refreshAfterLoad = true
+            return
+        }
+        refreshAfterLoad = false
         guard let userId = appState.currentUserId, let id = item?.id else { return }
         loadGeneration += 1
         let generation = loadGeneration
@@ -759,8 +778,21 @@ final class MediaDetailViewModel {
             isFavorite = item?.userData?.isFavorite ?? false
             isPlayed = item?.userData?.isPlayed ?? false
         } else {
+            // A collection's films too: their checks, and where « Tout lire »
+            // starts. Only their marks — watching changes nothing else.
+            let memberIds = collectionChildren.compactMap(\.id)
+            async let membersTask: [String: UserItemDataDto]? = memberIds.isEmpty
+                ? nil : try? await apiClient.getUserData(itemIds: memberIds, userId: userId)
             let refreshedUserData = try? await apiClient.fetchUserData(itemId: id, userId: userId)
+            let membersData = await membersTask
             guard loadGeneration == generation else { return }
+            if let membersData {
+                collectionChildren = collectionChildren.map { member in
+                    var member = member
+                    if let data = member.id.flatMap({ membersData[$0] }) { member.userData = data }
+                    return member
+                }
+            }
             if let refreshedUserData {
                 // Splice onto the item we already hold rather than replacing it:
                 // `fetchUserData` returns only the userData slice on servers that
@@ -771,12 +803,6 @@ final class MediaDetailViewModel {
                 isPlayed = refreshedUserData.isPlayed ?? false
             }
         }
-
-        // Defensive no-op in the normal flow (this function never flips
-        // `isLoading` true), but recovers a stranded spinner if a superseded
-        // `load()` pass were ever able to return without clearing it.
-        guard loadGeneration == generation else { return }
-        isLoading = false
     }
 
     /// A subtitle file was added to `itemId`: its tracks are read again if this
@@ -861,13 +887,24 @@ final class MediaDetailViewModel {
     ) async {
         guard let userId = appState.currentUserId else { return }
 
-        // Optimistic: flip every loaded episode of the visible season.
+        // Optimistic: flip every loaded episode of THAT season. The ones on
+        // screen may still be the previous season's (`selectSeason` names the
+        // season first, and keeps the old list on a failure), and a special can
+        // be listed inside a season without being its own.
         let previous = (episodes: episodes, nextUp: nextUpEpisode, nextUpEpisodes: nextUpEpisodes)
-        for id in episodes.compactMap(\.id) { setEpisodePlayed(id: id, played: played) }
+        let seasonEpisodes = episodes.filter { $0.seasonID == seasonId }
+        for id in seasonEpisodes.compactMap(\.id) { setEpisodePlayed(id: id, played: played) }
 
         do {
             if played {
+                // Not on screen yet: read now, before the mark dates them all.
+                var dated = seasonEpisodes
+                if dated.isEmpty, let seriesId = item?.id {
+                    dated = ((try? await appState.apiClient.getEpisodes(
+                        seriesId: seriesId, seasonId: seasonId, userId: userId)) ?? []).filter { $0.seasonID == seasonId }
+                }
                 try await appState.apiClient.markItemPlayed(itemId: seasonId, userId: userId)
+                await dateSeasonEnd(dated, userId: userId, apiClient: appState.apiClient)
             } else {
                 try await appState.apiClient.markItemUnplayed(itemId: seasonId, userId: userId)
             }
@@ -876,11 +913,26 @@ final class MediaDetailViewModel {
             await refreshAfterPlayback(using: appState)
         } catch {
             logger.error("Season mark failed: \(error.localizedDescription, privacy: .public)")
-            if selectedSeasonId == seasonId { episodes = previous.episodes }
+            if selectedSeasonId == seasonId, !seasonEpisodes.isEmpty { episodes = previous.episodes }
             nextUpEpisode = previous.nextUp
             nextUpEpisodes = previous.nextUpEpisodes
             toast.error(loc.userFacingMessage(for: error))
         }
+    }
+
+    /// The season was watched to its END today. Marked without a date, an
+    /// episode keeps the one it carries (started or watched long ago), so
+    /// « next up » — the one after the most recent — came back into the season.
+    /// Never a date on the season itself: the server would give it to every
+    /// episode, over the day each was really watched (10.11 and 12.4). A second
+    /// ahead, the date travels without fractions and must not fall behind the
+    /// ones just given. A failure changes nothing: the season is marked.
+    private func dateSeasonEnd(_ episodes: [BaseItemDto], userId: String, apiClient: any APIClientProtocol) async {
+        guard let last = episodes.last, let id = last.id,
+              let date = NextUpCorrection.markDate(
+                for: last.type, lastPlayed: last.userData?.lastPlayedDate, now: .now.addingTimeInterval(1)
+              ) else { return }
+        try? await apiClient.markItemPlayed(itemId: id, userId: userId, datePlayed: date)
     }
 
     /// The check on an iPhone / iPad episode card: the card itself says what
@@ -898,7 +950,10 @@ final class MediaDetailViewModel {
         setEpisodePlayed(id: id, played: played)
         do {
             if played {
-                try await appState.apiClient.markItemPlayed(itemId: id, userId: userId)
+                try await appState.apiClient.markItemPlayed(
+                    itemId: id, userId: userId,
+                    datePlayed: NextUpCorrection.markDate(for: episode.type, lastPlayed: episode.userData?.lastPlayedDate)
+                )
             } else {
                 try await appState.apiClient.markItemUnplayed(itemId: id, userId: userId)
             }
@@ -1283,6 +1338,29 @@ final class MediaDetailViewModel {
         guard item?.id == seriesId, loaded != seriesEpisodeRefs else { return }
         seriesEpisodeRefs = loaded
         rebuildNavigationMaps()
+    }
+
+    /// Waits for the series-wide chain, `deadline` at most: for a playback
+    /// nobody pressed « Lecture » for (« Lire sur… », Siri, Watch Together),
+    /// which starts as soon as the page has loaded and hands the player its
+    /// neighbours up front — the season's own list ends the series at the end
+    /// of the season. Past the deadline that list stands. The loser is not
+    /// cancelled: it fills the 300 s cache.
+    func waitForSeriesNavigation(
+        atMost deadline: Duration = CardEpisodeNavigationResolver.probeDeadline
+    ) async {
+        guard let task = seriesNavigationTask else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let race = ProbeRace(continuation)
+            Task {
+                await task.value
+                race.resume(())
+            }
+            Task {
+                try? await Task.sleep(for: deadline)
+                race.resume(())
+            }
+        }
     }
 
     /// Fills « Titres similaires » off the critical path. Silent on failure —

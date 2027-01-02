@@ -321,6 +321,88 @@ struct CardRemoteStartTests {
         coordinator.play(itemId: "b", title: "B", using: .forTesting(api: MockAPIClient(), userId: nil))
         #expect(coordinator.currentGeneration != before)
     }
+
+    /// « Lire sur… » received, its fiche waiting for the series' episodes, and
+    /// the person presses « Lecture » themselves.
+    @Test("Une lecture lancée à la main éteint la demande reçue qui attendait encore")
+    @MainActor
+    func playingByHandDropsTheRequest() {
+        let coordinator = VideoPlayerCoordinator()
+        coordinator.localizationManager = LocalizationManager()
+        let appState = AppState.forTesting(api: MockAPIClient(), userId: nil)
+        appState.pendingIntentPlaybackItemId = "series"
+        appState.pendingIntentPlaybackStartTicks = 500
+        coordinator.play(itemId: "b", title: "B", using: appState)
+        #expect(appState.pendingIntentPlaybackItemId == nil)
+        #expect(appState.pendingIntentPlaybackStartTicks == nil)
+    }
+
+    /// Menu, or another tab, while « Lecture » waits for a silent server.
+    @Test("Une ouverture abandonnée : ni lecteur, ni message, et la session négociée est rendue")
+    @MainActor
+    func givenUpOpening() async {
+        let api = MockAPIClient()
+        let gate = TestLatch()
+        api.playbackInfoGate = gate
+        let coordinator = VideoPlayerCoordinator()
+        coordinator.localizationManager = LocalizationManager()
+        coordinator.play(itemId: "a", title: "A", using: .forTesting(api: api, userId: "u"))
+        let pressed = coordinator.currentGeneration
+        #expect(coordinator.opening == pressed)
+        #expect(await eventually { api.playbackInfoCallCount == 1 && coordinator.slowOpening == pressed })
+        let failures = coordinator.playbackFailures
+
+        coordinator.cancelOpening()
+        #expect(coordinator.opening == nil && coordinator.slowOpening == nil)
+        #expect(coordinator.currentGeneration != pressed)
+        #expect(coordinator.playbackFailures == failures + 1, "a host waiting for the player is told")
+
+        gate.open()
+        await coordinator.openingEnded()
+        #expect(await eventually { api.stoppedEncodings == ["session1"] })
+        #expect(coordinator.playerDismissals == 0)
+
+        // Nothing on its way: nothing to give up.
+        coordinator.cancelOpening()
+        #expect(coordinator.playbackFailures == failures + 1)
+    }
+
+    /// Menu before a card knows what it plays: a series asks for its next
+    /// episode first, and no `play()` has run yet.
+    @Test("Une carte qui cherche encore quoi lire s'abandonne aussi, dès l'appui")
+    @MainActor
+    func givenUpWhileResolving() {
+        let coordinator = VideoPlayerCoordinator()
+        let before = coordinator.currentGeneration
+        let first = coordinator.beginResolving()
+        #expect(coordinator.isOpening, "Menu is ours from the press on")
+        coordinator.cancelOpening()
+        #expect(coordinator.currentGeneration != before, "what `CardPlayback.start` compares")
+        #expect(!coordinator.isOpening, "the next Menu goes back")
+        #expect(coordinator.playbackFailures == 0, "no playback was asked for")
+
+        // The one given up lands late: the card pressed since is untouched.
+        let second = coordinator.beginResolving()
+        coordinator.endResolving(first)
+        #expect(coordinator.isOpening)
+        coordinator.endResolving(second)
+        #expect(!coordinator.isOpening)
+
+        // Nothing on its way: a player on screen keeps its generation.
+        let idle = coordinator.currentGeneration
+        coordinator.cancelOpening()
+        #expect(coordinator.currentGeneration == idle)
+    }
+
+    @Test("La lecture demandée prend le relais de la recherche")
+    @MainActor
+    func playEndsResolving() {
+        let coordinator = VideoPlayerCoordinator()
+        coordinator.localizationManager = LocalizationManager()
+        _ = coordinator.beginResolving()
+        coordinator.play(itemId: "a", title: "A", using: .forTesting(api: MockAPIClient(), userId: nil))
+        #expect(coordinator.resolving == nil && coordinator.opening != nil)
+    }
     #endif
 }
 
@@ -436,6 +518,23 @@ struct CardOpeningTests {
         player.play()
         #expect(!isOpening())
         player.latch.open()
+    }
+
+    @Test("Menu pendant l'attente : la carte s'éteint, rien ne s'ouvre, et elle se laisse represser")
+    func givenUp() async {
+        delay.open()
+        let resolving = TestLatch()
+        press(resolving: resolving)
+        #expect(await eventually { isOpening() })
+        let start = presenter.remoteStartTask
+        presenter.cancelOpening()
+        #expect(!isOpening())
+        resolving.open()
+        await start?.value
+        #expect(player.plays == 0)
+        player.latch.open()
+        press()
+        #expect(await eventually { player.plays == 1 })
     }
 
     @Test("Rien à lire : la carte s'éteint et se laisse represser")

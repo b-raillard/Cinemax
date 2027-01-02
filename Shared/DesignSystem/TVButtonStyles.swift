@@ -32,13 +32,20 @@ enum CinemaTVFocus {
     /// card-bearing scroll row still needs `.scrollClipDisabled()` so the edge
     /// card is not clipped.
     static let cardScale: CGFloat = 1.06
-    static let cardBrightness: Double = 0.08
+    /// Dark look only: it brightens the whole card, caption included, and dark
+    /// ink on a light page fades instead of standing out (3.7:1 for the
+    /// selected title against 7.3:1 beside it, recette 2026-12-31).
+    static func cardBrightness(isDark: Bool) -> Double { isDark ? 0.08 : 0 }
     /// Accent halo, over a darker ambient shadow that lifts the card off the
     /// background without any vertical translation.
     static let haloRadius: CGFloat = 22
     static let haloOpacity: Double = 0.35
     static let ambientRadius: CGFloat = 26
-    static let ambientOpacity: Double = 0.45
+    /// Both fall on the caption under the artwork. Light text gains from it;
+    /// under dark ink the ambient shadow was the other half of that lost
+    /// contrast — so in light the halo is centred and there is no ambient.
+    static func haloOffset(isDark: Bool) -> CGFloat { isDark ? 8 : 0 }
+    static func ambientOpacity(isDark: Bool) -> Double { isDark ? 0.45 : 0 }
 
     // MARK: Row / chip level
 
@@ -97,6 +104,9 @@ private struct CinemaTVCardFocusModifier: ViewModifier {
     @State private var press = CinemaTVCardPress()
     @Environment(\.isFocused) private var isFocused
     @Environment(\.motionEffectsEnabled) private var motionEnabled
+    /// Never `\.colorScheme`: a focused button turns its own label to light.
+    /// Optional: covers use this style too, and one may not inject it.
+    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
 
     func body(content: Content) -> some View {
         let showsPress = press.shows(isPressed: isPressed)
@@ -111,7 +121,7 @@ private struct CinemaTVCardFocusModifier: ViewModifier {
                     ? CinemaTVFocus.cardPressScale
                     : (isFocused ? CinemaTVFocus.cardScale : 1.0)
             )
-            .brightness(isFocused ? CinemaTVFocus.cardBrightness : 0)
+            .brightness(isFocused ? CinemaTVFocus.cardBrightness(isDark: themeManager?.darkModeEnabled ?? true) : 0)
             .animation(motionEnabled ? .easeInOut(duration: CinemaTVFocus.cardDuration) : nil, value: isFocused)
             .animation(motionEnabled ? .easeInOut(duration: CinemaTVFocus.pressDuration) : nil, value: showsPress)
             .onChange(of: isFocused) { _, focused in press.focusChanged(isFocused: focused, isPressed: isPressed) }

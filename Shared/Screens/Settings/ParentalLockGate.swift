@@ -26,6 +26,24 @@ struct ParentalLockGate<Content: View>: View {
     }
 }
 
+// MARK: - Pad pages
+
+/// The two pad pages share these. tvOS: title, line, dots, keys and « Annuler »
+/// must fit under the cover's header at 130 % — a block that overflows scrolls
+/// as the focus reaches the check mark, and « Confirmez le code », the only
+/// thing telling the second step from the first, went under the header
+/// (recette 2026-12-31). For the same reason a message takes the place of the
+/// line above the dots instead of adding one.
+private enum ParentalPadPage {
+    #if os(tvOS)
+    static let spacing = CinemaSpacing.spacing3
+    static let verticalPadding: CGFloat = 0
+    #else
+    static let spacing = CinemaSpacing.spacing4
+    static let verticalPadding = CinemaSpacing.spacing6
+    #endif
+}
+
 // MARK: - Unlock
 
 /// The PIN (and, on iOS, biometric) challenge shown in place of the gated
@@ -48,7 +66,7 @@ private struct ParentalUnlockView: View {
     private var throttledUntil: Date? { lock.throttledUntil }
 
     var body: some View {
-        VStack(spacing: CinemaSpacing.spacing4) {
+        VStack(spacing: ParentalPadPage.spacing) {
             Image(systemName: "lock.shield")
                 .font(.system(size: CinemaScale.pt(34), weight: .semibold))
                 .foregroundStyle(themeManager.accent)
@@ -57,21 +75,13 @@ private struct ParentalUnlockView: View {
                 Text(loc.localized("privacy.lock.unlock.title"))
                     .font(CinemaFont.headline(.large))
                     .foregroundStyle(CinemaColor.onSurface)
-                Text(loc.localized("privacy.lock.unlock.subtitle"))
+                Text(statusMessage ?? loc.localized("privacy.lock.unlock.subtitle"))
                     .font(CinemaFont.label(.medium))
-                    .foregroundStyle(CinemaColor.onSurfaceVariant)
+                    .foregroundStyle(statusMessage == nil ? CinemaColor.onSurfaceVariant : CinemaColor.error)
                     .multilineTextAlignment(.center)
             }
 
             ParentalPINDots(count: entry.count, minimumSlots: ParentalLockPolicy.minUnlockPINLength)
-
-            if let text = statusMessage {
-                Text(text)
-                    .font(CinemaFont.label(.medium))
-                    .foregroundStyle(CinemaColor.error)
-                    .multilineTextAlignment(.center)
-                    .accessibilityAddTraits(.isStaticText)
-            }
 
             ParentalPINPad(
                 entry: $entry,
@@ -94,7 +104,7 @@ private struct ParentalUnlockView: View {
             #endif
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, CinemaSpacing.spacing6)
+        .padding(.vertical, ParentalPadPage.verticalPadding)
         .task {
             // A lock whose biometric shortcut is on challenges straight away:
             // the parent's intent is already expressed by opening the screen.
@@ -181,24 +191,17 @@ struct ParentalLockEnrollView: View {
     private var isConfirming: Bool { !first.isEmpty }
 
     var body: some View {
-        VStack(spacing: CinemaSpacing.spacing4) {
+        VStack(spacing: ParentalPadPage.spacing) {
             Text(loc.localized(isConfirming ? "privacy.lock.enroll.confirm" : "privacy.lock.enroll.title"))
                 .font(CinemaFont.headline(.large))
                 .foregroundStyle(CinemaColor.onSurface)
 
-            Text(loc.localized("privacy.lock.enroll.hint"))
+            Text(message ?? loc.localized("privacy.lock.enroll.hint"))
                 .font(CinemaFont.label(.medium))
-                .foregroundStyle(CinemaColor.onSurfaceVariant)
+                .foregroundStyle(message == nil ? CinemaColor.onSurfaceVariant : CinemaColor.error)
                 .multilineTextAlignment(.center)
 
             ParentalPINDots(count: entry.count, minimumSlots: ParentalLockPolicy.minPINLength)
-
-            if let message {
-                Text(message)
-                    .font(CinemaFont.label(.medium))
-                    .foregroundStyle(CinemaColor.error)
-                    .multilineTextAlignment(.center)
-            }
 
             ParentalPINPad(
                 entry: $entry,
@@ -215,7 +218,7 @@ struct ParentalLockEnrollView: View {
             #endif
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, CinemaSpacing.spacing6)
+        .padding(.vertical, ParentalPadPage.verticalPadding)
     }
 
     private func advance() async {
@@ -261,6 +264,7 @@ struct ParentalLockEnrollView: View {
 /// length is legible before anything is typed, and grows with a longer PIN.
 struct ParentalPINDots: View {
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.colorScheme) private var colorScheme
     let count: Int
     /// `minPINLength` when choosing a PIN, `minUnlockPINLength` when typing
     /// one — so an older 4-digit PIN is not shown six slots it can never fill.
@@ -271,13 +275,20 @@ struct ParentalPINDots: View {
         HStack(spacing: CinemaSpacing.spacing2) {
             ForEach(0..<slots, id: \.self) { index in
                 Circle()
-                    .fill(index < count ? themeManager.accent : CinemaColor.surfaceContainerHighest)
+                    .fill(index < count ? themeManager.accent : emptyFill)
                     .frame(width: dotSize, height: dotSize)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: "\(count)"))
         .accessibilityHint(Text(verbatim: ""))
+    }
+
+    /// About 2:1 on the page in every theme: `surfaceContainerHighest`, a step
+    /// of the page itself, read 1.0 to 1.7:1. Not `outline` in dark mode, whose
+    /// grey is too close to a filled dot (1.5:1 with the indigo accent; 3:1 here).
+    private var emptyFill: Color {
+        colorScheme == .light ? CinemaColor.outline : CinemaColor.outlineVariant
     }
 
     private var dotSize: CGFloat {

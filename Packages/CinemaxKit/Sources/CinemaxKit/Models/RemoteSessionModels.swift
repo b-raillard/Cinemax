@@ -44,11 +44,41 @@ public struct RemotePlayRequest: Sendable, Equatable {
 public struct RemoteDisplayMessage: Sendable, Equatable {
     public let header: String?
     public let text: String
+    /// How long the sender asks for it to stay.
+    public let timeoutMs: Int?
+    /// A Watch Together invitation from this app, to be said in the
+    /// RECIPIENT's language; `text` is the sender's.
+    public let invitation: SessionInvitation?
 
-    public init(header: String?, text: String) {
+    public init(header: String?, text: String, timeoutMs: Int? = nil, invitation: SessionInvitation? = nil) {
         self.header = header
         self.text = text
+        self.timeoutMs = timeoutMs
+        self.invitation = invitation
     }
+}
+
+/// « Prévenir »: who opened a session, and on what. Rides the arguments of a
+/// `DisplayMessage` beside its `Header` / `Text`; any other client ignores them.
+public struct SessionInvitation: Sendable, Equatable {
+    public let host: String
+    public let title: String
+
+    public init(host: String, title: String) {
+        self.host = host
+        self.title = title
+    }
+
+    static let hostKey = "JellyGlassInviteHost"
+    static let titleKey = "JellyGlassInviteTitle"
+
+    init?(arguments: [String: Any]) {
+        guard let host = arguments[Self.hostKey] as? String,
+              let title = arguments[Self.titleKey] as? String else { return nil }
+        self.init(host: host, title: title)
+    }
+
+    var arguments: [String: String] { [Self.hostKey: host, Self.titleKey: title] }
 }
 
 /// A `Playstate` message: another session driving THIS device's transport —

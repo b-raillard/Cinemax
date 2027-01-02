@@ -62,6 +62,23 @@ struct MainTabView: View {
     /// `TabView`, so they outlive a rubrique switch (`LibraryHubScreen`).
     @State private var libraryHub = LibraryHubCoordinator()
 
+    /// What a tab's `NavigationStack` is the stack OF. Another account — or
+    /// server — gets fresh stacks: the pages the one before had opened (its
+    /// administration, its private playlists) stayed open and readable under
+    /// the next one, and a pushed page has no path to empty.
+    private struct TabStackID: Hashable {
+        let account: String?
+        /// Bumped to bring one tab back to its root.
+        let restarts: Int
+    }
+
+    @State private var tabAccounts = TabAccounts()
+
+    /// A closed tab has NO stack until it is selected (`TabAccounts`).
+    private func isClosed(_ tabID: String) -> Bool {
+        tabAccounts.isClosed(tabID, selected: selectedTabID, account: appState.activeAccountKey)
+    }
+
     private struct DeepLinkFallback: Identifiable, Hashable {
         let itemId: String
         /// A fresh identity PER REQUEST, never the item id: a second request
@@ -148,6 +165,7 @@ struct MainTabView: View {
     /// The single Menu-button decision for the whole tvOS tab layout, in the
     /// owner's order (2026-12-01, every tab alike, Accueil included):
     ///
+    /// 0. a player on its way → give it up;
     /// 1. something stacked in this tab (a pushed screen, a Settings sub-page)
     ///    → go back one level, wherever focus happens to sit — with focus
     ///    escaped onto the tab bar, tvOS's default would QUIT;
@@ -168,6 +186,7 @@ struct MainTabView: View {
     private var tvExitCommand: (() -> Void)? {
         let tab = selectedTabID
         switch TVBackPolicy.decide(
+            isOpeningPlayer: isOpeningPlayer,
             hasBack: tvBack.canGoBack(in: tab),
             hasSubMenu: tvBack.hasSubMenu(in: tab),
             subMenuHasFocus: tvBack.subMenuHasFocus(in: tab),
@@ -188,10 +207,21 @@ struct MainTabView: View {
             //   the system takes focus to the bar (the row is skipped once).
             barHasFocus: topBarHasFocus
         ) {
+        case .cancelOpening: return cancelOpening
         case .goBack: return { tvBack.goBack(in: tab) }
         case .focusSubMenu: return { tvBack.focusSubMenu(in: tab) }
         case .system: return nil
         }
+    }
+
+    /// A player is on its way: from « Lecture », or from a card still looking
+    /// for what to play.
+    private var isOpeningPlayer: Bool { playerCoordinator.isOpening || cardActions.opening != nil }
+
+    /// The user went elsewhere: what was on its way does not open over it.
+    private func cancelOpening() {
+        cardActions.cancelOpening()
+        playerCoordinator.cancelOpening()
     }
     #endif
 
@@ -201,6 +231,15 @@ struct MainTabView: View {
             // so the near ambiance plane stays away (`SeasonalAmbianceOverlay`).
             .onChange(of: selectedTabID, initial: true) { _, id in
                 seasonal.setCalmZone(id == MenuEntry.searchID || id == MenuEntry.settingsID)
+                tabAccounts.opened(id, by: appState.activeAccountKey)
+                #if os(tvOS)
+                // Behind a link's page it is never the person leaving
+                // (`repairSelection`, at launch): its player still opens.
+                if deepLinkFallback == nil { cancelOpening() }
+                #endif
+            }
+            .onChange(of: appState.activeAccountKey) { _, account in
+                tabAccounts.accountChanged(to: account, selected: selectedTabID)
             }
             // The « Bibliothèque » tab left or (re)joined the bar: the kept
             // models are dropped either way (`LibraryHubCoordinator.reset`).
@@ -234,7 +273,12 @@ struct MainTabView: View {
                     // A channel's star in the player (the favourites' owner).
                     playerCoordinator.liveTv = liveTv
                     playerCoordinator.toasts = toasts
+                    // A page opened in the tab, as the tab changed above.
+                    tvBack.onPageOpened = { tab in
+                        if tab == selectedTabID, deepLinkFallback == nil { cancelOpening() }
+                    }
                 }
+                .onChange(of: showWhoIsWatching) { _, isUp in if isUp { cancelOpening() } }
             #else
             // iOS / iPadOS render the live resolved list directly — no
             // snapshot, no freeze. The bar's capacity (`MenuConfigStore
@@ -379,7 +423,12 @@ struct MainTabView: View {
         // The root-hosted flows stand down while the modal is up, told by
         // ASSIGNMENT from the one source of truth (`initial`: a remount never
         // inherits a modal that is gone) — see `deepLinkDetail`.
-        .onChange(of: deepLinkFallback, initial: true) { _, target in
+        .onChange(of: deepLinkFallback, initial: true) { old, target in
+            // A Watch Together fiche gone before its playback started: nobody
+            // will answer the group, as for a player given up.
+            if let old, old.itemId != target?.itemId, appState.dropSessionRequest(of: old.itemId) {
+                SyncPlayController.shared.playbackDidDismiss()
+            }
             playlists.modalChanged(isUp: target != nil)
             seerrRequests.modalChanged(isUp: target != nil)
             cardActions.modalChanged(isUp: target != nil)
@@ -522,7 +571,7 @@ struct MainTabView: View {
             // asked for the fiche, so when the player closes the presentation
             // has no reason left to stand: it went on covering the app, tab bar
             // included, until « Terminé » was pressed.
-            MediaDetailScreen(
+            DeepLinkedPage(
                 itemId: target.itemId,
                 // Only ITS OWN modal: a fiche whose playback a newer request
                 // replaced hears that player's dismissal AFTER the newer
@@ -531,21 +580,10 @@ struct MainTabView: View {
                 // (bench 28/11, a film then a channel 0.05 s apart).
                 onIntentPlaybackFinished: {
                     if deepLinkFallback?.id == target.id { deepLinkFallback = nil }
-                }
+                },
+                fillsScreen: target.fillsScreen,
+                onClose: { deepLinkFallback = nil }
             )
-            #if os(iOS)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        if target.fillsScreen {
-                            Button { deepLinkFallback = nil } label: {
-                                Label(loc.localized("action.back"), systemImage: "chevron.backward")
-                            }
-                        } else {
-                            Button(loc.localized("action.done")) { deepLinkFallback = nil }
-                        }
-                    }
-                }
-            #endif
         }
         .modifier(AddToPlaylistPresentation(
             presenter: playlists, appState: appState, themeManager: themeManager, loc: loc, toast: toasts,
@@ -574,7 +612,7 @@ struct MainTabView: View {
         .environment(tvBack)
         .onExitCommand {
             let stack = target.id.uuidString
-            if tvBack.canGoBack(in: stack) { tvBack.goBack(in: stack) } else { deepLinkFallback = nil }
+            if isOpeningPlayer { cancelOpening() } else if tvBack.canGoBack(in: stack) { tvBack.goBack(in: stack) } else { deepLinkFallback = nil }
         }
         #endif
     }
@@ -598,18 +636,25 @@ struct MainTabView: View {
         TabView(selection: $selectedTabID) {
             ForEach(tabs) { tab in
                 Tab(value: tab.id) {
-                    NavigationStack {
-                        // `tvTabRoot` clears this tab's back registration: the
-                        // root being on screen is the one moment we know for
-                        // certain nothing is stacked on it.
-                        destinationView(for: tab)
-                            .tvTabRoot(tab.id)
+                    // Not Réglages: nothing is pushed there on tvOS, and the
+                    // switch itself (« Changer de compte », « Mes serveurs »)
+                    // is presented from its page.
+                    let isSettings = tab.destination == .settings
+                    if isSettings || !isClosed(tab.id) {
+                        NavigationStack {
+                            // `tvTabRoot` clears this tab's back registration: the
+                            // root being on screen is the one moment we know for
+                            // certain nothing is stacked on it.
+                            destinationView(for: tab)
+                                .tvTabRoot(tab.id)
+                        }
+                        .id(TabStackID(account: isSettings ? nil : appState.activeAccountKey,
+                                       restarts: tab.id == MenuEntry.searchID ? searchStack : 0))
+                        // On the STACK, not the root screen, so pushed
+                        // destinations inherit it and can register against the
+                        // right tab.
+                        .environment(\.tvTabID, tab.id)
                     }
-                    .id(tab.id == MenuEntry.searchID ? searchStack : 0)
-                    // On the STACK, not the root screen, so pushed
-                    // destinations inherit it and can register against the
-                    // right tab.
-                    .environment(\.tvTabID, tab.id)
                 } label: {
                     Label(tvTabTitle(tab), systemImage: tab.icon)
                         // The tab bar sets no font of its own, so it is
@@ -680,6 +725,7 @@ struct MainTabView: View {
             // Before the repair: the decision reads the selection it makes.
             if MenuTabPolicy.selectedIndexMoved(old: old.map(\.id), new: new.map(\.id), selected: selectedTabID) {
                 barGeneration &+= 1
+                if selectedTabID == MenuEntry.settingsID { settingsNav.barWasRebuilt(focusWasInBar: topBarHasFocus) }
             }
             repairSelection(in: new)
         }
@@ -754,7 +800,8 @@ struct MainTabView: View {
         .onReceive(NotificationCenter.default.publisher(for: .cinemaxPlaylistsChanged)) { _ in
             sidebarRefreshes &+= 1
         }
-        // Another account: nothing it did not open stays open.
+        // Another account: nothing it did not open stays open (`TabStackID`
+        // rebuilds the stacks; this is what they would push again).
         .onChange(of: appState.activeAccountKey) { openPlaces = [:] }
         .tint(themeManager.accentContainer)
         .sensoryFeedback(.selection, trigger: selectedTabID)
@@ -834,21 +881,23 @@ struct MainTabView: View {
     /// name.
     private func standardTab(_ tab: ResolvedTab, isPinned: Bool) -> some TabContent<String> {
         Tab(value: tab.id) {
-            NavigationStack {
-                destinationView(for: tab)
-                    // Who is watching, on every tab root but Réglages (its
-                    // profile card is the same door), leading: the
-                    // avatar opens the profile switcher (multi-account),
-                    // or the account change without the Pro. On the root
-                    // only — a pushed page's leading slot is its back
-                    // button, and the player hides the bar anyway.
-                    .toolbar { if tab.destination != .settings { AccountAvatarToolbarItem() } }
-                    .navigationDestination(item: openPlaceBinding(tab.id)) { opened in
-                        SidebarPlaceScreen(place: opened.place) { shownPlaces[opened.id] = $0 }
-                            .id(opened.id)
-                    }
+            if !isClosed(tab.id) {
+                NavigationStack {
+                    destinationView(for: tab)
+                        // Who is watching, on every tab root but Réglages (its
+                        // profile card is the same door), leading: the
+                        // avatar opens the profile switcher (multi-account),
+                        // or the account change without the Pro. On the root
+                        // only — a pushed page's leading slot is its back
+                        // button, and the player hides the bar anyway.
+                        .toolbar { if tab.destination != .settings { AccountAvatarToolbarItem() } }
+                        .navigationDestination(item: openPlaceBinding(tab.id)) { opened in
+                            SidebarPlaceScreen(place: opened.place) { shownPlaces[opened.id] = $0 }
+                                .id(opened.id)
+                        }
+                }
+                .id(TabStackID(account: appState.activeAccountKey, restarts: tab.destination == .libraryHub ? hubStack : 0))
             }
-            .id(tab.destination == .libraryHub ? hubStack : 0)
         } label: {
             Label(tab.displayTitle(loc), systemImage: tab.icon)
                 // The tab bar sets no font of its own, so it is
@@ -929,6 +978,99 @@ struct MainTabView: View {
         case .libraryHub:
             LibraryHubScreen()
         }
+    }
+}
+
+// MARK: - The account behind each tab
+
+/// A tab out of sight whose account has left is CLOSED until it is selected.
+/// Rebuilt behind another tab, its screen hears `onAppear`, and Home polled the
+/// server unseen; kept, the system showed it again just before the selection
+/// moved, and its first load went out twice. A tab never opened is not one: the
+/// system builds its page once.
+struct TabAccounts {
+    /// The account each tab was last on screen under, `""` once it has left.
+    private var accounts: [String: String] = [:]
+
+    func isClosed(_ tab: String, selected: String, account: String?) -> Bool {
+        guard tab != selected, let opener = accounts[tab] else { return false }
+        return opener != account
+    }
+
+    mutating func opened(_ tab: String, by account: String?) { accounts[tab] = account }
+
+    /// The others for good: a switch back must not rebuild them out of sight.
+    mutating func accountChanged(to account: String?, selected: String) {
+        accounts = accounts.mapValues { _ in "" }
+        accounts[selected] = account
+    }
+}
+
+// MARK: - What a link opens
+
+/// The page of the item a link names. A link carries an id and no type: the
+/// fiche opens at once, and gives way to a playlist's own page when that is
+/// what the item turns out to be. The fiche knows nothing of playlists: no
+/// titles, no « Lecture ». Asked beside the fiche's own load, `getItem` is the
+/// SAME request (coalesced): a film or a series costs nothing more.
+private struct DeepLinkedPage: View {
+    let itemId: String
+    let onIntentPlaybackFinished: () -> Void
+    let fillsScreen: Bool
+    let onClose: () -> Void
+    @Environment(AppState.self) private var appState
+    @Environment(LocalizationManager.self) private var loc
+    @State private var playlist: Playlist?
+    /// The playlist's « Trier » mode has its own « Terminé »: the sheet's,
+    /// beside it, closed the page instead.
+    @State private var isSorting = false
+
+    private struct Playlist {
+        let title: String
+        let canManage: Bool
+    }
+
+    var body: some View {
+        page
+            #if os(iOS)
+            .toolbar {
+                if fillsScreen {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: onClose) {
+                            Label(loc.localized("action.back"), systemImage: "chevron.backward")
+                        }
+                    }
+                } else if !isSorting {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(loc.localized("action.done"), action: onClose)
+                    }
+                }
+            }
+            #endif
+    }
+
+    @ViewBuilder
+    private var page: some View {
+        if let playlist {
+            PlaylistDetailScreen(
+                playlistId: itemId, title: playlist.title, canManage: playlist.canManage,
+                onSorting: { isSorting = $0 })
+        } else {
+            MediaDetailScreen(
+                itemId: itemId, onIntentPlaybackFinished: onIntentPlaybackFinished,
+                // The server was away: this question had no answer either.
+                onReloadAfterFailure: { Task { await lookForPlaylist() } }
+            )
+            .task { await lookForPlaylist() }
+        }
+    }
+
+    private func lookForPlaylist() async {
+        // An inbound playback is the fiche's to start.
+        guard appState.pendingIntentPlaybackItemId != itemId, let userId = appState.currentUserId,
+              let item = try? await appState.apiClient.getItem(userId: userId, itemId: itemId),
+              item.type == .playlist else { return }
+        playlist = Playlist(title: item.name ?? "", canManage: item.canDelete == true)
     }
 }
 

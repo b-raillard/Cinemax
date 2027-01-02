@@ -148,6 +148,8 @@ struct TVAccessoryActionButton: View {
     private var glyph: some View {
         Image(systemName: systemImage)
             .font(.system(size: CinemaScale.pt(22), weight: .bold))
+            // `checkmark.circle` gives its button the « Selected » trait.
+            .accessibilityHidden(true)
     }
 }
 #endif

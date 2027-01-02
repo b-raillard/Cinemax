@@ -92,7 +92,10 @@ struct MediaDetailStageFit: Hashable, Sendable {
         Self(titleScale: 0.64, overviewLines: 2, titleLineLimit: nil),
         Self(titleScale: 0.64, overviewLines: 1, titleLineLimit: nil),
         Self(titleScale: 0.5, overviewLines: 1, titleLineLimit: nil),
-        Self(titleScale: 0.5, overviewLines: 1, titleLineLimit: 3)
+        // « Givre »'s wide capitals at 130 % text: three lines of a long title
+        // at 0.5, two here. The last one, squeezed, cuts to what is left.
+        Self(titleScale: 0.4, overviewLines: 1, titleLineLimit: nil),
+        Self(titleScale: 0.4, overviewLines: 1, titleLineLimit: 3)
     ]
 }
 

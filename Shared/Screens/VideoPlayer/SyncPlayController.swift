@@ -36,6 +36,17 @@ final class SyncPlayController {
     private(set) var groupState: SyncPlayGroupState = .idle
     /// The item the group is watching, learned from `PlayQueue`.
     private(set) var currentItemId: String?
+    /// The title the group has just made this device open (`onQueueChanged`) —
+    /// never one queued from here. What is up on a fiche gives way to it.
+    private(set) var openingItemId: String?
+    /// The group was on another title before that one: it moved, this device
+    /// did not just join. Its fiche says so (« Le groupe passe à … »).
+    @ObservationIgnored private(set) var movedToAnotherTitle = false
+    /// How many titles the group has made this device open. A playback keeps
+    /// the count it was asked at: once it has moved on, the group wants another
+    /// title, and that playback neither speaks for this device nor, on its way
+    /// out, leaves the group. A count, not the item id: A → B → A is two moves.
+    @ObservationIgnored private(set) var titleCount = 0
     /// The queue ENTRY the group is on. Quoted back in every `Ready` /
     /// `Buffering` report: Jellyfin matches a report against this, so sending
     /// `nil` — which this client always did — means the report names no entry,
@@ -109,6 +120,8 @@ final class SyncPlayController {
         /// reached (what `Ready` must report); this one answers "would a seek
         /// to X move anything?". `nil` falls back to `positionMs`.
         var headingMs: (@MainActor () -> Int)?
+        /// The title up here, or the one previous / next is already opening.
+        var itemId: (@MainActor () -> String)?
     }
 
     /// A `Pause` / `Unpause` carrying a position the player already holds (or
@@ -124,6 +137,9 @@ final class SyncPlayController {
     }
 
     @ObservationIgnored private var bridge: PlaybackBridge?
+    /// The position of the last command received with no player yet (a `Seek`
+    /// while the film was on its way), newer than the queue's.
+    @ObservationIgnored private var missedPositionTicks: Int?
 
     /// How long after applying a remote command the engine's own state changes
     /// are treated as that command's echo rather than as the user's doing.
@@ -180,11 +196,15 @@ final class SyncPlayController {
     ) async -> Bool {
         prepare(api: api, loc: loc, toast: toast, currentUserName: currentUserName)
         startSession()
+        let previous = group
         do {
             try await api.syncPlayNewGroup(name: name)
-            // Optimistic placeholder until the socket's GroupJoined refines it.
-            group = SyncPlayGroup(id: "", name: name, participants: currentUserName.map { [$0] } ?? [])
-            participants = group?.participants ?? []
+            // Optimistic placeholder until the socket's GroupJoined refines it —
+            // unless it came first: without its id, no re-join after a cut.
+            if group == previous {
+                group = SyncPlayGroup(id: "", name: name, participants: currentUserName.map { [$0] } ?? [])
+                participants = group?.participants ?? []
+            }
             trace("groupe créé « \(name) » — en attente de l'écho GroupJoined")
             notifySessionChanged()
             return true
@@ -194,6 +214,10 @@ final class SyncPlayController {
             return false
         }
     }
+
+    /// How long a join waits for the server's `GroupJoined` (1 s).
+    private static let groupJoinedPolls = 20
+    @ObservationIgnored private var isJoining = false
 
     /// Joins an existing group and starts a session.
     func joinGroup(
@@ -205,10 +229,24 @@ final class SyncPlayController {
     ) async -> Bool {
         prepare(api: api, loc: loc, toast: toast, currentUserName: currentUserName)
         startSession()
+        let session = outboundSession
+        isJoining = true
+        defer { isJoining = false }
         do {
             try await api.syncPlayJoinGroup(groupId: target.id)
-            group = target
-            participants = target.participants
+            // `GroupJoined` says what the group is doing NOW, and comes within
+            // milliseconds of this answer, before or after it. `target` is the
+            // list's copy, as old as the sheet: used only if nothing comes.
+            for _ in 0..<Self.groupJoinedPolls where group?.id != target.id && session == outboundSession {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            // Refused, or left, in the meantime: already torn down.
+            guard session == outboundSession else { return false }
+            if group?.id != target.id {
+                group = target
+                participants = target.participants
+                applyState(target.state)
+            }
             trace("groupe rejoint id=\(target.id) participants=\(target.participants.count)")
             notifySessionChanged()
             toast.info(loc.localized("syncplay.joined"))
@@ -238,11 +276,17 @@ final class SyncPlayController {
         let toast = self.toast
         let pendingJoin = rejoinRequest
         teardownSession()
-        Task {
-            await pendingJoin?.value
-            try? await api?.syncPlayLeaveGroup()
-        }
+        Task { await Self.tellServerWeLeft(api, after: pendingJoin) }
         if let loc, let toast { toast.info(loc.localized("syncplay.left")) }
+    }
+
+    /// Home's card is asked again once the server has ANSWERED: its list still
+    /// names the viewer until then, and « Vous y êtes » stayed up to the next
+    /// 20 s poll.
+    private static func tellServerWeLeft(_ api: (any SyncPlayAPI)?, after pendingJoin: Task<Void, Never>?) async {
+        await pendingJoin?.value
+        try? await api?.syncPlayLeaveGroup()
+        NotificationCenter.default.post(name: .cinemaxLiveSessionsChanged, object: nil)
     }
 
     /// The session this group belonged to is gone — logout, server switch, user
@@ -258,7 +302,16 @@ final class SyncPlayController {
         teardownSession()
     }
 
-    /// Called by the presenter's teardown, whoever closed the player. v1 ties
+    /// The presenter's teardown, whoever closed the player. `titleCount`: the
+    /// one it was opened at. Closed because the group moved to another title,
+    /// the group is kept: that title's player is on its way.
+    func playerDidClose(openedAt titleCount: Int) {
+        guard titleCount == self.titleCount else { return }
+        unbindPlayback()
+        playbackDidDismiss()
+    }
+
+    /// This device's player is gone, or will never come. v1 ties
     /// the group's lifetime to the player: closing playback leaves. A USER
     /// close has already been confirmed by then (« Quitter la séance ? »,
     /// `SyncPlayLeaveConfirmation`, #175); a system close — error, end of
@@ -279,8 +332,17 @@ final class SyncPlayController {
     /// nothing synchronised, and no error was raised anywhere. Binding always
     /// and letting the group's absence be the no-op removes the whole class of
     /// ordering bug, and is what makes joining from an open player possible.
-    func bindPlayback(_ bridge: PlaybackBridge) {
+    ///
+    /// `titleCount`: see `playerDidClose`. A player that comes up after the
+    /// group moved on is about to be closed: bound, it would answer the group
+    /// for a title it does not show.
+    func bindPlayback(_ bridge: PlaybackBridge, openedAt titleCount: Int) {
+        guard titleCount == self.titleCount else { return }
         self.bridge = bridge
+        if let ticks = missedPositionTicks {
+            missedPositionTicks = nil
+            bridge.seekMs(ticks / Self.ticksPerMillisecond)
+        }
         notifySessionChanged()
     }
 
@@ -317,8 +379,10 @@ final class SyncPlayController {
         sendReport("Buffering") { try await api.syncPlayBuffering(positionTicks: ticks, isPlaying: false, playlistItemId: entry) }
     }
 
-    func reportReady(isPlaying: Bool) {
-        guard isInGroup, !isApplyingRemoteCommand, let api, let bridge else { return }
+    /// - `opened`: the film has just opened — never the echo of a command, even
+    ///   one received during the opening, and said only once.
+    func reportReady(isPlaying: Bool, opened: Bool = false) {
+        guard isInGroup, opened || !isApplyingRemoteCommand, let api, let bridge else { return }
         let ticks = max(0, bridge.positionMs()) * Self.ticksPerMillisecond
         let entry = currentPlaylistItemId
         // The entry id is what the server matches the report against. Logged
@@ -486,6 +550,9 @@ final class SyncPlayController {
         participants = []
         groupState = .idle
         currentItemId = nil
+        openingItemId = nil
+        movedToAnotherTitle = false
+        missedPositionTicks = nil
         currentPlaylistItemId = nil
         selfQueuedItemId = nil
         scheduledCommandTask?.cancel(); scheduledCommandTask = nil
@@ -594,24 +661,26 @@ final class SyncPlayController {
     /// The `PlayQueue` answering a re-join. Returns whether it consumed the update.
     private func applyRejoinQueue(changed: Bool, ticks: Int) -> Bool {
         guard rejoin == .awaitingQueue else { return false }
-        guard let bridge else {
-            // No player on screen (the lobby): nothing to line up, and the
-            // ordinary queue handling opens the item if it changed.
+        guard let bridge, !changed else {
+            // No player on screen (the lobby), or the group moved to another
+            // title meanwhile: nothing to line up. The ordinary queue handling
+            // opens the title, and its player's `Ready` ends the handshake.
             rejoin = nil
             rejoinWatchdog?.cancel(); rejoinWatchdog = nil
             return false
         }
-        guard !changed else {
-            // The group moved to another title meanwhile; v1 never switches
-            // the media under an open player.
-            abandonRejoin("le groupe regarde autre chose")
-            return true
-        }
+        rejoin = .seeking
+        trace("retour dans le groupe : calage sur \(ticks)")
+        lineUp(bridge, onTicks: ticks)
+        return true
+    }
+
+    /// Takes a player already on the group's title to the group's position;
+    /// the settle reports `Ready`.
+    private func lineUp(_ bridge: PlaybackBridge, onTicks ticks: Int) {
         // The server is in `Waiting` on us — it says so only after a `Ready`.
         groupState = .waiting
-        rejoin = .seeking
         remoteEchoUntil = Date().addingTimeInterval(Self.remoteEchoWindow)
-        trace("retour dans le groupe : calage sur \(ticks)")
         // The seek alone, in whatever state the player is: `SeekMachine` reports
         // a settle (→ `reportSeekSettled` → `Ready`) when the playhead moves
         // again, or at once when already paused. Pausing FIRST was tried and
@@ -622,7 +691,6 @@ final class SyncPlayController {
         // second ahead of its position (traced), then sends `Unpause`.
         bridge.seekMs(ticks / Self.ticksPerMillisecond)
         notifySessionChanged()
-        return true
     }
 
     private func armRejoinWatchdog() {
@@ -644,10 +712,7 @@ final class SyncPlayController {
         let toast = self.toast
         let pendingJoin = rejoinRequest
         teardownSession()
-        Task {
-            await pendingJoin?.value
-            try? await api?.syncPlayLeaveGroup()
-        }
+        Task { await Self.tellServerWeLeft(api, after: pendingJoin) }
         if wasIn, let loc, let toast { toast.info(loc.localized("syncplay.groupEnded")) }
     }
 
@@ -672,7 +737,9 @@ final class SyncPlayController {
     /// the tests can drive the echo window the way the socket does.
     func applyCommand(_ command: SyncPlayCommand) {
         guard let bridge else {
-            trace("commande \(command.command.rawValue) reçue sans lecteur lié — ignorée")
+            // Where the group is now: the player being opened starts there.
+            if isInGroup, command.command != .stop, let ticks = command.positionTicks { missedPositionTicks = ticks }
+            trace("commande \(command.command.rawValue) reçue sans lecteur lié — position gardée")
             return
         }
         trace("commande appliquée : \(command.command.rawValue) position=\(command.positionTicks.map(String.init) ?? "—")")
@@ -764,6 +831,12 @@ final class SyncPlayController {
         }
         let ticks = max(0, update.startPositionTicks ?? 0)
         let changed = itemId != currentItemId
+        let moved = changed && currentItemId != nil
+        if changed {
+            // Both are about the title left.
+            missedPositionTicks = nil
+            scheduledCommandTask?.cancel(); scheduledCommandTask = nil
+        }
         currentItemId = itemId
         currentPlaylistItemId = update.playingPlaylistItemId.flatMap { $0.isEmpty ? nil : $0 }
         trace("PlayQueue : item=\(itemId) entrée=\(currentPlaylistItemId ?? "aucune") position=\(ticks) lecture=\(update.isPlaying.map(String.init) ?? "?")")
@@ -774,32 +847,37 @@ final class SyncPlayController {
 
         if applyRejoinQueue(changed: changed, ticks: ticks) { return }
 
+        // Never our own echo, which would double-open what the creator is
+        // already opening. Forgotten even when it changes nothing: kept, it
+        // would swallow someone else's return to that title later.
+        let isOurs = selfQueuedItemId == itemId
+        if isOurs { selfQueuedItemId = nil }
         // Announce only a genuine change of item: the server re-sends the queue
         // on several unrelated events, and re-opening the media the user is
         // already watching would restart it under them.
-        guard changed else { return }
-        // …and never our own echo, which would double-open what the creator is
-        // already opening.
-        if selfQueuedItemId == itemId {
-            selfQueuedItemId = nil
+        guard changed, !isOurs else { return }
+        // This player got there first (next episode, here and in the group).
+        if let bridge, bridge.itemId?() == itemId {
+            trace("le lecteur est déjà sur ce titre : calage sur \(ticks)")
+            lineUp(bridge, onTicks: ticks)
             return
         }
-        // A bound bridge means a player is already on screen. Switching the
-        // media under it is deliberately out of v1 scope — the group's transport
-        // still applies, and the mismatch is logged rather than acted on, since
-        // silently restarting someone's player is worse than a divergence they
-        // can see and fix by rejoining.
-        guard bridge == nil else {
-            syncLogger.notice("SyncPlay: group moved to a different item while a player was open — not switching in v1")
-            return
-        }
+        // The player up, if any, is closed by the opening of the new title
+        // (`PlayerPresentation.dismissPresentations`), some moments later. Let
+        // go NOW: its `Ready` would name the new queue entry from a position in
+        // the old film, and the group's next commands would move that one.
+        if bridge != nil { trace("le groupe change de titre : le lecteur lui cède la place") }
+        unbindPlayback()
+        titleCount += 1
+        movedToAnotherTitle = moved
+        openingItemId = itemId
         onQueueChanged?(itemId, ticks)
     }
 
     /// The server removed us (group disbanded, kicked, we left elsewhere, or
     /// the library is out of reach).
     private func handleServerRemoval(message key: String) {
-        let wasIn = isInGroup
+        let wasIn = isInGroup || isJoining
         teardownSession()
         if wasIn, let loc, let toast {
             toast.info(loc.localized(key))

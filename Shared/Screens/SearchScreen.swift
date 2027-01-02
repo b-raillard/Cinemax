@@ -1,6 +1,9 @@
 import SwiftUI
+import OSLog
 import CinemaxKit
 import JellyfinAPI
+
+private let logger = Logger(subsystem: "com.cinemax", category: "Search")
 
 // MARK: - View
 
@@ -149,6 +152,9 @@ struct SearchScreen: View {
             viewModel.invalidateGenres()
             genreRefresh += 1
         }
+        .onReceive(NotificationCenter.default.publisher(for: .cinemaxItemUserDataChanged)) { _ in
+            Task { await viewModel.refreshUserData(using: appState) }
+        }
         .onChange(of: genreKey) { viewModel.audienceChanged(using: appState) }
         // "Go to series" from an episode result card's context menu. Hoisted
         // to the screen root, same reason as `surpriseDestination` above.
@@ -193,10 +199,10 @@ struct SearchScreen: View {
         .autocorrectionDisabled()
         .toolbar {
             // Voice mic — trailing toolbar item, paired with the native search
-            // field's clear button. The mic is a separate `ToolbarItem` so it
+            // field's clear button. The mic is a separate toolbar item so it
             // sits above the search drawer and isn't tied to the field's
             // trailing accessory area.
-            ToolbarItem(placement: .topBarTrailing) {
+            PageActionToolbarItem {
                 Button {
                     viewModel.toggleListening(using: appState)
                 } label: {
@@ -618,10 +624,16 @@ struct SearchScreen: View {
         }
 
         let item: BaseItemDto?
-        switch type {
-        case .movie:  item = await viewModel.fetchRandomMovie(using: appState)
-        case .series: item = await viewModel.fetchRandomSeries(using: appState)
-        default:      item = nil
+        do {
+            switch type {
+            case .movie:  item = try await viewModel.fetchRandomMovie(using: appState)
+            case .series: item = try await viewModel.fetchRandomSeries(using: appState)
+            default:      item = nil
+            }
+        } catch {
+            logger.warning("Surprise pick failed: \(error.localizedDescription, privacy: .public)")
+            toasts.error(loc.localized("toast.surprise.failed"), message: loc.userFacingMessage(for: error))
+            return
         }
 
         guard let item, let id = item.id else {

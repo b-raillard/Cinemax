@@ -420,6 +420,23 @@ enum ResumeSeekPolicy {
               playedMs >= giveUpAfterPlayedMs else { return .wait }
         return .giveUp
     }
+
+    /// Whether a pause asked now is applied only once the resume seek has
+    /// landed. Paused within ~0.1 s of that seek, a media that has just opened
+    /// keeps its clock at 0 and its first picture until it plays again: the
+    /// reports wrote 0 over the resume point, lost if the viewer closed there
+    /// (recette 2027-01-01). A seek in an already playing film lands in pause.
+    /// In a Watch Together group too: the `Pause` a paused group sends to who
+    /// joins it comes while the film opens. Obeyed at once, the clock stopped,
+    /// the seek never left and no `Ready` was ever sent — the whole group held
+    /// (2027-01-01). The landed seek sends it (`reportSeekSettled`), then the
+    /// pause applies. Nor before the first real tick (`hasTicked`), start seek
+    /// or not: paused earlier, the film never confirms its open, and a group
+    /// paused at 0:00 was held the same way. A channel has its own wait
+    /// (`enginePause`).
+    static func pauseWaits(hasTicked: Bool, resumePending: Bool, isSettlingOwnSeek: Bool, isLive: Bool) -> Bool {
+        !isLive && (!hasTicked || resumePending || isSettlingOwnSeek)
+    }
 }
 
 /// The numbers the opening screen's text contrast rests on — checked on a

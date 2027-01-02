@@ -2118,4 +2118,26 @@ struct LibraryHubMenuTests {
         store.setLiveTvCanManage(false)
         #expect(!store.editableEntries.contains { $0.id == MenuEntry.liveTvID })
     }
+
+    @Test("an account change closes the tabs out of sight, each until it is selected — switched back included")
+    func accountChangeClosesTheOtherTabs() {
+        var tabs = TabAccounts()
+        tabs.opened("home", by: "a")
+        tabs.opened("movies", by: "a")
+        #expect(!tabs.isClosed("home", selected: "movies", account: "a"))
+        #expect(!tabs.isClosed("series", selected: "movies", account: "a"), "never opened")
+
+        // Before the change is even noted: nothing is rebuilt out of sight.
+        #expect(tabs.isClosed("home", selected: "movies", account: "b"))
+        #expect(!tabs.isClosed("movies", selected: "movies", account: "b"))
+        tabs.accountChanged(to: "b", selected: "movies")
+        #expect(!tabs.isClosed("movies", selected: "series", account: "b"), "on screen at the change")
+        #expect(!tabs.isClosed("series", selected: "movies", account: "b"))
+
+        tabs.accountChanged(to: "a", selected: "movies")
+        #expect(tabs.isClosed("home", selected: "movies", account: "a"), "back, it waits to be selected")
+        #expect(!tabs.isClosed("home", selected: "home", account: "a"))
+        tabs.opened("home", by: "a")
+        #expect(!tabs.isClosed("home", selected: "movies", account: "a"))
+    }
 }
