@@ -49,7 +49,7 @@ Source: `Cinemax.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.reso
 | Package | Version | Revision |
 |---|---|---|
 | `get` | `2.2.1` | `31249885da1052872e0ac91a2943f62567c0d96d` |
-| `jellyfin-sdk-swift` | `3.2.0` | `bf2f30b9a17c03da82f47d8faa50a666043f2196` |
+| `jellyfin-sdk-swift` | `3.4.0` | `e69dd0358ad33148aded867661e27d71de29d0c3` |
 | `nuke` | `13.2.3` | `9e37a277bdb527bf3ae71156ded1423f495f5168` |
 | `swift-atomics` | `1.3.1` | `0442cb5a3f98ab802acb777929fdb446bda11a34` |
 | `swift-collections` | `1.6.0` | `a0cb0954ecb21e4e31b0070e6ed5674e8556685a` |
@@ -65,7 +65,7 @@ revision (SwiftPM verifies the download against it).
 
 | Package | Binary target | SHA-256 | URL |
 |---|---|---|---|
-| `jellyfin-sdk-swift` | `openapi-generator` | `a882367e67ddb2d23b596992dcde77d522b0c5e7301afe5c49d9c8c6523f8aca` | <https://github.com/LePips/openapi-generator/releases/download/v0.7.1/openapi-generator.artifactbundle.zip> |
+| `jellyfin-sdk-swift` | `openapi-generator` | `3c337d93a13089fe0502566e13c522c1c9a929718a89c40432853b1f2416180a` | <https://github.com/LePips/openapi-generator/releases/download/v0.8.0/openapi-generator.artifactbundle.zip> |
 | `swiftvlc` | `libvlc` | `23509b945aafb97634d2e66af24a377d7bd50b672aba8f5dec1d6f9ef8614045` | <https://github.com/harflabs/SwiftVLC/releases/download/v1.0.0/libvlc.xcframework.zip> |
 
 `openapi-generator` is a build-tool artifact of the SDK's `GenerateAPI` command

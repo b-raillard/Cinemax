@@ -49,7 +49,7 @@ enum FixtureServer: String, CaseIterable, Sendable, CustomTestStringConvertible 
 /// nothing about the wire: an in-memory `UserItemDataDto(key:)` satisfies the
 /// compiler and never exercises `init(from:)`. These fixtures are raw
 /// responses decoded with the SDK's own decoder configuration (`JSONDecoder` +
-/// `OpenISO8601DateFormatter`, as `JellyfinClient` builds it), so what is
+/// `JellyfinDateCoding`, as `JellyfinClient` builds it), so what is
 /// asserted is the decoder the app really runs against bytes servers really
 /// produced.
 ///
@@ -71,15 +71,14 @@ struct ServerDTODecodingFixtureTests {
 
     /// The SDK's decoder, as `JellyfinClient.init` configures it.
     ///
-    /// Reproduced rather than reached for: the client exposes no decoder, and
-    /// while `OpenISO8601DateFormatter` is a public class its `init()` is not,
-    /// so it cannot be constructed from here. This mirrors it exactly —
-    /// including the fallback to a seconds-precision format, which is what
-    /// makes Jellyfin's two date spellings both parse. A divergence would show
+    /// Reproduced rather than reached for: the client exposes no decoder and
+    /// `JellyfinDateCoding` is internal to the SDK. This mirrors it exactly —
+    /// including the fallbacks to whole seconds and to no time zone, which are
+    /// what makes Jellyfin's date spellings all parse. A divergence would show
     /// up as a date test failing, not as a silently different decoder.
     private func sdkDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .formatted(SDKDateFormatter())
+        decoder.dateDecodingStrategy = SDKDateCoding.decodingStrategy
         return decoder
     }
 
@@ -357,30 +356,28 @@ private struct StrictFieldScan {
 /// because `Bundle(for:)` takes `AnyClass`.
 private final class FixtureBundleToken {}
 
-/// Mirror of jellyfin-sdk-swift's `OpenISO8601DateFormatter`, whose `init()` is
-/// internal to the SDK. Same two formats, same order: fractional seconds
-/// first, then a seconds-precision fallback — Jellyfin emits both.
-private final class SDKDateFormatter: DateFormatter, @unchecked Sendable {
-    private static let withoutSeconds: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .iso8601)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZZZZZ"
-        return formatter
-    }()
+/// Mirror of jellyfin-sdk-swift 3.4.0's `JellyfinDateCoding`, which is internal
+/// to the SDK. Same four styles, same order: fractional seconds, whole seconds,
+/// then both again without a time zone (read as UTC).
+private enum SDKDateCoding {
+    private static let utc = TimeZone(secondsFromGMT: 0)!
+    private static let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: utc)
+    private static let wholeSeconds = Date.ISO8601FormatStyle(timeZone: utc)
+    private static let styles = [
+        fractional,
+        wholeSeconds,
+        fractional.year().month().day().time(includingFractionalSeconds: true),
+        wholeSeconds.year().month().day().time(includingFractionalSeconds: false)
+    ]
 
-    override init() {
-        super.init()
-        calendar = Calendar(identifier: .iso8601)
-        locale = Locale(identifier: "en_US_POSIX")
-        timeZone = TimeZone(secondsFromGMT: 0)
-        dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSSZZZZZ"
-    }
-
-    required init?(coder: NSCoder) { fatalError("unused") }
-
-    override func date(from string: String) -> Date? {
-        super.date(from: string) ?? Self.withoutSeconds.date(from: string)
+    static let decodingStrategy: JSONDecoder.DateDecodingStrategy = .custom { decoder in
+        let container = try decoder.singleValueContainer()
+        let string = try container.decode(String.self)
+        let suffix = string.suffix(3)
+        let normalized = suffix.first == "+" || suffix.first == "-" ? string + ":00" : string
+        for style in styles {
+            if let match = normalized.wholeMatch(of: style) { return match.output }
+        }
+        throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid Jellyfin ISO 8601 date: \(string)")
     }
 }
